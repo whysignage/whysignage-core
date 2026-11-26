@@ -101,6 +101,10 @@ func (cs *CacheServer) Handler() http.Handler {
 	mux.HandleFunc("GET /api/ota/status", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, cs.ota.Status())
 	})
+	mux.HandleFunc("GET /api/power/status", cs.handlePowerStatus)
+	mux.HandleFunc("POST /api/power/state", cs.handlePowerSet)
+	mux.HandleFunc("PUT /api/power/schedule", cs.handlePowerSchedule)
+	mux.HandleFunc("PUT /api/cache/policy", cs.handleCachePolicy)
 	return mux
 }
 
@@ -168,6 +172,7 @@ func (cs *CacheServer) handleCacheEnsure(w http.ResponseWriter, r *http.Request)
 		URL            string            `json:"url"`
 		ExpectedSHA256 string            `json:"expected_sha256"`
 		Headers        map[string]string `json:"headers,omitempty"`
+		Emergency      bool              `json:"emergency,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.URL == "" || req.ExpectedSHA256 == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "url and expected_sha256 required"})
@@ -178,6 +183,18 @@ func (cs *CacheServer) handleCacheEnsure(w http.ResponseWriter, r *http.Request)
 	if ok, err := cs.cas.Verify(r.Context(), expected); err == nil && ok {
 		meta, _ := cs.cas.Stat(r.Context(), expected)
 		writeJSON(w, http.StatusOK, map[string]any{"status": "cached", "sha256": meta.SHA256, "size_bytes": meta.SizeBytes})
+		return
+	}
+
+	pol := cs.getDownloadPolicy()
+	now := time.Now()
+	if !pol.CanDownload(now, req.Emergency) {
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{
+			"error":               "OUTSIDE_DOWNLOAD_WINDOW",
+			"window_start_hhmm":   pol.WindowStartHHMM,
+			"window_end_hhmm":     pol.WindowEndHHMM,
+			"bypass_for_emergency": pol.BypassForEmergency,
+		})
 		return
 	}
 
@@ -200,7 +217,9 @@ func (cs *CacheServer) handleCacheEnsure(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	meta, err := cs.cas.Put(r.Context(), resp.Body)
+	rate := pol.EffectiveRate(now, req.Emergency)
+	bodyReader := storage.NewThrottledReader(r.Context(), resp.Body, rate)
+	meta, err := cs.cas.Put(r.Context(), bodyReader)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return

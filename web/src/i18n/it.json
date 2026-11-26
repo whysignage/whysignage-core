@@ -28,5 +28,7 @@
   "overrides.title": "Contenuti Programmati ad Orario (Req. 24)",
   "analytics.pop": "Proof-of-Play Verificabile",
   "analytics.exportCsv": "Esporta CSV",
-  "analytics.ota": "Rilasci OTA Firmati Ed25519"
+  "analytics.ota": "Rilasci OTA Firmati Ed25519",
+  "nav.wayfinder": "Wayfinder Mappe",
+  "nav.triggers": "Trigger & Integrazioni"
 }

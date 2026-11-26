@@ -1,0 +1,20 @@
+# Stage 1: Build static Go LAN Edge Cache binary
+FROM golang:1.26-alpine AS go-builder
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY pkg/ ./pkg/
+COPY edgecache/ ./edgecache/
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/whysignage-edge-cache ./edgecache/cmd/whysignage-edge-cache
+
+# Stage 2: Minimal non-root runtime
+FROM alpine:3.21
+RUN addgroup -S whysignage && adduser -S -G whysignage whysignage
+COPY --from=go-builder /out/whysignage-edge-cache /usr/local/bin/whysignage-edge-cache
+RUN mkdir -p /data/edgecache && chown -R whysignage:whysignage /data
+USER whysignage
+EXPOSE 8090
+ENV EDGECACHE_PORT=8090
+ENV CACHE_DIR=/data/edgecache
+ENV UPSTREAM_URL=http://server:8080
+ENTRYPOINT ["/usr/local/bin/whysignage-edge-cache"]

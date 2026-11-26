@@ -46,6 +46,23 @@ services:
       RELAY_PORT: "8443"
       RELAY_BANDWIDTH_CAP_MBPS: "0"
 
+  edge-cache:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.edge-cache
+    image: ghcr.io/whysignage/edge-cache:latest
+    profiles: ["edge"]
+    restart: unless-stopped
+    ports:
+      - "8090:8090"
+    environment:
+      EDGECACHE_PORT: "8090"
+      UPSTREAM_URL: "${UPSTREAM_URL:-http://server:8080}"
+      CACHE_DIR: "/data/edgecache"
+    volumes:
+      - whysignage_edgecache:/data/edgecache
+
 volumes:
   whysignage_data:
   whysignage_pg:
+  whysignage_edgecache:

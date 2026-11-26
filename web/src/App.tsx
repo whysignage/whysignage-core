@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   BarChart3,
   Clock,
+  Compass,
   Film,
   LayoutDashboard,
   LayoutTemplate,
@@ -13,6 +14,7 @@ import {
   Shield,
   Sparkles,
   Wrench,
+  Zap,
 } from 'lucide-react';
 import { api, getStoredToken, setStoredToken } from './api';
 import { AnalyticsOtaView } from './components/AnalyticsOtaView';
@@ -27,6 +29,8 @@ import { OverviewView } from './components/OverviewView';
 import { PlaylistsView } from './components/PlaylistsView';
 import { PluginStoreView } from './components/PluginStoreView';
 import { TemplateEditorView } from './components/TemplateEditorView';
+import { TriggersIntegrationsView } from './components/TriggersIntegrationsView';
+import { WayfinderEditorView } from './components/WayfinderEditorView';
 import { I18nProvider, LocaleCode, useI18n } from './i18n';
 import type {
   ApprovalRequest,
@@ -61,7 +65,9 @@ type Tab =
   | 'media'
   | 'governance'
   | 'plugins'
-  | 'analytics';
+  | 'analytics'
+  | 'wayfinder'
+  | 'triggers';
 
 const AppInner: React.FC = () => {
   const { locale, setLocale, t } = useI18n();
@@ -252,6 +258,8 @@ const AppInner: React.FC = () => {
         { id: 'media', label: t('nav.media'), icon: <Film className="w-4 h-4" /> },
         { id: 'governance', label: t('nav.governance'), icon: <Shield className="w-4 h-4" /> },
         { id: 'plugins', label: t('nav.plugins'), icon: <Package className="w-4 h-4" /> },
+        { id: 'wayfinder', label: t('nav.wayfinder'), icon: <Compass className="w-4 h-4" /> },
+        { id: 'triggers', label: t('nav.triggers'), icon: <Zap className="w-4 h-4" /> },
         { id: 'analytics', label: t('nav.analytics'), icon: <BarChart3 className="w-4 h-4" /> },
       ];
 
@@ -396,6 +404,8 @@ const AppInner: React.FC = () => {
               onNotify={notify}
             />
           )}
+          {tab === 'wayfinder' && <WayfinderEditorView />}
+          {tab === 'triggers' && <TriggersIntegrationsView />}
         </main>
       </div>
 

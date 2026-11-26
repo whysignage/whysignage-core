@@ -28,5 +28,7 @@
   "overrides.title": "محتوى مجدول زمنياً",
   "analytics.pop": "سجل العرض الموثق",
   "analytics.exportCsv": "تصدير CSV",
-  "analytics.ota": "تحديثات OTA الموقعة"
+  "analytics.ota": "تحديثات OTA الموقعة",
+  "nav.wayfinder": "خرائط الإرشاد",
+  "nav.triggers": "المحفزات والتكاملات"
 }

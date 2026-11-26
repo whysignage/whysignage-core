@@ -32,10 +32,11 @@ jobs:
         with:
           go-version: "1.26"
       - run: |
-          go test -race -v ./pkg/... ./server/... ./relay/... ./supervisor/...
+          go test -race -v ./pkg/... ./server/... ./relay/... ./supervisor/... ./edgecache/...
           CGO_ENABLED=0 go build ./server/cmd/whysignage-server
           CGO_ENABLED=0 go build ./relay/cmd/whysignage-relay
           CGO_ENABLED=0 go build ./supervisor/cmd/whysignage-helper
+          CGO_ENABLED=0 go build ./edgecache/cmd/whysignage-edge-cache
 
   docker:
     needs: go

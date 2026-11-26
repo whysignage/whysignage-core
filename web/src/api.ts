@@ -254,4 +254,41 @@ export const api = {
     return request<OTARelease>('/api/v1/ota/releases', { method: 'POST', body: fd });
   },
   deleteOTARelease: (id: string) => request<void>(`/api/v1/ota/releases/${id}`, { method: 'DELETE' }),
+
+  // Phase 3: Wayfinder, Triggers, CAP 1.2, Integrations, Bandwidth Policy
+  listWayfinderBuildings: () => request<import('./types').WayfinderBuildingRecord[]>('/api/v1/wayfinder/buildings'),
+  saveWayfinderBuilding: (graph: import('./types').WayfinderBuildingGraph) =>
+    request<import('./types').WayfinderBuildingRecord>('/api/v1/wayfinder/buildings', {
+      method: 'POST',
+      body: JSON.stringify(graph),
+    }),
+  deleteWayfinderBuilding: (id: string) => request<void>(`/api/v1/wayfinder/buildings/${id}`, { method: 'DELETE' }),
+  computeWayfinderRoute: (buildingId: string, body: { from_node_id: string; to_node_id?: string; to_poi_id?: string; accessible_only: boolean; locale?: string }) =>
+    request<import('./types').WayfinderRouteResult>(`/api/v1/wayfinder/buildings/${buildingId}/route`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  listTriggers: () => request<import('./types').TriggerRule[]>('/api/v1/triggers'),
+  createTrigger: (body: Partial<import('./types').TriggerRule>) =>
+    request<import('./types').TriggerRule>('/api/v1/triggers', { method: 'POST', body: JSON.stringify(body) }),
+  deleteTrigger: (id: string) => request<void>(`/api/v1/triggers/${id}`, { method: 'DELETE' }),
+  resetTriggers: () => request<{ status: string }>('/api/v1/triggers/reset', { method: 'POST', body: '{}' }),
+
+  listCapAlerts: () => request<import('./types').CAPAlertRecord[]>('/api/v1/cap/alerts'),
+  ingestCapAlert: (xmlOrJson: string) =>
+    request<{ alert: import('./types').CAPAlertRecord; emergency: boolean; override_id: string }>('/api/v1/cap/ingest', {
+      method: 'POST',
+      body: xmlOrJson,
+    }),
+
+  listIntegrations: () => request<import('./types').IntegrationRecord[]>('/api/v1/integrations'),
+  createIntegration: (body: { kind: string; name: string; base_url: string; config?: Record<string, unknown> }) =>
+    request<import('./types').IntegrationRecord>('/api/v1/integrations', { method: 'POST', body: JSON.stringify(body) }),
+  deleteIntegration: (id: string) => request<void>(`/api/v1/integrations/${id}`, { method: 'DELETE' }),
+  testIntegration: (id: string) => request<{ status: string; result?: unknown; error?: string }>(`/api/v1/integrations/${id}/test`, { method: 'POST', body: '{}' }),
+
+  getBandwidthPolicy: () => request<import('./types').BandwidthPolicy>('/api/v1/bandwidth/policy'),
+  updateBandwidthPolicy: (pol: import('./types').BandwidthPolicy) =>
+    request<import('./types').BandwidthPolicy>('/api/v1/bandwidth/policy', { method: 'PUT', body: JSON.stringify(pol) }),
 };

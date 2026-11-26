@@ -279,3 +279,131 @@ export interface AuditLog {
   details_json: string;
   created_at: string;
 }
+
+export interface WayfinderFloor {
+  id: string;
+  level: number;
+  label: string;
+  width_m: number;
+  height_m: number;
+}
+
+export interface WayfinderNode {
+  id: string;
+  floor_id: string;
+  x: number;
+  y: number;
+  kind: 'corridor' | 'kiosk' | 'poi' | 'stairs' | 'elevator' | 'ramp' | 'entrance';
+  accessible: boolean;
+  label?: string;
+}
+
+export interface WayfinderEdge {
+  id: string;
+  from_node_id: string;
+  to_node_id: string;
+  distance_m: number;
+  accessible: boolean;
+  bidirectional: boolean;
+  kind?: string;
+}
+
+export interface WayfinderPOI {
+  id: string;
+  node_id: string;
+  floor_id: string;
+  name: string;
+  category: string;
+  description?: string;
+}
+
+export interface WayfinderBuildingGraph {
+  id: string;
+  name: string;
+  default_locale?: string;
+  floors: WayfinderFloor[];
+  nodes: WayfinderNode[];
+  edges: WayfinderEdge[];
+  pois: WayfinderPOI[];
+}
+
+export interface WayfinderBuildingRecord {
+  id: string;
+  workspace_id: string;
+  name: string;
+  default_locale: string;
+  graph: WayfinderBuildingGraph;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WayfinderRouteStep {
+  from_node_id: string;
+  to_node_id: string;
+  floor_id: string;
+  to_floor_id: string;
+  kind: string;
+  distance_m: number;
+  instruction: string;
+}
+
+export interface WayfinderRouteResult {
+  building_id: string;
+  from_node_id: string;
+  to_node_id: string;
+  accessible_only: boolean;
+  locale: string;
+  node_ids: string[];
+  steps: WayfinderRouteStep[];
+  floors_traversed: string[];
+  total_distance_m: number;
+  estimated_walk_sec: number;
+}
+
+export interface TriggerRule {
+  id: string;
+  name: string;
+  source_type: string;
+  hmac_secret: string;
+  zone_id: string;
+  media_type: string;
+  url: string;
+  duration_sec: number;
+  priority: number;
+  enabled: boolean;
+  created_at: string;
+}
+
+export interface CAPAlertRecord {
+  id: string;
+  identifier: string;
+  status: string;
+  msg_type: string;
+  severity: string;
+  urgency: string;
+  headline: string;
+  description: string;
+  instruction: string;
+  active: boolean;
+  created_at: string;
+}
+
+export interface IntegrationRecord {
+  id: string;
+  kind: 'wordpress' | 'nextcloud' | 'caldav' | 'grafana' | 'home_assistant' | 'n8n';
+  name: string;
+  base_url: string;
+  config: Record<string, unknown>;
+  enabled: boolean;
+  last_sync_at: string;
+  last_status: string;
+  last_error: string;
+}
+
+export interface BandwidthPolicy {
+  window_start_hhmm: string;
+  window_end_hhmm: string;
+  max_bytes_per_sec: number;
+  bypass_for_emergency: boolean;
+  pause_outside_window: boolean;
+}
