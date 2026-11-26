@@ -3,9 +3,49 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api';
 import { DevicesView } from '../components/DevicesView';
 import { EasyModeView } from '../components/EasyModeView';
+import { FleetMapView } from '../components/FleetMapView';
 import { LiveScreenModal } from '../components/LiveScreenModal';
 import { PlaylistsView } from '../components/PlaylistsView';
-import type { Device, MediaAsset, Playlist } from '../types';
+import { I18nProvider } from '../i18n';
+import type { Device, FleetMapFeature, MediaAsset, Playlist } from '../types';
+
+const { mapCtorSpy, markerSetLngLatSpy, markerAddToSpy } = vi.hoisted(() => ({
+  mapCtorSpy: vi.fn(),
+  markerSetLngLatSpy: vi.fn(),
+  markerAddToSpy: vi.fn(),
+}));
+
+vi.mock('maplibre-gl', () => ({
+  Map: vi.fn((opts) => {
+    mapCtorSpy(opts);
+    return {
+      on: vi.fn(),
+      remove: vi.fn(),
+      addSource: vi.fn(),
+      addLayer: vi.fn(),
+      getSource: vi.fn(),
+      flyTo: vi.fn(),
+      fitBounds: vi.fn(),
+      addControl: vi.fn(),
+    };
+  }),
+  Marker: vi.fn(() => {
+    const inst = {
+      setLngLat: (...args: unknown[]) => {
+        markerSetLngLatSpy(...args);
+        return inst;
+      },
+      addTo: (...args: unknown[]) => {
+        markerAddToSpy(...args);
+        return inst;
+      },
+      remove: vi.fn(),
+    };
+    return inst;
+  }),
+  NavigationControl: vi.fn(),
+  LngLatBounds: vi.fn(() => ({ extend: vi.fn().mockReturnThis() })),
+}));
 
 vi.mock('../api', async () => {
   const actual = await vi.importActual<typeof import('../api')>('../api');
@@ -203,5 +243,52 @@ describe('UX live fixes verification', () => {
     );
     expect(screen.getByTestId('live-screen-bezel')).toBeInTheDocument();
     expect(screen.getByText('Bordo fisico schermo')).toBeInTheDocument();
+  });
+
+  it('centers FleetMapView on saved device coordinates, adds DOM marker, and renders details below map', () => {
+    const features: FleetMapFeature[] = [
+      {
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [-16.408584, 28.3173463] },
+        properties: {
+          device_id: 'dev-tenerife',
+          name: 'MacBook Display',
+          os_type: 'darwin',
+          status: 'online',
+          health_color: 'green',
+          warnings: [],
+          location_label: 'Avenida de Santa Cruz, Güímar',
+          has_gps: true,
+          ota_channel: 'stable',
+          template_id: 'tpl-1',
+          last_heartbeat: '',
+          last_screenshot_at: '',
+          telemetry: { cpu_percent: 10, memory_free_mb: 2048 },
+        },
+      },
+    ];
+
+    render(
+      <I18nProvider>
+        <FleetMapView
+          features={features}
+          canPreview={false}
+          canStream={false}
+          onRefresh={vi.fn().mockResolvedValue(undefined)}
+          onNotify={vi.fn()}
+        />
+      </I18nProvider>
+    );
+
+    expect(screen.getByTestId('fleet-map-container')).toBeInTheDocument();
+    expect(screen.getByTestId('fleet-device-details')).toBeInTheDocument();
+    expect(mapCtorSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        center: [-16.408584, 28.3173463],
+        zoom: 12,
+      })
+    );
+    expect(markerSetLngLatSpy).toHaveBeenCalledWith([-16.408584, 28.3173463]);
+    expect(markerAddToSpy).toHaveBeenCalled();
   });
 });
