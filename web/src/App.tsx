@@ -1,0 +1,298 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Film,
+  LayoutDashboard,
+  LayoutTemplate,
+  ListVideo,
+  LogOut,
+  Monitor,
+  Sparkles,
+  Wrench,
+} from 'lucide-react';
+import { api, getStoredToken, setStoredToken } from './api';
+import { AuthView } from './components/AuthView';
+import { DevicesView } from './components/DevicesView';
+import { EasyModeView } from './components/EasyModeView';
+import { MediaView } from './components/MediaView';
+import { OverviewView } from './components/OverviewView';
+import { PlaylistsView } from './components/PlaylistsView';
+import { TemplateEditorView } from './components/TemplateEditorView';
+import type {
+  AuditLog,
+  Device,
+  DeviceGroup,
+  EnrollmentTokenInfo,
+  MediaAsset,
+  Playlist,
+  Template,
+  Workspace,
+} from './types';
+
+type Tab = 'easy' | 'overview' | 'devices' | 'media' | 'playlists' | 'templates';
+
+export const App: React.FC = () => {
+  const [loading, setLoading] = useState(true);
+  const [needsSetup, setNeedsSetup] = useState(false);
+  const [authenticated, setAuthenticated] = useState(Boolean(getStoredToken()));
+
+  const [workspace, setWorkspace] = useState<Workspace | null>(null);
+  const [devices, setDevices] = useState<Device[]>([]);
+  const [groups, setGroups] = useState<DeviceGroup[]>([]);
+  const [media, setMedia] = useState<MediaAsset[]>([]);
+  const [templates, setTemplates] = useState<Template[]>([]);
+  const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  const [tokens, setTokens] = useState<EnrollmentTokenInfo[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [tab, setTab] = useState<Tab>('easy');
+  const [toast, setToast] = useState<string>('');
+  const [wsLive, setWsLive] = useState(false);
+
+  const notify = useCallback((msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast((cur) => (cur === msg ? '' : cur)), 4000);
+  }, []);
+
+  const refreshAll = useCallback(async () => {
+    const [ws, devs, grps, med, tpls, pls, etks, logs] = await Promise.all([
+      api.getWorkspace(),
+      api.listDevices(),
+      api.listGroups(),
+      api.listMedia(),
+      api.listTemplates(),
+      api.listPlaylists(),
+      api.listEnrollmentTokens(),
+      api.listAuditLogs(),
+    ]);
+    setWorkspace(ws);
+    setDevices(devs);
+    setGroups(grps);
+    setMedia(med);
+    setTemplates(tpls);
+    setPlaylists(pls);
+    setTokens(etks);
+    setAuditLogs(logs);
+    setTab((prev) => (ws.ui_mode === 'easy' && prev === 'overview' ? 'easy' : prev));
+  }, []);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const status = await api.authStatus();
+        setNeedsSetup(status.needs_setup);
+        if (getStoredToken() && !status.needs_setup) {
+          await refreshAll();
+          setAuthenticated(true);
+        } else {
+          setAuthenticated(false);
+        }
+      } catch {
+        setAuthenticated(false);
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, [refreshAll]);
+
+  useEffect(() => {
+    if (!authenticated) return;
+    const token = getStoredToken();
+    if (!token) return;
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(`${proto}//${window.location.host}/api/v1/ws/dashboard?token=${encodeURIComponent(token)}`);
+    ws.onopen = () => setWsLive(true);
+    ws.onclose = () => setWsLive(false);
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === 'tamper_alert') {
+          notify('ALLARME INTEGRITÀ: Rilevata manomissione file su un dispositivo!');
+        } else if (msg.type === 'device_pending') {
+          notify('Nuovo dispositivo in attesa di approvazione');
+        }
+        refreshAll().catch(() => {});
+      } catch {
+        // Ignore malformed frame
+      }
+    };
+    return () => ws.close();
+  }, [authenticated, notify, refreshAll]);
+
+  const toggleUIMode = async () => {
+    if (!workspace) return;
+    const nextMode = workspace.ui_mode === 'easy' ? 'pro' : 'easy';
+    const updated = await api.updateWorkspace({ ui_mode: nextMode });
+    setWorkspace(updated);
+    setTab(nextMode === 'easy' ? 'easy' : 'overview');
+  };
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-950 text-slate-300 text-sm">
+        Caricamento WhySignage...
+      </div>
+    );
+  }
+
+  if (!authenticated) {
+    return (
+      <AuthView
+        needsSetup={needsSetup}
+        onAuthenticated={async () => {
+          setNeedsSetup(false);
+          setAuthenticated(true);
+          await refreshAll();
+        }}
+      />
+    );
+  }
+
+  const isEasy = workspace?.ui_mode === 'easy';
+
+  const navItems: Array<{ id: Tab; label: string; icon: React.ReactNode }> = isEasy
+    ? [
+        { id: 'easy', label: 'Pubblica', icon: <Sparkles className="w-4 h-4" /> },
+        { id: 'devices', label: 'Schermi', icon: <Monitor className="w-4 h-4" /> },
+        { id: 'media', label: 'Media', icon: <Film className="w-4 h-4" /> },
+      ]
+    : [
+        { id: 'overview', label: 'Panoramica', icon: <LayoutDashboard className="w-4 h-4" /> },
+        { id: 'devices', label: 'Dispositivi', icon: <Monitor className="w-4 h-4" /> },
+        { id: 'templates', label: 'Editor Layout', icon: <LayoutTemplate className="w-4 h-4" /> },
+        { id: 'playlists', label: 'Playlist', icon: <ListVideo className="w-4 h-4" /> },
+        { id: 'media', label: 'Libreria Media', icon: <Film className="w-4 h-4" /> },
+      ];
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
+      {/* Top Bar */}
+      <header className="sticky top-0 z-30 border-b border-slate-800 bg-slate-950/90 backdrop-blur px-4 py-3">
+        <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="h-9 w-9 rounded-lg bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400">
+              <Monitor className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="font-bold text-sm sm:text-base text-white leading-tight">
+                {workspace?.name || 'WhySignage'}
+              </div>
+              <div className="flex items-center gap-2 text-[11px] text-slate-400">
+                <span className={`h-2 w-2 rounded-full ${wsLive ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                <span className="font-mono">{workspace?.server_id}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={toggleUIMode}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:border-indigo-500 px-3 py-1.5 text-xs font-semibold text-slate-200"
+            >
+              {isEasy ? <Wrench className="w-3.5 h-3.5 text-indigo-400" /> : <Sparkles className="w-3.5 h-3.5 text-emerald-400" />}
+              {isEasy ? 'Passa a Pro' : 'Modalità Rapida'}
+            </button>
+
+            <button
+              onClick={() => {
+                setStoredToken(null);
+                setAuthenticated(false);
+              }}
+              className="rounded-lg border border-slate-800 hover:border-slate-700 p-2 text-slate-400 hover:text-white"
+              title="Esci"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <div className="flex-1 max-w-7xl w-full mx-auto flex flex-col md:flex-row gap-6 p-4 pb-24 md:pb-8">
+        {/* Desktop Sidebar */}
+        <aside className="hidden md:flex flex-col w-56 shrink-0 gap-1">
+          {navItems.map((item) => (
+            <button
+              key={item.id}
+              onClick={() => setTab(item.id)}
+              className={`flex items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-sm font-medium transition ${
+                tab === item.id
+                  ? 'bg-indigo-600 text-white'
+                  : 'text-slate-400 hover:bg-slate-900 hover:text-white'
+              }`}
+            >
+              {item.icon}
+              {item.label}
+            </button>
+          ))}
+        </aside>
+
+        <main className="flex-1 min-w-0">
+          {tab === 'easy' && (
+            <EasyModeView devices={devices} media={media} onRefresh={refreshAll} onNotify={notify} />
+          )}
+          {tab === 'overview' && (
+            <OverviewView
+              workspace={workspace}
+              devices={devices}
+              auditLogs={auditLogs}
+              onGoDevices={() => setTab('devices')}
+            />
+          )}
+          {tab === 'devices' && (
+            <DevicesView
+              workspace={workspace}
+              devices={devices}
+              groups={groups}
+              templates={templates}
+              tokens={tokens}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
+          )}
+          {tab === 'templates' && (
+            <TemplateEditorView
+              templates={templates}
+              playlists={playlists}
+              devices={devices}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
+          )}
+          {tab === 'playlists' && (
+            <PlaylistsView
+              playlists={playlists}
+              media={media}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
+          )}
+          {tab === 'media' && <MediaView media={media} onRefresh={refreshAll} onNotify={notify} />}
+        </main>
+      </div>
+
+      {/* Mobile Bottom Nav */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-slate-800 bg-slate-950/95 backdrop-blur flex justify-around py-2">
+        {navItems.map((item) => (
+          <button
+            key={item.id}
+            onClick={() => setTab(item.id)}
+            className={`flex flex-col items-center gap-1 px-2 py-1 text-[11px] ${
+              tab === item.id ? 'text-indigo-400 font-semibold' : 'text-slate-400'
+            }`}
+          >
+            {item.icon}
+            <span>{item.label}</span>
+          </button>
+        ))}
+      </nav>
+
+      {/* Toast */}
+      {toast && (
+        <div className="fixed bottom-16 md:bottom-6 right-4 z-50 rounded-xl border border-indigo-500/40 bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white shadow-2xl">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default App;

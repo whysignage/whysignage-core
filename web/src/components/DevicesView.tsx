@@ -1,0 +1,407 @@
+import React, { useEffect, useState } from 'react';
+import { Copy, Lock, LockOpen, QrCode, ShieldCheck, Trash2, UserX } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
+import { api } from '../api';
+import type { Device, DeviceGroup, EnrollmentTokenInfo, Template, Workspace } from '../types';
+
+interface DevicesViewProps {
+  workspace: Workspace | null;
+  devices: Device[];
+  groups: DeviceGroup[];
+  templates: Template[];
+  tokens: EnrollmentTokenInfo[];
+  onRefresh: () => Promise<void>;
+  onNotify: (msg: string) => void;
+}
+
+export const DevicesView: React.FC<DevicesViewProps> = ({
+  workspace,
+  devices,
+  groups,
+  templates,
+  tokens,
+  onRefresh,
+  onNotify,
+}) => {
+  const [approvingDevice, setApprovingDevice] = useState<Device | null>(null);
+  const [confirmCode, setConfirmCode] = useState('');
+  const [deviceName, setDeviceName] = useState('');
+  const [assignGroupId, setAssignGroupId] = useState('');
+  const [assignTemplateId, setAssignTemplateId] = useState('');
+  const [createdToken, setCreatedToken] = useState<{ token: string; qr_payload: string } | null>(null);
+  const [nowMs, setNowMs] = useState(Date.now());
+
+  useEffect(() => {
+    const t = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  const windowUntilMs = workspace?.pairing_window_until
+    ? Date.parse(workspace.pairing_window_until)
+    : 0;
+  const remainingSec = Math.max(0, Math.floor((windowUntilMs - nowMs) / 1000));
+  const isWindowOpen = remainingSec > 0;
+
+  const pendingDevices = devices.filter((d) => d.pairing_status === 'pending');
+  const activeDevices = devices.filter((d) => d.pairing_status !== 'pending');
+
+  const handlePairingWindow = async (minutes: number) => {
+    await api.setPairingWindow(minutes);
+    await onRefresh();
+    onNotify(minutes === 0 ? 'Finestra di abbinamento bloccata' : `Finestra aperta per ${minutes} minuti`);
+  };
+
+  const handleApproveSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!approvingDevice) return;
+    try {
+      await api.approveDevice(approvingDevice.id, {
+        confirmation_code: confirmCode,
+        name: deviceName || approvingDevice.hostname,
+        group_id: assignGroupId,
+        template_id: assignTemplateId,
+      });
+      setApprovingDevice(null);
+      setConfirmCode('');
+      await onRefresh();
+      onNotify('Dispositivo approvato e pinnato con chiave Ed25519!');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Codice di conferma non valido');
+    }
+  };
+
+  const handleCreateToken = async () => {
+    const res = await api.createEnrollmentToken({
+      max_uses: 20,
+      ttl_minutes: 30,
+      require_manual_approval: false,
+    });
+    setCreatedToken({ token: res.token, qr_payload: res.qr_payload });
+    await onRefresh();
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Server ID & Pairing Lock Mode */}
+      {workspace && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <div className="lg:col-span-2 rounded-xl border border-slate-800 bg-slate-900/70 p-4 sm:p-5 flex flex-col sm:flex-row gap-4 justify-between">
+            <div className="space-y-2">
+              <div className="text-xs font-semibold uppercase tracking-wider text-indigo-400">
+                Onboarding Zero-Config
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-xl font-bold text-white">{workspace.server_id}</span>
+                <button
+                  onClick={() => {
+                    navigator.clipboard?.writeText(workspace.server_id);
+                    onNotify('Server ID copiato');
+                  }}
+                  className="rounded-md bg-slate-800 hover:bg-slate-700 p-1.5 text-slate-300"
+                  title="Copia Server ID"
+                >
+                  <Copy className="w-4 h-4" />
+                </button>
+              </div>
+              <p className="text-xs text-slate-400 max-w-md">
+                Inserisci questo Server ID nell&apos;app player (o inquadra il QR). Conoscere il Server ID
+                non espone alcun dato finché non confermi il codice visualizzato sullo schermo fisico.
+              </p>
+
+              <div className="pt-2 flex flex-wrap items-center gap-2">
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
+                    isWindowOpen
+                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                      : 'bg-slate-800 text-slate-300 border border-slate-700'
+                  }`}
+                >
+                  {isWindowOpen ? <LockOpen className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                  {isWindowOpen
+                    ? `Finestra Aperta (${Math.floor(remainingSec / 60)}m ${remainingSec % 60}s)`
+                    : 'Pairing Lock Mode: Bloccato'}
+                </span>
+
+                <button
+                  onClick={() => handlePairingWindow(15)}
+                  className="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white"
+                >
+                  Apri 15 min
+                </button>
+                <button
+                  onClick={() => handlePairingWindow(60)}
+                  className="rounded-lg bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-200"
+                >
+                  Apri 60 min
+                </button>
+                {isWindowOpen && (
+                  <button
+                    onClick={() => handlePairingWindow(0)}
+                    className="rounded-lg bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 px-3 py-1.5 text-xs font-semibold text-rose-300"
+                  >
+                    Blocca Ora
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-center rounded-xl bg-white p-3 self-start">
+              <QRCodeSVG value={`whysignage://pair?server_id=${workspace.server_id}`} size={108} />
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 sm:p-5 flex flex-col justify-between">
+            <div>
+              <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                Deploy Massivo (Enrollment Token)
+              </div>
+              <p className="text-xs text-slate-400 mt-1">
+                Genera un QR crittografico (128-bit) valido 30 min per installazioni multiple.
+              </p>
+            </div>
+
+            {createdToken && (
+              <div className="my-3 flex items-center gap-3 rounded-lg border border-indigo-500/30 bg-indigo-950/30 p-2.5">
+                <div className="bg-white p-1.5 rounded">
+                  <QRCodeSVG value={createdToken.qr_payload} size={64} />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[11px] text-indigo-300 font-semibold">Token Generato</div>
+                  <div className="font-mono text-xs text-white truncate">{createdToken.token}</div>
+                </div>
+              </div>
+            )}
+
+            <button
+              onClick={handleCreateToken}
+              className="mt-3 inline-flex items-center justify-center gap-2 rounded-lg border border-slate-700 hover:border-indigo-500 bg-slate-950 px-3 py-2 text-xs font-semibold text-white"
+            >
+              <QrCode className="w-4 h-4 text-indigo-400" />
+              Genera Enrollment QR ({tokens.length} attivi)
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Pending Quarantine Queue */}
+      <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 sm:p-5">
+        <h3 className="text-sm font-semibold text-white mb-3">
+          Dispositivi in Attesa di Approvazione ({pendingDevices.length})
+        </h3>
+        {pendingDevices.length === 0 ? (
+          <p className="text-xs text-slate-400">Nessun dispositivo in quarantena.</p>
+        ) : (
+          <div className="space-y-3">
+            {pendingDevices.map((d) => (
+              <div
+                key={d.id}
+                className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3.5"
+              >
+                <div>
+                  <div className="font-semibold text-white text-sm">
+                    {d.hostname || d.id}{' '}
+                    <span className="ml-2 rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
+                      {d.os_type} {d.resolution}
+                    </span>
+                  </div>
+                  <div className="text-xs text-slate-400 mt-1 font-mono">
+                    SAS: <span className="text-amber-300 font-bold">{d.sas}</span> • Key:{' '}
+                    {d.pub_ed25519.slice(0, 16)}...
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => {
+                      setApprovingDevice(d);
+                      setDeviceName(d.hostname || 'Nuovo Schermo');
+                      setConfirmCode('');
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-white"
+                  >
+                    <ShieldCheck className="w-4 h-4" />
+                    Approva e Assegna
+                  </button>
+                  <button
+                    onClick={async () => {
+                      await api.deleteDevice(d.id);
+                      await onRefresh();
+                    }}
+                    className="rounded-lg bg-slate-800 hover:bg-rose-600/30 p-2 text-slate-400 hover:text-rose-300"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Active & Revoked Fleet */}
+      <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 sm:p-5">
+        <h3 className="text-sm font-semibold text-white mb-3">Flotta Dispositivi ({activeDevices.length})</h3>
+        {activeDevices.length === 0 ? (
+          <p className="text-xs text-slate-400">Nessun dispositivo abbinato.</p>
+        ) : (
+          <div className="space-y-2.5">
+            {activeDevices.map((d) => {
+              const badgeColor =
+                d.pairing_status === 'revoked'
+                  ? 'bg-slate-800 text-slate-400'
+                  : d.status === 'tamper_alert'
+                  ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                  : d.status === 'online'
+                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                  : 'bg-amber-500/20 text-amber-300 border border-amber-500/40';
+              return (
+                <div
+                  key={d.id}
+                  className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5"
+                >
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-white text-sm">{d.name || d.hostname}</span>
+                      <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${badgeColor}`}>
+                        {d.pairing_status === 'revoked' ? 'REVOCATO' : d.status.toUpperCase()}
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-400 mt-1">
+                      {d.os_type} • {d.resolution} • ID: <span className="font-mono">{d.id}</span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label={`Template per ${d.name || d.id}`}
+                      value={d.template_id || ''}
+                      disabled={d.pairing_status === 'revoked'}
+                      onChange={async (e) => {
+                        await api.patchDevice(d.id, { template_id: e.target.value });
+                        await onRefresh();
+                        onNotify('Template assegnato e notificato al player');
+                      }}
+                      className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                    >
+                      <option value="">-- Nessun Template --</option>
+                      {templates.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </select>
+
+                    {d.pairing_status !== 'revoked' && (
+                      <button
+                        onClick={async () => {
+                          await api.revokeDevice(d.id);
+                          await onRefresh();
+                          onNotify('Dispositivo revocato istantaneamente');
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-1.5 text-xs font-semibold text-rose-300"
+                      >
+                        <UserX className="w-3.5 h-3.5" />
+                        Revoca
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Explicit Confirmation Code Modal */}
+      {approvingDevice && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <form
+            onSubmit={handleApproveSubmit}
+            className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-6 space-y-4 shadow-2xl"
+          >
+            <h3 className="text-lg font-bold text-white">Conferma Abbinamento Schermo</h3>
+            <p className="text-xs text-slate-400">
+              Digita il codice monouso visualizzato sullo schermo fisico{' '}
+              <strong className="text-white">{approvingDevice.hostname}</strong> (SAS:{' '}
+              <span className="font-mono text-amber-300">{approvingDevice.sas}</span>).
+            </p>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1">
+                Codice di Verifica Schermo (es. K7X9-M2P4)
+              </label>
+              <input
+                type="text"
+                required
+                autoFocus
+                value={confirmCode}
+                onChange={(e) => setConfirmCode(e.target.value)}
+                placeholder="XXXX-XXXX"
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-base uppercase tracking-widest text-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1">Nome Schermo</label>
+              <input
+                type="text"
+                value={deviceName}
+                onChange={(e) => setDeviceName(e.target.value)}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">Gruppo</label>
+                <select
+                  value={assignGroupId}
+                  onChange={(e) => setAssignGroupId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-white"
+                >
+                  <option value="">Nessuno</option>
+                  {groups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">Template</label>
+                <select
+                  value={assignTemplateId}
+                  onChange={(e) => setAssignTemplateId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-white"
+                >
+                  <option value="">Nessuno</option>
+                  {templates.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setApprovingDevice(null)}
+                className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-semibold text-slate-300"
+              >
+                Annulla
+              </button>
+              <button
+                type="submit"
+                className="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-xs font-semibold text-white"
+              >
+                Approva e Assegna
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};
