@@ -11,16 +11,35 @@ import (
 
 // Manifest is the canonical signed payload delivered to paired WhySignage players.
 type Manifest struct {
-	Version        int            `json:"version"`
-	ManifestID     string         `json:"manifest_id"`
-	WorkspaceID    string         `json:"workspace_id"`
-	DeviceID       string         `json:"device_id"`
-	IssuedAtUTC    string         `json:"issued_at_utc"`
-	Template       TemplateSpec   `json:"template"`
-	Playlists      []PlaylistSpec `json:"playlists"`
-	Assets         []AssetSpec    `json:"assets"`
-	Fallback       FallbackSpec   `json:"fallback,omitempty"`
-	AllowedActions []string       `json:"allowed_actions,omitempty"`
+	Version        int                `json:"version"`
+	ManifestID     string             `json:"manifest_id"`
+	WorkspaceID    string             `json:"workspace_id"`
+	DeviceID       string             `json:"device_id"`
+	IssuedAtUTC    string             `json:"issued_at_utc"`
+	Locale         string             `json:"locale,omitempty"`
+	Template       TemplateSpec       `json:"template"`
+	Playlists      []PlaylistSpec     `json:"playlists"`
+	Assets         []AssetSpec        `json:"assets"`
+	ZoneOverrides  []ZoneOverrideSpec `json:"zone_overrides,omitempty"`
+	Fallback       FallbackSpec       `json:"fallback,omitempty"`
+	AllowedActions []string           `json:"allowed_actions,omitempty"`
+}
+
+// ZoneOverrideSpec represents a Priority 1 (Emergency), 2 (Trigger), or 3 (Timed Slot) zone interruption.
+type ZoneOverrideSpec struct {
+	ID             string `json:"id"`
+	Name           string `json:"name,omitempty"`
+	ZoneID         string `json:"zone_id"`
+	MediaID        string `json:"media_id,omitempty"`
+	Type           string `json:"type"`
+	URL            string `json:"url,omitempty"`
+	StartTimeUTC   string `json:"start_time_utc"`
+	EndTimeUTC     string `json:"end_time_utc"`
+	RecurrenceRule string `json:"recurrence_rule,omitempty"` // "", "daily", "weekdays"
+	DailyStartHHMM string `json:"daily_start_hhmm,omitempty"`
+	DailyEndHHMM   string `json:"daily_end_hhmm,omitempty"`
+	Priority       int    `json:"priority"` // 1=Emergency, 2=Trigger, 3=TimedSlot
+	Enabled        bool   `json:"enabled"`
 }
 
 // FallbackSpec defines the safe local fallback when a playlist is empty or quarantined.
@@ -52,8 +71,14 @@ type ZoneSpec struct {
 	Volume         int      `json:"volume"`
 	Interactive    bool     `json:"interactive"`
 	PlaylistID     string   `json:"playlist_id"`
-	Background     string   `json:"background,omitempty"`
-	AllowedActions []string `json:"allowed_actions,omitempty"`
+	Background           string   `json:"background,omitempty"`
+	AllowedActions       []string `json:"allowed_actions,omitempty"`
+	OwnerRoleID          string   `json:"owner_role_id,omitempty"`
+	ApprovalPolicy       string   `json:"approval_policy,omitempty"` // none, single, quorum, unanimous
+	ApprovalQuorum       int      `json:"approval_quorum,omitempty"`
+	ApproverRoleIDs      []string `json:"approver_role_ids,omitempty"`
+	InactivityTimeoutSec int      `json:"inactivity_timeout_sec,omitempty"`
+	ReturnTemplateID     string   `json:"return_template_id,omitempty"`
 }
 
 // PlaylistSpec defines an ordered media/web playlist with optional NTP/Epoch deterministic sync.
