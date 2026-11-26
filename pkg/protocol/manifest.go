@@ -1,0 +1,139 @@
+package protocol
+
+import (
+	"crypto/ed25519"
+	"encoding/json"
+	"errors"
+	"time"
+
+	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
+)
+
+// Manifest is the canonical signed payload delivered to paired WhySignage players.
+type Manifest struct {
+	Version        int            `json:"version"`
+	ManifestID     string         `json:"manifest_id"`
+	WorkspaceID    string         `json:"workspace_id"`
+	DeviceID       string         `json:"device_id"`
+	IssuedAtUTC    string         `json:"issued_at_utc"`
+	Template       TemplateSpec   `json:"template"`
+	Playlists      []PlaylistSpec `json:"playlists"`
+	Assets         []AssetSpec    `json:"assets"`
+	Fallback       FallbackSpec   `json:"fallback,omitempty"`
+	AllowedActions []string       `json:"allowed_actions,omitempty"`
+}
+
+// FallbackSpec defines the safe local fallback when a playlist is empty or quarantined.
+type FallbackSpec struct {
+	Mode  string `json:"mode"`
+	Label string `json:"label"`
+}
+
+// TemplateSpec describes a multizone canvas layout.
+type TemplateSpec struct {
+	ID     string     `json:"id"`
+	Name   string     `json:"name"`
+	Width  int        `json:"width"`
+	Height int        `json:"height"`
+	Zones  []ZoneSpec `json:"zones"`
+}
+
+// ZoneSpec defines an individual zone inside a template, with normalized/pixel coordinates and per-zone audio.
+type ZoneSpec struct {
+	ID             string   `json:"id"`
+	Name           string   `json:"name"`
+	X              float64  `json:"x"`
+	Y              float64  `json:"y"`
+	W              float64  `json:"w"`
+	H              float64  `json:"h"`
+	ZIndex         int      `json:"z_index"`
+	Rotation       float64  `json:"rotation,omitempty"`
+	AudioEnabled   bool     `json:"audio_enabled"`
+	Volume         int      `json:"volume"`
+	Interactive    bool     `json:"interactive"`
+	PlaylistID     string   `json:"playlist_id"`
+	Background     string   `json:"background,omitempty"`
+	AllowedActions []string `json:"allowed_actions,omitempty"`
+}
+
+// PlaylistSpec defines an ordered media/web playlist with optional NTP/Epoch deterministic sync.
+type PlaylistSpec struct {
+	ID            string             `json:"id"`
+	Name          string             `json:"name"`
+	SyncEnabled   bool               `json:"sync_enabled"`
+	EpochAnchorMs int64              `json:"epoch_anchor_ms"`
+	Items         []PlaylistItemSpec `json:"items"`
+}
+
+// PlaylistItemSpec defines a single item inside a playlist.
+type PlaylistItemSpec struct {
+	ID                  string `json:"id"`
+	MediaID             string `json:"media_id,omitempty"`
+	Type                string `json:"type"`
+	DurationMs          int64  `json:"duration_ms"`
+	Order               int    `json:"order"`
+	InteractiveOverride *bool  `json:"interactive_override,omitempty"`
+	URL                 string `json:"url,omitempty"`
+}
+
+// AssetSpec describes a content-addressed media asset referenced by a playlist.
+type AssetSpec struct {
+	ID           string `json:"id"`
+	Filename     string `json:"filename"`
+	MimeType     string `json:"mime_type"`
+	SizeBytes    int64  `json:"size_bytes"`
+	DurationMs   int64  `json:"duration_ms"`
+	SHA256Hash   string `json:"sha256_hash"`
+	DownloadPath string `json:"download_path"`
+}
+
+// SignedManifestEnvelope wraps canonical manifest JSON bytes with an Ed25519 signature.
+type SignedManifestEnvelope struct {
+	ManifestBytesB64   string `json:"manifest_bytes_b64"`
+	SignatureB64       string `json:"signature_b64"`
+	ServerPublicKeyB64 string `json:"server_public_key_b64"`
+}
+
+// SignManifest serializes m canonically and signs the raw bytes with the server's Ed25519 private key.
+func SignManifest(m Manifest, priv ed25519.PrivateKey) (SignedManifestEnvelope, error) {
+	if len(priv) != ed25519.PrivateKeySize {
+		return SignedManifestEnvelope{}, errors.New("invalid ed25519 private key")
+	}
+	if m.IssuedAtUTC == "" {
+		m.IssuedAtUTC = time.Now().UTC().Format(time.RFC3339)
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return SignedManifestEnvelope{}, err
+	}
+	sig := wscrypto.SignEd25519(priv, raw)
+	pub := priv.Public().(ed25519.PublicKey)
+	return SignedManifestEnvelope{
+		ManifestBytesB64:   wscrypto.EncodeBase64(raw),
+		SignatureB64:       wscrypto.EncodeBase64(sig),
+		ServerPublicKeyB64: wscrypto.EncodeBase64(pub),
+	}, nil
+}
+
+// VerifyManifest verifies the Ed25519 signature against the pinned server public key before unmarshaling.
+func VerifyManifest(env SignedManifestEnvelope, pinnedServerPub ed25519.PublicKey) (*Manifest, error) {
+	if len(pinnedServerPub) != ed25519.PublicKeySize {
+		return nil, errors.New("invalid pinned server public key")
+	}
+	raw, err := wscrypto.DecodeBase64(env.ManifestBytesB64)
+	if err != nil {
+		return nil, errors.New("invalid manifest base64 payload")
+	}
+	sig, err := wscrypto.DecodeBase64(env.SignatureB64)
+	if err != nil {
+		return nil, errors.New("invalid manifest signature encoding")
+	}
+	if !wscrypto.VerifyEd25519(pinnedServerPub, raw, sig) {
+		return nil, errors.New("manifest ed25519 signature verification failed")
+	}
+	var m Manifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, err
+	}
+	return &m, nil
+}

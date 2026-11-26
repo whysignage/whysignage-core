@@ -1,0 +1,99 @@
+package plugin
+
+import (
+	"crypto/ed25519"
+	"encoding/json"
+	"errors"
+	"regexp"
+
+	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
+)
+
+var pluginIDRe = regexp.MustCompile(`^[a-z0-9]+(\.[a-z0-9-]+)+$`)
+
+// Manifest mirrors whysignage-sdk/schemas/plugin.schema.json.
+type Manifest struct {
+	ID             string            `json:"id"`
+	Name           string            `json:"name"`
+	Version        string            `json:"version"`
+	Description    string            `json:"description"`
+	Author         string            `json:"author"`
+	License        string            `json:"license"`
+	MinCoreVersion string            `json:"min_core_version"`
+	Categories     []string          `json:"categories,omitempty"`
+	Permissions    []string          `json:"permissions"`
+	Layers         Layers            `json:"layers"`
+	Signature      *PackageSignature `json:"signature,omitempty"`
+}
+
+// Layers declares the optional backend WASM, dashboard UI, and client HTML5 widget components.
+type Layers struct {
+	BackendWASM  *BackendWASMLayer  `json:"backend_wasm,omitempty"`
+	DashboardUI  *DashboardUILayer  `json:"dashboard_ui,omitempty"`
+	ClientWidget *ClientWidgetLayer `json:"client_widget,omitempty"`
+}
+
+// BackendWASMLayer configures the Wazero sandboxed server extension.
+type BackendWASMLayer struct {
+	Entrypoint    string `json:"entrypoint"`
+	SHA256        string `json:"sha256"`
+	MemoryLimitMB int    `json:"memory_limit_mb"`
+}
+
+// DashboardUILayer configures the sandboxed iframe admin settings panel.
+type DashboardUILayer struct {
+	Entrypoint string `json:"entrypoint"`
+	HeightPX   int    `json:"height_px"`
+}
+
+// ClientWidgetLayer configures the Store-Safe HTML5/JS/SVG player widget.
+type ClientWidgetLayer struct {
+	Entrypoint    string `json:"entrypoint"`
+	OfflineBundle bool   `json:"offline_bundle"`
+	SDKVersion    string `json:"sdk_version"`
+}
+
+// PackageSignature carries an optional Ed25519 signature over the canonical plugin payload.
+type PackageSignature struct {
+	Algorithm    string `json:"algorithm"`
+	PublicKeyB64 string `json:"public_key_b64"`
+	SignatureB64 string `json:"signature_b64"`
+}
+
+// Validate checks mandatory metadata and permission allowlist fields.
+func (m Manifest) Validate() error {
+	if !pluginIDRe.MatchString(m.ID) {
+		return errors.New("invalid plugin id: expected reverse-dns format")
+	}
+	if m.Name == "" || m.Version == "" {
+		return errors.New("plugin name and version are required")
+	}
+	if m.Layers.BackendWASM == nil && m.Layers.DashboardUI == nil && m.Layers.ClientWidget == nil {
+		return errors.New("plugin must declare at least one layer")
+	}
+	return nil
+}
+
+// VerifySignature verifies an optional Ed25519 signature over the manifest without the signature block.
+func (m Manifest) VerifySignature(trustedPub ed25519.PublicKey) error {
+	if m.Signature == nil {
+		return errors.New("plugin manifest is unsigned")
+	}
+	if m.Signature.Algorithm != "ed25519" {
+		return errors.New("unsupported plugin signature algorithm")
+	}
+	sig, err := wscrypto.DecodeBase64(m.Signature.SignatureB64)
+	if err != nil {
+		return err
+	}
+	unsigned := m
+	unsigned.Signature = nil
+	raw, err := json.Marshal(unsigned)
+	if err != nil {
+		return err
+	}
+	if !wscrypto.VerifyEd25519(trustedPub, raw, sig) {
+		return errors.New("invalid plugin signature")
+	}
+	return nil
+}

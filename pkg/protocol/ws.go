@@ -1,0 +1,32 @@
+package protocol
+
+import "encoding/json"
+
+// WSMessage is the canonical real-time envelope exchanged over device and dashboard WebSockets.
+type WSMessage struct {
+	Type         string          `json:"type"`
+	ID           string          `json:"id,omitempty"`
+	TimestampUTC string          `json:"timestamp_utc"`
+	Payload      json.RawMessage `json:"payload,omitempty"`
+}
+
+// TamperAlertPayload is sent by a client/supervisor when Pre-Playback integrity verification fails.
+type TamperAlertPayload struct {
+	DeviceID       string `json:"device_id"`
+	AssetID        string `json:"asset_id,omitempty"`
+	ExpectedSHA256 string `json:"expected_sha256"`
+	ActualSHA256   string `json:"actual_sha256"`
+	QuarantinedAt  string `json:"quarantined_at"`
+	Detail         string `json:"detail,omitempty"`
+}
+
+// TelemetryPayload reports client hardware and synchronization health.
+type TelemetryPayload struct {
+	CPUPercent   float64 `json:"cpu_percent"`
+	MemoryFreeMB int64   `json:"memory_free_mb"`
+	DiskFreeMB   int64   `json:"disk_free_mb"`
+	NTPOffsetMs  int64   `json:"ntp_offset_ms"`
+	UptimeSec    int64   `json:"uptime_sec"`
+	AppVersion   string  `json:"app_version"`
+	TemplateID   string  `json:"template_id,omitempty"`
+}
