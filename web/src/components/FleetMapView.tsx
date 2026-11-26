@@ -139,39 +139,260 @@ function createClusterBadgeElement(cluster: MapCluster, isSelected: boolean): HT
   return el;
 }
 
-function createDeviceDetailElement(f: FleetMapFeature, isSelected: boolean): HTMLButtonElement {
-  const el = document.createElement('button');
-  el.type = 'button';
-  el.setAttribute('data-marker-kind', 'device-detail');
-  el.title = `${f.properties.name}${f.properties.location_label ? ` — ${f.properties.location_label}` : ''}`;
-  el.style.display = 'inline-flex';
-  el.style.alignItems = 'center';
-  el.style.gap = '6px';
-  el.style.padding = '4px 9px';
-  el.style.borderRadius = '9999px';
-  el.style.background = isSelected ? 'rgba(49, 46, 129, 0.95)' : 'rgba(15, 23, 42, 0.92)';
-  el.style.border = isSelected ? '2px solid #818cf8' : '1px solid rgba(148, 163, 184, 0.5)';
-  el.style.color = '#ffffff';
-  el.style.fontSize = '11px';
-  el.style.fontWeight = '600';
-  el.style.cursor = 'pointer';
-  el.style.boxShadow = '0 4px 12px rgba(0,0,0,0.45)';
-  el.style.whiteSpace = 'nowrap';
+export interface CalloutPlacement {
+  dx: number;
+  dy: number;
+  align: 'left' | 'right' | 'center';
+}
 
-  const dot = document.createElement('span');
-  dot.style.width = '10px';
-  dot.style.height = '10px';
-  dot.style.borderRadius = '9999px';
-  dot.style.background = healthDotHex(f.properties.health_color);
-  dot.style.border = '1.5px solid #ffffff';
-  dot.style.flexShrink = '0';
+export interface ViewportPixelBounds {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
 
-  const label = document.createElement('span');
+interface PixelRect {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+const CALLOUT_CANDIDATES: CalloutPlacement[] = [
+  // Ring 1: compact lateral callouts
+  { dx: 24, dy: 0, align: 'left' },
+  { dx: -24, dy: 0, align: 'right' },
+  { dx: 22, dy: -24, align: 'left' },
+  { dx: 22, dy: 24, align: 'left' },
+  { dx: -22, dy: -24, align: 'right' },
+  { dx: -22, dy: 24, align: 'right' },
+  { dx: 0, dy: -26, align: 'center' },
+  { dx: 0, dy: 26, align: 'center' },
+  // Ring 2: staggered outer callouts for dense clusters
+  { dx: 36, dy: -38, align: 'left' },
+  { dx: 36, dy: 38, align: 'left' },
+  { dx: -36, dy: -38, align: 'right' },
+  { dx: -36, dy: 38, align: 'right' },
+  { dx: 0, dy: -48, align: 'center' },
+  { dx: 0, dy: 48, align: 'center' },
+  { dx: 44, dy: 0, align: 'left' },
+  { dx: -44, dy: 0, align: 'right' },
+];
+
+function buildLabelRect(
+  pinX: number,
+  pinY: number,
+  w: number,
+  h: number,
+  slot: CalloutPlacement
+): PixelRect {
+  let left: number;
+  let right: number;
+  if (slot.align === 'left') {
+    left = pinX + slot.dx;
+    right = left + w;
+  } else if (slot.align === 'right') {
+    right = pinX + slot.dx;
+    left = right - w;
+  } else {
+    left = pinX - w / 2;
+    right = pinX + w / 2;
+  }
+
+  let top: number;
+  let bottom: number;
+  if (slot.align === 'center' && slot.dy < 0) {
+    bottom = pinY + slot.dy;
+    top = bottom - h;
+  } else if (slot.align === 'center') {
+    top = pinY + slot.dy;
+    bottom = top + h;
+  } else {
+    top = pinY + slot.dy - h / 2;
+    bottom = pinY + slot.dy + h / 2;
+  }
+  return { left, right, top, bottom };
+}
+
+function rectsOverlap(a: PixelRect, b: PixelRect, pad = 6): boolean {
+  return !(
+    a.right + pad <= b.left ||
+    b.right + pad <= a.left ||
+    a.bottom + pad <= b.top ||
+    b.bottom + pad <= a.top
+  );
+}
+
+export function computeCalloutPlacements(
+  clusters: MapCluster[],
+  zoom: number,
+  viewport?: ViewportPixelBounds
+): Map<string, CalloutPlacement> {
+  const result = new Map<string, CalloutPlacement>();
+  const occupied: PixelRect[] = clusters.map((c) => {
+    const pt = projectToMercatorPx(c.lng, c.lat, zoom);
+    return { left: pt.x - 10, right: pt.x + 10, top: pt.y - 10, bottom: pt.y + 10 };
+  });
+
+  for (const c of clusters) {
+    if (c.items.length !== 1) continue;
+    const single = c.items[0];
+    const name = single.properties.name || single.properties.device_id;
+    const w = Math.max(76, Math.min(200, Math.round(name.length * 6.8 + 20)));
+    const h = 24;
+    const pt = projectToMercatorPx(c.lng, c.lat, zoom);
+
+    let bestSlot = CALLOUT_CANDIDATES[0];
+    let bestRect = buildLabelRect(pt.x, pt.y, w, h, bestSlot);
+    let bestPenalty = Number.POSITIVE_INFINITY;
+
+    for (let i = 0; i < CALLOUT_CANDIDATES.length; i++) {
+      const slot = CALLOUT_CANDIDATES[i];
+      const rect = buildLabelRect(pt.x, pt.y, w, h, slot);
+      let penalty = i * 0.01;
+      for (const occ of occupied) {
+        if (rectsOverlap(rect, occ, 6)) {
+          penalty += 1000;
+        }
+      }
+      if (viewport) {
+        if (
+          rect.left < viewport.minX + 8 ||
+          rect.right > viewport.maxX - 8 ||
+          rect.top < viewport.minY + 8 ||
+          rect.bottom > viewport.maxY - 8
+        ) {
+          penalty += 500;
+        }
+      }
+      if (penalty < bestPenalty) {
+        bestPenalty = penalty;
+        bestSlot = slot;
+        bestRect = rect;
+        if (penalty < 1) break;
+      }
+    }
+
+    result.set(single.properties.device_id, bestSlot);
+    occupied.push(bestRect);
+  }
+
+  return result;
+}
+
+function createDeviceDetailElement(
+  f: FleetMapFeature,
+  isSelected: boolean,
+  placement: CalloutPlacement,
+  onSelect: () => void
+): HTMLDivElement {
+  const root = document.createElement('div');
+  root.setAttribute('data-marker-kind', 'device-detail');
+  root.setAttribute('data-callout-align', placement.align);
+  root.setAttribute('data-callout-dx', String(placement.dx));
+  root.setAttribute('data-callout-dy', String(placement.dy));
+  root.style.width = '14px';
+  root.style.height = '14px';
+  root.style.position = 'relative';
+  root.style.overflow = 'visible';
+  root.style.pointerEvents = 'none';
+
+  const pin = document.createElement('button');
+  pin.type = 'button';
+  pin.setAttribute('data-marker-pin', 'true');
+  pin.title = `${f.properties.name}${f.properties.location_label ? ` — ${f.properties.location_label}` : ''}`;
+  pin.style.position = 'absolute';
+  pin.style.left = '0px';
+  pin.style.top = '0px';
+  pin.style.width = '14px';
+  pin.style.height = '14px';
+  pin.style.padding = '0';
+  pin.style.borderRadius = '9999px';
+  pin.style.background = healthDotHex(f.properties.health_color);
+  pin.style.border = isSelected ? '2.5px solid #818cf8' : '2px solid #ffffff';
+  pin.style.boxShadow = isSelected
+    ? '0 0 0 3px rgba(99, 102, 241, 0.45), 0 2px 8px rgba(0,0,0,0.5)'
+    : '0 2px 6px rgba(0,0,0,0.5)';
+  pin.style.cursor = 'pointer';
+  pin.style.pointerEvents = 'auto';
+  pin.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    onSelect();
+  });
+
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNS, 'svg');
+  svg.style.position = 'absolute';
+  svg.style.left = '7px';
+  svg.style.top = '7px';
+  svg.style.width = '1px';
+  svg.style.height = '1px';
+  svg.style.overflow = 'visible';
+  svg.style.pointerEvents = 'none';
+
+  const line = document.createElementNS(svgNS, 'polyline');
+  line.setAttribute('data-marker-leader', 'true');
+  line.setAttribute('fill', 'none');
+  line.setAttribute('stroke', isSelected ? '#818cf8' : 'rgba(203, 213, 225, 0.9)');
+  line.setAttribute('stroke-width', '1.75');
+  line.setAttribute('stroke-linecap', 'round');
+  line.setAttribute('stroke-linejoin', 'round');
+  const { dx, dy, align } = placement;
+  const points =
+    dy === 0
+      ? `0,0 ${dx},0`
+      : dx === 0
+      ? `0,0 0,${dy}`
+      : `0,0 ${Math.round(dx * 0.55)},${dy} ${dx},${dy}`;
+  line.setAttribute('points', points);
+  svg.appendChild(line);
+
+  const label = document.createElement('button');
+  label.type = 'button';
+  label.setAttribute('data-marker-label', 'true');
   label.textContent = f.properties.name || f.properties.device_id;
+  label.title = pin.title;
+  label.style.position = 'absolute';
+  label.style.whiteSpace = 'nowrap';
+  label.style.padding = '3px 8px';
+  label.style.borderRadius = '6px';
+  label.style.background = isSelected ? 'rgba(49, 46, 129, 0.96)' : 'rgba(15, 23, 42, 0.92)';
+  label.style.border = isSelected ? '1.5px solid #818cf8' : '1px solid rgba(148, 163, 184, 0.55)';
+  label.style.color = '#ffffff';
+  label.style.fontSize = '11px';
+  label.style.fontWeight = '600';
+  label.style.lineHeight = '1.2';
+  label.style.cursor = 'pointer';
+  label.style.pointerEvents = 'auto';
+  label.style.boxShadow = '0 3px 10px rgba(0,0,0,0.45)';
 
-  el.appendChild(dot);
-  el.appendChild(label);
-  return el;
+  if (align === 'left') {
+    label.style.left = `${7 + dx}px`;
+    label.style.top = `${7 + dy}px`;
+    label.style.transform = 'translateY(-50%)';
+  } else if (align === 'right') {
+    label.style.right = `${7 - dx}px`;
+    label.style.top = `${7 + dy}px`;
+    label.style.transform = 'translateY(-50%)';
+  } else if (dy < 0) {
+    label.style.left = '7px';
+    label.style.bottom = `${7 - dy}px`;
+    label.style.transform = 'translateX(-50%)';
+  } else {
+    label.style.left = '7px';
+    label.style.top = `${7 + dy}px`;
+    label.style.transform = 'translateX(-50%)';
+  }
+  label.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    onSelect();
+  });
+
+  root.appendChild(svg);
+  root.appendChild(pin);
+  root.appendChild(label);
+  return root;
 }
 
 function getInitialCenter(list: FleetMapFeature[]): { center: [number, number]; zoom: number } {
@@ -203,6 +424,7 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
 
   const [selectedId, setSelectedId] = useState<string>(features[0]?.properties.device_id ?? '');
   const [mapZoom, setMapZoom] = useState<number>(() => getInitialCenter(features).zoom);
+  const [mapViewportTick, setMapViewportTick] = useState(0);
   const [screenshot, setScreenshot] = useState<{ image_b64: string; captured_at: string } | null>(null);
   const [streamingDevice, setStreamingDevice] = useState<{ id: string; name: string } | null>(null);
   const [latInput, setLatInput] = useState('45.4642');
@@ -327,6 +549,7 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
       };
       map.on('zoom', syncZoom);
       map.on('zoomend', syncZoom);
+      map.on('moveend', () => setMapViewportTick((v) => v + 1));
 
       map.on('load', () => {
         if (!map) return;
@@ -361,26 +584,43 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
     markersRef.current = [];
 
     const MarkerCtor = (maplibregl as unknown as {
-      Marker?: new (opts?: { element?: HTMLElement }) => maplibregl.Marker;
+      Marker?: new (opts?: { element?: HTMLElement; anchor?: string }) => maplibregl.Marker;
     }).Marker;
     if (typeof MarkerCtor === 'function') {
       const clusters = buildMapClusters(features, mapZoom);
+      let viewportBounds: ViewportPixelBounds | undefined;
+      const maybeGetBounds = (map as unknown as {
+        getBounds?: () => { getWest: () => number; getEast: () => number; getNorth: () => number; getSouth: () => number };
+      } | null)?.getBounds;
+      if (typeof maybeGetBounds === 'function') {
+        const b = maybeGetBounds.call(map);
+        if (b) {
+          const nw = projectToMercatorPx(b.getWest(), b.getNorth(), mapZoom);
+          const se = projectToMercatorPx(b.getEast(), b.getSouth(), mapZoom);
+          viewportBounds = { minX: nw.x, maxX: se.x, minY: nw.y, maxY: se.y };
+        }
+      }
+      const placements = computeCalloutPlacements(clusters, mapZoom, viewportBounds);
+
       for (const cluster of clusters) {
         const isSel = cluster.items.some((f) => f.properties.device_id === selected?.properties.device_id);
         const showDetailLabel = cluster.items.length === 1 && mapZoom >= DETAIL_LABEL_ZOOM;
 
-        let el: HTMLButtonElement;
+        let el: HTMLElement;
         if (showDetailLabel) {
           const single = cluster.items[0];
-          el = createDeviceDetailElement(single, isSel);
-          el.addEventListener('click', (ev) => {
-            ev.stopPropagation();
+          const placement = placements.get(single.properties.device_id) ?? {
+            dx: 24,
+            dy: 0,
+            align: 'left' as const,
+          };
+          el = createDeviceDetailElement(single, isSel, placement, () => {
             setSelectedId(single.properties.device_id);
             flyToCoords(mapRef.current, cluster.lng, cluster.lat, Math.max(mapZoom, 13));
           });
         } else {
-          el = createClusterBadgeElement(cluster, isSel);
-          el.addEventListener('click', (ev) => {
+          const badge = createClusterBadgeElement(cluster, isSel);
+          badge.addEventListener('click', (ev) => {
             ev.stopPropagation();
             if (cluster.items.length === 1) {
               const single = cluster.items[0];
@@ -400,9 +640,12 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
               }
             }
           });
+          el = badge;
         }
 
-        const marker = new MarkerCtor({ element: el }).setLngLat([cluster.lng, cluster.lat]).addTo(map);
+        const marker = new MarkerCtor({ element: el, anchor: 'center' })
+          .setLngLat([cluster.lng, cluster.lat])
+          .addTo(map);
         markersRef.current.push(marker);
       }
     }
@@ -414,7 +657,7 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
       lastCoordsKeyRef.current = coordsKey;
       fitToFleet(map, features);
     }
-  }, [features, selected?.properties.device_id, mapZoom, fitToFleet, flyToCoords]);
+  }, [features, selected?.properties.device_id, mapZoom, mapViewportTick, fitToFleet, flyToCoords]);
 
   const colorBadge = (c: 'green' | 'yellow' | 'red') =>
     c === 'green'

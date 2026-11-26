@@ -3,7 +3,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api';
 import { DevicesView } from '../components/DevicesView';
 import { EasyModeView } from '../components/EasyModeView';
-import { buildMapClusters, DETAIL_LABEL_ZOOM, FleetMapView } from '../components/FleetMapView';
+import {
+  buildMapClusters,
+  computeCalloutPlacements,
+  DETAIL_LABEL_ZOOM,
+  FleetMapView,
+} from '../components/FleetMapView';
 import { LiveScreenModal } from '../components/LiveScreenModal';
 import { PlaylistsView } from '../components/PlaylistsView';
 import { I18nProvider } from '../i18n';
@@ -380,5 +385,86 @@ describe('UX live fixes verification', () => {
     const lastMarker = markerElements[markerElements.length - 1];
     expect(lastMarker?.getAttribute('data-marker-kind')).toBe('cluster-badge');
     expect(lastMarker?.textContent).toBe('1');
+  });
+
+  it('places pin at coordinates with SVG leader line and collision-free callout label arrangement', () => {
+    markerElements.length = 0;
+    const nearby: FleetMapFeature[] = [
+      {
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [-16.408584, 28.3173463] },
+        properties: {
+          device_id: 'dev-a',
+          name: 'Display Alpha',
+          os_type: 'darwin',
+          status: 'online',
+          health_color: 'green',
+          warnings: [],
+          location_label: 'Güímar',
+          has_gps: true,
+          ota_channel: 'stable',
+          template_id: 'tpl-1',
+          last_heartbeat: '',
+          last_screenshot_at: '',
+          telemetry: {},
+        },
+      },
+      {
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [-16.4083, 28.31735] },
+        properties: {
+          device_id: 'dev-b',
+          name: 'Display Beta',
+          os_type: 'linux',
+          status: 'online',
+          health_color: 'green',
+          warnings: [],
+          location_label: 'Güímar',
+          has_gps: true,
+          ota_channel: 'stable',
+          template_id: 'tpl-1',
+          last_heartbeat: '',
+          last_screenshot_at: '',
+          telemetry: {},
+        },
+      },
+    ];
+
+    const clusters = buildMapClusters(nearby, 15);
+    const placements = computeCalloutPlacements(clusters, 15);
+    const pA = placements.get('dev-a');
+    const pB = placements.get('dev-b');
+    expect(pA).toEqual({ dx: 24, dy: 0, align: 'left' });
+    expect(pB).toBeDefined();
+    expect(pB).not.toEqual(pA);
+
+    // Near right edge of viewport -> flips label inward (align: 'right', dx < 0)
+    const scale = 256 * Math.pow(2, 15);
+    const pinX = ((-16.408584 + 180) / 360) * scale;
+    const edgePlacements = computeCalloutPlacements([clusters[0]], 15, {
+      minX: pinX - 500,
+      maxX: pinX + 30,
+      minY: 0,
+      maxY: scale,
+    });
+    expect(edgePlacements.get('dev-a')?.align).toBe('right');
+    expect((edgePlacements.get('dev-a')?.dx ?? 0) < 0).toBe(true);
+
+    render(
+      <I18nProvider>
+        <FleetMapView
+          features={[nearby[0]]}
+          canPreview={false}
+          canStream={false}
+          onRefresh={vi.fn().mockResolvedValue(undefined)}
+          onNotify={vi.fn()}
+        />
+      </I18nProvider>
+    );
+    const detailMarker = markerElements[markerElements.length - 1];
+    expect(detailMarker?.getAttribute('data-marker-kind')).toBe('device-detail');
+    expect(detailMarker?.querySelector('[data-marker-pin="true"]')).toBeTruthy();
+    expect(detailMarker?.querySelector('[data-marker-leader="true"]')).toBeTruthy();
+    expect(detailMarker?.querySelector('[data-marker-label="true"]')?.textContent).toBe('Display Alpha');
   });
 });
