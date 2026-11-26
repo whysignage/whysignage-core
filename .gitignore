@@ -1,0 +1,10 @@
+bin/
+data/
+*.db
+*.db-shm
+*.db-wal
+*.log
+web/node_modules/
+server/webui/dist/*
+!server/webui/dist/.keep
+.DS_Store
