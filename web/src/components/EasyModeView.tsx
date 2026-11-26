@@ -223,26 +223,38 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
                       : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
                   }`}
                 >
-                  <div className="flex items-center justify-between mb-2">
+                  <div className="flex items-center justify-between gap-2 mb-2">
                     <span className="font-semibold text-white">{p.label}</span>
-                    {preset.id === p.id && <CheckCircle2 className="w-5 h-5 text-indigo-400" />}
+                    <div className="flex items-center gap-1.5">
+                      <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-medium text-slate-300">
+                        {p.height > p.width ? 'Verticale 9:16' : 'Orizzontale 16:9'}
+                      </span>
+                      {preset.id === p.id && <CheckCircle2 className="w-5 h-5 text-indigo-400" />}
+                    </div>
                   </div>
                   <p className="text-xs text-slate-400 mb-3">{p.description}</p>
-                  <div className="relative h-20 w-full rounded-lg border border-slate-700 bg-slate-900 overflow-hidden">
-                    {p.zones.map((z) => (
-                      <div
-                        key={z.id}
-                        style={{
-                          left: `${z.x * 100}%`,
-                          top: `${z.y * 100}%`,
-                          width: `${z.w * 100}%`,
-                          height: `${z.h * 100}%`,
-                        }}
-                        className="absolute border border-indigo-400/50 bg-indigo-500/20 flex items-center justify-center text-[10px] text-indigo-200 font-medium"
-                      >
-                        {z.name}
-                      </div>
-                    ))}
+                  <div className="h-28 w-full flex items-center justify-center rounded-lg border border-slate-800/80 bg-slate-900/70 p-2">
+                    <div
+                      data-orientation={p.height > p.width ? 'portrait' : 'landscape'}
+                      className={`relative rounded border-2 border-slate-400/70 bg-slate-950 overflow-hidden shadow-md ${
+                        p.height > p.width ? 'h-24 aspect-[9/16]' : 'h-20 aspect-[16/9]'
+                      }`}
+                    >
+                      {p.zones.map((z) => (
+                        <div
+                          key={z.id}
+                          style={{
+                            left: `${z.x * 100}%`,
+                            top: `${z.y * 100}%`,
+                            width: `${z.w * 100}%`,
+                            height: `${z.h * 100}%`,
+                          }}
+                          className="absolute border border-indigo-400/50 bg-indigo-500/20 flex items-center justify-center text-[9px] leading-tight text-center px-0.5 text-indigo-200 font-medium"
+                        >
+                          {z.name}
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 </button>
               ))}
@@ -327,6 +339,11 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
                           );
                         })}
                       </div>
+                    )}
+                    {chosen.length > 1 && (
+                      <p className="text-[11px] text-indigo-300/90">
+                        {chosen.length} contenuti selezionati: ruoteranno automaticamente ogni 10s (durata e ordine modificabili nella scheda Playlist).
+                      </p>
                     )}
                   </div>
                 );

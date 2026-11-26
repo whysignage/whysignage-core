@@ -235,11 +235,16 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
                           <span>{effectiveShot?.captured_at ? effectiveShot.captured_at.slice(0, 19) : 'Nessuno'}</span>
                         </div>
                         {effectiveShot?.image_b64 ? (
-                          <img
-                            src={`data:image/png;base64,${effectiveShot.image_b64}`}
-                            alt="Live screen"
-                            className="w-full h-36 object-contain rounded bg-black"
-                          />
+                          <div className="rounded-lg bg-slate-800/70 p-2 flex flex-col items-center justify-center gap-1 border border-slate-700/60">
+                            <div className="inline-flex rounded border-2 border-sky-400/75 ring-1 ring-black bg-black overflow-hidden">
+                              <img
+                                src={`data:image/png;base64,${effectiveShot.image_b64}`}
+                                alt="Live screen"
+                                className="block max-h-36 max-w-full w-auto h-auto"
+                              />
+                            </div>
+                            <span className="text-[10px] text-slate-400">Area fisica schermo</span>
+                          </div>
                         ) : (
                           <div className="h-28 flex items-center justify-center text-xs text-slate-500">
                             Nessuno screenshot acquisito
@@ -338,8 +343,8 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
                   <button
                     type="button"
                     onClick={async () => {
-                      await api.sendDeviceCommand(selected.properties.device_id, 'display_on');
-                      onNotify('Comando HDMI-CEC Schermo ON inviato');
+                      const res = await api.sendDeviceCommand(selected.properties.device_id, 'display_on');
+                      onNotify(res?.message || 'Comando HDMI-CEC Schermo ON inviato');
                     }}
                     className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 py-1 text-[11px] font-semibold text-emerald-300"
                   >
@@ -348,8 +353,8 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
                   <button
                     type="button"
                     onClick={async () => {
-                      await api.sendDeviceCommand(selected.properties.device_id, 'display_off');
-                      onNotify('Comando HDMI-CEC Schermo OFF inviato');
+                      const res = await api.sendDeviceCommand(selected.properties.device_id, 'display_off');
+                      onNotify(res?.message || 'Comando HDMI-CEC Schermo OFF inviato');
                     }}
                     className="rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 py-1 text-[11px] font-semibold text-rose-300"
                   >

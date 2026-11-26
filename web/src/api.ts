@@ -209,7 +209,15 @@ export const api = {
       `/api/v1/devices/${id}/screenshot`
     ),
   sendDeviceCommand: (id: string, action: string) =>
-    request<{ device_id: string; action: string }>(`/api/v1/devices/${id}/command`, {
+    request<{
+      device_id: string;
+      action: string;
+      dispatched_ws?: boolean;
+      ota_available?: boolean;
+      latest_version?: string;
+      current_version?: string;
+      message?: string;
+    }>(`/api/v1/devices/${id}/command`, {
       method: 'POST',
       body: JSON.stringify({ action }),
     }),

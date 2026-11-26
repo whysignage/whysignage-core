@@ -180,6 +180,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                   </button>
                 )}
               </div>
+              <p className="text-[11px] text-slate-500">
+                Apri la finestra prima di inviare la richiesta dal Player, poi approva il dispositivo qui sotto.
+              </p>
             </div>
 
             <div className="flex items-center justify-center rounded-xl bg-white p-3 self-start">
@@ -388,27 +391,30 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                           Config Remota
                         </button>
                         <button
+                          title="Accendi display remoto (HDMI-CEC/DDC su hardware supportato + uscita da standby nero sul player)"
                           onClick={async () => {
-                            await api.sendDeviceCommand(d.id, 'display_on');
-                            onNotify('Comando HDMI-CEC Schermo ON inviato');
+                            const res = await api.sendDeviceCommand(d.id, 'display_on');
+                            onNotify(res?.message || 'Comando HDMI-CEC Schermo ON inviato');
                           }}
                           className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 px-2 py-1.5 text-xs font-semibold text-emerald-300"
                         >
                           Schermo ON
                         </button>
                         <button
+                          title="Spegni o metti in standby nero il display remoto (HDMI-CEC/DDC + schermata nera senza audio)"
                           onClick={async () => {
-                            await api.sendDeviceCommand(d.id, 'display_off');
-                            onNotify('Comando HDMI-CEC Schermo OFF inviato');
+                            const res = await api.sendDeviceCommand(d.id, 'display_off');
+                            onNotify(res?.message || 'Comando HDMI-CEC Schermo OFF inviato');
                           }}
                           className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 px-2 py-1.5 text-xs font-semibold text-amber-300"
                         >
                           Schermo OFF
                         </button>
                         <button
+                          title="Over-The-Air: verifica e scarica aggiornamenti firmati del software Player caricati nella sezione Analytics & OTA"
                           onClick={async () => {
-                            await api.sendDeviceCommand(d.id, 'check_ota');
-                            onNotify('Controllo aggiornamento OTA inviato al dispositivo');
+                            const res = await api.sendDeviceCommand(d.id, 'check_ota');
+                            onNotify(res?.message || 'Controllo aggiornamento OTA inviato al dispositivo');
                           }}
                           className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20 px-2 py-1.5 text-xs font-semibold text-cyan-300"
                         >
@@ -443,11 +449,21 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                           <span>Anteprima Schermo: {d.name || d.hostname}</span>
                           <span className="text-[10px] text-slate-500">{shot.captured_at.slice(11, 19)}</span>
                         </div>
-                        <img
-                          src={`data:image/png;base64,${shot.image_b64}`}
-                          alt={`Anteprima ${d.name || d.id}`}
-                          className="w-full h-32 object-contain rounded bg-black"
-                        />
+                        <div className="rounded-lg bg-slate-800/70 p-2.5 flex flex-col items-center justify-center gap-1.5 border border-slate-700/60">
+                          <div
+                            data-testid="screen-bezel-frame"
+                            className="inline-flex rounded border-2 border-sky-400/75 ring-1 ring-black bg-black overflow-hidden shadow-lg"
+                          >
+                            <img
+                              src={`data:image/png;base64,${shot.image_b64}`}
+                              alt={`Anteprima ${d.name || d.id}`}
+                              className="block max-h-36 max-w-full w-auto h-auto"
+                            />
+                          </div>
+                          <span className="text-[10px] text-slate-400">
+                            Area fisica schermo • {d.resolution || 'auto'}
+                          </span>
+                        </div>
                       </div>
                     );
                   })}
@@ -540,7 +556,11 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                   </label>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end pt-2 border-t border-slate-800">
+                <div className="pt-2 border-t border-slate-800 space-y-2">
+                  <p className="text-[11px] text-slate-400">
+                    Controllo del solo schermo (il player resta attivo in background): usa comandi hardware HDMI-CEC / DDC-CI dove supportato; sugli altri display/PC imposta automaticamente il player in Standby nero con audio muto.
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
                   <label className="block">
                     <span className="text-slate-400">Accensione HDMI-CEC / DDC</span>
                     <input
@@ -588,6 +608,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                   >
                     Salva Config
                   </button>
+                  </div>
                 </div>
               </div>
             )}

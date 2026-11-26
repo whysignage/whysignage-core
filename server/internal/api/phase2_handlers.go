@@ -665,6 +665,14 @@ func (s *Server) handleGetDeviceScreenshot(w http.ResponseWriter, r *http.Reques
 	})
 }
 
+func normalizeOTAOS(osType string) string {
+	norm := strings.ToLower(strings.TrimSpace(osType))
+	if norm == "darwin" {
+		return "macos"
+	}
+	return norm
+}
+
 func (s *Server) handleDeviceCommand(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var req struct {
@@ -675,7 +683,57 @@ func (s *Server) handleDeviceCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sent := s.hub.SendToDevice(id, "command", map[string]string{"action": req.Action})
-	writeJSON(w, http.StatusAccepted, map[string]any{"device_id": id, "action": req.Action, "dispatched_ws": sent})
+	resp := map[string]any{
+		"device_id":     id,
+		"action":        req.Action,
+		"dispatched_ws": sent,
+	}
+
+	switch req.Action {
+	case "check_ota":
+		if dev, err := s.repo.GetDevice(r.Context(), id); err == nil {
+			channel := dev.OTAChannel
+			if channel == "" {
+				channel = "stable"
+			}
+			osType := dev.OSType
+			resp["current_version"] = dev.AppVersion
+			releases, _ := s.repo.ListOTAReleases(r.Context(), dev.WorkspaceID)
+			var matched *db.OTARelease
+			for i := range releases {
+				rel := &releases[i]
+				if strings.EqualFold(rel.Channel, channel) && normalizeOTAOS(rel.OSType) == normalizeOTAOS(osType) {
+					matched = rel
+					break
+				}
+			}
+			resp["ota_available"] = matched != nil
+			if matched == nil {
+				resp["message"] = fmt.Sprintf("Nessun aggiornamento OTA caricato per %s (canale %s). Carica un pacchetto in Analytics & OTA.", osType, channel)
+			} else {
+				resp["latest_version"] = matched.Version
+				msg := fmt.Sprintf("Release OTA v%s trovata per %s (%s): controllo inviato al dispositivo.", matched.Version, osType, channel)
+				if !sent {
+					msg += " (dispositivo offline: verrà applicata alla riconnessione)"
+				}
+				resp["message"] = msg
+			}
+		}
+	case "display_on":
+		if !sent {
+			resp["message"] = "Dispositivo offline: comando non recapitato."
+		} else {
+			resp["message"] = "Schermo ON inviato (ripristino display e riproduzione)."
+		}
+	case "display_off":
+		if !sent {
+			resp["message"] = "Dispositivo offline: comando non recapitato."
+		} else {
+			resp["message"] = "Schermo OFF inviato (HDMI-CEC/DDC se supportato + standby nero software sul player)."
+		}
+	}
+
+	writeJSON(w, http.StatusAccepted, resp)
 }
 
 func (s *Server) handleDeviceScreenshotUpload(w http.ResponseWriter, r *http.Request) {
@@ -1042,6 +1100,17 @@ func (s *Server) handleDeviceLatestOTA(w http.ResponseWriter, r *http.Request) {
 		arch = "amd64"
 	}
 	rel, err := s.repo.LatestOTARelease(r.Context(), wsModel.ID, channel, osType, arch)
+	if err != nil {
+		altOS := ""
+		if strings.EqualFold(osType, "macos") {
+			altOS = "darwin"
+		} else if strings.EqualFold(osType, "darwin") {
+			altOS = "macos"
+		}
+		if altOS != "" {
+			rel, err = s.repo.LatestOTARelease(r.Context(), wsModel.ID, channel, altOS, arch)
+		}
+	}
 	if err != nil {
 		writeError(w, http.StatusNotFound, "no ota release available")
 		return

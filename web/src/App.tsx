@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BarChart3,
   Building2,
@@ -114,6 +114,7 @@ const AppInner: React.FC = () => {
   const [liveFrames, setLiveFrames] = useState<Record<string, LiveFrameEvent>>({});
 
   const [tab, setTab] = useState<Tab>('easy');
+  const initializedTabRef = useRef(false);
   const [toast, setToast] = useState<string>('');
   const [wsLive, setWsLive] = useState(false);
 
@@ -141,7 +142,13 @@ const AppInner: React.FC = () => {
     setPlaylists(pls);
     setTokens(etks);
     setAuditLogs(logs);
-    setTab((prev) => (ws.ui_mode === 'easy' && prev === 'overview' ? 'easy' : prev));
+    if (!initializedTabRef.current) {
+      initializedTabRef.current = true;
+      const hasPaired = devs.some((d) => d.pairing_status === 'approved');
+      setTab(hasPaired ? (ws.ui_mode === 'easy' ? 'easy' : 'overview') : 'devices');
+    } else {
+      setTab((prev) => (ws.ui_mode === 'easy' && prev === 'overview' ? 'easy' : prev));
+    }
 
     // Fetch Phase 2 endpoints resiliently according to user RBAC permissions
     const [
@@ -299,6 +306,7 @@ const AppInner: React.FC = () => {
     ? [
         { id: 'easy', label: t('nav.easy'), icon: <Sparkles className="w-4 h-4" /> },
         { id: 'devices', label: t('nav.devices'), icon: <Monitor className="w-4 h-4" /> },
+        { id: 'playlists', label: t('nav.playlists'), icon: <ListVideo className="w-4 h-4" /> },
         { id: 'media', label: t('nav.media'), icon: <Film className="w-4 h-4" /> },
       ]
     : [
@@ -362,6 +370,7 @@ const AppInner: React.FC = () => {
 
             <button
               onClick={() => {
+                initializedTabRef.current = false;
                 setStoredToken(null);
                 setAuthenticated(false);
               }}

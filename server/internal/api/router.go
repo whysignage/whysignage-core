@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
@@ -812,7 +813,26 @@ func (s *Server) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.notifyTemplateDevices(r.Context(), claims.WorkspaceID, map[string]struct{}{t.ID: {}}, map[string]string{"template_id": t.ID})
 	writeJSON(w, http.StatusOK, t)
+}
+
+func (s *Server) notifyTemplateDevices(ctx context.Context, workspaceID string, templateIDs map[string]struct{}, payload map[string]string) {
+	if len(templateIDs) == 0 {
+		return
+	}
+	devs, err := s.repo.ListDevices(ctx, workspaceID)
+	if err != nil {
+		return
+	}
+	for _, d := range devs {
+		if d.PairingStatus != "approved" {
+			continue
+		}
+		if _, ok := templateIDs[d.TemplateID]; ok {
+			s.hub.SendToDevice(d.ID, "manifest_update", payload)
+		}
+	}
 }
 
 func (s *Server) handleDeleteTemplate(w http.ResponseWriter, r *http.Request) {
@@ -875,6 +895,19 @@ func (s *Server) handleUpdatePlaylist(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if tpls, err := s.repo.ListTemplates(r.Context(), claims.WorkspaceID); err == nil {
+		affected := make(map[string]struct{})
+		for _, tpl := range tpls {
+			for _, z := range tpl.Zones {
+				if z.PlaylistID == p.ID {
+					affected[tpl.ID] = struct{}{}
+					break
+				}
+			}
+		}
+		s.notifyTemplateDevices(r.Context(), claims.WorkspaceID, affected, map[string]string{"playlist_id": p.ID})
+	}
+	s.hub.BroadcastDashboard("playlist_updated", p)
 	writeJSON(w, http.StatusOK, p)
 }
 

@@ -150,15 +150,23 @@ export const LiveScreenModal: React.FC<LiveScreenModalProps> = ({
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-800 bg-black min-h-[280px] flex items-center justify-center overflow-hidden">
+        <div className="rounded-xl border border-slate-700/80 bg-slate-800/60 p-4 min-h-[280px] flex flex-col items-center justify-center gap-2 overflow-hidden">
           {liveFrame?.frame_b64 ? (
-            <img
-              src={`data:${liveFrame.mime_type || 'image/png'};base64,${liveFrame.frame_b64}`}
-              alt={`Live stream ${deviceName}`}
-              className="max-h-[440px] w-full object-contain"
-            />
+            <>
+              <div
+                data-testid="live-screen-bezel"
+                className="inline-flex rounded-md border-2 border-sky-400/80 ring-2 ring-slate-950 bg-black overflow-hidden shadow-2xl"
+              >
+                <img
+                  src={`data:${liveFrame.mime_type || 'image/png'};base64,${liveFrame.frame_b64}`}
+                  alt={`Live stream ${deviceName}`}
+                  className="block max-h-[420px] max-w-full w-auto h-auto"
+                />
+              </div>
+              <span className="text-[10px] text-slate-400">Bordo fisico schermo</span>
+            </>
           ) : (
-            <div className="text-xs text-slate-500 p-8 text-center">
+            <div className="text-xs text-slate-400 p-8 text-center">
               {streaming
                 ? 'In attesa dei frame in tempo reale dal dispositivo...'
                 : 'Premi "Avvia Streaming" per osservare in tempo reale lo schermo remoto (max 120s per sessione).'}
