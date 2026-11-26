@@ -103,11 +103,34 @@ export function buildMapClusters(
   return clusters.map(({ lng, lat, items, healthColor }) => ({ lng, lat, items, healthColor }));
 }
 
-function healthDotHex(color: 'green' | 'yellow' | 'orange' | 'red'): string {
+type StatusTone = 'green' | 'yellow' | 'orange' | 'red';
+
+function healthDotHex(color: StatusTone): string {
   if (color === 'green') return '#10b981';
   if (color === 'orange') return '#f97316';
   if (color === 'yellow') return '#f59e0b';
   return '#ef4444';
+}
+
+function healthDotDarkHex(color: StatusTone): string {
+  if (color === 'green') return '#047857';
+  if (color === 'orange') return '#c2410c';
+  if (color === 'yellow') return '#b45309';
+  return '#b91c1c';
+}
+
+function healthDotRingRgba(color: StatusTone): string {
+  if (color === 'green') return 'rgba(4, 120, 87, 0.55)';
+  if (color === 'orange') return 'rgba(194, 65, 12, 0.55)';
+  if (color === 'yellow') return 'rgba(180, 83, 9, 0.55)';
+  return 'rgba(185, 28, 28, 0.55)';
+}
+
+function healthLabelDarkBg(color: StatusTone): string {
+  if (color === 'green') return 'rgba(6, 78, 59, 0.96)';
+  if (color === 'orange') return 'rgba(124, 45, 18, 0.96)';
+  if (color === 'yellow') return 'rgba(120, 53, 15, 0.96)';
+  return 'rgba(127, 29, 29, 0.96)';
 }
 
 function createClusterBadgeElement(cluster: MapCluster, isSelected: boolean): HTMLButtonElement {
@@ -127,10 +150,12 @@ function createClusterBadgeElement(cluster: MapCluster, isSelected: boolean): HT
   el.style.display = 'flex';
   el.style.alignItems = 'center';
   el.style.justifyContent = 'center';
-  el.style.background = healthDotHex(cluster.healthColor);
-  el.style.border = isSelected ? '3px solid #818cf8' : '2px solid #ffffff';
+  el.style.background = isSelected
+    ? healthDotDarkHex(cluster.healthColor)
+    : healthDotHex(cluster.healthColor);
+  el.style.border = isSelected ? '3px solid #ffffff' : '2px solid #ffffff';
   el.style.boxShadow = isSelected
-    ? '0 0 0 3px rgba(99, 102, 241, 0.45), 0 4px 12px rgba(0,0,0,0.45)'
+    ? `0 0 0 3px ${healthDotRingRgba(cluster.healthColor)}, 0 4px 12px rgba(0,0,0,0.5)`
     : '0 4px 12px rgba(0,0,0,0.45)';
   el.style.color = '#ffffff';
   el.style.fontSize = count >= 100 ? '11px' : '13px';
@@ -309,10 +334,12 @@ function createDeviceDetailElement(
   pin.style.height = '14px';
   pin.style.padding = '0';
   pin.style.borderRadius = '9999px';
-  pin.style.background = healthDotHex(f.properties.health_color);
-  pin.style.border = isSelected ? '2.5px solid #818cf8' : '2px solid #ffffff';
+  pin.style.background = isSelected
+    ? healthDotDarkHex(f.properties.health_color)
+    : healthDotHex(f.properties.health_color);
+  pin.style.border = isSelected ? '2.5px solid #ffffff' : '2px solid #ffffff';
   pin.style.boxShadow = isSelected
-    ? '0 0 0 3px rgba(99, 102, 241, 0.45), 0 2px 8px rgba(0,0,0,0.5)'
+    ? `0 0 0 3px ${healthDotRingRgba(f.properties.health_color)}, 0 2px 8px rgba(0,0,0,0.55)`
     : '0 2px 6px rgba(0,0,0,0.5)';
   pin.style.cursor = 'pointer';
   pin.style.pointerEvents = 'auto';
@@ -334,7 +361,10 @@ function createDeviceDetailElement(
   const line = document.createElementNS(svgNS, 'polyline');
   line.setAttribute('data-marker-leader', 'true');
   line.setAttribute('fill', 'none');
-  line.setAttribute('stroke', isSelected ? '#818cf8' : 'rgba(203, 213, 225, 0.9)');
+  line.setAttribute(
+    'stroke',
+    isSelected ? healthDotDarkHex(f.properties.health_color) : 'rgba(203, 213, 225, 0.9)'
+  );
   line.setAttribute('stroke-width', '1.75');
   line.setAttribute('stroke-linecap', 'round');
   line.setAttribute('stroke-linejoin', 'round');
@@ -357,8 +387,12 @@ function createDeviceDetailElement(
   label.style.whiteSpace = 'nowrap';
   label.style.padding = '3px 8px';
   label.style.borderRadius = '6px';
-  label.style.background = isSelected ? 'rgba(49, 46, 129, 0.96)' : 'rgba(15, 23, 42, 0.92)';
-  label.style.border = isSelected ? '1.5px solid #818cf8' : '1px solid rgba(148, 163, 184, 0.55)';
+  label.style.background = isSelected
+    ? healthLabelDarkBg(f.properties.health_color)
+    : 'rgba(15, 23, 42, 0.92)';
+  label.style.border = isSelected
+    ? `1.5px solid ${healthDotHex(f.properties.health_color)}`
+    : '1px solid rgba(148, 163, 184, 0.55)';
   label.style.color = '#ffffff';
   label.style.fontSize = '11px';
   label.style.fontWeight = '600';

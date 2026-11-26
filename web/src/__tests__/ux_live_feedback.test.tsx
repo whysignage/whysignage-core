@@ -463,7 +463,9 @@ describe('UX live fixes verification', () => {
     );
     const detailMarker = markerElements[markerElements.length - 1];
     expect(detailMarker?.getAttribute('data-marker-kind')).toBe('device-detail');
-    expect(detailMarker?.querySelector('[data-marker-pin="true"]')).toBeTruthy();
+    const pinEl = detailMarker?.querySelector('[data-marker-pin="true"]') as HTMLElement | null;
+    expect(pinEl).toBeTruthy();
+    expect(pinEl?.style.background).toBe('rgb(4, 120, 87)');
     expect(detailMarker?.querySelector('[data-marker-leader="true"]')).toBeTruthy();
     expect(detailMarker?.querySelector('[data-marker-label="true"]')?.textContent).toBe('Display Alpha');
   });
