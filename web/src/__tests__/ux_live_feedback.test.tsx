@@ -344,10 +344,22 @@ describe('UX live fixes verification', () => {
       },
     ];
 
-    const clustered = buildMapClusters(nearby, 6);
-    expect(clustered).toHaveLength(1);
-    expect(clustered[0].items).toHaveLength(2);
-    expect(clustered[0].healthColor).toBe('red');
+    const clusteredMixed = buildMapClusters(nearby, 6);
+    expect(clusteredMixed).toHaveLength(1);
+    expect(clusteredMixed[0].items).toHaveLength(2);
+    expect(clusteredMixed[0].healthColor).toBe('orange');
+
+    const allOnline = buildMapClusters(
+      nearby.map((f) => ({ ...f, properties: { ...f.properties, health_color: 'green', status: 'online' } })),
+      6
+    );
+    expect(allOnline[0].healthColor).toBe('green');
+
+    const allOffline = buildMapClusters(
+      nearby.map((f) => ({ ...f, properties: { ...f.properties, health_color: 'red', status: 'offline' } })),
+      6
+    );
+    expect(allOffline[0].healthColor).toBe('red');
 
     const separated = buildMapClusters(nearby, 15);
     expect(separated).toHaveLength(2);

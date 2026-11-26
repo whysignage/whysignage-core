@@ -25,7 +25,7 @@ export interface MapCluster {
   lng: number;
   lat: number;
   items: FleetMapFeature[];
-  healthColor: 'green' | 'yellow' | 'red';
+  healthColor: 'green' | 'orange' | 'red';
 }
 
 function projectToMercatorPx(lng: number, lat: number, zoom: number): { x: number; y: number } {
@@ -37,13 +37,11 @@ function projectToMercatorPx(lng: number, lat: number, zoom: number): { x: numbe
   return { x, y };
 }
 
-function worstHealthColor(
-  a: 'green' | 'yellow' | 'red',
-  b: 'green' | 'yellow' | 'red'
-): 'green' | 'yellow' | 'red' {
-  if (a === 'red' || b === 'red') return 'red';
-  if (a === 'yellow' || b === 'yellow') return 'yellow';
-  return 'green';
+function computeClusterHealth(items: FleetMapFeature[]): 'green' | 'orange' | 'red' {
+  if (items.length === 0) return 'red';
+  if (items.every((f) => f.properties.health_color === 'green')) return 'green';
+  if (items.every((f) => f.properties.health_color === 'red')) return 'red';
+  return 'orange';
 }
 
 export function buildMapClusters(
@@ -59,7 +57,7 @@ export function buildMapClusters(
       lng: f.geometry.coordinates[0],
       lat: f.geometry.coordinates[1],
       items: [f],
-      healthColor: f.properties.health_color,
+      healthColor: computeClusterHealth([f]),
     }));
   }
 
@@ -87,13 +85,13 @@ export function buildMapClusters(
       const nextPt = projectToMercatorPx(target.lng, target.lat, zoom);
       target.px = nextPt.x;
       target.py = nextPt.y;
-      target.healthColor = worstHealthColor(target.healthColor, f.properties.health_color);
+      target.healthColor = computeClusterHealth(target.items);
     } else {
       clusters.push({
         lng,
         lat,
         items: [f],
-        healthColor: f.properties.health_color,
+        healthColor: computeClusterHealth([f]),
         px: pt.x,
         py: pt.y,
         sumLng: lng,
@@ -105,18 +103,23 @@ export function buildMapClusters(
   return clusters.map(({ lng, lat, items, healthColor }) => ({ lng, lat, items, healthColor }));
 }
 
-function healthDotHex(color: 'green' | 'yellow' | 'red'): string {
-  return color === 'green' ? '#10b981' : color === 'yellow' ? '#f59e0b' : '#ef4444';
+function healthDotHex(color: 'green' | 'yellow' | 'orange' | 'red'): string {
+  if (color === 'green') return '#10b981';
+  if (color === 'orange') return '#f97316';
+  if (color === 'yellow') return '#f59e0b';
+  return '#ef4444';
 }
 
 function createClusterBadgeElement(cluster: MapCluster, isSelected: boolean): HTMLButtonElement {
   const count = cluster.items.length;
   const size = count >= 10 ? 40 : count > 1 ? 36 : 32;
+  const onlineCount = cluster.items.filter((f) => f.properties.status === 'online').length;
+  const offlineCount = count - onlineCount;
   const names = cluster.items.slice(0, 5).map((f) => f.properties.name || f.properties.device_id);
   const el = document.createElement('button');
   el.type = 'button';
   el.setAttribute('data-marker-kind', 'cluster-badge');
-  el.title = `${count} schermi: ${names.join(', ')}${count > 5 ? ` (+${count - 5})` : ''}`;
+  el.title = `${count} schermi (${onlineCount} online, ${offlineCount} offline): ${names.join(', ')}${count > 5 ? ` (+${count - 5})` : ''}`;
   el.textContent = String(count);
   el.style.width = `${size}px`;
   el.style.height = `${size}px`;
@@ -429,13 +432,13 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
         </h2>
         <div className="flex flex-wrap items-center gap-3 text-xs">
           <span className="inline-flex items-center gap-1 text-emerald-300">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400" /> Online
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400" /> Tutti online
           </span>
-          <span className="inline-flex items-center gap-1 text-amber-300">
-            <span className="w-2.5 h-2.5 rounded-full bg-amber-400" /> Warning
+          <span className="inline-flex items-center gap-1 text-orange-300">
+            <span className="w-2.5 h-2.5 rounded-full bg-orange-400" /> Warning / Alcuni offline
           </span>
           <span className="inline-flex items-center gap-1 text-rose-300">
-            <span className="w-2.5 h-2.5 rounded-full bg-rose-400" /> Offline / Tamper
+            <span className="w-2.5 h-2.5 rounded-full bg-rose-400" /> Tutti offline / Tamper
           </span>
           {features.length > 0 && (
             <button
