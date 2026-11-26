@@ -1,0 +1,1048 @@
+package api
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/csv"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+
+	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
+	"github.com/whysignage/whysignage-core/pkg/plugin"
+	"github.com/whysignage/whysignage-core/pkg/protocol"
+	"github.com/whysignage/whysignage-core/server/internal/db"
+	"github.com/whysignage/whysignage-core/server/internal/notify"
+	"github.com/whysignage/whysignage-core/server/internal/pluginstore"
+	"github.com/whysignage/whysignage-core/server/internal/rbac"
+)
+
+func containsStr(list []string, target string) bool {
+	for _, v := range list {
+		if v == target {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) registerPhase2Routes(mux *http.ServeMux) {
+	// RBAC Roles & Users
+	mux.HandleFunc("GET /api/v1/roles", s.requirePermission(rbac.PermUsersManage, s.handleListRoles))
+	mux.HandleFunc("POST /api/v1/roles", s.requirePermission(rbac.PermUsersManage, s.handleCreateRole))
+	mux.HandleFunc("PUT /api/v1/roles/{id}", s.requirePermission(rbac.PermUsersManage, s.handleUpdateRole))
+	mux.HandleFunc("DELETE /api/v1/roles/{id}", s.requirePermission(rbac.PermUsersManage, s.handleDeleteRole))
+
+	mux.HandleFunc("GET /api/v1/users", s.requirePermission(rbac.PermUsersManage, s.handleListUsers))
+	mux.HandleFunc("POST /api/v1/users", s.requirePermission(rbac.PermUsersManage, s.handleCreateUser))
+	mux.HandleFunc("PATCH /api/v1/users/{id}", s.requirePermission(rbac.PermUsersManage, s.handleUpdateUser))
+	mux.HandleFunc("DELETE /api/v1/users/{id}", s.requirePermission(rbac.PermUsersManage, s.handleDeleteUser))
+
+	// Approval Workflows & Webhooks
+	mux.HandleFunc("GET /api/v1/approvals", s.requirePermission(rbac.PermTemplatesRead, s.handleListApprovals))
+	mux.HandleFunc("POST /api/v1/approvals", s.requirePermission(rbac.PermTemplatesWrite, s.handleCreateApproval))
+	mux.HandleFunc("GET /api/v1/approvals/{id}", s.requirePermission(rbac.PermTemplatesRead, s.handleGetApproval))
+	mux.HandleFunc("POST /api/v1/approvals/{id}/review", s.requirePermission(rbac.PermApprovalsReview, s.handleReviewApproval))
+
+	mux.HandleFunc("GET /api/v1/webhooks", s.requirePermission(rbac.PermWorkspaceManage, s.handleListWebhooks))
+	mux.HandleFunc("POST /api/v1/webhooks", s.requirePermission(rbac.PermWorkspaceManage, s.handleCreateWebhook))
+	mux.HandleFunc("DELETE /api/v1/webhooks/{id}", s.requirePermission(rbac.PermWorkspaceManage, s.handleDeleteWebhook))
+
+	// Timed Slot Overrides (Req. 24)
+	mux.HandleFunc("GET /api/v1/overrides", s.requirePermission(rbac.PermPlaylistsRead, s.handleListOverrides))
+	mux.HandleFunc("POST /api/v1/overrides", s.requirePermission(rbac.PermPlaylistsWrite, s.handleCreateOverride))
+	mux.HandleFunc("PUT /api/v1/overrides/{id}", s.requirePermission(rbac.PermPlaylistsWrite, s.handleUpdateOverride))
+	mux.HandleFunc("DELETE /api/v1/overrides/{id}", s.requirePermission(rbac.PermPlaylistsWrite, s.handleDeleteOverride))
+
+	// Fleet Map, Location, Screenshots & Remote Commands
+	mux.HandleFunc("GET /api/v1/fleet/map", s.requirePermission(rbac.PermDevicesRead, s.handleFleetMap))
+	mux.HandleFunc("PATCH /api/v1/devices/{id}/location", s.requirePermission(rbac.PermDevicesWrite, s.handleUpdateDeviceLocation))
+	mux.HandleFunc("POST /api/v1/devices/{id}/screenshot-request", s.requirePermission(rbac.PermDevicesWrite, s.handleRequestDeviceScreenshot))
+	mux.HandleFunc("GET /api/v1/devices/{id}/screenshot", s.requirePermission(rbac.PermDevicesRead, s.handleGetDeviceScreenshot))
+	mux.HandleFunc("POST /api/v1/devices/{id}/command", s.requirePermission(rbac.PermDevicesWrite, s.handleDeviceCommand))
+
+	// Analytics: Proof-of-Play & Touch Interactions
+	mux.HandleFunc("GET /api/v1/analytics/proof-of-play", s.requirePermission(rbac.PermAnalyticsRead, s.handleListProofOfPlay))
+	mux.HandleFunc("GET /api/v1/analytics/interactions", s.requirePermission(rbac.PermAnalyticsRead, s.handleInteractionAnalytics))
+
+	// Plugin Store v1
+	mux.HandleFunc("GET /api/v1/plugins/store", s.requirePermission(rbac.PermPluginsManage, s.handlePluginStoreCatalog))
+	mux.HandleFunc("GET /api/v1/plugins/installed", s.requirePermission(rbac.PermPluginsManage, s.handleListInstalledPlugins))
+	mux.HandleFunc("POST /api/v1/plugins/install", s.requirePermission(rbac.PermPluginsManage, s.handleInstallPlugin))
+	mux.HandleFunc("PUT /api/v1/plugins/{id}/config", s.requirePermission(rbac.PermPluginsManage, s.handleUpdatePluginConfig))
+	mux.HandleFunc("PATCH /api/v1/plugins/{id}/toggle", s.requirePermission(rbac.PermPluginsManage, s.handleTogglePlugin))
+	mux.HandleFunc("DELETE /api/v1/plugins/{id}", s.requirePermission(rbac.PermPluginsManage, s.handleUninstallPlugin))
+
+	// OTA Releases
+	mux.HandleFunc("GET /api/v1/ota/releases", s.requirePermission(rbac.PermOTAManage, s.handleListOTAReleases))
+	mux.HandleFunc("POST /api/v1/ota/releases", s.requirePermission(rbac.PermOTAManage, s.handleUploadOTARelease))
+	mux.HandleFunc("DELETE /api/v1/ota/releases/{id}", s.requirePermission(rbac.PermOTAManage, s.handleDeleteOTARelease))
+
+	// Device-authenticated Phase 2 ingest & OTA endpoints
+	mux.HandleFunc("POST /api/v1/device/proof-of-play", s.requireDevice(false, s.handleDeviceProofOfPlay))
+	mux.HandleFunc("POST /api/v1/device/interactions", s.requireDevice(false, s.handleDeviceInteractions))
+	mux.HandleFunc("POST /api/v1/device/screenshot", s.requireDevice(false, s.handleDeviceScreenshotUpload))
+	mux.HandleFunc("GET /api/v1/device/ota/latest", s.requireDevice(false, s.handleDeviceLatestOTA))
+}
+
+func (s *Server) handleListRoles(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	roles, err := s.repo.ListRoles(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, roles)
+}
+
+func (s *Server) handleCreateRole(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	var req struct {
+		Name        string   `json:"name"`
+		Slug        string   `json:"slug"`
+		Permissions []string `json:"permissions"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" {
+		writeError(w, http.StatusBadRequest, "role name required")
+		return
+	}
+	slug := strings.TrimSpace(req.Slug)
+	if slug == "" {
+		slug = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(req.Name), " ", "_"))
+	}
+	role := &db.Role{
+		WorkspaceID: claims.WorkspaceID,
+		Name:        strings.TrimSpace(req.Name),
+		Slug:        slug,
+		Permissions: req.Permissions,
+	}
+	if err := s.repo.SaveRole(r.Context(), role); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, role)
+}
+
+func (s *Server) handleUpdateRole(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	role, err := s.repo.GetRole(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "role not found")
+		return
+	}
+	var req struct {
+		Name        string   `json:"name"`
+		Permissions []string `json:"permissions"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if req.Name != "" {
+		role.Name = req.Name
+	}
+	if req.Permissions != nil {
+		role.Permissions = req.Permissions
+	}
+	if err := s.repo.SaveRole(r.Context(), role); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, role)
+}
+
+func (s *Server) handleDeleteRole(w http.ResponseWriter, r *http.Request) {
+	if err := s.repo.DeleteRole(r.Context(), r.PathValue("id")); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	users, err := s.repo.ListUsers(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, users)
+}
+
+func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	var req struct {
+		Email    string `json:"email"`
+		Name     string `json:"name"`
+		Password string `json:"password"`
+		Role     string `json:"role"`
+		RoleID   string `json:"role_id"`
+		Locale   string `json:"locale"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Email) == "" || len(req.Password) < 8 {
+		writeError(w, http.StatusBadRequest, "valid email and password (>=8 chars) required")
+		return
+	}
+	hash, err := wscrypto.HashPassword(req.Password)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	roleSlug := req.Role
+	roleID := req.RoleID
+	if roleID != "" {
+		if roleObj, err := s.repo.GetRole(r.Context(), roleID); err == nil {
+			roleSlug = roleObj.Slug
+		}
+	} else if roleSlug != "" {
+		if roleObj, err := s.repo.GetRoleBySlug(r.Context(), claims.WorkspaceID, roleSlug); err == nil {
+			roleID = roleObj.ID
+		}
+	}
+	if roleSlug == "" {
+		roleSlug = "viewer"
+	}
+	if req.Locale == "" {
+		req.Locale = "it"
+	}
+	u := &db.User{
+		WorkspaceID:  claims.WorkspaceID,
+		Email:        strings.ToLower(strings.TrimSpace(req.Email)),
+		Name:         strings.TrimSpace(req.Name),
+		PasswordHash: hash,
+		Role:         roleSlug,
+		RoleID:       roleID,
+		Locale:       req.Locale,
+	}
+	if err := s.repo.CreateUser(r.Context(), u); err != nil {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, u)
+}
+
+func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	var req struct {
+		Name   string `json:"name"`
+		Role   string `json:"role"`
+		RoleID string `json:"role_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	roleSlug := req.Role
+	roleID := req.RoleID
+	if roleID != "" {
+		if roleObj, err := s.repo.GetRole(r.Context(), roleID); err == nil {
+			roleSlug = roleObj.Slug
+		}
+	} else if roleSlug != "" {
+		if roleObj, err := s.repo.GetRoleBySlug(r.Context(), claims.WorkspaceID, roleSlug); err == nil {
+			roleID = roleObj.ID
+		}
+	}
+	if err := s.repo.UpdateUserRole(r.Context(), id, roleSlug, roleID, req.Name); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	u, _ := s.repo.GetUserByID(r.Context(), id)
+	writeJSON(w, http.StatusOK, u)
+}
+
+func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
+	if err := s.repo.DeleteUser(r.Context(), r.PathValue("id")); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) dispatchNotifications(workspaceID, event string, payload map[string]any) {
+	hooks, err := s.repo.ListWebhooks(context.Background(), workspaceID)
+	if err != nil {
+		return
+	}
+	var targets []notify.WebhookTarget
+	for _, h := range hooks {
+		if !h.Enabled {
+			continue
+		}
+		if len(h.Events) == 0 || containsStr(h.Events, event) || containsStr(h.Events, "*") {
+			targets = append(targets, notify.WebhookTarget{Name: h.Name, URL: h.URL})
+		}
+	}
+	if len(targets) > 0 {
+		go s.notifier.Send(context.Background(), targets, event, payload)
+	}
+}
+
+func (s *Server) handleListApprovals(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	items, err := s.repo.ListApprovalRequests(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if items == nil {
+		items = []db.ApprovalRequest{}
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) handleCreateApproval(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	var req struct {
+		ResourceType      string          `json:"resource_type"`
+		ResourceID        string          `json:"resource_id"`
+		ZoneID            string          `json:"zone_id"`
+		Policy            string          `json:"policy"`
+		RequiredApprovals int             `json:"required_approvals"`
+		Payload           json.RawMessage `json:"payload"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ResourceType == "" || req.ResourceID == "" {
+		writeError(w, http.StatusBadRequest, "resource_type and resource_id required")
+		return
+	}
+	if req.Policy == "" {
+		req.Policy = "single"
+	}
+	if req.RequiredApprovals <= 0 {
+		req.RequiredApprovals = 1
+	}
+	payloadStr := "{}"
+	if len(req.Payload) > 0 {
+		payloadStr = string(req.Payload)
+	}
+	ar := &db.ApprovalRequest{
+		WorkspaceID:       claims.WorkspaceID,
+		ResourceType:      req.ResourceType,
+		ResourceID:        req.ResourceID,
+		ZoneID:            req.ZoneID,
+		SubmittedBy:       claims.UserID,
+		Status:            "pending_approval",
+		Policy:            req.Policy,
+		RequiredApprovals: req.RequiredApprovals,
+		PayloadJSON:       payloadStr,
+		Reviews:           []db.ApprovalReview{},
+	}
+	if err := s.repo.CreateApprovalRequest(r.Context(), ar); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.hub.BroadcastDashboard("approval_created", ar)
+	s.dispatchNotifications(claims.WorkspaceID, "approval", map[string]any{
+		"request_id": ar.ID, "resource_type": ar.ResourceType, "resource_id": ar.ResourceID, "status": ar.Status,
+	})
+	writeJSON(w, http.StatusCreated, ar)
+}
+
+func (s *Server) handleGetApproval(w http.ResponseWriter, r *http.Request) {
+	ar, err := s.repo.GetApprovalRequest(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "approval request not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, ar)
+}
+
+func (s *Server) handleReviewApproval(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	ar, err := s.repo.GetApprovalRequest(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "approval request not found")
+		return
+	}
+	if ar.Status != "pending_approval" {
+		writeError(w, http.StatusConflict, "approval request already finalized: "+ar.Status)
+		return
+	}
+	var req struct {
+		Decision string `json:"decision"`
+		Comment  string `json:"comment"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || (req.Decision != "approved" && req.Decision != "rejected") {
+		writeError(w, http.StatusBadRequest, "decision must be 'approved' or 'rejected'")
+		return
+	}
+
+	rev := &db.ApprovalReview{
+		RequestID:  ar.ID,
+		ReviewerID: claims.UserID,
+		Decision:   req.Decision,
+		Comment:    req.Comment,
+	}
+	if err := s.repo.AddApprovalReview(r.Context(), rev); err != nil {
+		writeError(w, http.StatusConflict, "reviewer has already voted on this request")
+		return
+	}
+
+	updated, _ := s.repo.GetApprovalRequest(r.Context(), ar.ID)
+	approvedCount := 0
+	for _, item := range updated.Reviews {
+		if item.Decision == "approved" {
+			approvedCount++
+		}
+	}
+
+	if req.Decision == "rejected" {
+		_ = s.repo.UpdateApprovalStatus(r.Context(), ar.ID, "rejected")
+	} else if approvedCount >= ar.RequiredApprovals {
+		_ = s.repo.UpdateApprovalStatus(r.Context(), ar.ID, "approved")
+		s.applyApprovedPayload(r.Context(), updated)
+	}
+
+	finalReq, _ := s.repo.GetApprovalRequest(r.Context(), ar.ID)
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: claims.WorkspaceID,
+		ActorID:     claims.UserID,
+		Action:      "APPROVAL_REVIEWED_" + strings.ToUpper(req.Decision),
+		TargetType:  "approval_request",
+		TargetID:    ar.ID,
+	})
+	s.hub.BroadcastDashboard("approval_updated", finalReq)
+	s.dispatchNotifications(claims.WorkspaceID, "approval", map[string]any{
+		"request_id": finalReq.ID, "status": finalReq.Status, "decision": req.Decision, "reviewer": claims.Email,
+	})
+	writeJSON(w, http.StatusOK, finalReq)
+}
+
+func (s *Server) applyApprovedPayload(ctx context.Context, ar *db.ApprovalRequest) {
+	if ar == nil || ar.PayloadJSON == "" || ar.PayloadJSON == "{}" {
+		return
+	}
+	switch ar.ResourceType {
+	case "template":
+		var tpl db.Template
+		if err := json.Unmarshal([]byte(ar.PayloadJSON), &tpl); err == nil && len(tpl.Zones) > 0 {
+			tpl.ID = ar.ResourceID
+			tpl.WorkspaceID = ar.WorkspaceID
+			_ = s.repo.SaveTemplate(ctx, &tpl)
+		}
+	case "playlist":
+		var pl db.Playlist
+		if err := json.Unmarshal([]byte(ar.PayloadJSON), &pl); err == nil {
+			pl.ID = ar.ResourceID
+			pl.WorkspaceID = ar.WorkspaceID
+			_ = s.repo.SavePlaylist(ctx, &pl)
+		}
+	}
+}
+
+func (s *Server) handleListWebhooks(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	items, err := s.repo.ListWebhooks(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if items == nil {
+		items = []db.NotificationWebhook{}
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	var req struct {
+		Name    string   `json:"name"`
+		URL     string   `json:"url"`
+		Events  []string `json:"events"`
+		Enabled *bool    `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.URL == "" {
+		writeError(w, http.StatusBadRequest, "webhook name and url required")
+		return
+	}
+	enabled := true
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	}
+	if len(req.Events) == 0 {
+		req.Events = []string{"approval", "tamper"}
+	}
+	hook := &db.NotificationWebhook{
+		WorkspaceID: claims.WorkspaceID,
+		Name:        req.Name,
+		URL:         req.URL,
+		Events:      req.Events,
+		Enabled:     enabled,
+	}
+	if err := s.repo.CreateWebhook(r.Context(), hook); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, hook)
+}
+
+func (s *Server) handleDeleteWebhook(w http.ResponseWriter, r *http.Request) {
+	if err := s.repo.DeleteWebhook(r.Context(), r.PathValue("id")); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleListOverrides(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	items, err := s.repo.ListZoneOverrides(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if items == nil {
+		items = []db.ZoneOverride{}
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) handleCreateOverride(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	var ov db.ZoneOverride
+	if err := json.NewDecoder(r.Body).Decode(&ov); err != nil || ov.ZoneID == "" {
+		writeError(w, http.StatusBadRequest, "zone_id required")
+		return
+	}
+	ov.ID = ""
+	ov.WorkspaceID = claims.WorkspaceID
+	if ov.Priority <= 0 {
+		ov.Priority = protocol.PriorityTimedSlot
+	}
+	if err := s.repo.SaveZoneOverride(r.Context(), &ov); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, ov)
+}
+
+func (s *Server) handleUpdateOverride(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	var ov db.ZoneOverride
+	if err := json.NewDecoder(r.Body).Decode(&ov); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	ov.ID = r.PathValue("id")
+	ov.WorkspaceID = claims.WorkspaceID
+	if err := s.repo.SaveZoneOverride(r.Context(), &ov); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, ov)
+}
+
+func (s *Server) handleDeleteOverride(w http.ResponseWriter, r *http.Request) {
+	if err := s.repo.DeleteZoneOverride(r.Context(), r.PathValue("id")); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleFleetMap(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	devs, err := s.repo.ListDevices(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	features := make([]map[string]any, 0, len(devs))
+	for _, d := range devs {
+		if d.PairingStatus != "approved" {
+			continue
+		}
+		var tel protocol.TelemetryPayload
+		_ = json.Unmarshal([]byte(d.TelemetryJSON), &tel)
+
+		color := "green"
+		var warnings []string
+		if d.Status == "tamper_alert" {
+			color = "red"
+			warnings = append(warnings, "TAMPER_DETECTED")
+		} else if d.Status != "online" {
+			color = "red"
+			warnings = append(warnings, "offline")
+		} else {
+			if tel.NTPOffsetMs > 50 || tel.NTPOffsetMs < -50 {
+				color = "yellow"
+				warnings = append(warnings, "ntp_drift")
+			}
+			if tel.DiskFreeMB > 0 && tel.DiskFreeMB < 512 {
+				color = "yellow"
+				warnings = append(warnings, "low_disk")
+			}
+		}
+
+		lat := 45.4642
+		lng := 9.1900
+		if d.Lat != nil && d.Lng != nil {
+			lat = *d.Lat
+			lng = *d.Lng
+		}
+
+		features = append(features, map[string]any{
+			"type": "Feature",
+			"geometry": map[string]any{
+				"type":        "Point",
+				"coordinates": []float64{lng, lat},
+			},
+			"properties": map[string]any{
+				"device_id":          d.ID,
+				"name":               d.Name,
+				"os_type":            d.OSType,
+				"status":             d.Status,
+				"health_color":       color,
+				"warnings":           warnings,
+				"location_label":     d.LocationLabel,
+				"has_gps":            d.Lat != nil && d.Lng != nil,
+				"ota_channel":        d.OTAChannel,
+				"template_id":        d.TemplateID,
+				"last_heartbeat":     d.LastHeartbeat,
+				"last_screenshot_at": d.LastScreenshotAt,
+				"telemetry":          tel,
+			},
+		})
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"type":     "FeatureCollection",
+		"features": features,
+	})
+}
+
+func (s *Server) handleUpdateDeviceLocation(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req struct {
+		Lat           *float64 `json:"lat"`
+		Lng           *float64 `json:"lng"`
+		LocationLabel string   `json:"location_label"`
+		OTAChannel    string   `json:"ota_channel"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if err := s.repo.UpdateDeviceLocation(r.Context(), id, req.Lat, req.Lng, req.LocationLabel, req.OTAChannel); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	dev, err := s.repo.GetDevice(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "device not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, dev)
+}
+
+func (s *Server) handleRequestDeviceScreenshot(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	sent := s.hub.SendToDevice(id, "command", map[string]string{"action": "screenshot_request"})
+	writeJSON(w, http.StatusAccepted, map[string]any{"device_id": id, "dispatched_ws": sent})
+}
+
+func (s *Server) handleGetDeviceScreenshot(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	b64, ts, err := s.repo.GetDeviceScreenshot(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "device not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{
+		"device_id":   id,
+		"image_b64":   b64,
+		"captured_at": ts,
+	})
+}
+
+func (s *Server) handleDeviceCommand(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req struct {
+		Action string `json:"action"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Action == "" {
+		writeError(w, http.StatusBadRequest, "action required")
+		return
+	}
+	sent := s.hub.SendToDevice(id, "command", map[string]string{"action": req.Action})
+	writeJSON(w, http.StatusAccepted, map[string]any{"device_id": id, "action": req.Action, "dispatched_ws": sent})
+}
+
+func (s *Server) handleDeviceScreenshotUpload(w http.ResponseWriter, r *http.Request) {
+	dev := r.Context().Value(ctxDevice).(*db.Device)
+	rawBody, _ := r.Context().Value(ctxRawBody).([]byte)
+	var req struct {
+		ImageB64 string `json:"image_b64"`
+	}
+	if err := json.Unmarshal(rawBody, &req); err != nil || req.ImageB64 == "" {
+		writeError(w, http.StatusBadRequest, "image_b64 required")
+		return
+	}
+	if err := s.repo.SaveDeviceScreenshot(r.Context(), dev.ID, req.ImageB64); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.hub.BroadcastDashboard("screenshot_updated", map[string]string{"device_id": dev.ID})
+	writeJSON(w, http.StatusAccepted, map[string]string{"status": "saved"})
+}
+
+func (s *Server) handleDeviceProofOfPlay(w http.ResponseWriter, r *http.Request) {
+	dev := r.Context().Value(ctxDevice).(*db.Device)
+	rawBody, _ := r.Context().Value(ctxRawBody).([]byte)
+	var records []protocol.ProofOfPlayRecord
+	if err := json.Unmarshal(rawBody, &records); err != nil {
+		writeError(w, http.StatusBadRequest, "expected array of proof-of-play records")
+		return
+	}
+	for i := range records {
+		records[i].DeviceID = dev.ID
+	}
+	if err := s.repo.InsertProofOfPlayBatch(r.Context(), dev.WorkspaceID, records); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]int{"recorded": len(records)})
+}
+
+func (s *Server) handleListProofOfPlay(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	deviceID := r.URL.Query().Get("device_id")
+	format := r.URL.Query().Get("format")
+	items, err := s.repo.ListProofOfPlay(r.Context(), claims.WorkspaceID, deviceID, 500)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if items == nil {
+		items = []protocol.ProofOfPlayRecord{}
+	}
+	if strings.EqualFold(format, "csv") {
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename="whysignage-proof-of-play.csv"`)
+		cw := csv.NewWriter(w)
+		_ = cw.Write([]string{"id", "device_id", "zone_id", "media_id", "filename", "started_at_utc", "ended_at_utc", "played_ms"})
+		for _, rec := range items {
+			_ = cw.Write([]string{
+				rec.ID, rec.DeviceID, rec.ZoneID, rec.MediaID, rec.Filename,
+				rec.StartedAtUTC, rec.EndedAtUTC, fmt.Sprintf("%d", rec.PlayedMs),
+			})
+		}
+		cw.Flush()
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) handleDeviceInteractions(w http.ResponseWriter, r *http.Request) {
+	dev := r.Context().Value(ctxDevice).(*db.Device)
+	rawBody, _ := r.Context().Value(ctxRawBody).([]byte)
+	var records []protocol.TouchInteractionRecord
+	if err := json.Unmarshal(rawBody, &records); err != nil {
+		writeError(w, http.StatusBadRequest, "expected array of touch interactions")
+		return
+	}
+	for i := range records {
+		records[i].DeviceID = dev.ID
+	}
+	if err := s.repo.InsertTouchInteractionsBatch(r.Context(), dev.WorkspaceID, records); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]int{"recorded": len(records)})
+}
+
+func (s *Server) handleInteractionAnalytics(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	items, err := s.repo.ListTouchInteractions(r.Context(), claims.WorkspaceID, 500)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	byZone := map[string]int{}
+	byDeeplink := map[string]int{}
+	var sessionTotal, sessionCount int64
+	for _, it := range items {
+		byZone[it.ZoneID]++
+		if it.DeeplinkURI != "" {
+			byDeeplink[it.DeeplinkURI]++
+		}
+		if it.SessionDurationMs > 0 {
+			sessionTotal += it.SessionDurationMs
+			sessionCount++
+		}
+	}
+	var avgSessionMs int64
+	if sessionCount > 0 {
+		avgSessionMs = sessionTotal / sessionCount
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"total_events":       len(items),
+		"avg_session_ms":     avgSessionMs,
+		"by_zone":            byZone,
+		"by_deeplink":        byDeeplink,
+		"recent_events":      items,
+	})
+}
+
+func (s *Server) handlePluginStoreCatalog(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query().Get("q")
+	cat := r.URL.Query().Get("category")
+	writeJSON(w, http.StatusOK, pluginstore.Search(q, cat))
+}
+
+func (s *Server) handleListInstalledPlugins(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	items, err := s.repo.ListInstalledPlugins(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if items == nil {
+		items = []db.InstalledPlugin{}
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) handleInstallPlugin(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	var req struct {
+		PluginID string           `json:"plugin_id"`
+		Manifest *plugin.Manifest `json:"manifest"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	var man plugin.Manifest
+	verifiedOfficial := false
+	if req.PluginID != "" {
+		entry, ok := pluginstore.FindByID(req.PluginID)
+		if !ok {
+			writeError(w, http.StatusNotFound, "plugin not found in store")
+			return
+		}
+		man = entry.Manifest
+		verifiedOfficial = entry.VerifiedOfficial
+	} else if req.Manifest != nil {
+		man = *req.Manifest
+	} else {
+		writeError(w, http.StatusBadRequest, "plugin_id or manifest required")
+		return
+	}
+	if err := man.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	manRaw, _ := json.Marshal(man)
+	wasmSHA := ""
+	if man.Layers.BackendWASM != nil {
+		wasmSHA = man.Layers.BackendWASM.SHA256
+	}
+	installed := &db.InstalledPlugin{
+		ID:               man.ID,
+		WorkspaceID:      claims.WorkspaceID,
+		Name:             man.Name,
+		Version:          man.Version,
+		Author:           man.Author,
+		License:          man.License,
+		VerifiedOfficial: verifiedOfficial,
+		Enabled:          true,
+		ManifestJSON:     string(manRaw),
+		ConfigJSON:       "{}",
+		WASMSHA256:       wasmSHA,
+	}
+	if err := s.repo.UpsertInstalledPlugin(r.Context(), installed); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: claims.WorkspaceID,
+		ActorID:     claims.UserID,
+		Action:      "PLUGIN_INSTALLED",
+		TargetType:  "plugin",
+		TargetID:    installed.ID,
+	})
+	writeJSON(w, http.StatusCreated, installed)
+}
+
+func (s *Server) handleUpdatePluginConfig(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req struct {
+		Config json.RawMessage `json:"config"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Config) == 0 {
+		writeError(w, http.StatusBadRequest, "config json required")
+		return
+	}
+	if err := s.repo.UpdatePluginConfig(r.Context(), id, string(req.Config)); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"id": id, "status": "updated"})
+}
+
+func (s *Server) handleTogglePlugin(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if err := s.repo.TogglePlugin(r.Context(), id, req.Enabled); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": id, "enabled": req.Enabled})
+}
+
+func (s *Server) handleUninstallPlugin(w http.ResponseWriter, r *http.Request) {
+	if err := s.repo.DeleteInstalledPlugin(r.Context(), r.PathValue("id")); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleListOTAReleases(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	items, err := s.repo.ListOTAReleases(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if items == nil {
+		items = []db.OTARelease{}
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) handleUploadOTARelease(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	if err := r.ParseMultipartForm(256 << 20); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid multipart payload")
+		return
+	}
+	file, _, err := r.FormFile("file")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "missing 'file' binary")
+		return
+	}
+	defer file.Close()
+
+	channel := strings.TrimSpace(r.FormValue("channel"))
+	if channel == "" {
+		channel = "stable"
+	}
+	version := strings.TrimSpace(r.FormValue("version"))
+	osType := strings.TrimSpace(r.FormValue("os_type"))
+	arch := strings.TrimSpace(r.FormValue("arch"))
+	if version == "" || osType == "" || arch == "" {
+		writeError(w, http.StatusBadRequest, "version, os_type and arch are required")
+		return
+	}
+
+	blobMeta, err := s.cas.Put(r.Context(), file)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	wsModel, err := s.repo.GetDefaultWorkspace(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	privBytes, _ := wscrypto.DecodeBase64(wsModel.ServerPrivEd25519)
+	relID := "ota-" + blobMeta.SHA256[:8]
+	env, err := protocol.SignOTAManifest(protocol.OTAReleaseManifest{
+		ReleaseID:    relID,
+		Channel:      channel,
+		Version:      version,
+		OSType:       osType,
+		Arch:         arch,
+		BinarySHA256: blobMeta.SHA256,
+		SizeBytes:    blobMeta.SizeBytes,
+		DownloadPath: "/api/v1/device/blobs/" + blobMeta.SHA256,
+		ReleaseNotes: r.FormValue("release_notes"),
+	}, ed25519.PrivateKey(privBytes))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	rel := &db.OTARelease{
+		ID:           relID,
+		WorkspaceID:  claims.WorkspaceID,
+		Channel:      channel,
+		Version:      version,
+		OSType:       osType,
+		Arch:         arch,
+		BinarySHA256: blobMeta.SHA256,
+		SizeBytes:    blobMeta.SizeBytes,
+		ReleaseNotes: r.FormValue("release_notes"),
+		SignatureB64: env.SignatureB64,
+	}
+	if err := s.repo.CreateOTARelease(r.Context(), rel); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, rel)
+}
+
+func (s *Server) handleDeleteOTARelease(w http.ResponseWriter, r *http.Request) {
+	if err := s.repo.DeleteOTARelease(r.Context(), r.PathValue("id")); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleDeviceLatestOTA(w http.ResponseWriter, r *http.Request) {
+	dev := r.Context().Value(ctxDevice).(*db.Device)
+	wsModel, err := s.repo.GetDefaultWorkspace(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	channel := dev.OTAChannel
+	if channel == "" {
+		channel = "stable"
+	}
+	osType := r.URL.Query().Get("os")
+	if osType == "" {
+		osType = dev.OSType
+	}
+	arch := r.URL.Query().Get("arch")
+	if arch == "" {
+		arch = "amd64"
+	}
+	rel, err := s.repo.LatestOTARelease(r.Context(), wsModel.ID, channel, osType, arch)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "no ota release available")
+		return
+	}
+	privBytes, _ := wscrypto.DecodeBase64(wsModel.ServerPrivEd25519)
+	env, err := protocol.SignOTAManifest(protocol.OTAReleaseManifest{
+		ReleaseID:    rel.ID,
+		Channel:      rel.Channel,
+		Version:      rel.Version,
+		OSType:       rel.OSType,
+		Arch:         rel.Arch,
+		BinarySHA256: rel.BinarySHA256,
+		SizeBytes:    rel.SizeBytes,
+		DownloadPath: "/api/v1/device/blobs/" + rel.BinarySHA256,
+		ReleaseNotes: rel.ReleaseNotes,
+		IssuedAtUTC:  rel.CreatedAt,
+	}, ed25519.PrivateKey(privBytes))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, env)
+}

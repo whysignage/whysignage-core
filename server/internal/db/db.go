@@ -109,6 +109,14 @@ func (d *DB) QueryRow(ctx context.Context, query string, args ...any) *sql.Row {
 }
 
 func (d *DB) migrate(ctx context.Context) error {
+	if _, err := d.SQL.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			version TEXT PRIMARY KEY,
+			applied_at TEXT NOT NULL
+		)`); err != nil {
+		return fmt.Errorf("create schema_migrations: %w", err)
+	}
+
 	dir := "migrations/" + d.Dialect
 	entries, err := migrationsFS.ReadDir(dir)
 	if err != nil {
@@ -123,12 +131,22 @@ func (d *DB) migrate(ctx context.Context) error {
 	sort.Strings(files)
 
 	for _, name := range files {
+		var count int
+		if err := d.QueryRow(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = ?`, name).Scan(&count); err != nil {
+			return fmt.Errorf("check migration %s: %w", name, err)
+		}
+		if count > 0 {
+			continue
+		}
 		raw, err := migrationsFS.ReadFile(dir + "/" + name)
 		if err != nil {
 			return err
 		}
 		if _, err := d.SQL.ExecContext(ctx, string(raw)); err != nil {
 			return fmt.Errorf("apply migration %s: %w", name, err)
+		}
+		if _, err := d.Exec(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, CURRENT_TIMESTAMP)`, name); err != nil {
+			return fmt.Errorf("record migration %s: %w", name, err)
 		}
 	}
 	return nil

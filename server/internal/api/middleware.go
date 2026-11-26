@@ -14,6 +14,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
 	"github.com/whysignage/whysignage-core/server/internal/db"
+	"github.com/whysignage/whysignage-core/server/internal/rbac"
 )
 
 type ctxKey string
@@ -29,6 +30,7 @@ type UserClaims struct {
 	WorkspaceID string `json:"wid"`
 	Email       string `json:"email"`
 	Role        string `json:"role"`
+	RoleID      string `json:"rid,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -73,6 +75,7 @@ func (s *Server) signJWT(u *db.User) (string, error) {
 		WorkspaceID: u.WorkspaceID,
 		Email:       u.Email,
 		Role:        u.Role,
+		RoleID:      u.RoleID,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   u.ID,
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
@@ -117,6 +120,43 @@ func (s *Server) requireUser(next http.HandlerFunc) http.HandlerFunc {
 		ctx := context.WithValue(r.Context(), ctxUserClaims, claims)
 		next(w, r.WithContext(ctx))
 	}
+}
+
+func (s *Server) isAdminUser(r *http.Request, claims *UserClaims) bool {
+	if claims.Role == "super_admin" || claims.Role == "admin" {
+		return true
+	}
+	if claims.RoleID != "" {
+		if roleObj, err := s.repo.GetRole(r.Context(), claims.RoleID); err == nil {
+			return rbac.HasPermission(roleObj.Permissions, rbac.PermAll) || rbac.HasPermission(roleObj.Permissions, rbac.PermUsersManage)
+		}
+	}
+	return false
+}
+
+func (s *Server) requirePermission(perm string, next http.HandlerFunc) http.HandlerFunc {
+	return s.requireUser(func(w http.ResponseWriter, r *http.Request) {
+		claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+		if claims.Role == "super_admin" {
+			next(w, r)
+			return
+		}
+		var perms []string
+		if claims.RoleID != "" {
+			if roleObj, err := s.repo.GetRole(r.Context(), claims.RoleID); err == nil {
+				perms = roleObj.Permissions
+			}
+		} else if claims.Role != "" {
+			if roleObj, err := s.repo.GetRoleBySlug(r.Context(), claims.WorkspaceID, claims.Role); err == nil {
+				perms = roleObj.Permissions
+			}
+		}
+		if !rbac.HasPermission(perms, perm) {
+			writeError(w, http.StatusForbidden, "missing required permission: "+perm)
+			return
+		}
+		next(w, r)
+	})
 }
 
 // requireDevice authenticates paired or pending devices using Ed25519 request signatures.

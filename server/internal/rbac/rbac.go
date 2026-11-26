@@ -1,0 +1,144 @@
+package rbac
+
+import (
+	"fmt"
+
+	"github.com/whysignage/whysignage-core/pkg/protocol"
+)
+
+const (
+	PermAll             = "*"
+	PermDevicesRead     = "devices.read"
+	PermDevicesWrite    = "devices.write"
+	PermDevicesApprove  = "devices.approve"
+	PermMediaRead       = "media.read"
+	PermMediaWrite      = "media.write"
+	PermTemplatesRead   = "templates.read"
+	PermTemplatesWrite  = "templates.write"
+	PermPlaylistsRead   = "playlists.read"
+	PermPlaylistsWrite  = "playlists.write"
+	PermApprovalsReview = "approvals.review"
+	PermPluginsManage   = "plugins.manage"
+	PermOTAManage       = "ota.manage"
+	PermAnalyticsRead   = "analytics.read"
+	PermUsersManage     = "users.manage"
+	PermWorkspaceManage = "workspace.manage"
+)
+
+// RoleSeed describes one of the 6 default RBAC system roles.
+type RoleSeed struct {
+	ID          string
+	Name        string
+	Slug        string
+	Permissions []string
+}
+
+// DefaultRoles defines the 6 standard RBAC roles from Section 4.2.
+func DefaultRoles() []RoleSeed {
+	return []RoleSeed{
+		{
+			ID:          "role-super-admin",
+			Name:        "Super Admin",
+			Slug:        "super_admin",
+			Permissions: []string{PermAll},
+		},
+		{
+			ID:   "role-admin",
+			Name: "Admin",
+			Slug: "admin",
+			Permissions: []string{
+				PermDevicesRead, PermDevicesWrite, PermDevicesApprove,
+				PermMediaRead, PermMediaWrite,
+				PermTemplatesRead, PermTemplatesWrite,
+				PermPlaylistsRead, PermPlaylistsWrite,
+				PermApprovalsReview, PermPluginsManage, PermOTAManage,
+				PermAnalyticsRead, PermUsersManage, PermWorkspaceManage,
+			},
+		},
+		{
+			ID:   "role-editor",
+			Name: "Editor",
+			Slug: "editor",
+			Permissions: []string{
+				PermDevicesRead, PermMediaRead, PermMediaWrite,
+				PermTemplatesRead, PermTemplatesWrite,
+				PermPlaylistsRead, PermPlaylistsWrite,
+				PermAnalyticsRead,
+			},
+		},
+		{
+			ID:   "role-approver",
+			Name: "Revisore / Approver",
+			Slug: "approver",
+			Permissions: []string{
+				PermDevicesRead, PermMediaRead, PermTemplatesRead,
+				PermPlaylistsRead, PermApprovalsReview, PermAnalyticsRead,
+			},
+		},
+		{
+			ID:   "role-tech-operator",
+			Name: "Operatore Tecnico",
+			Slug: "tech_operator",
+			Permissions: []string{
+				PermDevicesRead, PermDevicesWrite, PermDevicesApprove,
+				PermOTAManage, PermAnalyticsRead,
+			},
+		},
+		{
+			ID:   "role-viewer",
+			Name: "Visualizzatore",
+			Slug: "viewer",
+			Permissions: []string{
+				PermDevicesRead, PermMediaRead, PermTemplatesRead,
+				PermPlaylistsRead, PermAnalyticsRead,
+			},
+		},
+	}
+}
+
+// HasPermission returns true if perms grants required (or "*").
+func HasPermission(perms []string, required string) bool {
+	if required == "" {
+		return true
+	}
+	for _, p := range perms {
+		if p == PermAll || p == required {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidateZoneOwnership ensures non-admin editors only modify zones unassigned or owned by their role.
+func ValidateZoneOwnership(userRoleID string, isAdmin bool, existingZones, updatedZones []protocol.ZoneSpec) error {
+	if isAdmin {
+		return nil
+	}
+	existingByID := make(map[string]protocol.ZoneSpec, len(existingZones))
+	for _, z := range existingZones {
+		existingByID[z.ID] = z
+	}
+	for _, next := range updatedZones {
+		prev, existed := existingByID[next.ID]
+		if !existed {
+			continue
+		}
+		if prev.OwnerRoleID != "" && prev.OwnerRoleID != userRoleID {
+			if zoneChanged(prev, next) {
+				return fmt.Errorf("zone %q is owned by role %q", next.Name, prev.OwnerRoleID)
+			}
+		}
+	}
+	return nil
+}
+
+func zoneChanged(a, b protocol.ZoneSpec) bool {
+	return a.Name != b.Name ||
+		a.X != b.X || a.Y != b.Y || a.W != b.W || a.H != b.H ||
+		a.ZIndex != b.ZIndex ||
+		a.AudioEnabled != b.AudioEnabled ||
+		a.Volume != b.Volume ||
+		a.Interactive != b.Interactive ||
+		a.PlaylistID != b.PlaylistID ||
+		a.OwnerRoleID != b.OwnerRoleID
+}

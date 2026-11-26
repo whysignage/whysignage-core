@@ -17,7 +17,9 @@ import (
 	"github.com/whysignage/whysignage-core/pkg/protocol"
 	"github.com/whysignage/whysignage-core/pkg/storage"
 	"github.com/whysignage/whysignage-core/server/internal/db"
+	"github.com/whysignage/whysignage-core/server/internal/notify"
 	"github.com/whysignage/whysignage-core/server/internal/pairing"
+	"github.com/whysignage/whysignage-core/server/internal/rbac"
 	"github.com/whysignage/whysignage-core/server/internal/ws"
 	"github.com/whysignage/whysignage-core/server/webui"
 )
@@ -28,6 +30,7 @@ type Server struct {
 	cas       storage.CASStore
 	pairing   *pairing.Service
 	hub       *ws.Hub
+	notifier  *notify.Dispatcher
 	jwtSecret []byte
 	logger    *slog.Logger
 	upgrader  websocket.Upgrader
@@ -43,6 +46,7 @@ func NewServer(repo *db.Repository, cas storage.CASStore, jwtSecret []byte, logg
 		cas:       cas,
 		pairing:   pairing.NewService(repo),
 		hub:       ws.NewHub(repo, logger),
+		notifier:  notify.NewDispatcher(logger),
 		jwtSecret: jwtSecret,
 		logger:    logger,
 		upgrader: websocket.Upgrader{
@@ -66,45 +70,48 @@ func (s *Server) Handler() http.Handler {
 
 	// Workspace management
 	mux.HandleFunc("GET /api/v1/workspace", s.requireUser(s.handleGetWorkspace))
-	mux.HandleFunc("PATCH /api/v1/workspace", s.requireUser(s.handleUpdateWorkspace))
-	mux.HandleFunc("POST /api/v1/workspace/pairing-window", s.requireUser(s.handleSetPairingWindow))
+	mux.HandleFunc("PATCH /api/v1/workspace", s.requirePermission(rbac.PermWorkspaceManage, s.handleUpdateWorkspace))
+	mux.HandleFunc("POST /api/v1/workspace/pairing-window", s.requirePermission(rbac.PermDevicesApprove, s.handleSetPairingWindow))
 
 	// Devices & Groups & Enrollment Tokens
-	mux.HandleFunc("GET /api/v1/devices", s.requireUser(s.handleListDevices))
-	mux.HandleFunc("POST /api/v1/devices/{id}/approve", s.requireUser(s.handleApproveDevice))
-	mux.HandleFunc("POST /api/v1/devices/{id}/revoke", s.requireUser(s.handleRevokeDevice))
-	mux.HandleFunc("PATCH /api/v1/devices/{id}", s.requireUser(s.handlePatchDevice))
-	mux.HandleFunc("DELETE /api/v1/devices/{id}", s.requireUser(s.handleDeleteDevice))
+	mux.HandleFunc("GET /api/v1/devices", s.requirePermission(rbac.PermDevicesRead, s.handleListDevices))
+	mux.HandleFunc("POST /api/v1/devices/{id}/approve", s.requirePermission(rbac.PermDevicesApprove, s.handleApproveDevice))
+	mux.HandleFunc("POST /api/v1/devices/{id}/revoke", s.requirePermission(rbac.PermDevicesApprove, s.handleRevokeDevice))
+	mux.HandleFunc("PATCH /api/v1/devices/{id}", s.requirePermission(rbac.PermDevicesWrite, s.handlePatchDevice))
+	mux.HandleFunc("DELETE /api/v1/devices/{id}", s.requirePermission(rbac.PermDevicesWrite, s.handleDeleteDevice))
 
-	mux.HandleFunc("GET /api/v1/groups", s.requireUser(s.handleListGroups))
-	mux.HandleFunc("POST /api/v1/groups", s.requireUser(s.handleCreateGroup))
-	mux.HandleFunc("DELETE /api/v1/groups/{id}", s.requireUser(s.handleDeleteGroup))
+	mux.HandleFunc("GET /api/v1/groups", s.requirePermission(rbac.PermDevicesRead, s.handleListGroups))
+	mux.HandleFunc("POST /api/v1/groups", s.requirePermission(rbac.PermDevicesWrite, s.handleCreateGroup))
+	mux.HandleFunc("DELETE /api/v1/groups/{id}", s.requirePermission(rbac.PermDevicesWrite, s.handleDeleteGroup))
 
-	mux.HandleFunc("GET /api/v1/enrollment-tokens", s.requireUser(s.handleListEnrollmentTokens))
-	mux.HandleFunc("POST /api/v1/enrollment-tokens", s.requireUser(s.handleCreateEnrollmentToken))
-	mux.HandleFunc("DELETE /api/v1/enrollment-tokens/{id}", s.requireUser(s.handleDeleteEnrollmentToken))
+	mux.HandleFunc("GET /api/v1/enrollment-tokens", s.requirePermission(rbac.PermDevicesApprove, s.handleListEnrollmentTokens))
+	mux.HandleFunc("POST /api/v1/enrollment-tokens", s.requirePermission(rbac.PermDevicesApprove, s.handleCreateEnrollmentToken))
+	mux.HandleFunc("DELETE /api/v1/enrollment-tokens/{id}", s.requirePermission(rbac.PermDevicesApprove, s.handleDeleteEnrollmentToken))
 
 	// Media CAS
-	mux.HandleFunc("GET /api/v1/media", s.requireUser(s.handleListMedia))
-	mux.HandleFunc("POST /api/v1/media", s.requireUser(s.handleUploadMedia))
-	mux.HandleFunc("GET /api/v1/media/{id}/content", s.requireUser(s.handleMediaContent))
-	mux.HandleFunc("DELETE /api/v1/media/{id}", s.requireUser(s.handleDeleteMedia))
+	mux.HandleFunc("GET /api/v1/media", s.requirePermission(rbac.PermMediaRead, s.handleListMedia))
+	mux.HandleFunc("POST /api/v1/media", s.requirePermission(rbac.PermMediaWrite, s.handleUploadMedia))
+	mux.HandleFunc("GET /api/v1/media/{id}/content", s.requirePermission(rbac.PermMediaRead, s.handleMediaContent))
+	mux.HandleFunc("DELETE /api/v1/media/{id}", s.requirePermission(rbac.PermMediaWrite, s.handleDeleteMedia))
 
 	// Templates & Playlists & Publish
-	mux.HandleFunc("GET /api/v1/templates", s.requireUser(s.handleListTemplates))
-	mux.HandleFunc("POST /api/v1/templates", s.requireUser(s.handleCreateTemplate))
-	mux.HandleFunc("GET /api/v1/templates/{id}", s.requireUser(s.handleGetTemplate))
-	mux.HandleFunc("PUT /api/v1/templates/{id}", s.requireUser(s.handleUpdateTemplate))
-	mux.HandleFunc("DELETE /api/v1/templates/{id}", s.requireUser(s.handleDeleteTemplate))
+	mux.HandleFunc("GET /api/v1/templates", s.requirePermission(rbac.PermTemplatesRead, s.handleListTemplates))
+	mux.HandleFunc("POST /api/v1/templates", s.requirePermission(rbac.PermTemplatesWrite, s.handleCreateTemplate))
+	mux.HandleFunc("GET /api/v1/templates/{id}", s.requirePermission(rbac.PermTemplatesRead, s.handleGetTemplate))
+	mux.HandleFunc("PUT /api/v1/templates/{id}", s.requirePermission(rbac.PermTemplatesWrite, s.handleUpdateTemplate))
+	mux.HandleFunc("DELETE /api/v1/templates/{id}", s.requirePermission(rbac.PermTemplatesWrite, s.handleDeleteTemplate))
 
-	mux.HandleFunc("GET /api/v1/playlists", s.requireUser(s.handleListPlaylists))
-	mux.HandleFunc("POST /api/v1/playlists", s.requireUser(s.handleCreatePlaylist))
-	mux.HandleFunc("GET /api/v1/playlists/{id}", s.requireUser(s.handleGetPlaylist))
-	mux.HandleFunc("PUT /api/v1/playlists/{id}", s.requireUser(s.handleUpdatePlaylist))
-	mux.HandleFunc("DELETE /api/v1/playlists/{id}", s.requireUser(s.handleDeletePlaylist))
+	mux.HandleFunc("GET /api/v1/playlists", s.requirePermission(rbac.PermPlaylistsRead, s.handleListPlaylists))
+	mux.HandleFunc("POST /api/v1/playlists", s.requirePermission(rbac.PermPlaylistsWrite, s.handleCreatePlaylist))
+	mux.HandleFunc("GET /api/v1/playlists/{id}", s.requirePermission(rbac.PermPlaylistsRead, s.handleGetPlaylist))
+	mux.HandleFunc("PUT /api/v1/playlists/{id}", s.requirePermission(rbac.PermPlaylistsWrite, s.handleUpdatePlaylist))
+	mux.HandleFunc("DELETE /api/v1/playlists/{id}", s.requirePermission(rbac.PermPlaylistsWrite, s.handleDeletePlaylist))
 
-	mux.HandleFunc("POST /api/v1/publish", s.requireUser(s.handlePublish))
-	mux.HandleFunc("GET /api/v1/audit-logs", s.requireUser(s.handleListAuditLogs))
+	mux.HandleFunc("POST /api/v1/publish", s.requirePermission(rbac.PermTemplatesWrite, s.handlePublish))
+	mux.HandleFunc("GET /api/v1/audit-logs", s.requirePermission(rbac.PermAnalyticsRead, s.handleListAuditLogs))
+
+	// Phase 2 routes (RBAC, Approvals, Timed Overrides, Fleet Map, Analytics, Plugin Store, OTA)
+	s.registerPhase2Routes(mux)
 
 	// Authenticated Device endpoints
 	mux.HandleFunc("GET /api/v1/device/manifest", s.requireDevice(false, s.handleDeviceManifest))
@@ -745,6 +752,12 @@ func (s *Server) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
+	if prev, err := s.repo.GetTemplate(r.Context(), id); err == nil {
+		if err := rbac.ValidateZoneOwnership(claims.RoleID, s.isAdminUser(r, claims), prev.Zones, t.Zones); err != nil {
+			writeError(w, http.StatusForbidden, err.Error())
+			return
+		}
+	}
 	t.ID = id
 	t.WorkspaceID = claims.WorkspaceID
 	if t.Width <= 0 {
@@ -970,6 +983,49 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Include active Phase 2 ZoneOverrides targeting this device
+	var zoneOverrides []protocol.ZoneOverrideSpec
+	if allOverrides, err := s.repo.ListZoneOverrides(r.Context(), wsModel.ID); err == nil {
+		for _, ov := range allOverrides {
+			if !ov.Enabled {
+				continue
+			}
+			if len(ov.TargetDeviceIDs) > 0 && !containsStr(ov.TargetDeviceIDs, dev.ID) {
+				continue
+			}
+			zoneOverrides = append(zoneOverrides, protocol.ZoneOverrideSpec{
+				ID:             ov.ID,
+				Name:           ov.Name,
+				ZoneID:         ov.ZoneID,
+				MediaID:        ov.MediaID,
+				Type:           ov.MediaType,
+				URL:            ov.URL,
+				StartTimeUTC:   ov.StartTimeUTC,
+				EndTimeUTC:     ov.EndTimeUTC,
+				RecurrenceRule: ov.RecurrenceRule,
+				DailyStartHHMM: ov.DailyStartHHMM,
+				DailyEndHHMM:   ov.DailyEndHHMM,
+				Priority:       ov.Priority,
+				Enabled:        ov.Enabled,
+			})
+			if ov.MediaID != "" {
+				if _, exists := assetMap[ov.MediaID]; !exists {
+					if asset, err := s.repo.GetMediaAsset(r.Context(), ov.MediaID); err == nil {
+						assetMap[ov.MediaID] = protocol.AssetSpec{
+							ID:           asset.ID,
+							Filename:     asset.Filename,
+							MimeType:     asset.MimeType,
+							SizeBytes:    asset.SizeBytes,
+							DurationMs:   asset.DurationMs,
+							SHA256Hash:   asset.SHA256Hash,
+							DownloadPath: "/api/v1/device/blobs/" + asset.SHA256Hash,
+						}
+					}
+				}
+			}
+		}
+	}
+
 	assets := make([]protocol.AssetSpec, 0, len(assetMap))
 	for _, a := range assetMap {
 		assets = append(assets, a)
@@ -979,14 +1035,16 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	manifest := protocol.Manifest{
-		Version:     1,
-		ManifestID:  fmt.Sprintf("man-%d", time.Now().UTC().UnixMilli()),
-		WorkspaceID: wsModel.ID,
-		DeviceID:    dev.ID,
-		IssuedAtUTC: time.Now().UTC().Format(time.RFC3339),
-		Template:    tplSpec,
-		Playlists:   playlists,
-		Assets:      assets,
+		Version:       1,
+		ManifestID:    fmt.Sprintf("man-%d", time.Now().UTC().UnixMilli()),
+		WorkspaceID:   wsModel.ID,
+		DeviceID:      dev.ID,
+		IssuedAtUTC:   time.Now().UTC().Format(time.RFC3339),
+		Locale:        wsModel.DefaultLocale,
+		Template:      tplSpec,
+		Playlists:     playlists,
+		Assets:        assets,
+		ZoneOverrides: zoneOverrides,
 		Fallback: protocol.FallbackSpec{
 			Mode:  "built_in_brand",
 			Label: wsModel.Name,

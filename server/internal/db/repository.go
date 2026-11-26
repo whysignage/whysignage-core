@@ -36,6 +36,7 @@ type User struct {
 	Name         string `json:"name"`
 	PasswordHash string `json:"-"`
 	Role         string `json:"role"`
+	RoleID       string `json:"role_id"`
 	Locale       string `json:"locale"`
 	CreatedAt    string `json:"created_at"`
 }
@@ -64,10 +65,15 @@ type Device struct {
 	SAS            string `json:"sas,omitempty"`
 	GroupID        string `json:"group_id,omitempty"`
 	TemplateID     string `json:"template_id,omitempty"`
-	Status         string `json:"status"`
-	LastHeartbeat  string `json:"last_heartbeat,omitempty"`
-	TelemetryJSON  string `json:"telemetry_json"`
-	CreatedAt      string `json:"created_at"`
+	Status           string   `json:"status"`
+	LastHeartbeat    string   `json:"last_heartbeat,omitempty"`
+	TelemetryJSON    string   `json:"telemetry_json"`
+	Lat              *float64 `json:"lat,omitempty"`
+	Lng              *float64 `json:"lng,omitempty"`
+	LocationLabel    string   `json:"location_label,omitempty"`
+	OTAChannel       string   `json:"ota_channel"`
+	LastScreenshotAt string   `json:"last_screenshot_at,omitempty"`
+	CreatedAt        string   `json:"created_at"`
 }
 
 type MediaAsset struct {
@@ -143,6 +149,7 @@ func nowRFC3339() string {
 func (r *Repository) EnsureDefaultWorkspace(ctx context.Context) (*Workspace, error) {
 	ws, err := r.GetDefaultWorkspace(ctx)
 	if err == nil {
+		_ = r.EnsureSystemRoles(ctx, ws.ID)
 		return ws, nil
 	}
 	if !errors.Is(err, ErrNotFound) {
@@ -187,6 +194,9 @@ func (r *Repository) EnsureDefaultWorkspace(ctx context.Context) (*Workspace, er
 		ws.MaxPendingDevices, ws.CreatedAt,
 	)
 	if err != nil {
+		return nil, err
+	}
+	if err := r.EnsureSystemRoles(ctx, ws.ID); err != nil {
 		return nil, err
 	}
 	return ws, nil
@@ -240,20 +250,25 @@ func (r *Repository) CreateUser(ctx context.Context, u *User) error {
 	if u.CreatedAt == "" {
 		u.CreatedAt = nowRFC3339()
 	}
+	if u.RoleID == "" && u.Role != "" {
+		if roleObj, err := r.GetRoleBySlug(ctx, u.WorkspaceID, u.Role); err == nil {
+			u.RoleID = roleObj.ID
+		}
+	}
 	_, err := r.db.Exec(ctx, `
-		INSERT INTO users (id, workspace_id, email, name, password_hash, role, locale, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		u.ID, u.WorkspaceID, u.Email, u.Name, u.PasswordHash, u.Role, u.Locale, u.CreatedAt,
+		INSERT INTO users (id, workspace_id, email, name, password_hash, role, role_id, locale, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		u.ID, u.WorkspaceID, u.Email, u.Name, u.PasswordHash, u.Role, u.RoleID, u.Locale, u.CreatedAt,
 	)
 	return err
 }
 
 func (r *Repository) GetUserByEmail(ctx context.Context, email string) (*User, error) {
 	row := r.db.QueryRow(ctx, `
-		SELECT id, workspace_id, email, name, password_hash, role, locale, created_at
+		SELECT id, workspace_id, email, name, password_hash, role, COALESCE(role_id, ''), locale, created_at
 		FROM users WHERE email = ?`, email)
 	var u User
-	err := row.Scan(&u.ID, &u.WorkspaceID, &u.Email, &u.Name, &u.PasswordHash, &u.Role, &u.Locale, &u.CreatedAt)
+	err := row.Scan(&u.ID, &u.WorkspaceID, &u.Email, &u.Name, &u.PasswordHash, &u.Role, &u.RoleID, &u.Locale, &u.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -304,13 +319,23 @@ func (r *Repository) UpsertPendingDevice(ctx context.Context, d *Device) error {
 
 func scanDevice(scanner interface{ Scan(dest ...any) error }) (*Device, error) {
 	var d Device
+	var lat, lng sql.NullFloat64
 	err := scanner.Scan(
 		&d.ID, &d.WorkspaceID, &d.Name, &d.Hostname, &d.OSType, &d.Resolution, &d.AppVersion,
 		&d.PairingStatus, &d.PubEd25519, &d.PubX25519, &d.CodeCommitment, &d.CodeExpiresAt,
-		&d.SAS, &d.GroupID, &d.TemplateID, &d.Status, &d.LastHeartbeat, &d.TelemetryJSON, &d.CreatedAt,
+		&d.SAS, &d.GroupID, &d.TemplateID, &d.Status, &d.LastHeartbeat, &d.TelemetryJSON,
+		&lat, &lng, &d.LocationLabel, &d.OTAChannel, &d.LastScreenshotAt, &d.CreatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
+	}
+	if lat.Valid {
+		v := lat.Float64
+		d.Lat = &v
+	}
+	if lng.Valid {
+		v := lng.Float64
+		d.Lng = &v
 	}
 	return &d, err
 }
@@ -318,7 +343,8 @@ func scanDevice(scanner interface{ Scan(dest ...any) error }) (*Device, error) {
 const deviceSelectCols = `
 	id, workspace_id, name, hostname, os_type, resolution, app_version,
 	pairing_status, pub_ed25519, pub_x25519, code_commitment, COALESCE(code_expires_at, ''),
-	sas, COALESCE(group_id, ''), COALESCE(template_id, ''), status, COALESCE(last_heartbeat, ''), telemetry_json, created_at`
+	sas, COALESCE(group_id, ''), COALESCE(template_id, ''), status, COALESCE(last_heartbeat, ''), telemetry_json,
+	lat, lng, COALESCE(location_label, ''), COALESCE(NULLIF(ota_channel, ''), 'stable'), COALESCE(last_screenshot_at, ''), created_at`
 
 func (r *Repository) GetDevice(ctx context.Context, id string) (*Device, error) {
 	row := r.db.QueryRow(ctx, `SELECT `+deviceSelectCols+` FROM devices WHERE id = ?`, id)
