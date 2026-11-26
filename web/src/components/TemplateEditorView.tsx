@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   Copy,
   Eye,
   Layers,
@@ -67,6 +69,22 @@ const LAYOUT_PRESETS: Array<{ id: string; label: string; zones: ZoneSpec[] }> = 
       { id: 'zone-2', name: 'Top-Right', x: 0.5, y: 0, w: 0.5, h: 0.5, z_index: 2, audio_enabled: false, volume: 0, interactive: false, playlist_id: '' },
       { id: 'zone-3', name: 'Bottom-Left', x: 0, y: 0.5, w: 0.5, h: 0.5, z_index: 3, audio_enabled: false, volume: 0, interactive: true, playlist_id: '' },
       { id: 'zone-4', name: 'Bottom-Right', x: 0.5, y: 0.5, w: 0.5, h: 0.5, z_index: 4, audio_enabled: false, volume: 0, interactive: true, playlist_id: '' },
+    ],
+  },
+  {
+    id: 'preset-pip',
+    label: 'Picture-in-Picture (Sfondo + Riquadro)',
+    zones: [
+      { id: 'zone-bg', name: 'Sfondo Fullscreen', x: 0, y: 0, w: 1, h: 1, z_index: 1, audio_enabled: true, volume: 80, interactive: false, playlist_id: '', fit: 'cover', opacity: 1 },
+      { id: 'zone-pip', name: 'Riquadro PiP (Sovrapponibile)', x: 0.64, y: 0.58, w: 0.32, h: 0.36, z_index: 2, audio_enabled: false, volume: 0, interactive: false, playlist_id: '', background: 'transparent', fit: 'contain', opacity: 1 },
+    ],
+  },
+  {
+    id: 'preset-logo',
+    label: 'Sfondo + Logo/Greenscreen Sovraimpresso',
+    zones: [
+      { id: 'zone-base', name: 'Contenuto Base', x: 0, y: 0, w: 1, h: 1, z_index: 1, audio_enabled: true, volume: 80, interactive: false, playlist_id: '', fit: 'cover', opacity: 1 },
+      { id: 'zone-overlay', name: 'Overlay Trasparente / Logo', x: 0.76, y: 0.04, w: 0.2, h: 0.2, z_index: 2, audio_enabled: false, volume: 0, interactive: false, playlist_id: '', background: 'transparent', fit: 'contain', opacity: 1 },
     ],
   },
 ];
@@ -233,6 +251,22 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
   };
 
   const sortedZones = [...zones].sort((a, b) => a.z_index - b.z_index);
+  const layersTopDown = [...sortedZones].reverse();
+
+  const moveZoneLayer = (zoneId: string, deltaVisual: -1 | 1) => {
+    // Visual list is top-to-bottom (highest z_index first); deltaVisual=-1 brings closer to front.
+    const idx = layersTopDown.findIndex((z) => z.id === zoneId);
+    const targetIdx = idx + deltaVisual;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= layersTopDown.length) return;
+    const reorderedTopDown = [...layersTopDown];
+    const [picked] = reorderedTopDown.splice(idx, 1);
+    reorderedTopDown.splice(targetIdx, 0, picked);
+    const zById = new Map<string, number>();
+    reorderedTopDown.forEach((z, i) => {
+      zById.set(z.id, reorderedTopDown.length - i);
+    });
+    commitZones(zones.map((z) => ({ ...z, z_index: zById.get(z.id) ?? z.z_index })));
+  };
 
   return (
     <div className="space-y-6">
@@ -412,8 +446,64 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
           </p>
         </div>
 
-        {/* Zone Inspector */}
+        {/* Zone Inspector & Layers */}
         <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-4">
+          {/* Layer Stacking Panel */}
+          <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-semibold text-white flex items-center gap-1.5">
+                <Layers className="w-3.5 h-3.5 text-indigo-400" />
+                Livelli & Sovrapposizione (Z-Index)
+              </h3>
+              <span className="text-[10px] text-slate-400">Dall’alto verso il basso</span>
+            </div>
+            <div className="space-y-1">
+              {layersTopDown.map((z, idx) => (
+                <div
+                  key={z.id}
+                  onClick={() => setSelectedZoneId(z.id)}
+                  className={`flex items-center justify-between gap-2 rounded-md px-2 py-1 text-[11px] cursor-pointer ${
+                    selectedZoneId === z.id
+                      ? 'bg-indigo-600/30 border border-indigo-500/40 text-white'
+                      : 'bg-slate-900/70 text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  <span className="truncate">
+                    Z:{z.z_index} — {z.name}
+                  </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      aria-label={`Porta sopra ${z.name}`}
+                      disabled={idx === 0}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        moveZoneLayer(z.id, -1);
+                      }}
+                      className="rounded p-0.5 text-slate-400 hover:text-white disabled:opacity-30"
+                      title="Porta in primo piano"
+                    >
+                      <ArrowUp className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Porta sotto ${z.name}`}
+                      disabled={idx === layersTopDown.length - 1}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        moveZoneLayer(z.id, 1);
+                      }}
+                      className="rounded p-0.5 text-slate-400 hover:text-white disabled:opacity-30"
+                      title="Porta sullo sfondo"
+                    >
+                      <ArrowDown className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold text-white flex items-center gap-2">
               <Layers className="w-4 h-4 text-indigo-400" />
@@ -500,6 +590,86 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                   onChange={(e) => updateSelected({ z_index: Number(e.target.value) })}
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
                 />
+              </div>
+
+              {/* Layer Transparency, Fit & Background */}
+              <div className="rounded-lg border border-slate-800 bg-slate-950/80 p-3 space-y-2.5">
+                <div className="font-semibold text-slate-200">
+                  Sovrapposizione, Trasparenza & Adattamento
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-slate-400 mb-1">Adattamento Media (Fit)</label>
+                    <select
+                      aria-label="Adattamento Media Zona"
+                      value={selectedZone.fit || 'cover'}
+                      onChange={(e) =>
+                        updateSelected({ fit: e.target.value as ZoneSpec['fit'] })
+                      }
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-white"
+                    >
+                      <option value="cover">Cover (Riempi)</option>
+                      <option value="contain">Contain (Loghi/Intero)</option>
+                      <option value="fill">Fill (Stira)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 mb-1">Sfondo Zona</label>
+                    <select
+                      aria-label="Sfondo Zona"
+                      value={
+                        !selectedZone.background || selectedZone.background === 'transparent'
+                          ? 'transparent'
+                          : 'solid'
+                      }
+                      onChange={(e) =>
+                        updateSelected({
+                          background: e.target.value === 'transparent' ? 'transparent' : '#000000',
+                        })
+                      }
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-white"
+                    >
+                      <option value="transparent">Trasparente</option>
+                      <option value="solid">Colore Solido</option>
+                    </select>
+                  </div>
+                </div>
+
+                {selectedZone.background && selectedZone.background !== 'transparent' && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-400">Colore Sfondo</span>
+                    <input
+                      type="color"
+                      value={selectedZone.background}
+                      onChange={(e) => updateSelected({ background: e.target.value })}
+                      className="h-7 w-12 rounded border border-slate-700 bg-slate-950"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <div className="flex justify-between text-slate-400 mb-1">
+                    <span>Opacità Livello</span>
+                    <span className="font-mono text-white">
+                      {Math.round((selectedZone.opacity ?? 1) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Opacità Livello Zona"
+                    min={0.1}
+                    max={1}
+                    step={0.05}
+                    value={selectedZone.opacity ?? 1}
+                    onChange={(e) => updateSelected({ opacity: Number(e.target.value) })}
+                    className="w-full"
+                  />
+                </div>
+                <p className="text-[10px] text-slate-500 leading-relaxed">
+                  PNG/SVG con canale alfa, video WebM trasparenti e contenuti con Chroma Key
+                  (Greenscreen) mostrano automaticamente i livelli sottostanti quando lo sfondo
+                  zona è Trasparente.
+                </p>
               </div>
 
               <div className="rounded-lg border border-slate-800 bg-slate-950/80 p-3 space-y-2">
@@ -681,8 +851,15 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
               </button>
             </div>
             <div
-              className="relative w-full bg-black rounded-xl overflow-hidden border border-slate-700"
-              style={{ aspectRatio: `${canvasDim.width} / ${canvasDim.height}` }}
+              className="relative w-full rounded-xl overflow-hidden border border-slate-700"
+              style={{
+                aspectRatio: `${canvasDim.width} / ${canvasDim.height}`,
+                backgroundImage:
+                  'linear-gradient(45deg, #1e293b 25%, transparent 25%), linear-gradient(-45deg, #1e293b 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #1e293b 75%), linear-gradient(-45deg, transparent 75%, #1e293b 75%)',
+                backgroundSize: '18px 18px',
+                backgroundPosition: '0 0, 0 9px, 9px -9px, -9px 0px',
+                backgroundColor: '#020617',
+              }}
             >
               {sortedZones.map((z, idx) => (
                 <div
@@ -693,12 +870,17 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                     width: `${z.w * 100}%`,
                     height: `${z.h * 100}%`,
                     zIndex: z.z_index,
-                    backgroundColor: ZONE_COLORS[idx % ZONE_COLORS.length] + '55',
+                    opacity: z.opacity ?? 1,
+                    backgroundColor:
+                      z.background && z.background !== 'transparent'
+                        ? z.background
+                        : ZONE_COLORS[idx % ZONE_COLORS.length] + '55',
                   }}
                   className="absolute border border-white/30 flex flex-col items-center justify-center p-2 text-center"
                 >
                   <div className="text-xs font-bold text-white">{z.name}</div>
                   <div className="text-[10px] text-slate-200">
+                    Z:{z.z_index} • {z.fit || 'cover'} •{' '}
                     {z.audio_enabled ? `Audio ${z.volume}%` : 'Muto'} •{' '}
                     {z.interactive ? 'Touch' : 'Passivo'}
                   </div>

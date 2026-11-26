@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -77,14 +78,17 @@ type Device struct {
 }
 
 type MediaAsset struct {
-	ID          string `json:"id"`
-	WorkspaceID string `json:"workspace_id"`
-	Filename    string `json:"filename"`
-	MimeType    string `json:"mime_type"`
-	SizeBytes   int64  `json:"size_bytes"`
-	DurationMs  int64  `json:"duration_ms"`
-	SHA256Hash  string `json:"sha256_hash"`
-	CreatedAt   string `json:"created_at"`
+	ID          string                  `json:"id"`
+	WorkspaceID string                  `json:"workspace_id"`
+	Filename    string                  `json:"filename"`
+	MimeType    string                  `json:"mime_type"`
+	SizeBytes   int64                   `json:"size_bytes"`
+	DurationMs  int64                   `json:"duration_ms"`
+	SHA256Hash  string                  `json:"sha256_hash"`
+	Tags        []string                `json:"tags"`
+	ChromaKey   *protocol.ChromaKeySpec `json:"chroma_key,omitempty"`
+	HasAudio    bool                    `json:"has_audio"`
+	CreatedAt   string                  `json:"created_at"`
 }
 
 type Template struct {
@@ -99,14 +103,16 @@ type Template struct {
 }
 
 type Playlist struct {
-	ID            string                      `json:"id"`
-	WorkspaceID   string                      `json:"workspace_id"`
-	Name          string                      `json:"name"`
-	SyncEnabled   bool                        `json:"sync_enabled"`
-	EpochAnchorMs int64                       `json:"epoch_anchor_ms"`
-	Items         []protocol.PlaylistItemSpec `json:"items"`
-	CreatedAt     string                      `json:"created_at"`
-	UpdatedAt     string                      `json:"updated_at"`
+	ID                         string                      `json:"id"`
+	WorkspaceID                string                      `json:"workspace_id"`
+	Name                       string                      `json:"name"`
+	SyncEnabled                bool                        `json:"sync_enabled"`
+	EpochAnchorMs              int64                       `json:"epoch_anchor_ms"`
+	DefaultTransition          string                      `json:"default_transition"`
+	DefaultTransitionDirection string                      `json:"default_transition_direction"`
+	Items                      []protocol.PlaylistItemSpec `json:"items"`
+	CreatedAt                  string                      `json:"created_at"`
+	UpdatedAt                  string                      `json:"updated_at"`
 }
 
 type EnrollmentToken struct {
@@ -509,6 +515,51 @@ func (r *Repository) DeleteEnrollmentToken(ctx context.Context, id string) error
 	return err
 }
 
+// NormalizeMediaTags trims, deduplicates, and preserves non-nil slice for JSON serialization.
+func NormalizeMediaTags(tags []string) []string {
+	out := make([]string, 0, len(tags))
+	seen := make(map[string]struct{}, len(tags))
+	for _, raw := range tags {
+		clean := strings.TrimSpace(raw)
+		if clean == "" {
+			continue
+		}
+		key := strings.ToLower(clean)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, clean)
+	}
+	return out
+}
+
+func scanMediaRow(scan func(dest ...any) error) (MediaAsset, error) {
+	var m MediaAsset
+	var tagsRaw string
+	var chromaRaw string
+	if err := scan(
+		&m.ID, &m.WorkspaceID, &m.Filename, &m.MimeType, &m.SizeBytes,
+		&m.DurationMs, &m.SHA256Hash, &tagsRaw, &chromaRaw, &m.HasAudio, &m.CreatedAt,
+	); err != nil {
+		return MediaAsset{}, err
+	}
+	m.Tags = []string{}
+	if tagsRaw != "" {
+		var parsed []string
+		if json.Unmarshal([]byte(tagsRaw), &parsed) == nil && parsed != nil {
+			m.Tags = NormalizeMediaTags(parsed)
+		}
+	}
+	if chromaRaw != "" {
+		var ck protocol.ChromaKeySpec
+		if json.Unmarshal([]byte(chromaRaw), &ck) == nil {
+			m.ChromaKey = &ck
+		}
+	}
+	return m, nil
+}
+
 func (r *Repository) CreateMediaAsset(ctx context.Context, m *MediaAsset) error {
 	if m.ID == "" {
 		m.ID = "med-" + uuid.NewString()[:8]
@@ -516,17 +567,43 @@ func (r *Repository) CreateMediaAsset(ctx context.Context, m *MediaAsset) error 
 	if m.CreatedAt == "" {
 		m.CreatedAt = nowRFC3339()
 	}
+	m.Tags = NormalizeMediaTags(m.Tags)
+	tagsRaw, _ := json.Marshal(m.Tags)
+	chromaRaw := ""
+	if m.ChromaKey != nil {
+		if b, err := json.Marshal(m.ChromaKey); err == nil {
+			chromaRaw = string(b)
+		}
+	}
 	_, err := r.db.Exec(ctx, `
-		INSERT INTO media_assets (id, workspace_id, filename, mime_type, size_bytes, duration_ms, sha256_hash, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		m.ID, m.WorkspaceID, m.Filename, m.MimeType, m.SizeBytes, m.DurationMs, m.SHA256Hash, m.CreatedAt,
+		INSERT INTO media_assets (id, workspace_id, filename, mime_type, size_bytes, duration_ms, sha256_hash, tags_json, chroma_key_json, has_audio, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.ID, m.WorkspaceID, m.Filename, m.MimeType, m.SizeBytes, m.DurationMs, m.SHA256Hash,
+		string(tagsRaw), chromaRaw, m.HasAudio, m.CreatedAt,
+	)
+	return err
+}
+
+func (r *Repository) UpdateMediaAsset(ctx context.Context, m *MediaAsset) error {
+	m.Tags = NormalizeMediaTags(m.Tags)
+	tagsRaw, _ := json.Marshal(m.Tags)
+	chromaRaw := ""
+	if m.ChromaKey != nil {
+		if b, err := json.Marshal(m.ChromaKey); err == nil {
+			chromaRaw = string(b)
+		}
+	}
+	_, err := r.db.Exec(ctx, `
+		UPDATE media_assets SET tags_json = ?, duration_ms = ?, has_audio = ?, chroma_key_json = ? WHERE id = ?`,
+		string(tagsRaw), m.DurationMs, m.HasAudio, chromaRaw, m.ID,
 	)
 	return err
 }
 
 func (r *Repository) ListMediaAssets(ctx context.Context, workspaceID string) ([]MediaAsset, error) {
 	rows, err := r.db.Query(ctx, `
-		SELECT id, workspace_id, filename, mime_type, size_bytes, duration_ms, sha256_hash, created_at
+		SELECT id, workspace_id, filename, mime_type, size_bytes, duration_ms, sha256_hash,
+		       COALESCE(tags_json, '[]'), COALESCE(chroma_key_json, ''), COALESCE(has_audio, 0), created_at
 		FROM media_assets WHERE workspace_id = ? ORDER BY created_at DESC`, workspaceID)
 	if err != nil {
 		return nil, err
@@ -534,8 +611,8 @@ func (r *Repository) ListMediaAssets(ctx context.Context, workspaceID string) ([
 	defer rows.Close()
 	var out []MediaAsset
 	for rows.Next() {
-		var m MediaAsset
-		if err := rows.Scan(&m.ID, &m.WorkspaceID, &m.Filename, &m.MimeType, &m.SizeBytes, &m.DurationMs, &m.SHA256Hash, &m.CreatedAt); err != nil {
+		m, err := scanMediaRow(rows.Scan)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -545,14 +622,17 @@ func (r *Repository) ListMediaAssets(ctx context.Context, workspaceID string) ([
 
 func (r *Repository) GetMediaAsset(ctx context.Context, id string) (*MediaAsset, error) {
 	row := r.db.QueryRow(ctx, `
-		SELECT id, workspace_id, filename, mime_type, size_bytes, duration_ms, sha256_hash, created_at
+		SELECT id, workspace_id, filename, mime_type, size_bytes, duration_ms, sha256_hash,
+		       COALESCE(tags_json, '[]'), COALESCE(chroma_key_json, ''), COALESCE(has_audio, 0), created_at
 		FROM media_assets WHERE id = ?`, id)
-	var m MediaAsset
-	err := row.Scan(&m.ID, &m.WorkspaceID, &m.Filename, &m.MimeType, &m.SizeBytes, &m.DurationMs, &m.SHA256Hash, &m.CreatedAt)
+	m, err := scanMediaRow(row.Scan)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
-	return &m, err
+	if err != nil {
+		return nil, err
+	}
+	return &m, nil
 }
 
 func (r *Repository) DeleteMediaAsset(ctx context.Context, id string) error {
@@ -639,30 +719,39 @@ func (r *Repository) SavePlaylist(ctx context.Context, p *Playlist) error {
 	if p.EpochAnchorMs == 0 {
 		p.EpochAnchorMs = 1767225600000
 	}
+	if p.DefaultTransition == "" {
+		p.DefaultTransition = "fade"
+	}
+	if p.DefaultTransitionDirection == "" {
+		p.DefaultTransitionDirection = "left"
+	}
 	if p.ID == "" {
 		p.ID = "pl-" + uuid.NewString()[:8]
 		p.CreatedAt = now
 		p.UpdatedAt = now
 		_, err = r.db.Exec(ctx, `
-			INSERT INTO playlists (id, workspace_id, name, sync_enabled, epoch_anchor_ms, items_json, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			p.ID, p.WorkspaceID, p.Name, p.SyncEnabled, p.EpochAnchorMs, string(itemsRaw), p.CreatedAt, p.UpdatedAt)
+			INSERT INTO playlists (id, workspace_id, name, sync_enabled, epoch_anchor_ms, default_transition, default_transition_direction, items_json, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			p.ID, p.WorkspaceID, p.Name, p.SyncEnabled, p.EpochAnchorMs, p.DefaultTransition, p.DefaultTransitionDirection, string(itemsRaw), p.CreatedAt, p.UpdatedAt)
 		return err
 	}
 	p.UpdatedAt = now
 	_, err = r.db.Exec(ctx, `
-		UPDATE playlists SET name = ?, sync_enabled = ?, epoch_anchor_ms = ?, items_json = ?, updated_at = ? WHERE id = ?`,
-		p.Name, p.SyncEnabled, p.EpochAnchorMs, string(itemsRaw), p.UpdatedAt, p.ID)
+		UPDATE playlists SET name = ?, sync_enabled = ?, epoch_anchor_ms = ?, default_transition = ?, default_transition_direction = ?, items_json = ?, updated_at = ? WHERE id = ?`,
+		p.Name, p.SyncEnabled, p.EpochAnchorMs, p.DefaultTransition, p.DefaultTransitionDirection, string(itemsRaw), p.UpdatedAt, p.ID)
 	return err
 }
 
 func (r *Repository) GetPlaylist(ctx context.Context, id string) (*Playlist, error) {
 	row := r.db.QueryRow(ctx, `
-		SELECT id, workspace_id, name, sync_enabled, epoch_anchor_ms, items_json, created_at, updated_at
+		SELECT id, workspace_id, name, sync_enabled, epoch_anchor_ms,
+		       COALESCE(NULLIF(default_transition, ''), 'fade'),
+		       COALESCE(NULLIF(default_transition_direction, ''), 'left'),
+		       items_json, created_at, updated_at
 		FROM playlists WHERE id = ?`, id)
 	var p Playlist
 	var itemsRaw string
-	err := row.Scan(&p.ID, &p.WorkspaceID, &p.Name, &p.SyncEnabled, &p.EpochAnchorMs, &itemsRaw, &p.CreatedAt, &p.UpdatedAt)
+	err := row.Scan(&p.ID, &p.WorkspaceID, &p.Name, &p.SyncEnabled, &p.EpochAnchorMs, &p.DefaultTransition, &p.DefaultTransitionDirection, &itemsRaw, &p.CreatedAt, &p.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -677,7 +766,10 @@ func (r *Repository) GetPlaylist(ctx context.Context, id string) (*Playlist, err
 
 func (r *Repository) ListPlaylists(ctx context.Context, workspaceID string) ([]Playlist, error) {
 	rows, err := r.db.Query(ctx, `
-		SELECT id, workspace_id, name, sync_enabled, epoch_anchor_ms, items_json, created_at, updated_at
+		SELECT id, workspace_id, name, sync_enabled, epoch_anchor_ms,
+		       COALESCE(NULLIF(default_transition, ''), 'fade'),
+		       COALESCE(NULLIF(default_transition_direction, ''), 'left'),
+		       items_json, created_at, updated_at
 		FROM playlists WHERE workspace_id = ? ORDER BY updated_at DESC`, workspaceID)
 	if err != nil {
 		return nil, err
@@ -687,7 +779,7 @@ func (r *Repository) ListPlaylists(ctx context.Context, workspaceID string) ([]P
 	for rows.Next() {
 		var p Playlist
 		var itemsRaw string
-		if err := rows.Scan(&p.ID, &p.WorkspaceID, &p.Name, &p.SyncEnabled, &p.EpochAnchorMs, &itemsRaw, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.WorkspaceID, &p.Name, &p.SyncEnabled, &p.EpochAnchorMs, &p.DefaultTransition, &p.DefaultTransitionDirection, &itemsRaw, &p.CreatedAt, &p.UpdatedAt); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(itemsRaw), &p.Items); err != nil {

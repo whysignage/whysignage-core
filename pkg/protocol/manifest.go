@@ -106,19 +106,21 @@ type TemplateSpec struct {
 
 // ZoneSpec defines an individual zone inside a template, with normalized/pixel coordinates and per-zone audio.
 type ZoneSpec struct {
-	ID             string   `json:"id"`
-	Name           string   `json:"name"`
-	X              float64  `json:"x"`
-	Y              float64  `json:"y"`
-	W              float64  `json:"w"`
-	H              float64  `json:"h"`
-	ZIndex         int      `json:"z_index"`
-	Rotation       float64  `json:"rotation,omitempty"`
-	AudioEnabled   bool     `json:"audio_enabled"`
-	Volume         int      `json:"volume"`
-	Interactive    bool     `json:"interactive"`
-	PlaylistID     string   `json:"playlist_id"`
+	ID                   string   `json:"id"`
+	Name                 string   `json:"name"`
+	X                    float64  `json:"x"`
+	Y                    float64  `json:"y"`
+	W                    float64  `json:"w"`
+	H                    float64  `json:"h"`
+	ZIndex               int      `json:"z_index"`
+	Rotation             float64  `json:"rotation,omitempty"`
+	AudioEnabled         bool     `json:"audio_enabled"`
+	Volume               int      `json:"volume"`
+	Interactive          bool     `json:"interactive"`
+	PlaylistID           string   `json:"playlist_id"`
 	Background           string   `json:"background,omitempty"`
+	Fit                  string   `json:"fit,omitempty"`     // "cover", "contain", "fill"
+	Opacity              *float64 `json:"opacity,omitempty"` // 0.0 .. 1.0 (default 1.0)
 	AllowedActions       []string `json:"allowed_actions,omitempty"`
 	OwnerRoleID          string   `json:"owner_role_id,omitempty"`
 	ApprovalPolicy       string   `json:"approval_policy,omitempty"` // none, single, quorum, unanimous
@@ -130,11 +132,13 @@ type ZoneSpec struct {
 
 // PlaylistSpec defines an ordered media/web playlist with optional NTP/Epoch deterministic sync.
 type PlaylistSpec struct {
-	ID            string             `json:"id"`
-	Name          string             `json:"name"`
-	SyncEnabled   bool               `json:"sync_enabled"`
-	EpochAnchorMs int64              `json:"epoch_anchor_ms"`
-	Items         []PlaylistItemSpec `json:"items"`
+	ID                         string             `json:"id"`
+	Name                       string             `json:"name"`
+	SyncEnabled                bool               `json:"sync_enabled"`
+	EpochAnchorMs              int64              `json:"epoch_anchor_ms"`
+	DefaultTransition          string             `json:"default_transition,omitempty"`
+	DefaultTransitionDirection string             `json:"default_transition_direction,omitempty"`
+	Items                      []PlaylistItemSpec `json:"items"`
 }
 
 // ItemScheduleRule defines Dayparting / weekday / date-range visibility for a playlist item.
@@ -155,19 +159,33 @@ type PlaylistItemSpec struct {
 	Order               int               `json:"order"`
 	InteractiveOverride *bool             `json:"interactive_override,omitempty"`
 	URL                 string            `json:"url,omitempty"`
-	Transition          string            `json:"transition,omitempty"` // "fade", "slide", "none"
+	Transition          string            `json:"transition,omitempty"`           // "none", "fade", "fade_black", "slide", "cover", "wipe", "zoom", "flip"
+	TransitionDirection string            `json:"transition_direction,omitempty"` // "left", "right", "up", "down"
+	TransitionOverride  bool              `json:"transition_override,omitempty"`  // true when explicitly overridden between item i and i+1
+	AudioEnabled        *bool             `json:"audio_enabled,omitempty"`        // optional per-slot audio enable override (nil inherits zone.audio_enabled)
 	ScheduleRule        *ItemScheduleRule `json:"schedule_rule,omitempty"`
+}
+
+// ChromaKeySpec defines GPU/software greenscreen chroma-key removal parameters for an image or video asset.
+type ChromaKeySpec struct {
+	Enabled   bool    `json:"enabled"`
+	Color     string  `json:"color"`     // hex e.g. "#00FF00"
+	Tolerance float64 `json:"tolerance"` // 0.0 .. 1.0
+	Softness  float64 `json:"softness"`  // 0.0 .. 0.5
 }
 
 // AssetSpec describes a content-addressed media asset referenced by a playlist.
 type AssetSpec struct {
-	ID           string `json:"id"`
-	Filename     string `json:"filename"`
-	MimeType     string `json:"mime_type"`
-	SizeBytes    int64  `json:"size_bytes"`
-	DurationMs   int64  `json:"duration_ms"`
-	SHA256Hash   string `json:"sha256_hash"`
-	DownloadPath string `json:"download_path"`
+	ID           string         `json:"id"`
+	Filename     string         `json:"filename"`
+	MimeType     string         `json:"mime_type"`
+	SizeBytes    int64          `json:"size_bytes"`
+	DurationMs   int64          `json:"duration_ms"`
+	SHA256Hash   string         `json:"sha256_hash"`
+	DownloadPath string         `json:"download_path"`
+	Tags         []string       `json:"tags,omitempty"`
+	HasAudio     bool           `json:"has_audio,omitempty"`
+	ChromaKey    *ChromaKeySpec `json:"chroma_key,omitempty"`
 }
 
 // SignedManifestEnvelope wraps canonical manifest JSON bytes with an Ed25519 signature.

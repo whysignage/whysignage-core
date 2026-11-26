@@ -113,11 +113,45 @@ describe('v1.5.0 Web Dashboard End-to-End Spec Closure', () => {
     fireEvent.change(screen.getByLabelText('Preset Layout Zone'), {
       target: { value: 'preset-4z' },
     });
-    expect(screen.getByText(/Top-Left/)).toBeTruthy();
-    expect(screen.getByText(/Bottom-Right/)).toBeTruthy();
+    expect(screen.getAllByText(/Top-Left/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Bottom-Right/).length).toBeGreaterThan(0);
 
     fireEvent.click(screen.getByTitle('Annulla'));
     expect(screen.queryByText(/Bottom-Right/)).toBeNull();
+  });
+
+  it('supports PiP preset, Z-index layer reordering, fit, transparent background, and opacity in TemplateEditorView', () => {
+    render(
+      <TemplateEditorView
+        templates={[]}
+        playlists={[]}
+        devices={[]}
+        onRefresh={vi.fn().mockResolvedValue(undefined)}
+        onNotify={vi.fn()}
+      />
+    );
+
+    fireEvent.change(screen.getByLabelText('Preset Layout Zone'), {
+      target: { value: 'preset-pip' },
+    });
+    expect(screen.getAllByText(/Sfondo Fullscreen/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Riquadro PiP/).length).toBeGreaterThan(0);
+
+    // Bring bottom zone up in layer order
+    fireEvent.click(screen.getByLabelText('Porta sopra Sfondo Fullscreen'));
+    expect(screen.getByText('Z:2 — Sfondo Fullscreen')).toBeInTheDocument();
+
+    // Update fit, background, and opacity
+    fireEvent.change(screen.getByLabelText('Adattamento Media Zona'), {
+      target: { value: 'contain' },
+    });
+    fireEvent.change(screen.getByLabelText('Sfondo Zona'), {
+      target: { value: 'transparent' },
+    });
+    fireEvent.change(screen.getByLabelText('Opacità Livello Zona'), {
+      target: { value: '0.65' },
+    });
+    expect(screen.getByText('65%')).toBeInTheDocument();
   });
 
   it('geocodes address, renders device TAMPER_DETECTED logs and sends display_off in FleetMapView', async () => {

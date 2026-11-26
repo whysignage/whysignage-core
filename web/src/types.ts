@@ -63,6 +63,25 @@ export interface Device {
   created_at: string;
 }
 
+export type TransitionType =
+  | 'none'
+  | 'fade'
+  | 'fade_black'
+  | 'slide'
+  | 'cover'
+  | 'wipe'
+  | 'zoom'
+  | 'flip';
+
+export type TransitionDirection = 'left' | 'right' | 'up' | 'down';
+
+export interface ChromaKeySpec {
+  enabled: boolean;
+  color: string;
+  tolerance: number;
+  softness: number;
+}
+
 export interface MediaAsset {
   id: string;
   workspace_id: string;
@@ -71,6 +90,9 @@ export interface MediaAsset {
   size_bytes: number;
   duration_ms: number;
   sha256_hash: string;
+  tags?: string[];
+  has_audio?: boolean;
+  chroma_key?: ChromaKeySpec;
   created_at: string;
 }
 
@@ -88,6 +110,8 @@ export interface ZoneSpec {
   interactive: boolean;
   playlist_id: string;
   background?: string;
+  fit?: 'cover' | 'contain' | 'fill';
+  opacity?: number;
   allowed_actions?: string[];
   owner_role_id?: string;
   approval_policy?: 'none' | 'single' | 'quorum' | 'unanimous';
@@ -255,7 +279,10 @@ export interface PlaylistItemSpec {
   type: 'video' | 'image' | 'pdf' | 'web' | 'audio' | 'stream';
   duration_ms: number;
   order: number;
-  transition?: 'fade' | 'slide' | 'none';
+  transition?: TransitionType;
+  transition_direction?: TransitionDirection;
+  transition_override?: boolean;
+  audio_enabled?: boolean;
   interactive_override?: boolean;
   url?: string;
   schedule_rule?: ItemScheduleRule;
@@ -267,6 +294,8 @@ export interface Playlist {
   name: string;
   sync_enabled: boolean;
   epoch_anchor_ms: number;
+  default_transition?: TransitionType;
+  default_transition_direction?: TransitionDirection;
   items: PlaylistItemSpec[];
   created_at: string;
   updated_at: string;

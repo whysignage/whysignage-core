@@ -1,7 +1,25 @@
-import React, { useState } from 'react';
-import { FileText, Film, Image as ImageIcon, Trash2, Upload } from 'lucide-react';
-import { api } from '../api';
-import type { MediaAsset } from '../types';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Clock,
+  FileText,
+  Film,
+  Image as ImageIcon,
+  Music,
+  Search,
+  Sparkles,
+  Tag,
+  Trash2,
+  Upload,
+  Volume2,
+  X,
+} from 'lucide-react';
+import { api, getMediaContentUrl } from '../api';
+import type { ChromaKeySpec, MediaAsset } from '../types';
+import {
+  applyChromaKeyToImageData,
+  formatDuration,
+  probeLocalMedia,
+} from '../utils/mediaProbe';
 
 interface MediaViewProps {
   media: MediaAsset[];
@@ -9,16 +27,97 @@ interface MediaViewProps {
   onNotify: (msg: string) => void;
 }
 
+const CHROMA_PRESETS: Array<{ label: string; color: string }> = [
+  { label: 'Verde Chroma', color: '#00FF00' },
+  { label: 'Verde Studio', color: '#00B140' },
+  { label: 'Blu Chroma', color: '#0000FF' },
+  { label: 'Nero', color: '#000000' },
+  { label: 'Bianco', color: '#FFFFFF' },
+];
+
+const CHECKERBOARD_STYLE: React.CSSProperties = {
+  backgroundImage:
+    'linear-gradient(45deg, #1e293b 25%, transparent 25%), linear-gradient(-45deg, #1e293b 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #1e293b 75%), linear-gradient(-45deg, transparent 75%, #1e293b 75%)',
+  backgroundSize: '16px 16px',
+  backgroundPosition: '0 0, 0 8px, 8px -8px, -8px 0px',
+  backgroundColor: '#0f172a',
+};
+
 export const MediaView: React.FC<MediaViewProps> = ({ media, onRefresh, onNotify }) => {
   const [uploading, setUploading] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const [uploadTagsText, setUploadTagsText] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [typeFilter, setTypeFilter] = useState<'all' | 'video' | 'image' | 'pdf' | 'audio'>('all');
+  const [selectedTagFilter, setSelectedTagFilter] = useState<string>('');
+  const [newTagDrafts, setNewTagDrafts] = useState<Record<string, string>>({});
+
+  // Chroma key modal state
+  const [chromaTarget, setChromaTarget] = useState<MediaAsset | null>(null);
+  const [chromaDraft, setChromaDraft] = useState<ChromaKeySpec>({
+    enabled: false,
+    color: '#00FF00',
+    tolerance: 0.25,
+    softness: 0.08,
+  });
+  const [savingChroma, setSavingChroma] = useState(false);
+  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const allTags = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const m of media) {
+      for (const t of m.tags || []) {
+        const clean = t.trim();
+        if (clean && !map.has(clean.toLowerCase())) {
+          map.set(clean.toLowerCase(), clean);
+        }
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
+  }, [media]);
+
+  const filteredMedia = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return media.filter((m) => {
+      if (typeFilter !== 'all') {
+        if (typeFilter === 'pdf') {
+          if (m.mime_type !== 'application/pdf') return false;
+        } else if (!m.mime_type.startsWith(`${typeFilter}/`)) {
+          return false;
+        }
+      }
+      if (selectedTagFilter) {
+        const hasTag = (m.tags || []).some(
+          (t) => t.toLowerCase() === selectedTagFilter.toLowerCase()
+        );
+        if (!hasTag) return false;
+      }
+      if (q) {
+        const inName = m.filename.toLowerCase().includes(q);
+        const inTags = (m.tags || []).some((t) => t.toLowerCase().includes(q));
+        if (!inName && !inTags) return false;
+      }
+      return true;
+    });
+  }, [media, searchQuery, typeFilter, selectedTagFilter]);
 
   const handleUpload = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     setUploading(true);
+    const initialTags = uploadTagsText
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
     try {
       for (const f of Array.from(files)) {
-        await api.uploadMedia(f);
+        const probe = await probeLocalMedia(f);
+        await api.uploadMedia(f, probe.durationMs ?? 10000, {
+          durationDetected: probe.durationMs != null,
+          hasAudio: probe.hasAudio,
+          tags: initialTags,
+        });
       }
+      setUploadTagsText('');
       await onRefresh();
       onNotify(`Caricati ${files.length} file nella libreria CAS SHA-256`);
     } catch (err) {
@@ -42,76 +141,572 @@ export const MediaView: React.FC<MediaViewProps> = ({ media, onRefresh, onNotify
     }
   };
 
+  const handleAddTag = async (asset: MediaAsset, rawTag: string) => {
+    const clean = rawTag.trim();
+    if (!clean) return;
+    const current = asset.tags || [];
+    if (current.some((t) => t.toLowerCase() === clean.toLowerCase())) {
+      setNewTagDrafts((prev) => ({ ...prev, [asset.id]: '' }));
+      return;
+    }
+    const updatedTags = [...current, clean];
+    await api.updateMedia(asset.id, { tags: updatedTags });
+    setNewTagDrafts((prev) => ({ ...prev, [asset.id]: '' }));
+    await onRefresh();
+    onNotify(`Tag "${clean}" aggiunto`);
+  };
+
+  const handleRemoveTag = async (asset: MediaAsset, tagToRemove: string) => {
+    const updatedTags = (asset.tags || []).filter(
+      (t) => t.toLowerCase() !== tagToRemove.toLowerCase()
+    );
+    await api.updateMedia(asset.id, { tags: updatedTags });
+    await onRefresh();
+  };
+
+  const openChromaModal = (asset: MediaAsset) => {
+    setChromaTarget(asset);
+    setChromaDraft(
+      asset.chroma_key
+        ? { ...asset.chroma_key }
+        : { enabled: true, color: '#00FF00', tolerance: 0.25, softness: 0.08 }
+    );
+  };
+
+  const saveChromaModal = async () => {
+    if (!chromaTarget) return;
+    setSavingChroma(true);
+    try {
+      await api.updateMedia(chromaTarget.id, { chroma_key: chromaDraft });
+      await onRefresh();
+      onNotify(
+        chromaDraft.enabled
+          ? `Greenscreen / Chroma Key salvato su ${chromaTarget.filename}`
+          : `Chroma Key disattivato su ${chromaTarget.filename}`
+      );
+      setChromaTarget(null);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Salvataggio Chroma Key fallito');
+    } finally {
+      setSavingChroma(false);
+    }
+  };
+
+  // Real-time checkerboard Chroma Key canvas preview for both images & videos
+  useEffect(() => {
+    if (!chromaTarget || typeof document === 'undefined') return;
+    const canvas = previewCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let cancelled = false;
+    const url = getMediaContentUrl(chromaTarget.id);
+    const drawFrame = (source: CanvasImageSource, sw: number, sh: number) => {
+      if (cancelled || sw <= 0 || sh <= 0) return;
+      const targetW = 360;
+      const targetH = Math.max(120, Math.min(240, Math.round((targetW * sh) / sw)));
+      canvas.width = targetW;
+      canvas.height = targetH;
+      ctx.clearRect(0, 0, targetW, targetH);
+      ctx.drawImage(source, 0, 0, targetW, targetH);
+      if (chromaDraft.enabled) {
+        const imgData = ctx.getImageData(0, 0, targetW, targetH);
+        applyChromaKeyToImageData(
+          imgData.data,
+          chromaDraft.color,
+          chromaDraft.tolerance,
+          chromaDraft.softness
+        );
+        ctx.putImageData(imgData, 0, 0);
+      }
+    };
+
+    if (chromaTarget.mime_type.startsWith('image/')) {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => drawFrame(img, img.naturalWidth, img.naturalHeight);
+      img.src = url;
+    } else if (chromaTarget.mime_type.startsWith('video/')) {
+      const vid = document.createElement('video');
+      vid.crossOrigin = 'anonymous';
+      vid.muted = true;
+      vid.preload = 'auto';
+      vid.onloadeddata = () => {
+        try {
+          if (vid.duration > 0.5) {
+            vid.currentTime = Math.min(0.5, vid.duration / 2);
+          } else {
+            drawFrame(vid, vid.videoWidth || 360, vid.videoHeight || 202);
+          }
+        } catch {
+          drawFrame(vid, vid.videoWidth || 360, vid.videoHeight || 202);
+        }
+      };
+      vid.onseeked = () => drawFrame(vid, vid.videoWidth || 360, vid.videoHeight || 202);
+      vid.src = url;
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [chromaTarget, chromaDraft]);
+
   return (
     <div className="space-y-6">
-      <div className="rounded-xl border border-dashed border-slate-700 bg-slate-900/50 p-6 text-center">
-        <label className="cursor-pointer flex flex-col items-center gap-2">
-          <Upload className="w-8 h-8 text-indigo-400" />
-          <span className="text-sm font-semibold text-white">
-            {uploading ? 'Calcolo SHA-256 e caricamento...' : 'Carica Video, Immagini, PDF o Audio'}
-          </span>
-          <span className="text-xs text-slate-400">
-            Deduplicazione automatica Content-Addressable Storage (CAS) con verifica integrità SHA-256
-          </span>
-          <input
-            type="file"
-            multiple
-            className="hidden"
-            onChange={(e) => handleUpload(e.target.files)}
-          />
-        </label>
-        <div className="mt-4 pt-3 border-t border-slate-800/80 flex justify-center">
-          <label className="inline-flex items-center gap-2 rounded-lg border border-indigo-500/40 bg-indigo-500/10 hover:bg-indigo-500/20 px-4 py-2 text-xs font-semibold text-indigo-300 cursor-pointer">
-            <Upload className="w-3.5 h-3.5" />
-            Carica Pacchetto HTML5 Offline (.ZIP con index.html)
+      {/* Upload & Drag-Drop Box */}
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragOver(true);
+        }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragOver(false);
+          void handleUpload(e.dataTransfer.files);
+        }}
+        className={`rounded-xl border border-dashed p-6 transition ${
+          dragOver
+            ? 'border-indigo-400 bg-indigo-500/15'
+            : 'border-slate-700 bg-slate-900/50'
+        }`}
+      >
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <label className="cursor-pointer flex flex-col sm:flex-row items-center gap-4 flex-1">
+            <div className="w-12 h-12 rounded-xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center shrink-0">
+              <Upload className="w-6 h-6 text-indigo-400" />
+            </div>
+            <div className="text-center sm:text-left">
+              <div className="text-sm font-semibold text-white">
+                {uploading
+                  ? 'Analisi durata, calcolo SHA-256 e caricamento...'
+                  : 'Trascina qui o clicca per caricare Video, Immagini (anche PNG trasparenti), PDF o Audio'}
+              </div>
+              <div className="text-xs text-slate-400 mt-0.5">
+                Rilevamento automatico durata reale video/audio, tracce audio, tag e deduplicazione CAS SHA-256
+              </div>
+            </div>
             <input
-              aria-label="Upload HTML5 ZIP"
               type="file"
-              accept=".zip,application/zip"
+              multiple
               className="hidden"
-              onChange={(e) => handleUploadHTML5Zip(e.target.files)}
+              onChange={(e) => void handleUpload(e.target.files)}
             />
           </label>
+
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5">
+              <Tag className="w-3.5 h-3.5 text-slate-400" />
+              <input
+                type="text"
+                aria-label="Tag iniziali upload"
+                value={uploadTagsText}
+                onChange={(e) => setUploadTagsText(e.target.value)}
+                placeholder="Tag opzionali (es. promo, estate)"
+                className="bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none w-48"
+              />
+            </div>
+
+            <label className="inline-flex items-center justify-center gap-2 rounded-lg border border-indigo-500/40 bg-indigo-500/10 hover:bg-indigo-500/20 px-4 py-2 text-xs font-semibold text-indigo-300 cursor-pointer">
+              <Upload className="w-3.5 h-3.5" />
+              Carica Pacchetto HTML5 Offline (.ZIP con index.html)
+              <input
+                aria-label="Upload HTML5 ZIP"
+                type="file"
+                accept=".zip,application/zip"
+                className="hidden"
+                onChange={(e) => void handleUploadHTML5Zip(e.target.files)}
+              />
+            </label>
+          </div>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        {media.map((m) => {
-          const isVideo = m.mime_type.startsWith('video/');
-          const isImage = m.mime_type.startsWith('image/');
-          return (
-            <div key={m.id} className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-2">
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  {isVideo ? (
-                    <Film className="w-4 h-4 text-indigo-400 shrink-0" />
-                  ) : isImage ? (
-                    <ImageIcon className="w-4 h-4 text-emerald-400 shrink-0" />
-                  ) : (
-                    <FileText className="w-4 h-4 text-amber-400 shrink-0" />
-                  )}
-                  <span className="font-semibold text-sm text-white truncate">{m.filename}</span>
-                </div>
-                <button
-                  onClick={async () => {
-                    await api.deleteMedia(m.id);
-                    await onRefresh();
-                  }}
-                  className="text-slate-500 hover:text-rose-400"
+      {/* Search & Filter Toolbar */}
+      <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              aria-label="Cerca media per nome o tag"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Cerca per nome file o tag (es. promo, logo, estate)..."
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 pl-9 pr-3 py-2 text-xs text-white placeholder-slate-500"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: 'all', label: 'Tutti' },
+                { id: 'video', label: 'Video' },
+                { id: 'image', label: 'Immagini' },
+                { id: 'pdf', label: 'PDF' },
+                { id: 'audio', label: 'Audio' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setTypeFilter(opt.id)}
+                className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                  typeFilter === opt.id
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {allTags.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-800/70">
+            <span className="text-[11px] text-slate-400 mr-1 flex items-center gap-1">
+              <Tag className="w-3 h-3" /> Tag:
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedTagFilter('')}
+              className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                selectedTagFilter === ''
+                  ? 'bg-indigo-500/30 text-indigo-200 border border-indigo-500/50'
+                  : 'bg-slate-800 text-slate-400 hover:text-white'
+              }`}
+            >
+              Tutti ({media.length})
+            </button>
+            {allTags.map((tag) => (
+              <button
+                key={tag}
+                type="button"
+                onClick={() =>
+                  setSelectedTagFilter((cur) => (cur.toLowerCase() === tag.toLowerCase() ? '' : tag))
+                }
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition ${
+                  selectedTagFilter.toLowerCase() === tag.toLowerCase()
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                #{tag}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Media Cards Grid */}
+      {filteredMedia.length === 0 ? (
+        <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-8 text-center text-xs text-slate-400">
+          Nessun contenuto trovato nella libreria con i filtri attuali.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+          {filteredMedia.map((m) => {
+            const isVideo = m.mime_type.startsWith('video/');
+            const isImage = m.mime_type.startsWith('image/');
+            const isAudio = m.mime_type.startsWith('audio/');
+            const canChromaKey = isImage || isVideo;
+            const mediaTags = m.tags || [];
+            const contentUrl = getMediaContentUrl(m.id);
+
+            return (
+              <div
+                key={m.id}
+                className="rounded-xl border border-slate-800 bg-slate-900/70 overflow-hidden flex flex-col"
+              >
+                {/* Checkerboard Thumbnail Preview */}
+                <div
+                  style={CHECKERBOARD_STYLE}
+                  className="relative h-32 w-full border-b border-slate-800 flex items-center justify-center overflow-hidden"
                 >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                  {isImage ? (
+                    <img
+                      src={contentUrl}
+                      alt={m.filename}
+                      loading="lazy"
+                      className="max-h-full max-w-full object-contain"
+                    />
+                  ) : isVideo ? (
+                    <video
+                      src={contentUrl}
+                      muted
+                      preload="metadata"
+                      className="max-h-full max-w-full object-contain"
+                    />
+                  ) : isAudio ? (
+                    <Music className="w-10 h-10 text-indigo-400" />
+                  ) : (
+                    <FileText className="w-10 h-10 text-amber-400" />
+                  )}
+
+                  <div className="absolute top-2 left-2 flex flex-wrap gap-1">
+                    <span className="rounded bg-slate-950/85 border border-slate-700 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200 flex items-center gap-1">
+                      <Clock className="w-3 h-3 text-indigo-400" />
+                      {formatDuration(m.duration_ms)}
+                    </span>
+                    {m.has_audio && (
+                      <span
+                        title="Contiene traccia audio"
+                        className="rounded bg-emerald-950/90 border border-emerald-500/40 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300 flex items-center gap-0.5"
+                      >
+                        <Volume2 className="w-3 h-3" /> Audio
+                      </span>
+                    )}
+                    {m.chroma_key?.enabled && (
+                      <span className="rounded bg-emerald-600/90 px-1.5 py-0.5 text-[10px] font-semibold text-white flex items-center gap-1">
+                        <Sparkles className="w-3 h-3" /> Greenscreen
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="p-3.5 space-y-2.5 flex-1 flex flex-col justify-between">
+                  <div className="space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        {isVideo ? (
+                          <Film className="w-4 h-4 text-indigo-400 shrink-0" />
+                        ) : isImage ? (
+                          <ImageIcon className="w-4 h-4 text-emerald-400 shrink-0" />
+                        ) : isAudio ? (
+                          <Music className="w-4 h-4 text-sky-400 shrink-0" />
+                        ) : (
+                          <FileText className="w-4 h-4 text-amber-400 shrink-0" />
+                        )}
+                        <span className="font-semibold text-sm text-white truncate">
+                          {m.filename}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={`Elimina media ${m.filename}`}
+                        onClick={async () => {
+                          await api.deleteMedia(m.id);
+                          await onRefresh();
+                        }}
+                        className="text-slate-500 hover:text-rose-400 shrink-0"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="text-[11px] text-slate-400">
+                      {m.mime_type} • {(m.size_bytes / 1024).toFixed(1)} KB
+                    </div>
+
+                    {/* Inline Tags */}
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap gap-1">
+                        {mediaTags.map((tag) => (
+                          <span
+                            key={tag}
+                            className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 border border-indigo-500/30 px-2 py-0.5 text-[10px] text-indigo-200"
+                          >
+                            #{tag}
+                            <button
+                              type="button"
+                              aria-label={`Rimuovi tag ${tag} da ${m.filename}`}
+                              onClick={() => void handleRemoveTag(m, tag)}
+                              className="hover:text-white"
+                            >
+                              <X className="w-2.5 h-2.5" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void handleAddTag(m, newTagDrafts[m.id] || '');
+                        }}
+                        className="flex gap-1"
+                      >
+                        <input
+                          type="text"
+                          aria-label={`Aggiungi tag a ${m.filename}`}
+                          value={newTagDrafts[m.id] || ''}
+                          onChange={(e) =>
+                            setNewTagDrafts((prev) => ({ ...prev, [m.id]: e.target.value }))
+                          }
+                          placeholder="+ tag..."
+                          className="flex-1 min-w-0 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-white"
+                        />
+                        <button
+                          type="submit"
+                          className="rounded bg-slate-800 hover:bg-slate-700 px-2 py-1 text-[11px] text-slate-200"
+                        >
+                          + Tag
+                        </button>
+                      </form>
+                    </div>
+                  </div>
+
+                  <div className="pt-1 space-y-2">
+                    {canChromaKey && (
+                      <button
+                        type="button"
+                        onClick={() => openChromaModal(m)}
+                        className={`w-full inline-flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                          m.chroma_key?.enabled
+                            ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                            : 'border-slate-700 bg-slate-950 text-slate-200 hover:border-indigo-500'
+                        }`}
+                      >
+                        <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+                        Greenscreen / Trasparenza
+                      </button>
+                    )}
+
+                    <div className="rounded bg-slate-950 px-2 py-1 font-mono text-[10px] text-slate-500 truncate">
+                      SHA-256: {m.sha256_hash}
+                    </div>
+                  </div>
+                </div>
               </div>
-              <div className="text-xs text-slate-400">
-                {m.mime_type} • {(m.size_bytes / 1024).toFixed(1)} KB
+            );
+          })}
+        </div>
+      )}
+
+      {/* Chroma Key (Greenscreen) Config Modal */}
+      {chromaTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
+          <div className="w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-900 p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-emerald-400" />
+                Greenscreen / Chroma Key — {chromaTarget.filename}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setChromaTarget(null)}
+                className="rounded-lg p-1 text-slate-400 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div
+              style={CHECKERBOARD_STYLE}
+              className="rounded-xl border border-slate-700 p-2 flex items-center justify-center min-h-[160px] overflow-hidden"
+            >
+              <canvas ref={previewCanvasRef} className="max-w-full max-h-56 rounded" />
+            </div>
+
+            <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={chromaDraft.enabled}
+                onChange={(e) =>
+                  setChromaDraft((prev) => ({ ...prev, enabled: e.target.checked }))
+                }
+              />
+              Abilita Chroma Key (rende trasparente lo sfondo scelto sul Player)
+            </label>
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <div className="text-slate-400 mb-1.5">Colore Chiave</div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="color"
+                    aria-label="Colore Chroma Key"
+                    value={chromaDraft.color}
+                    onChange={(e) =>
+                      setChromaDraft((prev) => ({ ...prev, color: e.target.value }))
+                    }
+                    className="h-8 w-12 rounded border border-slate-700 bg-slate-950 cursor-pointer"
+                  />
+                  {CHROMA_PRESETS.map((p) => (
+                    <button
+                      key={p.color}
+                      type="button"
+                      onClick={() => setChromaDraft((prev) => ({ ...prev, color: p.color }))}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] ${
+                        chromaDraft.color.toUpperCase() === p.color
+                          ? 'border-indigo-500 bg-indigo-500/20 text-white'
+                          : 'border-slate-700 bg-slate-950 text-slate-300'
+                      }`}
+                    >
+                      <span
+                        className="w-3 h-3 rounded-full border border-white/30"
+                        style={{ backgroundColor: p.color }}
+                      />
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div className="rounded bg-slate-950 px-2 py-1 font-mono text-[10px] text-slate-400 truncate">
-                SHA-256: {m.sha256_hash}
+
+              <div>
+                <div className="flex justify-between text-slate-400 mb-1">
+                  <span>Tolleranza Colore</span>
+                  <span className="font-mono text-white">
+                    {Math.round(chromaDraft.tolerance * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Tolleranza Chroma Key"
+                  min={0.02}
+                  max={0.85}
+                  step={0.01}
+                  value={chromaDraft.tolerance}
+                  onChange={(e) =>
+                    setChromaDraft((prev) => ({ ...prev, tolerance: Number(e.target.value) }))
+                  }
+                  className="w-full"
+                />
+              </div>
+
+              <div>
+                <div className="flex justify-between text-slate-400 mb-1">
+                  <span>Morbidezza Bordi (Sfumatura)</span>
+                  <span className="font-mono text-white">
+                    {Math.round(chromaDraft.softness * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Morbidezza Bordi"
+                  min={0.0}
+                  max={0.35}
+                  step={0.01}
+                  value={chromaDraft.softness}
+                  onChange={(e) =>
+                    setChromaDraft((prev) => ({ ...prev, softness: Number(e.target.value) }))
+                  }
+                  className="w-full"
+                />
               </div>
             </div>
-          );
-        })}
-      </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => setChromaTarget(null)}
+                className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300"
+              >
+                Annulla
+              </button>
+              <button
+                type="button"
+                disabled={savingChroma}
+                onClick={() => void saveChromaModal()}
+                className="rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-4 py-1.5 text-xs font-semibold text-white"
+              >
+                {savingChroma ? 'Salvataggio...' : 'Salva Chroma Key'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -1,9 +1,12 @@
 package api_test
 
 import (
+	"bytes"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -164,5 +167,179 @@ func TestCheckOtaMessageAndPlaylistUpdateManifestPush(t *testing.T) {
 	}
 	if len(gotPl.Items) != 2 || gotPl.Items[0].Transition != "slide" || gotPl.Items[1].Transition != "none" {
 		t.Fatalf("expected item transitions slide/none in signed manifest, got %+v", gotPl.Items)
+	}
+}
+
+func buildSyntheticMP4(durationUnits uint32, timescale uint32) []byte {
+	// mvhd box (version 0: 108 bytes total = 8 header + 100 payload)
+	mvhd := make([]byte, 108)
+	binary.BigEndian.PutUint32(mvhd[0:4], uint32(len(mvhd)))
+	copy(mvhd[4:8], "mvhd")
+	binary.BigEndian.PutUint32(mvhd[8+12:8+16], timescale)
+	binary.BigEndian.PutUint32(mvhd[8+16:8+20], durationUnits)
+
+	// moov box wrapping mvhd
+	moov := make([]byte, 8+len(mvhd))
+	binary.BigEndian.PutUint32(moov[0:4], uint32(len(moov)))
+	copy(moov[4:8], "moov")
+	copy(moov[8:], mvhd)
+	return moov
+}
+
+func TestMediaTagsChromaKeyProbeAndLayerManifest(t *testing.T) {
+	h, _, wsModel := newTestServer(t)
+	adminToken := setupAdminToken(t, h)
+	devID, devPriv := pairTestDevice(t, h, adminToken, wsModel.ServerID, "Overlay Screen")
+
+	// 1. Upload synthetic MP4 (24500ms) with initial tags
+	var mp bytes.Buffer
+	mw := multipart.NewWriter(&mp)
+	fw, _ := mw.CreateFormFile("file", "promo_greenscreen.mp4")
+	_, _ = fw.Write(buildSyntheticMP4(24500, 1000))
+	_ = mw.WriteField("tags", "promo,greenscreen")
+	_ = mw.WriteField("has_audio", "true")
+	_ = mw.Close()
+
+	upReq := httptest.NewRequest(http.MethodPost, "/api/v1/media", &mp)
+	upReq.Header.Set("Authorization", "Bearer "+adminToken)
+	upReq.Header.Set("Content-Type", mw.FormDataContentType())
+	upRec := httptest.NewRecorder()
+	h.ServeHTTP(upRec, upReq)
+	if upRec.Code != http.StatusCreated {
+		t.Fatalf("upload mp4 failed: %d %s", upRec.Code, upRec.Body.String())
+	}
+	var asset db.MediaAsset
+	if err := json.Unmarshal(upRec.Body.Bytes(), &asset); err != nil {
+		t.Fatalf("unmarshal uploaded asset: %v", err)
+	}
+	if asset.DurationMs != 24500 {
+		t.Fatalf("expected auto-probed duration 24500ms, got %d", asset.DurationMs)
+	}
+	if len(asset.Tags) != 2 || !asset.HasAudio {
+		t.Fatalf("expected 2 tags and has_audio=true, got tags=%v hasAudio=%v", asset.Tags, asset.HasAudio)
+	}
+
+	// 2. Wire playlist + layered PiP template and subscribe device WS
+	audioOff := false
+	plRec := doJSON(t, h, http.MethodPost, "/api/v1/playlists", adminToken, map[string]any{
+		"name":                         "Layered Sync Playlist",
+		"sync_enabled":                 true,
+		"default_transition":           "wipe",
+		"default_transition_direction": "right",
+		"items": []protocol.PlaylistItemSpec{
+			{
+				ID:                  "slot-1",
+				MediaID:             asset.ID,
+				Type:                "video",
+				DurationMs:          asset.DurationMs,
+				Order:               0,
+				Transition:          "flip",
+				TransitionDirection: "up",
+				TransitionOverride:  true,
+				AudioEnabled:        &audioOff,
+			},
+		},
+	})
+	if plRec.Code != http.StatusCreated {
+		t.Fatalf("create playlist failed: %d %s", plRec.Code, plRec.Body.String())
+	}
+	var pl db.Playlist
+	_ = json.Unmarshal(plRec.Body.Bytes(), &pl)
+
+	opacity := 0.85
+	tplRec := doJSON(t, h, http.MethodPost, "/api/v1/templates", adminToken, map[string]any{
+		"name":   "Overlay PiP Template",
+		"width":  1920,
+		"height": 1080,
+		"zones": []protocol.ZoneSpec{
+			{
+				ID:         "overlay",
+				Name:       "PiP Greenscreen",
+				X:          0.6,
+				Y:          0.6,
+				W:          0.35,
+				H:          0.35,
+				ZIndex:     2,
+				PlaylistID: pl.ID,
+				Background: "transparent",
+				Fit:        "contain",
+				Opacity:    &opacity,
+			},
+		},
+	})
+	if tplRec.Code != http.StatusCreated {
+		t.Fatalf("create template failed: %d %s", tplRec.Code, tplRec.Body.String())
+	}
+	var tpl db.Template
+	_ = json.Unmarshal(tplRec.Body.Bytes(), &tpl)
+
+	pubRec := doJSON(t, h, http.MethodPost, "/api/v1/publish", adminToken, map[string]any{
+		"template_id": tpl.ID,
+		"device_ids":  []string{devID},
+	})
+	if pubRec.Code != http.StatusOK {
+		t.Fatalf("publish failed: %d %s", pubRec.Code, pubRec.Body.String())
+	}
+
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	wsBase := "ws" + strings.TrimPrefix(srv.URL, "http")
+	ts := time.Now().Unix()
+	devSig := wscrypto.SignDeviceRequest(devPriv, http.MethodGet, "/api/v1/ws/device", ts, nil)
+	devConn, _, err := websocket.DefaultDialer.Dial(wsBase+"/api/v1/ws/device", http.Header{
+		"X-Device-ID":        {devID},
+		"X-Device-Timestamp": {fmt.Sprintf("%d", ts)},
+		"X-Device-Signature": {devSig},
+	})
+	if err != nil {
+		t.Fatalf("ws dial failed: %v", err)
+	}
+	defer devConn.Close()
+
+	// 3. PATCH /api/v1/media/{id} to enable chroma key & update tags -> pushes manifest_update
+	patchRec := doJSON(t, h, http.MethodPatch, "/api/v1/media/"+asset.ID, adminToken, map[string]any{
+		"tags": []string{"promo", "overlay", "estate"},
+		"chroma_key": map[string]any{
+			"enabled":   true,
+			"color":     "#00B140",
+			"tolerance": 0.32,
+			"softness":  0.10,
+		},
+	})
+	if patchRec.Code != http.StatusOK {
+		t.Fatalf("patch media failed: %d %s", patchRec.Code, patchRec.Body.String())
+	}
+
+	_ = devConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var wsEv struct {
+		Type string `json:"type"`
+	}
+	if err := devConn.ReadJSON(&wsEv); err != nil || wsEv.Type != "manifest_update" {
+		t.Fatalf("expected manifest_update after PATCH media, got type=%q err=%v", wsEv.Type, err)
+	}
+
+	manRec := doDeviceSigned(t, h, http.MethodGet, "/api/v1/device/manifest", devID, devPriv, nil)
+	var env protocol.SignedManifestEnvelope
+	_ = json.Unmarshal(manRec.Body.Bytes(), &env)
+	rawMan, _ := base64.StdEncoding.DecodeString(env.ManifestBytesB64)
+	var man protocol.Manifest
+	_ = json.Unmarshal(rawMan, &man)
+
+	if len(man.Assets) != 1 || man.Assets[0].ChromaKey == nil || !man.Assets[0].ChromaKey.Enabled || man.Assets[0].ChromaKey.Color != "#00B140" {
+		t.Fatalf("expected chroma_key in signed manifest, got %+v", man.Assets)
+	}
+	if len(man.Assets[0].Tags) != 3 {
+		t.Fatalf("expected 3 tags in manifest asset, got %+v", man.Assets[0].Tags)
+	}
+	gotPl := man.Playlists[0]
+	if gotPl.DefaultTransition != "wipe" || gotPl.DefaultTransitionDirection != "right" {
+		t.Fatalf("expected wipe/right playlist default, got %s/%s", gotPl.DefaultTransition, gotPl.DefaultTransitionDirection)
+	}
+	if !gotPl.Items[0].TransitionOverride || gotPl.Items[0].Transition != "flip" || gotPl.Items[0].AudioEnabled == nil || *gotPl.Items[0].AudioEnabled {
+		t.Fatalf("expected flip override and audio_enabled=false, got %+v", gotPl.Items[0])
+	}
+	gotZ := man.Template.Zones[0]
+	if gotZ.Fit != "contain" || gotZ.Opacity == nil || *gotZ.Opacity != 0.85 || gotZ.Background != "transparent" {
+		t.Fatalf("expected zone overlay metadata in manifest, got %+v", gotZ)
 	}
 }

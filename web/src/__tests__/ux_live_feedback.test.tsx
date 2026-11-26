@@ -10,6 +10,7 @@ import {
   FleetMapView,
 } from '../components/FleetMapView';
 import { LiveScreenModal } from '../components/LiveScreenModal';
+import { MediaView } from '../components/MediaView';
 import { PlaylistsView } from '../components/PlaylistsView';
 import { I18nProvider } from '../i18n';
 import type { Device, FleetMapFeature, MediaAsset, Playlist } from '../types';
@@ -63,6 +64,7 @@ vi.mock('../api', async () => {
       ...actual.api,
       updatePlaylist: vi.fn().mockResolvedValue({ id: 'pl-edit' }),
       createPlaylist: vi.fn().mockResolvedValue({ id: 'pl-new' }),
+      updateMedia: vi.fn().mockResolvedValue({ id: 'med-1' }),
       sendDeviceCommand: vi.fn().mockResolvedValue({
         device_id: 'dev-1',
         action: 'check_ota',
@@ -523,5 +525,184 @@ describe('UX live fixes verification', () => {
     expect(pinEl?.style.background).toBe('rgb(4, 120, 87)');
     expect(detailMarker?.querySelector('[data-marker-leader="true"]')).toBeTruthy();
     expect(detailMarker?.querySelector('[data-marker-label="true"]')?.textContent).toBe('Display Alpha');
+  });
+
+  it('filters MediaView by search & tag, adds/removes tags, and saves Chroma Key settings', async () => {
+    const assets: MediaAsset[] = [
+      {
+        id: 'med-vid',
+        workspace_id: 'ws-1',
+        filename: 'spot_greenscreen.mp4',
+        mime_type: 'video/mp4',
+        size_bytes: 500000,
+        duration_ms: 30833,
+        sha256_hash: 'vidsha',
+        tags: ['promo', 'estate'],
+        has_audio: true,
+        created_at: '2026-11-26T18:00:00Z',
+      },
+      {
+        id: 'med-img',
+        workspace_id: 'ws-1',
+        filename: 'logo.png',
+        mime_type: 'image/png',
+        size_bytes: 4096,
+        duration_ms: 10000,
+        sha256_hash: 'imgsha',
+        tags: ['brand'],
+        created_at: '2026-11-26T18:00:00Z',
+      },
+    ];
+
+    render(
+      <MediaView
+        media={assets}
+        onRefresh={vi.fn().mockResolvedValue(undefined)}
+        onNotify={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText('spot_greenscreen.mp4')).toBeInTheDocument();
+    expect(screen.getByText('logo.png')).toBeInTheDocument();
+
+    // Filter by tag via search box
+    fireEvent.change(screen.getByLabelText('Cerca media per nome o tag'), {
+      target: { value: 'brand' },
+    });
+    expect(screen.queryByText('spot_greenscreen.mp4')).toBeNull();
+    expect(screen.getByText('logo.png')).toBeInTheDocument();
+
+    // Clear search and click tag filter chip
+    fireEvent.change(screen.getByLabelText('Cerca media per nome o tag'), {
+      target: { value: '' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /#estate/i }));
+    expect(screen.getByText('spot_greenscreen.mp4')).toBeInTheDocument();
+    expect(screen.queryByText('logo.png')).toBeNull();
+
+    // Open Chroma Key modal and save
+    fireEvent.click(screen.getByText('Greenscreen / Trasparenza'));
+    fireEvent.click(screen.getByText('Blu Chroma'));
+    fireEvent.click(screen.getByText('Salva Chroma Key'));
+
+    await waitFor(() =>
+      expect(api.updateMedia).toHaveBeenCalledWith(
+        'med-vid',
+        expect.objectContaining({
+          chroma_key: expect.objectContaining({
+            enabled: true,
+            color: '#0000FF',
+          }),
+        })
+      )
+    );
+  });
+
+  it('PlaylistsView uses exact video duration, supports tag filter, slot audio toggle, directional transitions, and drag-and-drop order', async () => {
+    const library: MediaAsset[] = [
+      {
+        id: 'med-vid-1',
+        workspace_id: 'ws-1',
+        filename: 'video_uno.mp4',
+        mime_type: 'video/mp4',
+        size_bytes: 1024000,
+        duration_ms: 30833,
+        sha256_hash: 'v1',
+        tags: ['promo', 'vetrina'],
+        has_audio: true,
+        created_at: '2026-11-26T18:00:00Z',
+      },
+      {
+        id: 'med-img-2',
+        workspace_id: 'ws-1',
+        filename: 'slide_due.png',
+        mime_type: 'image/png',
+        size_bytes: 51200,
+        duration_ms: 8000,
+        sha256_hash: 'i2',
+        tags: ['logo'],
+        created_at: '2026-11-26T18:00:00Z',
+      },
+    ];
+
+    render(
+      <PlaylistsView
+        playlists={[]}
+        media={library}
+        onRefresh={vi.fn().mockResolvedValue(undefined)}
+        onNotify={vi.fn()}
+      />
+    );
+
+    // Search library by tag
+    fireEvent.change(screen.getByLabelText('Cerca libreria media'), {
+      target: { value: 'vetrina' },
+    });
+    expect(screen.getByText('+ video_uno.mp4')).toBeInTheDocument();
+    expect(screen.queryByText('+ slide_due.png')).toBeNull();
+    fireEvent.click(screen.getByText('+ video_uno.mp4'));
+
+    // Clear search and add second item
+    fireEvent.change(screen.getByLabelText('Cerca libreria media'), {
+      target: { value: '' },
+    });
+    fireEvent.click(screen.getByText('+ slide_due.png'));
+
+    // Drag first item onto second item to reorder
+    const row0 = screen.getByTestId('playlist-item-row-0');
+    const row1 = screen.getByTestId('playlist-item-row-1');
+    const dt = { dataTransfer: { effectAllowed: 'move', setData: vi.fn(), getData: () => '0' } };
+    fireEvent.dragStart(row0, dt);
+    fireEvent.dragOver(row1, dt);
+    fireEvent.drop(row1, dt);
+
+    // Video is now slot 2 (#2): mute audio on slot 2
+    fireEvent.click(screen.getByLabelText('Audio elemento 2'));
+
+    // Set playlist name + directional default transition (wipe / right)
+    fireEvent.change(screen.getByPlaceholderText('es. Promo Ingresso Sync'), {
+      target: { value: 'Mix Avanzato' },
+    });
+    fireEvent.change(screen.getByLabelText('Transizione Elemento'), {
+      target: { value: 'wipe' },
+    });
+    fireEvent.change(screen.getByLabelText('Direzione Transizione'), {
+      target: { value: 'right' },
+    });
+
+    // Override transition between item 1 and item 2 to zoom
+    fireEvent.change(screen.getByLabelText('Transizione elemento 1'), {
+      target: { value: 'zoom' },
+    });
+
+    fireEvent.click(screen.getByText('Salva Playlist'));
+
+    await waitFor(() =>
+      expect(api.createPlaylist).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'Mix Avanzato',
+          default_transition: 'wipe',
+          default_transition_direction: 'right',
+          items: [
+            expect.objectContaining({
+              media_id: 'med-img-2',
+              order: 0,
+              duration_ms: 8000,
+              transition: 'zoom',
+              transition_override: true,
+            }),
+            expect.objectContaining({
+              media_id: 'med-vid-1',
+              order: 1,
+              duration_ms: 30833,
+              audio_enabled: false,
+              transition: 'wipe',
+              transition_direction: 'right',
+              transition_override: false,
+            }),
+          ],
+        })
+      )
+    );
   });
 });

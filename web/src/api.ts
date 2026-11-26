@@ -2,6 +2,7 @@ import type {
   ApprovalRequest,
   AuditLog,
   CatalogPlugin,
+  ChromaKeySpec,
   Device,
   DeviceGroup,
   EnrollmentTokenInfo,
@@ -40,6 +41,13 @@ export function setStoredToken(token: string | null): void {
   } catch {
     // Ignore storage unavailability in tests/sandbox.
   }
+}
+
+export function getMediaContentUrl(id: string): string {
+  const token = getStoredToken();
+  return token
+    ? `/api/v1/media/${id}/content?token=${encodeURIComponent(token)}`
+    : `/api/v1/media/${id}/content`;
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -127,12 +135,46 @@ export const api = {
     request<void>(`/api/v1/enrollment-tokens/${id}`, { method: 'DELETE' }),
 
   listMedia: () => request<MediaAsset[]>('/api/v1/media'),
-  uploadMedia: (file: File, durationMs = 10000) => {
+  uploadMedia: (
+    file: File,
+    durationMs = 10000,
+    options?: {
+      tags?: string[];
+      hasAudio?: boolean;
+      durationDetected?: boolean;
+      chromaKey?: ChromaKeySpec;
+    }
+  ) => {
     const fd = new FormData();
     fd.append('file', file);
     fd.append('duration_ms', String(durationMs));
+    if (options?.durationDetected) {
+      fd.append('duration_detected', '1');
+    }
+    if (options?.hasAudio !== undefined) {
+      fd.append('has_audio', options.hasAudio ? '1' : '0');
+    }
+    if (options?.tags && options.tags.length > 0) {
+      fd.append('tags', JSON.stringify(options.tags));
+    }
+    if (options?.chromaKey) {
+      fd.append('chroma_key', JSON.stringify(options.chromaKey));
+    }
     return request<MediaAsset>('/api/v1/media', { method: 'POST', body: fd });
   },
+  updateMedia: (
+    id: string,
+    payload: {
+      tags?: string[];
+      duration_ms?: number;
+      has_audio?: boolean;
+      chroma_key?: ChromaKeySpec;
+    }
+  ) =>
+    request<MediaAsset>(`/api/v1/media/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
   deleteMedia: (id: string) => request<void>(`/api/v1/media/${id}`, { method: 'DELETE' }),
 
   listTemplates: () => request<Template[]>('/api/v1/templates'),

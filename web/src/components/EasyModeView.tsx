@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Check, CheckCircle2, Globe, LayoutTemplate, Monitor, Send, Upload, Volume2, VolumeX } from 'lucide-react';
 import { api } from '../api';
 import type { Device, MediaAsset, PlaylistItemSpec, ZoneSpec } from '../types';
+import { probeLocalMedia } from '../utils/mediaProbe';
 
 interface EasyModeViewProps {
   devices: Device[];
@@ -81,7 +82,11 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
     if (!files || files.length === 0) return;
     const uploadedIds: string[] = [];
     for (const file of Array.from(files)) {
-      const asset = await api.uploadMedia(file);
+      const probe = await probeLocalMedia(file);
+      const asset = await api.uploadMedia(file, probe.durationMs ?? 10000, {
+        durationDetected: probe.durationMs != null,
+        hasAudio: probe.hasAudio,
+      });
       uploadedIds.push(asset.id);
     }
     await onRefresh();

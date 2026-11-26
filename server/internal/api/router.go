@@ -49,7 +49,7 @@ func NewServer(repo *db.Repository, cas storage.CASStore, jwtSecret []byte, logg
 	if geoBase == "" {
 		geoBase = "https://nominatim.openstreetmap.org"
 	}
-	return &Server{
+	s := &Server{
 		repo:           repo,
 		cas:            cas,
 		pairing:        pairing.NewService(repo),
@@ -63,6 +63,8 @@ func NewServer(repo *db.Repository, cas storage.CASStore, jwtSecret []byte, logg
 			CheckOrigin: func(r *http.Request) bool { return true },
 		},
 	}
+	s.backfillVideoMetadata(context.Background())
+	return s
 }
 
 // SetGeocodeBaseURL overrides the geocoding upstream URL (primarily for unit tests).
@@ -110,6 +112,7 @@ func (s *Server) Handler() http.Handler {
 	// Media CAS
 	mux.HandleFunc("GET /api/v1/media", s.requirePermission(rbac.PermMediaRead, s.handleListMedia))
 	mux.HandleFunc("POST /api/v1/media", s.requirePermission(rbac.PermMediaWrite, s.handleUploadMedia))
+	mux.HandleFunc("PATCH /api/v1/media/{id}", s.requirePermission(rbac.PermMediaWrite, s.handleUpdateMedia))
 	mux.HandleFunc("GET /api/v1/media/{id}/content", s.requirePermission(rbac.PermMediaRead, s.handleMediaContent))
 	mux.HandleFunc("DELETE /api/v1/media/{id}", s.requirePermission(rbac.PermMediaWrite, s.handleDeleteMedia))
 
@@ -630,6 +633,20 @@ func (s *Server) handleListMedia(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, items)
 }
 
+func parseFormTags(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return []string{}
+	}
+	if strings.HasPrefix(raw, "[") {
+		var list []string
+		if json.Unmarshal([]byte(raw), &list) == nil {
+			return db.NormalizeMediaTags(list)
+		}
+	}
+	return db.NormalizeMediaTags(strings.Split(raw, ","))
+}
+
 func (s *Server) handleUploadMedia(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	if err := r.ParseMultipartForm(128 << 20); err != nil {
@@ -647,6 +664,17 @@ func (s *Server) handleUploadMedia(w http.ResponseWriter, r *http.Request) {
 	if rawDur := r.FormValue("duration_ms"); rawDur != "" {
 		if v, err := strconv.ParseInt(rawDur, 10, 64); err == nil && v > 0 {
 			durationMs = v
+		}
+	}
+	durationDetected := r.FormValue("duration_detected") == "1" || r.FormValue("duration_detected") == "true"
+	rawHasAudio := strings.TrimSpace(r.FormValue("has_audio"))
+	hasAudio := rawHasAudio == "1" || rawHasAudio == "true"
+	tags := parseFormTags(r.FormValue("tags"))
+	var chromaKey *protocol.ChromaKeySpec
+	if rawChroma := strings.TrimSpace(r.FormValue("chroma_key")); rawChroma != "" {
+		var ck protocol.ChromaKeySpec
+		if json.Unmarshal([]byte(rawChroma), &ck) == nil {
+			chromaKey = &ck
 		}
 	}
 
@@ -669,6 +697,20 @@ func (s *Server) handleUploadMedia(w http.ResponseWriter, r *http.Request) {
 		mimeType = guessMimeFromFilename(header.Filename)
 	}
 
+	if strings.HasPrefix(mimeType, "video/") || strings.HasPrefix(mimeType, "audio/") {
+		if probedDur, probedAudio, ok := probeMediaCAS(r.Context(), s.cas, blobMeta.SHA256, mimeType); ok {
+			if probedDur > 0 && (!durationDetected || durationMs == 10000) {
+				durationMs = probedDur
+			} else if probedDur > 0 {
+				// Prefer ffprobe millisecond precision when available.
+				durationMs = probedDur
+			}
+			if rawHasAudio == "" {
+				hasAudio = probedAudio
+			}
+		}
+	}
+
 	asset := &db.MediaAsset{
 		WorkspaceID: claims.WorkspaceID,
 		Filename:    header.Filename,
@@ -676,6 +718,9 @@ func (s *Server) handleUploadMedia(w http.ResponseWriter, r *http.Request) {
 		SizeBytes:   blobMeta.SizeBytes,
 		DurationMs:  durationMs,
 		SHA256Hash:  blobMeta.SHA256,
+		Tags:        tags,
+		ChromaKey:   chromaKey,
+		HasAudio:    hasAudio,
 	}
 	if err := s.repo.CreateMediaAsset(r.Context(), asset); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -687,9 +732,120 @@ func (s *Server) handleUploadMedia(w http.ResponseWriter, r *http.Request) {
 		Action:      "MEDIA_UPLOADED",
 		TargetType:  "media_asset",
 		TargetID:    asset.ID,
-		DetailsJSON: fmt.Sprintf(`{"filename":%q,"sha256":%q,"bytes":%d}`, asset.Filename, asset.SHA256Hash, asset.SizeBytes),
+		DetailsJSON: fmt.Sprintf(`{"filename":%q,"sha256":%q,"bytes":%d,"duration_ms":%d}`, asset.Filename, asset.SHA256Hash, asset.SizeBytes, asset.DurationMs),
 	})
 	writeJSON(w, http.StatusCreated, asset)
+}
+
+func (s *Server) handleUpdateMedia(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	existing, err := s.repo.GetMediaAsset(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "media asset not found")
+		return
+	}
+
+	var req struct {
+		Tags       *[]string               `json:"tags"`
+		DurationMs *int64                  `json:"duration_ms"`
+		HasAudio   *bool                   `json:"has_audio"`
+		ChromaKey  *protocol.ChromaKeySpec `json:"chroma_key"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if req.Tags != nil {
+		existing.Tags = db.NormalizeMediaTags(*req.Tags)
+	}
+	if req.DurationMs != nil && *req.DurationMs > 0 {
+		existing.DurationMs = *req.DurationMs
+	}
+	if req.HasAudio != nil {
+		existing.HasAudio = *req.HasAudio
+	}
+	if req.ChromaKey != nil {
+		existing.ChromaKey = req.ChromaKey
+	}
+	if err := s.repo.UpdateMediaAsset(r.Context(), existing); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.hub.BroadcastDashboard("media_updated", existing)
+	s.notifyMediaDevices(r.Context(), claims.WorkspaceID, existing.ID)
+	writeJSON(w, http.StatusOK, existing)
+}
+
+func (s *Server) notifyMediaDevices(ctx context.Context, workspaceID, mediaID string) {
+	pls, err := s.repo.ListPlaylists(ctx, workspaceID)
+	if err != nil {
+		return
+	}
+	affectedPlaylists := make(map[string]struct{})
+	for _, pl := range pls {
+		for _, it := range pl.Items {
+			if it.MediaID == mediaID {
+				affectedPlaylists[pl.ID] = struct{}{}
+				break
+			}
+		}
+	}
+	if len(affectedPlaylists) == 0 {
+		return
+	}
+	tpls, err := s.repo.ListTemplates(ctx, workspaceID)
+	if err != nil {
+		return
+	}
+	affectedTemplates := make(map[string]struct{})
+	for _, tpl := range tpls {
+		for _, z := range tpl.Zones {
+			if _, ok := affectedPlaylists[z.PlaylistID]; ok {
+				affectedTemplates[tpl.ID] = struct{}{}
+				break
+			}
+		}
+	}
+	s.notifyTemplateDevices(ctx, workspaceID, affectedTemplates, map[string]string{"media_id": mediaID})
+}
+
+func (s *Server) backfillVideoMetadata(ctx context.Context) {
+	wsModel, err := s.repo.GetDefaultWorkspace(ctx)
+	if err != nil {
+		return
+	}
+	assets, err := s.repo.ListMediaAssets(ctx, wsModel.ID)
+	if err != nil {
+		return
+	}
+	for i := range assets {
+		a := assets[i]
+		if !strings.HasPrefix(a.MimeType, "video/") && !strings.HasPrefix(a.MimeType, "audio/") {
+			continue
+		}
+		if a.DurationMs != 10000 || a.HasAudio {
+			continue
+		}
+		durMs, hasAudio, ok := probeMediaCAS(ctx, s.cas, a.SHA256Hash, a.MimeType)
+		if !ok {
+			continue
+		}
+		changed := false
+		if durMs > 0 && durMs != a.DurationMs {
+			a.DurationMs = durMs
+			changed = true
+		}
+		if hasAudio && !a.HasAudio {
+			a.HasAudio = true
+			changed = true
+		}
+		if changed {
+			if updErr := s.repo.UpdateMediaAsset(ctx, &a); updErr == nil {
+				s.logger.Info("backfilled media metadata", "media_id", a.ID, "duration_ms", a.DurationMs, "has_audio", a.HasAudio)
+			}
+		}
+	}
 }
 
 func guessMimeFromFilename(name string) string {
@@ -1055,11 +1211,13 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			playlists = append(playlists, protocol.PlaylistSpec{
-				ID:            pl.ID,
-				Name:          pl.Name,
-				SyncEnabled:   pl.SyncEnabled,
-				EpochAnchorMs: pl.EpochAnchorMs,
-				Items:         pl.Items,
+				ID:                         pl.ID,
+				Name:                       pl.Name,
+				SyncEnabled:                pl.SyncEnabled,
+				EpochAnchorMs:              pl.EpochAnchorMs,
+				DefaultTransition:          pl.DefaultTransition,
+				DefaultTransitionDirection: pl.DefaultTransitionDirection,
+				Items:                      pl.Items,
 			})
 			for _, item := range pl.Items {
 				if item.MediaID == "" {
@@ -1077,6 +1235,9 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 						DurationMs:   asset.DurationMs,
 						SHA256Hash:   asset.SHA256Hash,
 						DownloadPath: "/api/v1/device/blobs/" + asset.SHA256Hash,
+						Tags:         asset.Tags,
+						HasAudio:     asset.HasAudio,
+						ChromaKey:    asset.ChromaKey,
 					}
 				}
 			}
@@ -1171,6 +1332,9 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 							DurationMs:   asset.DurationMs,
 							SHA256Hash:   asset.SHA256Hash,
 							DownloadPath: "/api/v1/device/blobs/" + asset.SHA256Hash,
+							Tags:         asset.Tags,
+							HasAudio:     asset.HasAudio,
+							ChromaKey:    asset.ChromaKey,
 						}
 					}
 				}
