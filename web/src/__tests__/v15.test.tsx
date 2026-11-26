@@ -195,6 +195,9 @@ describe('v1.5.0 Web Dashboard End-to-End Spec Closure', () => {
 
     fireEvent.click(screen.getByText('Schermo ON'));
     await waitFor(() => expect(api.sendDeviceCommand).toHaveBeenCalledWith('dev-1', 'display_on'));
+
+    fireEvent.click(screen.getByText('Verifica OTA'));
+    await waitFor(() => expect(api.sendDeviceCommand).toHaveBeenCalledWith('dev-1', 'check_ota'));
   });
 
   it('edits multilingual EN/AR POI translations in WayfinderEditorView and saves graph', async () => {

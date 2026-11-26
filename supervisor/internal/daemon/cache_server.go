@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,6 +19,7 @@ import (
 
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
 	"github.com/whysignage/whysignage-core/pkg/ntp"
+	"github.com/whysignage/whysignage-core/pkg/protocol"
 	"github.com/whysignage/whysignage-core/pkg/storage"
 	"github.com/whysignage/whysignage-core/supervisor/internal/ota"
 )
@@ -105,6 +108,11 @@ func (cs *CacheServer) Handler() http.Handler {
 	mux.HandleFunc("GET /api/ota/status", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, cs.ota.Status())
 	})
+	mux.HandleFunc("GET /local/v1/ota/status", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, cs.ota.Status())
+	})
+	mux.HandleFunc("POST /api/ota/apply", cs.handleOTAApply)
+	mux.HandleFunc("POST /local/v1/ota/apply", cs.handleOTAApply)
 	mux.HandleFunc("GET /api/power/status", cs.handlePowerStatus)
 	mux.HandleFunc("POST /api/power/state", cs.handlePowerSet)
 	mux.HandleFunc("PUT /api/power/schedule", cs.handlePowerSchedule)
@@ -353,4 +361,50 @@ func (cs *CacheServer) handleTamperEvents(w http.ResponseWriter, r *http.Request
 	out := make([]TamperRecord, len(cs.tamperLog))
 	copy(out, cs.tamperLog)
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (cs *CacheServer) handleOTAApply(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Envelope           protocol.SignedOTAEnvelope `json:"envelope"`
+		PinnedServerPubB64 string                     `json:"pinned_server_pub_b64"`
+		BinaryB64          string                     `json:"binary_b64,omitempty"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 128<<20)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid ota apply json"})
+		return
+	}
+	pubBytes, err := wscrypto.DecodeBase64(req.PinnedServerPubB64)
+	if err != nil || len(pubBytes) != ed25519.PublicKeySize {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid pinned_server_pub_b64"})
+		return
+	}
+	var binBytes []byte
+	if strings.TrimSpace(req.BinaryB64) != "" {
+		binBytes, err = base64.StdEncoding.DecodeString(strings.TrimSpace(req.BinaryB64))
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid binary_b64"})
+			return
+		}
+	} else {
+		// Fallback to cached CAS blob matching manifest binary_sha256 if already downloaded.
+		if rawMan, decErr := wscrypto.DecodeBase64(req.Envelope.ManifestBytesB64); decErr == nil {
+			var man protocol.OTAReleaseManifest
+			if json.Unmarshal(rawMan, &man) == nil && man.BinarySHA256 != "" {
+				if meta, stErr := cs.cas.Stat(r.Context(), man.BinarySHA256); stErr == nil {
+					binBytes, _ = os.ReadFile(meta.Path)
+				}
+			}
+		}
+	}
+	if len(binBytes) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "ota binary bytes missing"})
+		return
+	}
+
+	res, err := cs.ota.ApplyUpdate(r.Context(), req.Envelope, ed25519.PublicKey(pubBytes), binBytes, nil)
+	if err != nil {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }

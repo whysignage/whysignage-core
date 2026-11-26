@@ -45,3 +45,27 @@ func TestSNTPClientAgainstLocalMockServer(t *testing.T) {
 		t.Fatal("expected DriftWarning=true for 120ms offset")
 	}
 }
+
+func TestSNTPServerRoundTrip(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	srv := NewServer("127.0.0.1:0")
+	addr, err := srv.Start(ctx)
+	if err != nil {
+		t.Fatalf("failed to start sntp server: %v", err)
+	}
+	defer func() { _ = srv.Close() }()
+
+	client := NewClient()
+	sample, err := client.Query(ctx, addr.String())
+	if err != nil {
+		t.Fatalf("sntp query failed: %v", err)
+	}
+	if sample.DriftWarning {
+		t.Fatalf("expected no drift warning against local clock, got offset=%dms", sample.OffsetMs)
+	}
+	if sample.OffsetMs < -50 || sample.OffsetMs > 50 {
+		t.Fatalf("expected offset within +-50ms, got %dms", sample.OffsetMs)
+	}
+}

@@ -9,9 +9,11 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/whysignage/whysignage-core/pkg/ntp"
 	"github.com/whysignage/whysignage-core/pkg/storage"
 	"github.com/whysignage/whysignage-core/pkg/tunnel"
 	"github.com/whysignage/whysignage-core/server/internal/api"
@@ -75,6 +77,15 @@ func main() {
 	srv := api.NewServer(repo, cas, []byte(jwtSecret), logger)
 	workers.NewScheduler(repo, srv.Hub(), logger).Start(ctx)
 	handler := srv.Handler()
+
+	if sntpAddr := strings.TrimSpace(os.Getenv("SNTP_LISTEN_ADDR")); sntpAddr != "" {
+		sntpSrv := ntp.NewServer(sntpAddr)
+		if boundAddr, err := sntpSrv.Start(ctx); err != nil {
+			logger.Error("failed to start built-in SNTP server", "addr", sntpAddr, "err", err)
+		} else {
+			logger.Info("built-in SNTP v4 server listening", "addr", boundAddr.String())
+		}
+	}
 
 	if relayURL != "" {
 		conn, err := tunnel.NewConnector(relayURL, tunnel.Identity{

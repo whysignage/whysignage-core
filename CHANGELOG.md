@@ -1,5 +1,11 @@
 # Changelog — WhySignage Core
 
+## v1.6.0 (2026-11-26)
+### Server SNTP v4 Integrato, Bridge OTA A/B Atomico e Controllo OTA Remoto
+- **Server SNTP v4 Opzionale Integrato (`pkg/ntp/server.go`, `server/cmd/whysignage-server/main.go`):** Attivabile via variabile `SNTP_LISTEN_ADDR` (es. `:123` / `127.0.0.1:18123`) per sincronizzazione orologio NTP locale in flotte LAN/air-gapped senza dipendenza da internet.
+- **Bridge HTTP OTA A/B Supervisor (`supervisor/internal/daemon/cache_server.go`):** Nuovi endpoint `GET /local/v1/ota/status` e `POST /api/ota/apply` + `POST /local/v1/ota/apply` con verifica firma Ed25519 rispetto alla chiave pinnata del server e promozione atomica sullo slot inattivo.
+- **Dashboard Web (`DevicesView.tsx`):** Pulsante **"Verifica OTA"** (`check_ota`) per attivare da remoto controllo e applicazione OTA su ogni dispositivo approvato.
+
 ## v1.5.0 (2026-11-26)
 ### Chiusura End-to-End Specifica Tecnica: Manifest Power/Bandwidth, Geocoding Flotta, Log Errori, i18n RTL & Installer OS
 - **Manifest Esteso & Automazione Client (`pkg/protocol/manifest.go`, `router.go`):** Inclusione automatica di `bandwidth_policy` (finestra/banda) e `power_schedule` (normalizzato `wake_hhmm`/`sleep_hhmm`) nel manifest firmato Ed25519.

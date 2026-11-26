@@ -1,0 +1,79 @@
+package daemon
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
+	"github.com/whysignage/whysignage-core/pkg/protocol"
+)
+
+func TestSupervisorOTAApplyEndpoint(t *testing.T) {
+	cs, err := NewCacheServer(t.TempDir(), "127.0.0.1:0", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := cs.Handler()
+
+	pub, priv, err := wscrypto.GenerateEd25519KeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongPub, _, err := wscrypto.GenerateEd25519KeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bin := []byte("whysignage-player-v1.6.0-binary-payload")
+	env, err := protocol.SignOTAManifest(protocol.OTAReleaseManifest{
+		ReleaseID:    "rel-160",
+		Channel:      "stable",
+		Version:      "1.6.0",
+		OSType:       "linux",
+		Arch:         "amd64",
+		BinarySHA256: wscrypto.SHA256Bytes(bin),
+		SizeBytes:    int64(len(bin)),
+	}, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Tampered / untrusted public key is rejected with 403
+	badBody, _ := json.Marshal(map[string]any{
+		"envelope":              env,
+		"pinned_server_pub_b64": wscrypto.EncodeBase64(wrongPub),
+		"binary_b64":            base64.StdEncoding.EncodeToString(bin),
+	})
+	badRec := httptest.NewRecorder()
+	h.ServeHTTP(badRec, httptest.NewRequest(http.MethodPost, "/local/v1/ota/apply", bytes.NewReader(badBody)))
+	if badRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on wrong server pubkey, got %d %s", badRec.Code, badRec.Body.String())
+	}
+
+	// 2. Valid signed OTA envelope promotes inactive slot_b to v1.6.0
+	okBody, _ := json.Marshal(map[string]any{
+		"envelope":              env,
+		"pinned_server_pub_b64": wscrypto.EncodeBase64(pub),
+		"binary_b64":            base64.StdEncoding.EncodeToString(bin),
+	})
+	okRec := httptest.NewRecorder()
+	h.ServeHTTP(okRec, httptest.NewRequest(http.MethodPost, "/local/v1/ota/apply", bytes.NewReader(okBody)))
+	if okRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on valid OTA apply, got %d %s", okRec.Code, okRec.Body.String())
+	}
+
+	stRec := httptest.NewRecorder()
+	h.ServeHTTP(stRec, httptest.NewRequest(http.MethodGet, "/local/v1/ota/status", nil))
+	if stRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /local/v1/ota/status, got %d", stRec.Code)
+	}
+	var st map[string]any
+	_ = json.Unmarshal(stRec.Body.Bytes(), &st)
+	if st["active_slot"] != "slot_b" || st["active_version"] != "1.6.0" {
+		t.Fatalf("expected slot_b / 1.6.0 after OTA apply, got %+v", st)
+	}
+}

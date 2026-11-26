@@ -407,6 +407,15 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                         </button>
                         <button
                           onClick={async () => {
+                            await api.sendDeviceCommand(d.id, 'check_ota');
+                            onNotify('Controllo aggiornamento OTA inviato al dispositivo');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20 px-2 py-1.5 text-xs font-semibold text-cyan-300"
+                        >
+                          Verifica OTA
+                        </button>
+                        <button
+                          onClick={async () => {
                             await api.revokeDevice(d.id);
                             await onRefresh();
                             onNotify('Dispositivo revocato istantaneamente');
