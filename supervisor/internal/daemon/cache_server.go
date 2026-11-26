@@ -17,6 +17,7 @@ import (
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
 	"github.com/whysignage/whysignage-core/pkg/ntp"
 	"github.com/whysignage/whysignage-core/pkg/storage"
+	"github.com/whysignage/whysignage-core/supervisor/internal/ota"
 )
 
 // TamperRecord captures a local Pre-Playback SHA-256 verification failure.
@@ -30,6 +31,7 @@ type TamperRecord struct {
 // CacheServer exposes the local desktop Supervisor HTTP API for the Flutter player.
 type CacheServer struct {
 	cas       *storage.LocalCAS
+	ota       *ota.ABUpdater
 	ntpClient *ntp.Client
 	ntpServer string
 	dataDir   string
@@ -48,6 +50,10 @@ func NewCacheServer(dataDir, ntpServer string, logger *slog.Logger) (*CacheServe
 	if err != nil {
 		return nil, err
 	}
+	abUpdater, err := ota.NewABUpdater(dataDir, 30*time.Second)
+	if err != nil {
+		return nil, err
+	}
 	if ntpServer == "" {
 		ntpServer = "pool.ntp.org:123"
 	}
@@ -56,6 +62,7 @@ func NewCacheServer(dataDir, ntpServer string, logger *slog.Logger) (*CacheServe
 	}
 	return &CacheServer{
 		cas:        cas,
+		ota:        abUpdater,
 		ntpClient:  ntp.NewClient(),
 		ntpServer:  ntpServer,
 		dataDir:    dataDir,
@@ -91,6 +98,9 @@ func (cs *CacheServer) Handler() http.Handler {
 	mux.HandleFunc("POST /api/cache/ensure", cs.handleCacheEnsure)
 	mux.HandleFunc("GET /api/cache/blobs/{sha256}", cs.handleServeBlob)
 	mux.HandleFunc("GET /api/tamper-events", cs.handleTamperEvents)
+	mux.HandleFunc("GET /api/ota/status", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, cs.ota.Status())
+	})
 	return mux
 }
 
