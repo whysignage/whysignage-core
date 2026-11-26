@@ -1,0 +1,264 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"runtime"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
+	"github.com/whysignage/whysignage-core/pkg/ntp"
+	"github.com/whysignage/whysignage-core/pkg/storage"
+)
+
+// TamperRecord captures a local Pre-Playback SHA-256 verification failure.
+type TamperRecord struct {
+	ExpectedSHA256 string `json:"expected_sha256"`
+	ActualSHA256   string `json:"actual_sha256"`
+	QuarantinedAt  string `json:"quarantined_at"`
+	DetectedAtUTC  string `json:"detected_at_utc"`
+}
+
+// CacheServer exposes the local desktop Supervisor HTTP API for the Flutter player.
+type CacheServer struct {
+	cas       *storage.LocalCAS
+	ntpClient *ntp.Client
+	ntpServer string
+	dataDir   string
+	startedAt time.Time
+	logger    *slog.Logger
+
+	mu          sync.RWMutex
+	lastNTP     *ntp.Sample
+	tamperLog   []TamperRecord
+	httpClient  *http.Client
+}
+
+// NewCacheServer initializes the Supervisor local cache & telemetry HTTP server.
+func NewCacheServer(dataDir, ntpServer string, logger *slog.Logger) (*CacheServer, error) {
+	cas, err := storage.NewLocalCAS(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	if ntpServer == "" {
+		ntpServer = "pool.ntp.org:123"
+	}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &CacheServer{
+		cas:        cas,
+		ntpClient:  ntp.NewClient(),
+		ntpServer:  ntpServer,
+		dataDir:    dataDir,
+		startedAt:  time.Now().UTC(),
+		logger:     logger,
+		httpClient: &http.Client{Timeout: 60 * time.Second},
+	}, nil
+}
+
+// RefreshNTP queries the configured SNTP server and caches the latest clock offset sample.
+func (cs *CacheServer) RefreshNTP(ctx context.Context) (ntp.Sample, error) {
+	sample, err := cs.ntpClient.Query(ctx, cs.ntpServer)
+	if err != nil {
+		return ntp.Sample{}, err
+	}
+	cs.mu.Lock()
+	cs.lastNTP = &sample
+	cs.mu.Unlock()
+	if sample.DriftWarning {
+		cs.logger.Warn("ntp drift exceeded 50ms threshold", "offset_ms", sample.OffsetMs, "server", cs.ntpServer)
+	}
+	return sample, nil
+}
+
+// Handler returns the local HTTP API served on 127.0.0.1:47890.
+func (cs *CacheServer) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "service": "whysignage-helper"})
+	})
+	mux.HandleFunc("GET /api/sync/status", cs.handleSyncStatus)
+	mux.HandleFunc("GET /api/telemetry", cs.handleTelemetry)
+	mux.HandleFunc("POST /api/cache/ensure", cs.handleCacheEnsure)
+	mux.HandleFunc("GET /api/cache/blobs/{sha256}", cs.handleServeBlob)
+	mux.HandleFunc("GET /api/tamper-events", cs.handleTamperEvents)
+	return mux
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func (cs *CacheServer) handleSyncStatus(w http.ResponseWriter, r *http.Request) {
+	cs.mu.RLock()
+	sample := cs.lastNTP
+	cs.mu.RUnlock()
+
+	var offsetMs int64
+	var driftWarn bool
+	var measuredAt string
+	if sample != nil {
+		offsetMs = sample.OffsetMs
+		driftWarn = sample.DriftWarning
+		measuredAt = sample.MeasuredAt.Format(time.RFC3339)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"utc_now_ms":    time.Now().UTC().UnixMilli() + offsetMs,
+		"ntp_server":    cs.ntpServer,
+		"ntp_offset_ms": offsetMs,
+		"drift_warning": driftWarn,
+		"measured_at":   measuredAt,
+	})
+}
+
+func (cs *CacheServer) handleTelemetry(w http.ResponseWriter, r *http.Request) {
+	var stat syscall.Statfs_t
+	var diskFreeMB int64
+	if err := syscall.Statfs(cs.dataDir, &stat); err == nil {
+		diskFreeMB = int64(stat.Bavail) * int64(stat.Bsize) / (1024 * 1024)
+	}
+	var memStats runtime.MemStats
+	runtime.ReadMemStats(&memStats)
+
+	cs.mu.RLock()
+	sample := cs.lastNTP
+	tamperCount := len(cs.tamperLog)
+	cs.mu.RUnlock()
+
+	var offsetMs int64
+	if sample != nil {
+		offsetMs = sample.OffsetMs
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"os":            runtime.GOOS,
+		"arch":          runtime.GOARCH,
+		"cpus":          runtime.NumCPU(),
+		"heap_alloc_mb": memStats.HeapAlloc / (1024 * 1024),
+		"disk_free_mb":  diskFreeMB,
+		"uptime_sec":    int64(time.Since(cs.startedAt).Seconds()),
+		"ntp_offset_ms": offsetMs,
+		"tamper_events": tamperCount,
+	})
+}
+
+func (cs *CacheServer) handleCacheEnsure(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		URL            string            `json:"url"`
+		ExpectedSHA256 string            `json:"expected_sha256"`
+		Headers        map[string]string `json:"headers,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.URL == "" || req.ExpectedSHA256 == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "url and expected_sha256 required"})
+		return
+	}
+	expected := strings.ToLower(strings.TrimSpace(req.ExpectedSHA256))
+
+	if ok, err := cs.cas.Verify(r.Context(), expected); err == nil && ok {
+		meta, _ := cs.cas.Stat(r.Context(), expected)
+		writeJSON(w, http.StatusOK, map[string]any{"status": "cached", "sha256": meta.SHA256, "size_bytes": meta.SizeBytes})
+		return
+	}
+
+	httpReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, req.URL, nil)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	for k, v := range req.Headers {
+		httpReq.Header.Set(k, v)
+	}
+	resp, err := cs.httpClient.Do(httpReq)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": fmt.Sprintf("upstream returned %d", resp.StatusCode)})
+		return
+	}
+
+	meta, err := cs.cas.Put(r.Context(), resp.Body)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if meta.SHA256 != expected {
+		qPath, _ := cs.cas.Quarantine(r.Context(), meta.SHA256, "download_hash_mismatch")
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error":           "TAMPER_DETECTED",
+			"expected_sha256": expected,
+			"actual_sha256":   meta.SHA256,
+			"quarantined_at":  qPath,
+		})
+		return
+	}
+
+	writeJSON(w, http.StatusCreated, map[string]any{"status": "downloaded", "sha256": meta.SHA256, "size_bytes": meta.SizeBytes})
+}
+
+// handleServeBlob enforces the Pre-Playback Integrity Gate before serving any cached asset.
+func (cs *CacheServer) handleServeBlob(w http.ResponseWriter, r *http.Request) {
+	expected := strings.ToLower(strings.TrimSpace(r.PathValue("sha256")))
+	meta, err := cs.cas.Stat(r.Context(), expected)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "blob not cached"})
+		return
+	}
+
+	actual, _, err := wscrypto.SHA256File(meta.Path)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if actual != expected {
+		qPath, _ := cs.cas.Quarantine(r.Context(), expected, "pre_playback_tamper")
+		rec := TamperRecord{
+			ExpectedSHA256: expected,
+			ActualSHA256:   actual,
+			QuarantinedAt:  qPath,
+			DetectedAtUTC:  time.Now().UTC().Format(time.RFC3339),
+		}
+		cs.mu.Lock()
+		cs.tamperLog = append(cs.tamperLog, rec)
+		cs.mu.Unlock()
+		cs.logger.Error("TAMPER_DETECTED on local cached blob", "expected", expected, "actual", actual, "quarantine", qPath)
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error":            "TAMPER_DETECTED",
+			"expected_sha256":  expected,
+			"actual_sha256":    actual,
+			"quarantined_path": qPath,
+		})
+		return
+	}
+
+	f, err := os.Open(meta.Path)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	defer f.Close()
+	w.Header().Set("X-Content-SHA256", expected)
+	w.Header().Set("Content-Type", "application/octet-stream")
+	_, _ = io.Copy(w, f)
+}
+
+func (cs *CacheServer) handleTamperEvents(w http.ResponseWriter, r *http.Request) {
+	cs.mu.RLock()
+	defer cs.mu.RUnlock()
+	out := make([]TamperRecord, len(cs.tamperLog))
+	copy(out, cs.tamperLog)
+	writeJSON(w, http.StatusOK, out)
+}

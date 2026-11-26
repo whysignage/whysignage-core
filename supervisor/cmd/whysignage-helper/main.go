@@ -1,0 +1,78 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/whysignage/whysignage-core/supervisor/internal/daemon"
+)
+
+func main() {
+	dataDir := flag.String("data-dir", "./data/supervisor", "Local verified CAS and quarantine directory")
+	listenAddr := flag.String("listen", "127.0.0.1:47890", "Local HTTP listen address for Flutter player")
+	ntpServer := flag.String("ntp-server", "pool.ntp.org:123", "SNTP server host:port")
+	playerBin := flag.String("player-bin", "", "Optional path to whysignage-player binary to supervise")
+	playerArgs := flag.String("player-args", "", "Space-separated arguments passed to player-bin")
+	flag.Parse()
+
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	cs, err := daemon.NewCacheServer(*dataDir, *ntpServer, logger)
+	if err != nil {
+		logger.Error("failed to initialize supervisor cache server", "err", err)
+		os.Exit(1)
+	}
+
+	// Periodic SNTP sync check every 60s
+	go func() {
+		ticker := time.NewTicker(60 * time.Second)
+		defer ticker.Stop()
+		_, _ = cs.RefreshNTP(ctx)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				_, _ = cs.RefreshNTP(ctx)
+			}
+		}
+	}()
+
+	if *playerBin != "" {
+		var args []string
+		if strings.TrimSpace(*playerArgs) != "" {
+			args = strings.Fields(*playerArgs)
+		}
+		go daemon.RunWatchdog(ctx, *playerBin, args, logger)
+	}
+
+	srv := &http.Server{
+		Addr:              *listenAddr,
+		Handler:           cs.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	go func() {
+		logger.Info("whysignage-helper listening", "addr", *listenAddr, "data_dir", *dataDir)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("supervisor http server failed", "err", err)
+			stop()
+		}
+	}()
+
+	<-ctx.Done()
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(shutdownCtx)
+	logger.Info("whysignage-helper stopped")
+}

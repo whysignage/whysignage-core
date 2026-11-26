@@ -1,0 +1,721 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/google/uuid"
+	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
+	"github.com/whysignage/whysignage-core/pkg/protocol"
+)
+
+var ErrNotFound = errors.New("record not found")
+
+type Workspace struct {
+	ID                 string `json:"id"`
+	Name               string `json:"name"`
+	ServerID           string `json:"server_id"`
+	UIMode             string `json:"ui_mode"`
+	DefaultLocale      string `json:"default_locale"`
+	ServerPubEd25519   string `json:"server_pub_ed25519"`
+	ServerPrivEd25519  string `json:"-"`
+	ServerPubX25519    string `json:"server_pub_x25519"`
+	ServerPrivX25519   string `json:"-"`
+	PairingWindowUntil string `json:"pairing_window_until,omitempty"`
+	MaxPendingDevices  int    `json:"max_pending_devices"`
+	CreatedAt          string `json:"created_at"`
+}
+
+type User struct {
+	ID           string `json:"id"`
+	WorkspaceID  string `json:"workspace_id"`
+	Email        string `json:"email"`
+	Name         string `json:"name"`
+	PasswordHash string `json:"-"`
+	Role         string `json:"role"`
+	Locale       string `json:"locale"`
+	CreatedAt    string `json:"created_at"`
+}
+
+type DeviceGroup struct {
+	ID          string `json:"id"`
+	WorkspaceID string `json:"workspace_id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	CreatedAt   string `json:"created_at"`
+}
+
+type Device struct {
+	ID             string `json:"id"`
+	WorkspaceID    string `json:"workspace_id"`
+	Name           string `json:"name"`
+	Hostname       string `json:"hostname"`
+	OSType         string `json:"os_type"`
+	Resolution     string `json:"resolution"`
+	AppVersion     string `json:"app_version"`
+	PairingStatus  string `json:"pairing_status"`
+	PubEd25519     string `json:"pub_ed25519"`
+	PubX25519      string `json:"pub_x25519"`
+	CodeCommitment string `json:"-"`
+	CodeExpiresAt  string `json:"code_expires_at,omitempty"`
+	SAS            string `json:"sas,omitempty"`
+	GroupID        string `json:"group_id,omitempty"`
+	TemplateID     string `json:"template_id,omitempty"`
+	Status         string `json:"status"`
+	LastHeartbeat  string `json:"last_heartbeat,omitempty"`
+	TelemetryJSON  string `json:"telemetry_json"`
+	CreatedAt      string `json:"created_at"`
+}
+
+type MediaAsset struct {
+	ID          string `json:"id"`
+	WorkspaceID string `json:"workspace_id"`
+	Filename    string `json:"filename"`
+	MimeType    string `json:"mime_type"`
+	SizeBytes   int64  `json:"size_bytes"`
+	DurationMs  int64  `json:"duration_ms"`
+	SHA256Hash  string `json:"sha256_hash"`
+	CreatedAt   string `json:"created_at"`
+}
+
+type Template struct {
+	ID          string              `json:"id"`
+	WorkspaceID string              `json:"workspace_id"`
+	Name        string              `json:"name"`
+	Width       int                 `json:"width"`
+	Height      int                 `json:"height"`
+	Zones       []protocol.ZoneSpec `json:"zones"`
+	CreatedAt   string              `json:"created_at"`
+	UpdatedAt   string              `json:"updated_at"`
+}
+
+type Playlist struct {
+	ID            string                      `json:"id"`
+	WorkspaceID   string                      `json:"workspace_id"`
+	Name          string                      `json:"name"`
+	SyncEnabled   bool                        `json:"sync_enabled"`
+	EpochAnchorMs int64                       `json:"epoch_anchor_ms"`
+	Items         []protocol.PlaylistItemSpec `json:"items"`
+	CreatedAt     string                      `json:"created_at"`
+	UpdatedAt     string                      `json:"updated_at"`
+}
+
+type EnrollmentToken struct {
+	ID                    string `json:"id"`
+	WorkspaceID           string `json:"workspace_id"`
+	TokenHash             string `json:"-"`
+	TargetGroupID         string `json:"target_group_id,omitempty"`
+	MaxUses               int    `json:"max_uses"`
+	UsedCount             int    `json:"used_count"`
+	ExpiresAt             string `json:"expires_at"`
+	RequireManualApproval bool   `json:"require_manual_approval"`
+	CreatedAt             string `json:"created_at"`
+}
+
+type AuditLog struct {
+	ID          string `json:"id"`
+	WorkspaceID string `json:"workspace_id"`
+	ActorID     string `json:"actor_id"`
+	Action      string `json:"action"`
+	TargetType  string `json:"target_type"`
+	TargetID    string `json:"target_id"`
+	Severity    string `json:"severity"`
+	DetailsJSON string `json:"details_json"`
+	CreatedAt   string `json:"created_at"`
+}
+
+type Repository struct {
+	db *DB
+}
+
+func NewRepository(database *DB) *Repository {
+	return &Repository{db: database}
+}
+
+func nowRFC3339() string {
+	return time.Now().UTC().Format(time.RFC3339)
+}
+
+// EnsureDefaultWorkspace bootstraps the single-organization Core workspace and cryptographic identity on first boot.
+func (r *Repository) EnsureDefaultWorkspace(ctx context.Context) (*Workspace, error) {
+	ws, err := r.GetDefaultWorkspace(ctx)
+	if err == nil {
+		return ws, nil
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+
+	serverID, err := wscrypto.GenerateServerID()
+	if err != nil {
+		return nil, err
+	}
+	edPub, edPriv, err := wscrypto.GenerateEd25519KeyPair()
+	if err != nil {
+		return nil, err
+	}
+	xPriv, xPub, err := wscrypto.GenerateX25519KeyPair()
+	if err != nil {
+		return nil, err
+	}
+
+	ws = &Workspace{
+		ID:                "ws-default",
+		Name:              "WhySignage Organization",
+		ServerID:          serverID,
+		UIMode:            "easy",
+		DefaultLocale:     "it",
+		ServerPubEd25519:  wscrypto.EncodeBase64(edPub),
+		ServerPrivEd25519: wscrypto.EncodeBase64(edPriv),
+		ServerPubX25519:   wscrypto.EncodeBase64(xPub.Bytes()),
+		ServerPrivX25519:  wscrypto.EncodeBase64(xPriv.Bytes()),
+		MaxPendingDevices: 20,
+		CreatedAt:         nowRFC3339(),
+	}
+
+	_, err = r.db.Exec(ctx, `
+		INSERT INTO workspaces (
+			id, name, server_id, ui_mode, default_locale,
+			server_pub_ed25519, server_priv_ed25519, server_pub_x25519, server_priv_x25519,
+			pairing_window_until, max_pending_devices, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+		ws.ID, ws.Name, ws.ServerID, ws.UIMode, ws.DefaultLocale,
+		ws.ServerPubEd25519, ws.ServerPrivEd25519, ws.ServerPubX25519, ws.ServerPrivX25519,
+		ws.MaxPendingDevices, ws.CreatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return ws, nil
+}
+
+func (r *Repository) GetDefaultWorkspace(ctx context.Context) (*Workspace, error) {
+	row := r.db.QueryRow(ctx, `
+		SELECT id, name, server_id, ui_mode, default_locale,
+		       server_pub_ed25519, server_priv_ed25519, server_pub_x25519, server_priv_x25519,
+		       COALESCE(pairing_window_until, ''), max_pending_devices, created_at
+		FROM workspaces ORDER BY created_at ASC LIMIT 1`)
+	var ws Workspace
+	err := row.Scan(
+		&ws.ID, &ws.Name, &ws.ServerID, &ws.UIMode, &ws.DefaultLocale,
+		&ws.ServerPubEd25519, &ws.ServerPrivEd25519, &ws.ServerPubX25519, &ws.ServerPrivX25519,
+		&ws.PairingWindowUntil, &ws.MaxPendingDevices, &ws.CreatedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return &ws, err
+}
+
+func (r *Repository) UpdateWorkspace(ctx context.Context, id, name, uiMode, locale string, maxPending int) error {
+	_, err := r.db.Exec(ctx, `
+		UPDATE workspaces SET name = ?, ui_mode = ?, default_locale = ?, max_pending_devices = ? WHERE id = ?`,
+		name, uiMode, locale, maxPending, id,
+	)
+	return err
+}
+
+func (r *Repository) SetPairingWindow(ctx context.Context, id, untilRFC3339 string) error {
+	if untilRFC3339 == "" {
+		_, err := r.db.Exec(ctx, `UPDATE workspaces SET pairing_window_until = NULL WHERE id = ?`, id)
+		return err
+	}
+	_, err := r.db.Exec(ctx, `UPDATE workspaces SET pairing_window_until = ? WHERE id = ?`, untilRFC3339, id)
+	return err
+}
+
+func (r *Repository) CountUsers(ctx context.Context) (int, error) {
+	var n int
+	err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM users`).Scan(&n)
+	return n, err
+}
+
+func (r *Repository) CreateUser(ctx context.Context, u *User) error {
+	if u.ID == "" {
+		u.ID = "usr-" + uuid.NewString()[:8]
+	}
+	if u.CreatedAt == "" {
+		u.CreatedAt = nowRFC3339()
+	}
+	_, err := r.db.Exec(ctx, `
+		INSERT INTO users (id, workspace_id, email, name, password_hash, role, locale, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		u.ID, u.WorkspaceID, u.Email, u.Name, u.PasswordHash, u.Role, u.Locale, u.CreatedAt,
+	)
+	return err
+}
+
+func (r *Repository) GetUserByEmail(ctx context.Context, email string) (*User, error) {
+	row := r.db.QueryRow(ctx, `
+		SELECT id, workspace_id, email, name, password_hash, role, locale, created_at
+		FROM users WHERE email = ?`, email)
+	var u User
+	err := row.Scan(&u.ID, &u.WorkspaceID, &u.Email, &u.Name, &u.PasswordHash, &u.Role, &u.Locale, &u.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return &u, err
+}
+
+func (r *Repository) CountPendingDevices(ctx context.Context, workspaceID string) (int, error) {
+	var n int
+	err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM devices WHERE workspace_id = ? AND pairing_status = 'pending'`, workspaceID).Scan(&n)
+	return n, err
+}
+
+func (r *Repository) UpsertPendingDevice(ctx context.Context, d *Device) error {
+	existing, err := r.GetDeviceByPubKey(ctx, d.PubEd25519)
+	if err == nil {
+		d.ID = existing.ID
+		_, err = r.db.Exec(ctx, `
+			UPDATE devices
+			SET hostname = ?, os_type = ?, resolution = ?, app_version = ?, pub_x25519 = ?,
+			    code_commitment = ?, code_expires_at = ?, sas = ?, pairing_status = ?, group_id = COALESCE(NULLIF(?, ''), group_id)
+			WHERE id = ?`,
+			d.Hostname, d.OSType, d.Resolution, d.AppVersion, d.PubX25519,
+			d.CodeCommitment, d.CodeExpiresAt, d.SAS, d.PairingStatus, d.GroupID, existing.ID,
+		)
+		return err
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	if d.ID == "" {
+		d.ID = "dev-" + uuid.NewString()[:8]
+	}
+	if d.CreatedAt == "" {
+		d.CreatedAt = nowRFC3339()
+	}
+	_, err = r.db.Exec(ctx, `
+		INSERT INTO devices (
+			id, workspace_id, name, hostname, os_type, resolution, app_version,
+			pairing_status, pub_ed25519, pub_x25519, code_commitment, code_expires_at,
+			sas, group_id, template_id, status, telemetry_json, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, '{}', ?)`,
+		d.ID, d.WorkspaceID, d.Name, d.Hostname, d.OSType, d.Resolution, d.AppVersion,
+		d.PairingStatus, d.PubEd25519, d.PubX25519, d.CodeCommitment, d.CodeExpiresAt,
+		d.SAS, d.GroupID, d.TemplateID, d.Status, d.CreatedAt,
+	)
+	return err
+}
+
+func scanDevice(scanner interface{ Scan(dest ...any) error }) (*Device, error) {
+	var d Device
+	err := scanner.Scan(
+		&d.ID, &d.WorkspaceID, &d.Name, &d.Hostname, &d.OSType, &d.Resolution, &d.AppVersion,
+		&d.PairingStatus, &d.PubEd25519, &d.PubX25519, &d.CodeCommitment, &d.CodeExpiresAt,
+		&d.SAS, &d.GroupID, &d.TemplateID, &d.Status, &d.LastHeartbeat, &d.TelemetryJSON, &d.CreatedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return &d, err
+}
+
+const deviceSelectCols = `
+	id, workspace_id, name, hostname, os_type, resolution, app_version,
+	pairing_status, pub_ed25519, pub_x25519, code_commitment, COALESCE(code_expires_at, ''),
+	sas, COALESCE(group_id, ''), COALESCE(template_id, ''), status, COALESCE(last_heartbeat, ''), telemetry_json, created_at`
+
+func (r *Repository) GetDevice(ctx context.Context, id string) (*Device, error) {
+	row := r.db.QueryRow(ctx, `SELECT `+deviceSelectCols+` FROM devices WHERE id = ?`, id)
+	return scanDevice(row)
+}
+
+func (r *Repository) GetDeviceByPubKey(ctx context.Context, pubEd25519 string) (*Device, error) {
+	row := r.db.QueryRow(ctx, `SELECT `+deviceSelectCols+` FROM devices WHERE pub_ed25519 = ?`, pubEd25519)
+	return scanDevice(row)
+}
+
+func (r *Repository) ListDevices(ctx context.Context, workspaceID string) ([]Device, error) {
+	rows, err := r.db.Query(ctx, `SELECT `+deviceSelectCols+` FROM devices WHERE workspace_id = ? ORDER BY created_at DESC`, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Device
+	for rows.Next() {
+		d, err := scanDevice(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *d)
+	}
+	return out, rows.Err()
+}
+
+func (r *Repository) ApproveDevice(ctx context.Context, id, name, groupID, templateID string) error {
+	_, err := r.db.Exec(ctx, `
+		UPDATE devices
+		SET pairing_status = 'approved',
+		    name = COALESCE(NULLIF(?, ''), name),
+		    group_id = NULLIF(?, ''),
+		    template_id = NULLIF(?, ''),
+		    code_commitment = '',
+		    code_expires_at = NULL
+		WHERE id = ?`,
+		name, groupID, templateID, id,
+	)
+	return err
+}
+
+func (r *Repository) RevokeDevice(ctx context.Context, id string) error {
+	_, err := r.db.Exec(ctx, `UPDATE devices SET pairing_status = 'revoked', status = 'offline' WHERE id = ?`, id)
+	return err
+}
+
+func (r *Repository) UpdateDeviceAssignment(ctx context.Context, id, name, groupID, templateID string) error {
+	_, err := r.db.Exec(ctx, `
+		UPDATE devices
+		SET name = COALESCE(NULLIF(?, ''), name),
+		    group_id = NULLIF(?, ''),
+		    template_id = NULLIF(?, '')
+		WHERE id = ?`,
+		name, groupID, templateID, id,
+	)
+	return err
+}
+
+func (r *Repository) UpdateDeviceStatus(ctx context.Context, id, status, telemetryJSON string) error {
+	if telemetryJSON == "" {
+		_, err := r.db.Exec(ctx, `UPDATE devices SET status = ?, last_heartbeat = ? WHERE id = ?`, status, nowRFC3339(), id)
+		return err
+	}
+	_, err := r.db.Exec(ctx, `UPDATE devices SET status = ?, last_heartbeat = ?, telemetry_json = ? WHERE id = ?`, status, nowRFC3339(), telemetryJSON, id)
+	return err
+}
+
+func (r *Repository) DeleteDevice(ctx context.Context, id string) error {
+	_, err := r.db.Exec(ctx, `DELETE FROM devices WHERE id = ?`, id)
+	return err
+}
+
+func (r *Repository) ListGroups(ctx context.Context, workspaceID string) ([]DeviceGroup, error) {
+	rows, err := r.db.Query(ctx, `SELECT id, workspace_id, name, description, created_at FROM device_groups WHERE workspace_id = ? ORDER BY name ASC`, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []DeviceGroup
+	for rows.Next() {
+		var g DeviceGroup
+		if err := rows.Scan(&g.ID, &g.WorkspaceID, &g.Name, &g.Description, &g.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
+func (r *Repository) CreateGroup(ctx context.Context, g *DeviceGroup) error {
+	if g.ID == "" {
+		g.ID = "grp-" + uuid.NewString()[:8]
+	}
+	if g.CreatedAt == "" {
+		g.CreatedAt = nowRFC3339()
+	}
+	_, err := r.db.Exec(ctx, `INSERT INTO device_groups (id, workspace_id, name, description, created_at) VALUES (?, ?, ?, ?, ?)`,
+		g.ID, g.WorkspaceID, g.Name, g.Description, g.CreatedAt)
+	return err
+}
+
+func (r *Repository) DeleteGroup(ctx context.Context, id string) error {
+	_, err := r.db.Exec(ctx, `DELETE FROM device_groups WHERE id = ?`, id)
+	return err
+}
+
+func (r *Repository) CreateEnrollmentToken(ctx context.Context, t *EnrollmentToken) error {
+	if t.ID == "" {
+		t.ID = "etk-" + uuid.NewString()[:8]
+	}
+	if t.CreatedAt == "" {
+		t.CreatedAt = nowRFC3339()
+	}
+	_, err := r.db.Exec(ctx, `
+		INSERT INTO enrollment_tokens (id, workspace_id, token_hash, target_group_id, max_uses, used_count, expires_at, require_manual_approval, created_at)
+		VALUES (?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?)`,
+		t.ID, t.WorkspaceID, t.TokenHash, t.TargetGroupID, t.MaxUses, t.UsedCount, t.ExpiresAt, t.RequireManualApproval, t.CreatedAt,
+	)
+	return err
+}
+
+func (r *Repository) GetEnrollmentTokenByHash(ctx context.Context, tokenHash string) (*EnrollmentToken, error) {
+	row := r.db.QueryRow(ctx, `
+		SELECT id, workspace_id, token_hash, COALESCE(target_group_id, ''), max_uses, used_count, expires_at, require_manual_approval, created_at
+		FROM enrollment_tokens WHERE token_hash = ?`, tokenHash)
+	var t EnrollmentToken
+	err := row.Scan(&t.ID, &t.WorkspaceID, &t.TokenHash, &t.TargetGroupID, &t.MaxUses, &t.UsedCount, &t.ExpiresAt, &t.RequireManualApproval, &t.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return &t, err
+}
+
+func (r *Repository) IncrementEnrollmentTokenUse(ctx context.Context, id string) error {
+	_, err := r.db.Exec(ctx, `UPDATE enrollment_tokens SET used_count = used_count + 1 WHERE id = ?`, id)
+	return err
+}
+
+func (r *Repository) ListEnrollmentTokens(ctx context.Context, workspaceID string) ([]EnrollmentToken, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT id, workspace_id, token_hash, COALESCE(target_group_id, ''), max_uses, used_count, expires_at, require_manual_approval, created_at
+		FROM enrollment_tokens WHERE workspace_id = ? ORDER BY created_at DESC`, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []EnrollmentToken
+	for rows.Next() {
+		var t EnrollmentToken
+		if err := rows.Scan(&t.ID, &t.WorkspaceID, &t.TokenHash, &t.TargetGroupID, &t.MaxUses, &t.UsedCount, &t.ExpiresAt, &t.RequireManualApproval, &t.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+func (r *Repository) DeleteEnrollmentToken(ctx context.Context, id string) error {
+	_, err := r.db.Exec(ctx, `DELETE FROM enrollment_tokens WHERE id = ?`, id)
+	return err
+}
+
+func (r *Repository) CreateMediaAsset(ctx context.Context, m *MediaAsset) error {
+	if m.ID == "" {
+		m.ID = "med-" + uuid.NewString()[:8]
+	}
+	if m.CreatedAt == "" {
+		m.CreatedAt = nowRFC3339()
+	}
+	_, err := r.db.Exec(ctx, `
+		INSERT INTO media_assets (id, workspace_id, filename, mime_type, size_bytes, duration_ms, sha256_hash, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.ID, m.WorkspaceID, m.Filename, m.MimeType, m.SizeBytes, m.DurationMs, m.SHA256Hash, m.CreatedAt,
+	)
+	return err
+}
+
+func (r *Repository) ListMediaAssets(ctx context.Context, workspaceID string) ([]MediaAsset, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT id, workspace_id, filename, mime_type, size_bytes, duration_ms, sha256_hash, created_at
+		FROM media_assets WHERE workspace_id = ? ORDER BY created_at DESC`, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []MediaAsset
+	for rows.Next() {
+		var m MediaAsset
+		if err := rows.Scan(&m.ID, &m.WorkspaceID, &m.Filename, &m.MimeType, &m.SizeBytes, &m.DurationMs, &m.SHA256Hash, &m.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (r *Repository) GetMediaAsset(ctx context.Context, id string) (*MediaAsset, error) {
+	row := r.db.QueryRow(ctx, `
+		SELECT id, workspace_id, filename, mime_type, size_bytes, duration_ms, sha256_hash, created_at
+		FROM media_assets WHERE id = ?`, id)
+	var m MediaAsset
+	err := row.Scan(&m.ID, &m.WorkspaceID, &m.Filename, &m.MimeType, &m.SizeBytes, &m.DurationMs, &m.SHA256Hash, &m.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return &m, err
+}
+
+func (r *Repository) DeleteMediaAsset(ctx context.Context, id string) error {
+	_, err := r.db.Exec(ctx, `DELETE FROM media_assets WHERE id = ?`, id)
+	return err
+}
+
+func (r *Repository) SaveTemplate(ctx context.Context, t *Template) error {
+	now := nowRFC3339()
+	zonesRaw, err := json.Marshal(t.Zones)
+	if err != nil {
+		return err
+	}
+	if t.ID == "" {
+		t.ID = "tpl-" + uuid.NewString()[:8]
+		t.CreatedAt = now
+		t.UpdatedAt = now
+		_, err = r.db.Exec(ctx, `
+			INSERT INTO templates (id, workspace_id, name, width, height, zones_json, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			t.ID, t.WorkspaceID, t.Name, t.Width, t.Height, string(zonesRaw), t.CreatedAt, t.UpdatedAt)
+		return err
+	}
+	t.UpdatedAt = now
+	_, err = r.db.Exec(ctx, `
+		UPDATE templates SET name = ?, width = ?, height = ?, zones_json = ?, updated_at = ? WHERE id = ?`,
+		t.Name, t.Width, t.Height, string(zonesRaw), t.UpdatedAt, t.ID)
+	return err
+}
+
+func (r *Repository) GetTemplate(ctx context.Context, id string) (*Template, error) {
+	row := r.db.QueryRow(ctx, `
+		SELECT id, workspace_id, name, width, height, zones_json, created_at, updated_at
+		FROM templates WHERE id = ?`, id)
+	var t Template
+	var zonesRaw string
+	err := row.Scan(&t.ID, &t.WorkspaceID, &t.Name, &t.Width, &t.Height, &zonesRaw, &t.CreatedAt, &t.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal([]byte(zonesRaw), &t.Zones); err != nil {
+		return nil, err
+	}
+	return &t, nil
+}
+
+func (r *Repository) ListTemplates(ctx context.Context, workspaceID string) ([]Template, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT id, workspace_id, name, width, height, zones_json, created_at, updated_at
+		FROM templates WHERE workspace_id = ? ORDER BY updated_at DESC`, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Template
+	for rows.Next() {
+		var t Template
+		var zonesRaw string
+		if err := rows.Scan(&t.ID, &t.WorkspaceID, &t.Name, &t.Width, &t.Height, &zonesRaw, &t.CreatedAt, &t.UpdatedAt); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(zonesRaw), &t.Zones); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+func (r *Repository) DeleteTemplate(ctx context.Context, id string) error {
+	_, err := r.db.Exec(ctx, `DELETE FROM templates WHERE id = ?`, id)
+	return err
+}
+
+func (r *Repository) SavePlaylist(ctx context.Context, p *Playlist) error {
+	now := nowRFC3339()
+	itemsRaw, err := json.Marshal(p.Items)
+	if err != nil {
+		return err
+	}
+	if p.EpochAnchorMs == 0 {
+		p.EpochAnchorMs = 1767225600000
+	}
+	if p.ID == "" {
+		p.ID = "pl-" + uuid.NewString()[:8]
+		p.CreatedAt = now
+		p.UpdatedAt = now
+		_, err = r.db.Exec(ctx, `
+			INSERT INTO playlists (id, workspace_id, name, sync_enabled, epoch_anchor_ms, items_json, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			p.ID, p.WorkspaceID, p.Name, p.SyncEnabled, p.EpochAnchorMs, string(itemsRaw), p.CreatedAt, p.UpdatedAt)
+		return err
+	}
+	p.UpdatedAt = now
+	_, err = r.db.Exec(ctx, `
+		UPDATE playlists SET name = ?, sync_enabled = ?, epoch_anchor_ms = ?, items_json = ?, updated_at = ? WHERE id = ?`,
+		p.Name, p.SyncEnabled, p.EpochAnchorMs, string(itemsRaw), p.UpdatedAt, p.ID)
+	return err
+}
+
+func (r *Repository) GetPlaylist(ctx context.Context, id string) (*Playlist, error) {
+	row := r.db.QueryRow(ctx, `
+		SELECT id, workspace_id, name, sync_enabled, epoch_anchor_ms, items_json, created_at, updated_at
+		FROM playlists WHERE id = ?`, id)
+	var p Playlist
+	var itemsRaw string
+	err := row.Scan(&p.ID, &p.WorkspaceID, &p.Name, &p.SyncEnabled, &p.EpochAnchorMs, &itemsRaw, &p.CreatedAt, &p.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal([]byte(itemsRaw), &p.Items); err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+func (r *Repository) ListPlaylists(ctx context.Context, workspaceID string) ([]Playlist, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT id, workspace_id, name, sync_enabled, epoch_anchor_ms, items_json, created_at, updated_at
+		FROM playlists WHERE workspace_id = ? ORDER BY updated_at DESC`, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Playlist
+	for rows.Next() {
+		var p Playlist
+		var itemsRaw string
+		if err := rows.Scan(&p.ID, &p.WorkspaceID, &p.Name, &p.SyncEnabled, &p.EpochAnchorMs, &itemsRaw, &p.CreatedAt, &p.UpdatedAt); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(itemsRaw), &p.Items); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+func (r *Repository) DeletePlaylist(ctx context.Context, id string) error {
+	_, err := r.db.Exec(ctx, `DELETE FROM playlists WHERE id = ?`, id)
+	return err
+}
+
+func (r *Repository) AddAuditLog(ctx context.Context, entry *AuditLog) error {
+	if entry.ID == "" {
+		entry.ID = "aud-" + uuid.NewString()[:8]
+	}
+	if entry.Severity == "" {
+		entry.Severity = "info"
+	}
+	if entry.DetailsJSON == "" {
+		entry.DetailsJSON = "{}"
+	}
+	if entry.CreatedAt == "" {
+		entry.CreatedAt = nowRFC3339()
+	}
+	_, err := r.db.Exec(ctx, `
+		INSERT INTO audit_logs (id, workspace_id, actor_id, action, target_type, target_id, severity, details_json, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		entry.ID, entry.WorkspaceID, entry.ActorID, entry.Action, entry.TargetType, entry.TargetID, entry.Severity, entry.DetailsJSON, entry.CreatedAt,
+	)
+	return err
+}
+
+func (r *Repository) ListAuditLogs(ctx context.Context, workspaceID string, limit int) ([]AuditLog, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	rows, err := r.db.Query(ctx, `
+		SELECT id, workspace_id, actor_id, action, target_type, target_id, severity, details_json, created_at
+		FROM audit_logs WHERE workspace_id = ? ORDER BY created_at DESC LIMIT ?`, workspaceID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AuditLog
+	for rows.Next() {
+		var a AuditLog
+		if err := rows.Scan(&a.ID, &a.WorkspaceID, &a.ActorID, &a.Action, &a.TargetType, &a.TargetID, &a.Severity, &a.DetailsJSON, &a.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}

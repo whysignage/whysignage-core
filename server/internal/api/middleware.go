@@ -1,0 +1,187 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
+	"github.com/whysignage/whysignage-core/server/internal/db"
+)
+
+type ctxKey string
+
+const (
+	ctxUserClaims ctxKey = "user_claims"
+	ctxDevice     ctxKey = "device"
+	ctxRawBody    ctxKey = "raw_body"
+)
+
+type UserClaims struct {
+	UserID      string `json:"uid"`
+	WorkspaceID string `json:"wid"`
+	Email       string `json:"email"`
+	Role        string `json:"role"`
+	jwt.RegisteredClaims
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func clientIP(r *http.Request) string {
+	if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
+		parts := strings.Split(fwd, ",")
+		return strings.TrimSpace(parts[0])
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+func (s *Server) withCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Device-ID, X-Device-Timestamp, X-Device-Signature")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) signJWT(u *db.User) (string, error) {
+	claims := UserClaims{
+		UserID:      u.ID,
+		WorkspaceID: u.WorkspaceID,
+		Email:       u.Email,
+		Role:        u.Role,
+		RegisteredClaims: jwt.RegisteredClaims{
+			Subject:   u.ID,
+			IssuedAt:  jwt.NewNumericDate(time.Now()),
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(24 * time.Hour)),
+		},
+	}
+	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	return tok.SignedString(s.jwtSecret)
+}
+
+func (s *Server) parseJWT(tokenStr string) (*UserClaims, error) {
+	tok, err := jwt.ParseWithClaims(tokenStr, &UserClaims{}, func(t *jwt.Token) (any, error) {
+		return s.jwtSecret, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	claims, ok := tok.Claims.(*UserClaims)
+	if !ok || !tok.Valid {
+		return nil, jwt.ErrTokenInvalidClaims
+	}
+	return claims, nil
+}
+
+func (s *Server) requireUser(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		tokenStr := ""
+		if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
+			tokenStr = strings.TrimPrefix(auth, "Bearer ")
+		} else if q := r.URL.Query().Get("token"); q != "" {
+			tokenStr = q
+		}
+		if tokenStr == "" {
+			writeError(w, http.StatusUnauthorized, "missing bearer token")
+			return
+		}
+		claims, err := s.parseJWT(tokenStr)
+		if err != nil {
+			writeError(w, http.StatusUnauthorized, "invalid or expired token")
+			return
+		}
+		ctx := context.WithValue(r.Context(), ctxUserClaims, claims)
+		next(w, r.WithContext(ctx))
+	}
+}
+
+// requireDevice authenticates paired or pending devices using Ed25519 request signatures.
+func (s *Server) requireDevice(allowPending bool, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		devID := strings.TrimSpace(r.Header.Get("X-Device-ID"))
+		if devID == "" {
+			devID = strings.TrimSpace(r.URL.Query().Get("device_id"))
+		}
+		tsRaw := strings.TrimSpace(r.Header.Get("X-Device-Timestamp"))
+		if tsRaw == "" {
+			tsRaw = strings.TrimSpace(r.URL.Query().Get("ts"))
+		}
+		sigB64 := strings.TrimSpace(r.Header.Get("X-Device-Signature"))
+		if sigB64 == "" {
+			sigB64 = strings.TrimSpace(r.URL.Query().Get("sig"))
+		}
+
+		if devID == "" || tsRaw == "" || sigB64 == "" {
+			writeError(w, http.StatusUnauthorized, "missing device authentication headers")
+			return
+		}
+		ts, err := wscrypto.ParseTimestampHeader(tsRaw)
+		if err != nil {
+			writeError(w, http.StatusUnauthorized, "invalid device timestamp")
+			return
+		}
+
+		dev, err := s.repo.GetDevice(r.Context(), devID)
+		if err != nil {
+			writeError(w, http.StatusUnauthorized, "unknown device")
+			return
+		}
+		if dev.PairingStatus == "revoked" {
+			writeError(w, http.StatusForbidden, "device revoked")
+			return
+		}
+		if !allowPending && dev.PairingStatus != "approved" {
+			writeError(w, http.StatusForbidden, "device not approved")
+			return
+		}
+
+		pubBytes, err := wscrypto.DecodeBase64(dev.PubEd25519)
+		if err != nil || len(pubBytes) != ed25519.PublicKeySize {
+			writeError(w, http.StatusUnauthorized, "invalid device key")
+			return
+		}
+
+		var body []byte
+		if r.Body != nil {
+			body, err = io.ReadAll(io.LimitReader(r.Body, 1<<20))
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "failed to read request body")
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
+
+		if err := wscrypto.VerifyDeviceRequest(ed25519.PublicKey(pubBytes), r.Method, r.URL.Path, ts, body, sigB64, 5*time.Minute); err != nil {
+			writeError(w, http.StatusUnauthorized, err.Error())
+			return
+		}
+
+		ctx := context.WithValue(r.Context(), ctxDevice, dev)
+		ctx = context.WithValue(ctx, ctxRawBody, body)
+		next(w, r.WithContext(ctx))
+	}
+}

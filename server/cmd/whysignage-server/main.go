@@ -1,0 +1,106 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/whysignage/whysignage-core/pkg/storage"
+	"github.com/whysignage/whysignage-core/pkg/tunnel"
+	"github.com/whysignage/whysignage-core/server/internal/api"
+	"github.com/whysignage/whysignage-core/server/internal/db"
+)
+
+func envOr(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func main() {
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	port := envOr("PORT", "8080")
+	dbURL := envOr("DATABASE_URL", "sqlite://./data/whysignage.db")
+	storageDir := envOr("STORAGE_DIR", "./data/cas")
+	relayURL := os.Getenv("RELAY_URL")
+
+	jwtSecret := os.Getenv("JWT_SECRET")
+	if jwtSecret == "" {
+		b := make([]byte, 32)
+		_, _ = rand.Read(b)
+		jwtSecret = hex.EncodeToString(b)
+		logger.Warn("JWT_SECRET not set; generated ephemeral signing key for this process")
+	}
+
+	database, err := db.Open(ctx, dbURL)
+	if err != nil {
+		logger.Error("failed to open database", "err", err)
+		os.Exit(1)
+	}
+	defer database.Close()
+
+	repo := db.NewRepository(database)
+	wsModel, err := repo.EnsureDefaultWorkspace(ctx)
+	if err != nil {
+		logger.Error("failed to initialize workspace", "err", err)
+		os.Exit(1)
+	}
+
+	cas, err := storage.NewStore(storage.Config{
+		Driver:    envOr("STORAGE_DRIVER", "local"),
+		LocalRoot: storageDir,
+	})
+	if err != nil {
+		logger.Error("failed to initialize CAS storage", "err", err)
+		os.Exit(1)
+	}
+
+	srv := api.NewServer(repo, cas, []byte(jwtSecret), logger)
+	handler := srv.Handler()
+
+	if relayURL != "" {
+		conn, err := tunnel.NewConnector(relayURL, tunnel.Identity{
+			ServerID:       wsModel.ServerID,
+			PubEd25519B64:  wsModel.ServerPubEd25519,
+			PrivEd25519B64: wsModel.ServerPrivEd25519,
+			PubX25519B64:   wsModel.ServerPubX25519,
+			PrivX25519B64:  wsModel.ServerPrivX25519,
+		}, handler, logger)
+		if err != nil {
+			logger.Error("failed to initialize relay connector", "err", err)
+		} else {
+			go conn.Run(ctx)
+		}
+	}
+
+	httpSrv := &http.Server{
+		Addr:              ":" + port,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	go func() {
+		logger.Info("whysignage-server listening", "port", port, "server_id", wsModel.ServerID, "db_dialect", database.Dialect)
+		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("http server failed", "err", err)
+			stop()
+		}
+	}()
+
+	<-ctx.Done()
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = httpSrv.Shutdown(shutdownCtx)
+	logger.Info("whysignage-server stopped")
+}

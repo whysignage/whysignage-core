@@ -1,0 +1,1061 @@
+package api
+
+import (
+	"crypto/ed25519"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gorilla/websocket"
+	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
+	"github.com/whysignage/whysignage-core/pkg/protocol"
+	"github.com/whysignage/whysignage-core/pkg/storage"
+	"github.com/whysignage/whysignage-core/server/internal/db"
+	"github.com/whysignage/whysignage-core/server/internal/pairing"
+	"github.com/whysignage/whysignage-core/server/internal/ws"
+	"github.com/whysignage/whysignage-core/server/webui"
+)
+
+// Server exposes the HTTP + WebSocket API and embedded web dashboard.
+type Server struct {
+	repo      *db.Repository
+	cas       storage.CASStore
+	pairing   *pairing.Service
+	hub       *ws.Hub
+	jwtSecret []byte
+	logger    *slog.Logger
+	upgrader  websocket.Upgrader
+}
+
+// NewServer constructs an API Server instance.
+func NewServer(repo *db.Repository, cas storage.CASStore, jwtSecret []byte, logger *slog.Logger) *Server {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &Server{
+		repo:      repo,
+		cas:       cas,
+		pairing:   pairing.NewService(repo),
+		hub:       ws.NewHub(repo, logger),
+		jwtSecret: jwtSecret,
+		logger:    logger,
+		upgrader: websocket.Upgrader{
+			CheckOrigin: func(r *http.Request) bool { return true },
+		},
+	}
+}
+
+// Handler builds the root http.Handler with all Phase 1 routes.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("GET /healthz", s.handleHealth)
+	mux.HandleFunc("GET /api/v1/auth/status", s.handleAuthStatus)
+	mux.HandleFunc("POST /api/v1/auth/setup", s.handleAuthSetup)
+	mux.HandleFunc("POST /api/v1/auth/login", s.handleAuthLogin)
+
+	// Zero-Trust Pairing endpoints
+	mux.HandleFunc("POST /api/v1/pair/request", s.handlePairRequest)
+	mux.HandleFunc("GET /api/v1/pair/status/{device_id}", s.handlePairStatus)
+
+	// Workspace management
+	mux.HandleFunc("GET /api/v1/workspace", s.requireUser(s.handleGetWorkspace))
+	mux.HandleFunc("PATCH /api/v1/workspace", s.requireUser(s.handleUpdateWorkspace))
+	mux.HandleFunc("POST /api/v1/workspace/pairing-window", s.requireUser(s.handleSetPairingWindow))
+
+	// Devices & Groups & Enrollment Tokens
+	mux.HandleFunc("GET /api/v1/devices", s.requireUser(s.handleListDevices))
+	mux.HandleFunc("POST /api/v1/devices/{id}/approve", s.requireUser(s.handleApproveDevice))
+	mux.HandleFunc("POST /api/v1/devices/{id}/revoke", s.requireUser(s.handleRevokeDevice))
+	mux.HandleFunc("PATCH /api/v1/devices/{id}", s.requireUser(s.handlePatchDevice))
+	mux.HandleFunc("DELETE /api/v1/devices/{id}", s.requireUser(s.handleDeleteDevice))
+
+	mux.HandleFunc("GET /api/v1/groups", s.requireUser(s.handleListGroups))
+	mux.HandleFunc("POST /api/v1/groups", s.requireUser(s.handleCreateGroup))
+	mux.HandleFunc("DELETE /api/v1/groups/{id}", s.requireUser(s.handleDeleteGroup))
+
+	mux.HandleFunc("GET /api/v1/enrollment-tokens", s.requireUser(s.handleListEnrollmentTokens))
+	mux.HandleFunc("POST /api/v1/enrollment-tokens", s.requireUser(s.handleCreateEnrollmentToken))
+	mux.HandleFunc("DELETE /api/v1/enrollment-tokens/{id}", s.requireUser(s.handleDeleteEnrollmentToken))
+
+	// Media CAS
+	mux.HandleFunc("GET /api/v1/media", s.requireUser(s.handleListMedia))
+	mux.HandleFunc("POST /api/v1/media", s.requireUser(s.handleUploadMedia))
+	mux.HandleFunc("GET /api/v1/media/{id}/content", s.requireUser(s.handleMediaContent))
+	mux.HandleFunc("DELETE /api/v1/media/{id}", s.requireUser(s.handleDeleteMedia))
+
+	// Templates & Playlists & Publish
+	mux.HandleFunc("GET /api/v1/templates", s.requireUser(s.handleListTemplates))
+	mux.HandleFunc("POST /api/v1/templates", s.requireUser(s.handleCreateTemplate))
+	mux.HandleFunc("GET /api/v1/templates/{id}", s.requireUser(s.handleGetTemplate))
+	mux.HandleFunc("PUT /api/v1/templates/{id}", s.requireUser(s.handleUpdateTemplate))
+	mux.HandleFunc("DELETE /api/v1/templates/{id}", s.requireUser(s.handleDeleteTemplate))
+
+	mux.HandleFunc("GET /api/v1/playlists", s.requireUser(s.handleListPlaylists))
+	mux.HandleFunc("POST /api/v1/playlists", s.requireUser(s.handleCreatePlaylist))
+	mux.HandleFunc("GET /api/v1/playlists/{id}", s.requireUser(s.handleGetPlaylist))
+	mux.HandleFunc("PUT /api/v1/playlists/{id}", s.requireUser(s.handleUpdatePlaylist))
+	mux.HandleFunc("DELETE /api/v1/playlists/{id}", s.requireUser(s.handleDeletePlaylist))
+
+	mux.HandleFunc("POST /api/v1/publish", s.requireUser(s.handlePublish))
+	mux.HandleFunc("GET /api/v1/audit-logs", s.requireUser(s.handleListAuditLogs))
+
+	// Authenticated Device endpoints
+	mux.HandleFunc("GET /api/v1/device/manifest", s.requireDevice(false, s.handleDeviceManifest))
+	mux.HandleFunc("GET /api/v1/device/blobs/{sha256}", s.requireDevice(false, s.handleDeviceBlob))
+	mux.HandleFunc("POST /api/v1/device/tamper-alert", s.requireDevice(false, s.handleDeviceTamperAlert))
+
+	// WebSockets
+	mux.HandleFunc("GET /api/v1/ws/device", s.requireDevice(false, s.handleDeviceWS))
+	mux.HandleFunc("GET /api/v1/ws/dashboard", s.requireUser(s.handleDashboardWS))
+
+	// Embedded Web Dashboard SPA
+	mux.Handle("/", webui.Handler())
+
+	return s.withCORS(mux)
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{
+		"status":  "ok",
+		"service": "whysignage-server",
+	})
+}
+
+func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
+	count, err := s.repo.CountUsers(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"needs_setup": count == 0})
+}
+
+func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
+	count, err := s.repo.CountUsers(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if count > 0 {
+		writeError(w, http.StatusConflict, "setup already completed")
+		return
+	}
+	var req struct {
+		Email         string `json:"email"`
+		Name          string `json:"name"`
+		Password      string `json:"password"`
+		WorkspaceName string `json:"workspace_name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if strings.TrimSpace(req.Email) == "" || len(req.Password) < 8 {
+		writeError(w, http.StatusBadRequest, "valid email and password (>=8 chars) required")
+		return
+	}
+
+	wsModel, err := s.repo.EnsureDefaultWorkspace(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if strings.TrimSpace(req.WorkspaceName) != "" {
+		_ = s.repo.UpdateWorkspace(r.Context(), wsModel.ID, req.WorkspaceName, wsModel.UIMode, wsModel.DefaultLocale, wsModel.MaxPendingDevices)
+	}
+
+	hash, err := wscrypto.HashPassword(req.Password)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		name = "Admin"
+	}
+	u := &db.User{
+		WorkspaceID:  wsModel.ID,
+		Email:        strings.ToLower(strings.TrimSpace(req.Email)),
+		Name:         name,
+		PasswordHash: hash,
+		Role:         "super_admin",
+		Locale:       wsModel.DefaultLocale,
+	}
+	if err := s.repo.CreateUser(r.Context(), u); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	token, err := s.signJWT(u)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: wsModel.ID,
+		ActorID:     u.ID,
+		Action:      "ADMIN_INITIALIZED",
+		TargetType:  "user",
+		TargetID:    u.ID,
+	})
+	writeJSON(w, http.StatusCreated, map[string]any{"token": token, "user": u})
+}
+
+func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	u, err := s.repo.GetUserByEmail(r.Context(), strings.ToLower(strings.TrimSpace(req.Email)))
+	if err != nil || !wscrypto.VerifyPassword(req.Password, u.PasswordHash) {
+		writeError(w, http.StatusUnauthorized, "invalid credentials")
+		return
+	}
+	token, err := s.signJWT(u)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: u.WorkspaceID,
+		ActorID:     u.ID,
+		Action:      "USER_LOGIN",
+		TargetType:  "user",
+		TargetID:    u.ID,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"token": token, "user": u})
+}
+
+func (s *Server) handlePairRequest(w http.ResponseWriter, r *http.Request) {
+	var req protocol.PairRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid pairing payload")
+		return
+	}
+	resp, dev, err := s.pairing.HandlePairRequest(r.Context(), clientIP(r), req)
+	if err != nil {
+		if errors.Is(err, pairing.ErrRateLimited) {
+			writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if dev != nil {
+		s.hub.BroadcastDashboard("device_pending", dev)
+	}
+	writeJSON(w, http.StatusAccepted, resp)
+}
+
+func (s *Server) handlePairStatus(w http.ResponseWriter, r *http.Request) {
+	deviceID := r.PathValue("device_id")
+	tsRaw := r.Header.Get("X-Device-Timestamp")
+	sigB64 := r.Header.Get("X-Device-Signature")
+	dev, err := s.repo.GetDevice(r.Context(), deviceID)
+	if err != nil {
+		// Zero-Information Disclosure: unknown/decoy device IDs look pending without leaking workspace existence.
+		writeJSON(w, http.StatusOK, protocol.PairStatusResponse{
+			Status:   "pending",
+			DeviceID: deviceID,
+		})
+		return
+	}
+
+	ts, err := wscrypto.ParseTimestampHeader(tsRaw)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "invalid timestamp")
+		return
+	}
+	pubBytes, err := wscrypto.DecodeBase64(dev.PubEd25519)
+	if err != nil || len(pubBytes) != ed25519.PublicKeySize {
+		writeError(w, http.StatusUnauthorized, "invalid device key")
+		return
+	}
+	if err := wscrypto.VerifyDeviceRequest(ed25519.PublicKey(pubBytes), r.Method, r.URL.Path, ts, nil, sigB64, 5*time.Minute); err != nil {
+		writeError(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+
+	out := protocol.PairStatusResponse{
+		Status:   dev.PairingStatus,
+		DeviceID: dev.ID,
+	}
+	if dev.PairingStatus == "approved" {
+		wsModel, err := s.repo.GetDefaultWorkspace(r.Context())
+		if err == nil {
+			out.ServerPublicKey = wsModel.ServerPubEd25519
+			out.ServerX25519Key = wsModel.ServerPubX25519
+			out.SAS = dev.SAS
+			out.WorkspaceID = wsModel.ID
+			out.TemplateID = dev.TemplateID
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleGetWorkspace(w http.ResponseWriter, r *http.Request) {
+	wsModel, err := s.repo.GetDefaultWorkspace(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, wsModel)
+}
+
+func (s *Server) handleUpdateWorkspace(w http.ResponseWriter, r *http.Request) {
+	wsModel, err := s.repo.GetDefaultWorkspace(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var req struct {
+		Name              string `json:"name"`
+		UIMode            string `json:"ui_mode"`
+		DefaultLocale     string `json:"default_locale"`
+		MaxPendingDevices int    `json:"max_pending_devices"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if req.Name == "" {
+		req.Name = wsModel.Name
+	}
+	if req.UIMode != "easy" && req.UIMode != "pro" {
+		req.UIMode = wsModel.UIMode
+	}
+	if req.DefaultLocale == "" {
+		req.DefaultLocale = wsModel.DefaultLocale
+	}
+	if req.MaxPendingDevices <= 0 {
+		req.MaxPendingDevices = wsModel.MaxPendingDevices
+	}
+	if err := s.repo.UpdateWorkspace(r.Context(), wsModel.ID, req.Name, req.UIMode, req.DefaultLocale, req.MaxPendingDevices); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	updated, _ := s.repo.GetDefaultWorkspace(r.Context())
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handleSetPairingWindow(w http.ResponseWriter, r *http.Request) {
+	wsModel, err := s.repo.GetDefaultWorkspace(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var req struct {
+		OpenMinutes int `json:"open_minutes"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	until := ""
+	if req.OpenMinutes > 0 {
+		if req.OpenMinutes > 1440 {
+			req.OpenMinutes = 1440
+		}
+		until = time.Now().UTC().Add(time.Duration(req.OpenMinutes) * time.Minute).Format(time.RFC3339)
+	}
+	if err := s.repo.SetPairingWindow(r.Context(), wsModel.ID, until); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: wsModel.ID,
+		ActorID:     claims.UserID,
+		Action:      "PAIRING_WINDOW_UPDATED",
+		TargetType:  "workspace",
+		TargetID:    wsModel.ID,
+		DetailsJSON: fmt.Sprintf(`{"open_minutes":%d,"until":%q}`, req.OpenMinutes, until),
+	})
+	updated, _ := s.repo.GetDefaultWorkspace(r.Context())
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	devs, err := s.repo.ListDevices(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if devs == nil {
+		devs = []db.Device{}
+	}
+	writeJSON(w, http.StatusOK, devs)
+}
+
+func (s *Server) handleApproveDevice(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	var req protocol.ApproveDeviceRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	dev, err := s.pairing.ApproveDevice(r.Context(), claims.UserID, id, req)
+	if err != nil {
+		switch {
+		case errors.Is(err, pairing.ErrDeviceNotFound):
+			writeError(w, http.StatusNotFound, err.Error())
+		case errors.Is(err, pairing.ErrInvalidCode):
+			writeError(w, http.StatusForbidden, err.Error())
+		default:
+			writeError(w, http.StatusBadRequest, err.Error())
+		}
+		return
+	}
+	s.hub.BroadcastDashboard("device_approved", dev)
+	writeJSON(w, http.StatusOK, dev)
+}
+
+func (s *Server) handleRevokeDevice(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	if err := s.pairing.RevokeDevice(r.Context(), claims.UserID, id); err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	s.hub.KickDevice(id)
+	s.hub.BroadcastDashboard("device_revoked", map[string]string{"device_id": id})
+	writeJSON(w, http.StatusOK, map[string]string{"status": "revoked"})
+}
+
+func (s *Server) handlePatchDevice(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req struct {
+		Name       string `json:"name"`
+		GroupID    string `json:"group_id"`
+		TemplateID string `json:"template_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if err := s.repo.UpdateDeviceAssignment(r.Context(), id, req.Name, req.GroupID, req.TemplateID); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.hub.SendToDevice(id, "manifest_update", map[string]string{"template_id": req.TemplateID})
+	dev, _ := s.repo.GetDevice(r.Context(), id)
+	writeJSON(w, http.StatusOK, dev)
+}
+
+func (s *Server) handleDeleteDevice(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.hub.KickDevice(id)
+	if err := s.repo.DeleteDevice(r.Context(), id); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleListGroups(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	groups, err := s.repo.ListGroups(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if groups == nil {
+		groups = []db.DeviceGroup{}
+	}
+	writeJSON(w, http.StatusOK, groups)
+}
+
+func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	var req struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" {
+		writeError(w, http.StatusBadRequest, "group name required")
+		return
+	}
+	g := &db.DeviceGroup{
+		WorkspaceID: claims.WorkspaceID,
+		Name:        strings.TrimSpace(req.Name),
+		Description: req.Description,
+	}
+	if err := s.repo.CreateGroup(r.Context(), g); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, g)
+}
+
+func (s *Server) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
+	if err := s.repo.DeleteGroup(r.Context(), r.PathValue("id")); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleListEnrollmentTokens(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	items, err := s.repo.ListEnrollmentTokens(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if items == nil {
+		items = []db.EnrollmentToken{}
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) handleCreateEnrollmentToken(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	var req struct {
+		TargetGroupID         string `json:"target_group_id"`
+		MaxUses               int    `json:"max_uses"`
+		TTLMinutes            int    `json:"ttl_minutes"`
+		RequireManualApproval bool   `json:"require_manual_approval"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if req.MaxUses <= 0 {
+		req.MaxUses = 10
+	}
+	if req.TTLMinutes <= 0 {
+		req.TTLMinutes = 30
+	}
+	rawToken, err := wscrypto.GenerateEnrollmentToken()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	etk := &db.EnrollmentToken{
+		WorkspaceID:           claims.WorkspaceID,
+		TokenHash:             wscrypto.HashToken(rawToken),
+		TargetGroupID:         req.TargetGroupID,
+		MaxUses:               req.MaxUses,
+		ExpiresAt:             time.Now().UTC().Add(time.Duration(req.TTLMinutes) * time.Minute).Format(time.RFC3339),
+		RequireManualApproval: req.RequireManualApproval,
+	}
+	if err := s.repo.CreateEnrollmentToken(r.Context(), etk); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	wsModel, _ := s.repo.GetDefaultWorkspace(r.Context())
+	serverID := ""
+	if wsModel != nil {
+		serverID = wsModel.ServerID
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"token":      rawToken,
+		"qr_payload": fmt.Sprintf("whysignage://enroll?server_id=%s&token=%s", serverID, rawToken),
+		"info":       etk,
+	})
+}
+
+func (s *Server) handleDeleteEnrollmentToken(w http.ResponseWriter, r *http.Request) {
+	if err := s.repo.DeleteEnrollmentToken(r.Context(), r.PathValue("id")); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleListMedia(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	items, err := s.repo.ListMediaAssets(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if items == nil {
+		items = []db.MediaAsset{}
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) handleUploadMedia(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	if err := r.ParseMultipartForm(128 << 20); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid multipart upload: "+err.Error())
+		return
+	}
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "missing 'file' field")
+		return
+	}
+	defer file.Close()
+
+	durationMs := int64(10000)
+	if rawDur := r.FormValue("duration_ms"); rawDur != "" {
+		if v, err := strconv.ParseInt(rawDur, 10, 64); err == nil && v > 0 {
+			durationMs = v
+		}
+	}
+
+	blobMeta, err := s.cas.Put(r.Context(), file)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	mimeType := header.Header.Get("Content-Type")
+	if mimeType == "" || mimeType == "application/octet-stream" {
+		mimeType = guessMimeFromFilename(header.Filename)
+	}
+
+	asset := &db.MediaAsset{
+		WorkspaceID: claims.WorkspaceID,
+		Filename:    header.Filename,
+		MimeType:    mimeType,
+		SizeBytes:   blobMeta.SizeBytes,
+		DurationMs:  durationMs,
+		SHA256Hash:  blobMeta.SHA256,
+	}
+	if err := s.repo.CreateMediaAsset(r.Context(), asset); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: claims.WorkspaceID,
+		ActorID:     claims.UserID,
+		Action:      "MEDIA_UPLOADED",
+		TargetType:  "media_asset",
+		TargetID:    asset.ID,
+		DetailsJSON: fmt.Sprintf(`{"filename":%q,"sha256":%q,"bytes":%d}`, asset.Filename, asset.SHA256Hash, asset.SizeBytes),
+	})
+	writeJSON(w, http.StatusCreated, asset)
+}
+
+func guessMimeFromFilename(name string) string {
+	lower := strings.ToLower(name)
+	switch {
+	case strings.HasSuffix(lower, ".mp4"):
+		return "video/mp4"
+	case strings.HasSuffix(lower, ".webm"):
+		return "video/webm"
+	case strings.HasSuffix(lower, ".mkv"):
+		return "video/x-matroska"
+	case strings.HasSuffix(lower, ".png"):
+		return "image/png"
+	case strings.HasSuffix(lower, ".jpg"), strings.HasSuffix(lower, ".jpeg"):
+		return "image/jpeg"
+	case strings.HasSuffix(lower, ".webp"):
+		return "image/webp"
+	case strings.HasSuffix(lower, ".svg"):
+		return "image/svg+xml"
+	case strings.HasSuffix(lower, ".pdf"):
+		return "application/pdf"
+	case strings.HasSuffix(lower, ".mp3"):
+		return "audio/mpeg"
+	default:
+		return "application/octet-stream"
+	}
+}
+
+func (s *Server) handleMediaContent(w http.ResponseWriter, r *http.Request) {
+	asset, err := s.repo.GetMediaAsset(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "media asset not found")
+		return
+	}
+	rc, _, err := s.cas.Open(r.Context(), asset.SHA256Hash)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "blob missing from CAS")
+		return
+	}
+	defer rc.Close()
+	w.Header().Set("Content-Type", asset.MimeType)
+	w.Header().Set("X-Content-SHA256", asset.SHA256Hash)
+	http.ServeContent(w, r, asset.Filename, time.Time{}, rc)
+}
+
+func (s *Server) handleDeleteMedia(w http.ResponseWriter, r *http.Request) {
+	if err := s.repo.DeleteMediaAsset(r.Context(), r.PathValue("id")); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleListTemplates(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	items, err := s.repo.ListTemplates(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if items == nil {
+		items = []db.Template{}
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) handleCreateTemplate(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	var t db.Template
+	if err := json.NewDecoder(r.Body).Decode(&t); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	t.ID = ""
+	t.WorkspaceID = claims.WorkspaceID
+	if t.Width <= 0 {
+		t.Width = 1920
+	}
+	if t.Height <= 0 {
+		t.Height = 1080
+	}
+	if err := s.repo.SaveTemplate(r.Context(), &t); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, t)
+}
+
+func (s *Server) handleGetTemplate(w http.ResponseWriter, r *http.Request) {
+	t, err := s.repo.GetTemplate(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "template not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, t)
+}
+
+func (s *Server) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	var t db.Template
+	if err := json.NewDecoder(r.Body).Decode(&t); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	t.ID = id
+	t.WorkspaceID = claims.WorkspaceID
+	if t.Width <= 0 {
+		t.Width = 1920
+	}
+	if t.Height <= 0 {
+		t.Height = 1080
+	}
+	if err := s.repo.SaveTemplate(r.Context(), &t); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, t)
+}
+
+func (s *Server) handleDeleteTemplate(w http.ResponseWriter, r *http.Request) {
+	if err := s.repo.DeleteTemplate(r.Context(), r.PathValue("id")); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleListPlaylists(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	items, err := s.repo.ListPlaylists(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if items == nil {
+		items = []db.Playlist{}
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) handleCreatePlaylist(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	var p db.Playlist
+	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	p.ID = ""
+	p.WorkspaceID = claims.WorkspaceID
+	if err := s.repo.SavePlaylist(r.Context(), &p); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, p)
+}
+
+func (s *Server) handleGetPlaylist(w http.ResponseWriter, r *http.Request) {
+	p, err := s.repo.GetPlaylist(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "playlist not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
+}
+
+func (s *Server) handleUpdatePlaylist(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	var p db.Playlist
+	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	p.ID = id
+	p.WorkspaceID = claims.WorkspaceID
+	if err := s.repo.SavePlaylist(r.Context(), &p); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
+}
+
+func (s *Server) handleDeletePlaylist(w http.ResponseWriter, r *http.Request) {
+	if err := s.repo.DeletePlaylist(r.Context(), r.PathValue("id")); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	var req struct {
+		TemplateID string   `json:"template_id"`
+		DeviceIDs  []string `json:"device_ids"`
+		GroupIDs   []string `json:"group_ids"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.TemplateID == "" {
+		writeError(w, http.StatusBadRequest, "template_id is required")
+		return
+	}
+	if _, err := s.repo.GetTemplate(r.Context(), req.TemplateID); err != nil {
+		writeError(w, http.StatusNotFound, "template not found")
+		return
+	}
+
+	targetSet := make(map[string]struct{})
+	for _, id := range req.DeviceIDs {
+		targetSet[id] = struct{}{}
+	}
+	if len(req.GroupIDs) > 0 {
+		groupSet := make(map[string]struct{})
+		for _, gid := range req.GroupIDs {
+			groupSet[gid] = struct{}{}
+		}
+		allDevs, _ := s.repo.ListDevices(r.Context(), claims.WorkspaceID)
+		for _, d := range allDevs {
+			if _, ok := groupSet[d.GroupID]; ok {
+				targetSet[d.ID] = struct{}{}
+			}
+		}
+	}
+
+	var updated []string
+	for devID := range targetSet {
+		if err := s.repo.UpdateDeviceAssignment(r.Context(), devID, "", "", req.TemplateID); err == nil {
+			s.hub.SendToDevice(devID, "manifest_update", map[string]string{"template_id": req.TemplateID})
+			updated = append(updated, devID)
+		}
+	}
+
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: claims.WorkspaceID,
+		ActorID:     claims.UserID,
+		Action:      "TEMPLATE_PUBLISHED",
+		TargetType:  "template",
+		TargetID:    req.TemplateID,
+		DetailsJSON: fmt.Sprintf(`{"device_count":%d}`, len(updated)),
+	})
+	s.hub.BroadcastDashboard("manifest_published", map[string]any{
+		"template_id": req.TemplateID,
+		"device_ids":  updated,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"template_id": req.TemplateID,
+		"published":   updated,
+	})
+}
+
+func (s *Server) handleListAuditLogs(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	logs, err := s.repo.ListAuditLogs(r.Context(), claims.WorkspaceID, 100)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if logs == nil {
+		logs = []db.AuditLog{}
+	}
+	writeJSON(w, http.StatusOK, logs)
+}
+
+func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
+	dev := r.Context().Value(ctxDevice).(*db.Device)
+	wsModel, err := s.repo.GetDefaultWorkspace(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	tplSpec := protocol.TemplateSpec{
+		ID:     "fallback-default",
+		Name:   "WhySignage Safe Fallback",
+		Width:  1920,
+		Height: 1080,
+		Zones:  []protocol.ZoneSpec{},
+	}
+	var playlists []protocol.PlaylistSpec
+	assetMap := make(map[string]protocol.AssetSpec)
+
+	if dev.TemplateID != "" {
+		if tpl, err := s.repo.GetTemplate(r.Context(), dev.TemplateID); err == nil {
+			tplSpec = protocol.TemplateSpec{
+				ID:     tpl.ID,
+				Name:   tpl.Name,
+				Width:  tpl.Width,
+				Height: tpl.Height,
+				Zones:  tpl.Zones,
+			}
+			plSeen := make(map[string]bool)
+			for _, z := range tpl.Zones {
+				if z.PlaylistID == "" || plSeen[z.PlaylistID] {
+					continue
+				}
+				plSeen[z.PlaylistID] = true
+				pl, err := s.repo.GetPlaylist(r.Context(), z.PlaylistID)
+				if err != nil {
+					continue
+				}
+				playlists = append(playlists, protocol.PlaylistSpec{
+					ID:            pl.ID,
+					Name:          pl.Name,
+					SyncEnabled:   pl.SyncEnabled,
+					EpochAnchorMs: pl.EpochAnchorMs,
+					Items:         pl.Items,
+				})
+				for _, item := range pl.Items {
+					if item.MediaID == "" {
+						continue
+					}
+					if _, exists := assetMap[item.MediaID]; exists {
+						continue
+					}
+					if asset, err := s.repo.GetMediaAsset(r.Context(), item.MediaID); err == nil {
+						assetMap[item.MediaID] = protocol.AssetSpec{
+							ID:           asset.ID,
+							Filename:     asset.Filename,
+							MimeType:     asset.MimeType,
+							SizeBytes:    asset.SizeBytes,
+							DurationMs:   asset.DurationMs,
+							SHA256Hash:   asset.SHA256Hash,
+							DownloadPath: "/api/v1/device/blobs/" + asset.SHA256Hash,
+						}
+					}
+				}
+			}
+		}
+	}
+
+	assets := make([]protocol.AssetSpec, 0, len(assetMap))
+	for _, a := range assetMap {
+		assets = append(assets, a)
+	}
+	if playlists == nil {
+		playlists = []protocol.PlaylistSpec{}
+	}
+
+	manifest := protocol.Manifest{
+		Version:     1,
+		ManifestID:  fmt.Sprintf("man-%d", time.Now().UTC().UnixMilli()),
+		WorkspaceID: wsModel.ID,
+		DeviceID:    dev.ID,
+		IssuedAtUTC: time.Now().UTC().Format(time.RFC3339),
+		Template:    tplSpec,
+		Playlists:   playlists,
+		Assets:      assets,
+		Fallback: protocol.FallbackSpec{
+			Mode:  "built_in_brand",
+			Label: wsModel.Name,
+		},
+	}
+
+	privBytes, err := wscrypto.DecodeBase64(wsModel.ServerPrivEd25519)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "invalid server signing key")
+		return
+	}
+	env, err := protocol.SignManifest(manifest, ed25519.PrivateKey(privBytes))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, env)
+}
+
+func (s *Server) handleDeviceBlob(w http.ResponseWriter, r *http.Request) {
+	shaHex := strings.ToLower(strings.TrimSpace(r.PathValue("sha256")))
+	rc, meta, err := s.cas.Open(r.Context(), shaHex)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "blob not found")
+		return
+	}
+	defer rc.Close()
+
+	w.Header().Set("X-Content-SHA256", meta.SHA256)
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	http.ServeContent(w, r, meta.SHA256, time.Time{}, rc)
+}
+
+func (s *Server) handleDeviceTamperAlert(w http.ResponseWriter, r *http.Request) {
+	dev := r.Context().Value(ctxDevice).(*db.Device)
+	rawBody, _ := r.Context().Value(ctxRawBody).([]byte)
+	var alert protocol.TamperAlertPayload
+	_ = json.Unmarshal(rawBody, &alert)
+
+	_ = s.repo.UpdateDeviceStatus(r.Context(), dev.ID, "tamper_alert", "")
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: dev.WorkspaceID,
+		ActorID:     dev.ID,
+		Action:      "TAMPER_DETECTED",
+		TargetType:  "media_asset",
+		TargetID:    alert.AssetID,
+		Severity:    "critical",
+		DetailsJSON: fmt.Sprintf(`{"expected_sha256":%q,"actual_sha256":%q,"quarantined_at":%q}`, alert.ExpectedSHA256, alert.ActualSHA256, alert.QuarantinedAt),
+	})
+	s.hub.BroadcastDashboard("tamper_alert", map[string]any{
+		"device_id": dev.ID,
+		"alert":     alert,
+	})
+	writeJSON(w, http.StatusAccepted, map[string]string{"status": "recorded"})
+}
+
+func (s *Server) handleDeviceWS(w http.ResponseWriter, r *http.Request) {
+	dev := r.Context().Value(ctxDevice).(*db.Device)
+	conn, err := s.upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	s.hub.RegisterDevice(r.Context(), dev, conn)
+}
+
+func (s *Server) handleDashboardWS(w http.ResponseWriter, r *http.Request) {
+	conn, err := s.upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	s.hub.RegisterDashboard(conn)
+}

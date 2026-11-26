@@ -1,0 +1,31 @@
+# Stage 1: Build embedded React Web Dashboard
+FROM node:24-alpine AS web-builder
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json* ./
+RUN npm ci || npm install
+COPY web/ ./
+RUN mkdir -p /src/server/webui/dist && npm run build
+
+# Stage 2: Build static Go binary
+FROM golang:1.26-alpine AS go-builder
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY pkg/ ./pkg/
+COPY server/ ./server/
+COPY --from=web-builder /src/server/webui/dist ./server/webui/dist
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/whysignage-server ./server/cmd/whysignage-server
+
+# Stage 3: Minimal non-root runtime
+FROM alpine:3.21
+RUN addgroup -S whysignage && adduser -S -G whysignage whysignage \
+    && mkdir -p /data/cas && chown -R whysignage:whysignage /data
+COPY --from=go-builder /out/whysignage-server /usr/local/bin/whysignage-server
+USER whysignage
+WORKDIR /data
+VOLUME ["/data"]
+EXPOSE 8080
+ENV PORT=8080
+ENV DATABASE_URL=sqlite:///data/whysignage.db
+ENV STORAGE_DIR=/data/cas
+ENTRYPOINT ["/usr/local/bin/whysignage-server"]
