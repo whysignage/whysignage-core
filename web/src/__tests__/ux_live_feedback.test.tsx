@@ -281,6 +281,7 @@ describe('UX live fixes verification', () => {
     );
 
     expect(screen.getByTestId('fleet-map-container')).toBeInTheDocument();
+    expect(screen.getByTestId('fleet-device-list')).toBeInTheDocument();
     expect(screen.getByTestId('fleet-device-details')).toBeInTheDocument();
     expect(mapCtorSpy).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -290,5 +291,10 @@ describe('UX live fixes verification', () => {
     );
     expect(markerSetLngLatSpy).toHaveBeenCalledWith([-16.408584, 28.3173463]);
     expect(markerAddToSpy).toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText('Filtra schermi'), {
+      target: { value: 'inesistente' },
+    });
+    expect(screen.getByText('Nessuno schermo trovato.')).toBeInTheDocument();
   });
 });

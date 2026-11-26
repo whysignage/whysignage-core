@@ -328,8 +328,8 @@ const AppInner: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
-      <header className="sticky top-0 z-30 border-b border-slate-800 bg-slate-950/90 backdrop-blur px-4 py-3">
-        <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
+      <header className="sticky top-0 z-30 border-b border-slate-800 bg-slate-950/90 backdrop-blur px-4 lg:px-6 py-3">
+        <div className="w-full flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div
               className="h-9 w-9 rounded-lg bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400"
@@ -383,7 +383,7 @@ const AppInner: React.FC = () => {
         </div>
       </header>
 
-      <div className="flex-1 max-w-7xl w-full mx-auto flex flex-col md:flex-row gap-6 p-4 pb-24 md:pb-8">
+      <div className="flex-1 w-full flex flex-col md:flex-row gap-6 px-4 lg:px-6 py-4 pb-24 md:pb-8">
         <aside className="hidden md:flex flex-col w-56 shrink-0 gap-1">
           {navItems.map((item) => (
             <button

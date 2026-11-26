@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Camera, Crosshair, Lock, MapPin, Radio, RefreshCw, RotateCcw, Save } from 'lucide-react';
+import { Camera, Crosshair, Lock, MapPin, Radio, RefreshCw, RotateCcw, Save, Search } from 'lucide-react';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { api } from '../api';
@@ -54,9 +54,18 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
   const [locLabel, setLocLabel] = useState('');
   const [otaChannel, setOtaChannel] = useState('stable');
   const [addrQuery, setAddrQuery] = useState('');
+  const [listFilter, setListFilter] = useState('');
   const [deviceEvents, setDeviceEvents] = useState<AuditLog[]>([]);
 
   const selected = features.find((f) => f.properties.device_id === selectedId) || features[0] || null;
+  const normalizedFilter = listFilter.trim().toLowerCase();
+  const filteredFeatures = normalizedFilter
+    ? features.filter((f) =>
+        [f.properties.name, f.properties.location_label, f.properties.device_id, f.properties.os_type]
+          .filter(Boolean)
+          .some((v) => String(v).toLowerCase().includes(normalizedFilter))
+      )
+    : features;
 
   const flyToCoords = useCallback((map: maplibregl.Map | null, lng: number, lat: number, zoom = 13) => {
     if (!map || !Number.isFinite(lng) || !Number.isFinite(lat)) return;
@@ -328,43 +337,102 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
         </div>
       </div>
 
-      {/* Full-width Fleet Map */}
-      <div
-        ref={mapContainerRef}
-        data-testid="fleet-map-container"
-        className="w-full h-[460px] lg:h-[520px] rounded-xl border border-slate-800 bg-slate-900 overflow-hidden"
-      />
+      {/* Top Row: Panoramic Map + Scrollable Fleet Device List on Right */}
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_320px] gap-4">
+        <div
+          ref={mapContainerRef}
+          data-testid="fleet-map-container"
+          className="w-full h-[460px] lg:h-[520px] rounded-xl border border-slate-800 bg-slate-900 overflow-hidden"
+        />
 
-      {/* Horizontal Fleet Device Selector */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-        {features.map((f) => (
-          <button
-            key={f.properties.device_id}
-            onClick={() => {
-              setSelectedId(f.properties.device_id);
-              flyToCoords(mapRef.current, f.geometry.coordinates[0], f.geometry.coordinates[1], 13);
-            }}
-            className={`flex items-center justify-between gap-2 rounded-xl border p-3 text-left transition ${
-              selected?.properties.device_id === f.properties.device_id
-                ? 'border-indigo-500 bg-indigo-500/10'
-                : 'border-slate-800 bg-slate-900/70 hover:border-slate-700'
-            }`}
-          >
-            <div className="min-w-0">
-              <div className="font-semibold text-sm text-white truncate">{f.properties.name}</div>
-              <div className="text-xs text-slate-400 truncate">
-                {f.properties.location_label || 'GPS predefinito'} • {f.properties.os_type}
-              </div>
-            </div>
-            <span
-              className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase shrink-0 ${colorBadge(
-                f.properties.health_color
-              )}`}
-            >
-              {f.properties.health_color}
-            </span>
-          </button>
-        ))}
+        <div
+          data-testid="fleet-device-list"
+          className="rounded-xl border border-slate-800 bg-slate-900/80 p-3 flex flex-col gap-2.5 xl:h-[520px]"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+              Schermi ({filteredFeatures.length})
+            </h3>
+            {listFilter && (
+              <button
+                type="button"
+                onClick={() => setListFilter('')}
+                className="text-[11px] text-indigo-400 hover:text-indigo-300"
+              >
+                Reset
+              </button>
+            )}
+          </div>
+
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              aria-label="Filtra schermi"
+              value={listFilter}
+              onChange={(e) => setListFilter(e.target.value)}
+              placeholder="Filtra per nome o luogo..."
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 pl-8 pr-2.5 py-1.5 text-xs text-white placeholder:text-slate-500"
+            />
+          </div>
+
+          <div className="flex-1 overflow-y-auto space-y-2 pr-0.5">
+            {filteredFeatures.length === 0 ? (
+              <p className="text-xs text-slate-500 py-4 text-center">
+                Nessuno schermo trovato.
+              </p>
+            ) : (
+              filteredFeatures.map((f) => {
+                const isSel = selected?.properties.device_id === f.properties.device_id;
+                const dotClass =
+                  f.properties.health_color === 'green'
+                    ? 'bg-emerald-400'
+                    : f.properties.health_color === 'yellow'
+                    ? 'bg-amber-400'
+                    : 'bg-rose-400';
+                return (
+                  <button
+                    key={f.properties.device_id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedId(f.properties.device_id);
+                      flyToCoords(
+                        mapRef.current,
+                        f.geometry.coordinates[0],
+                        f.geometry.coordinates[1],
+                        13
+                      );
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 rounded-xl border p-2.5 text-left transition ${
+                      isSel
+                        ? 'border-indigo-500 bg-indigo-500/15'
+                        : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="min-w-0 flex items-start gap-2">
+                      <span className={`w-2.5 h-2.5 rounded-full mt-1 shrink-0 ${dotClass}`} />
+                      <div className="min-w-0">
+                        <div className="font-semibold text-xs text-white truncate">
+                          {f.properties.name}
+                        </div>
+                        <div className="text-[11px] text-slate-400 truncate">
+                          {f.properties.location_label || 'GPS predefinito'} • {f.properties.os_type}
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase shrink-0 ${colorBadge(
+                        f.properties.health_color
+                      )}`}
+                    >
+                      {f.properties.health_color}
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
       </div>
 
       {/* Horizontal Device Details & Controls Below Map */}
