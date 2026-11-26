@@ -21,7 +21,10 @@ import (
 	"github.com/whysignage/whysignage-core/pkg/storage"
 )
 
-var blobRoutePattern = regexp.MustCompile(`^/api/v1/media/([a-fA-F0-9]{64})/blob$`)
+var (
+	blobRoutePattern    = regexp.MustCompile(`^/api/v1/(?:device/blobs/([a-fA-F0-9]{64})|media/([a-fA-F0-9]{64})/blob)$`)
+	contentRoutePattern = regexp.MustCompile(`^/api/v1/media/([^/]+)/content$`)
+)
 
 // Stats summarizes LAN edge cache performance.
 type Stats struct {
@@ -51,6 +54,9 @@ type EdgeCache struct {
 	inflightMu sync.Mutex
 	inflight   map[string]*inflightCall
 
+	mediaHashMu sync.RWMutex
+	mediaHashes map[string]string
+
 	hits     atomic.Int64
 	misses   atomic.Int64
 	deduped  atomic.Int64
@@ -76,6 +82,7 @@ func New(cacheDir string, upstream string, maxRateBPS int64) (*EdgeCache, error)
 		reverseProxy: rp,
 		maxRateBPS:   maxRateBPS,
 		inflight:     make(map[string]*inflightCall),
+		mediaHashes:  make(map[string]string),
 	}
 	return ec, nil
 }
@@ -126,12 +133,81 @@ func (ec *EdgeCache) handleMetrics(w http.ResponseWriter, _ *http.Request) {
 func (ec *EdgeCache) handleAll(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		if m := blobRoutePattern.FindStringSubmatch(r.URL.Path); m != nil {
-			ec.handleCachedBlob(w, r, strings.ToLower(m[1]))
+			digest := m[1]
+			if digest == "" {
+				digest = m[2]
+			}
+			ec.handleCachedBlob(w, r, strings.ToLower(digest))
+			return
+		}
+		if contentRoutePattern.MatchString(r.URL.Path) {
+			ec.mediaHashMu.RLock()
+			digest := ec.mediaHashes[r.URL.Path]
+			ec.mediaHashMu.RUnlock()
+			if digest != "" {
+				ec.handleCachedBlob(w, r, digest)
+				return
+			}
+			ec.handleMediaContentMiss(w, r)
 			return
 		}
 	}
 	w.Header().Set("X-WhySignage-Cache", "BYPASS")
 	ec.reverseProxy.ServeHTTP(w, r)
+}
+
+func forwardAuthHeaders(dst, src *http.Request) {
+	for _, h := range []string{"Authorization", "X-Device-ID", "X-Device-Timestamp", "X-Device-Signature"} {
+		if v := src.Header.Get(h); v != "" {
+			dst.Header.Set(h, v)
+		}
+	}
+}
+
+func (ec *EdgeCache) handleMediaContentMiss(w http.ResponseWriter, r *http.Request) {
+	targetURL := ec.upstreamURL.String() + r.URL.RequestURI()
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, targetURL, nil)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	forwardAuthHeaders(req, r)
+	resp, err := ec.httpClient.Do(req)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(resp.Body)
+		w.WriteHeader(resp.StatusCode)
+		_, _ = w.Write(raw)
+		return
+	}
+
+	reader := storage.NewThrottledReader(r.Context(), resp.Body, ec.maxRateBPS)
+	payload, err := io.ReadAll(reader)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	sum := sha256.Sum256(payload)
+	digest := hex.EncodeToString(sum[:])
+	meta, err := ec.cas.Put(r.Context(), bytes.NewReader(payload))
+	if err == nil {
+		ec.mediaHashMu.Lock()
+		ec.mediaHashes[r.URL.Path] = meta.SHA256
+		ec.mediaHashMu.Unlock()
+		ec.misses.Add(1)
+		ec.bytesUp.Add(meta.SizeBytes)
+	}
+	w.Header().Set("X-WhySignage-Cache", "MISS")
+	w.Header().Set("X-Content-SHA256", digest)
+	if ct := resp.Header.Get("Content-Type"); ct != "" {
+		w.Header().Set("Content-Type", ct)
+	}
+	_, _ = w.Write(payload)
 }
 
 func (ec *EdgeCache) handleCachedBlob(w http.ResponseWriter, r *http.Request, digest string) {
@@ -174,9 +250,7 @@ func (ec *EdgeCache) handleCachedBlob(w http.ResponseWriter, r *http.Request, di
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	if auth := r.Header.Get("Authorization"); auth != "" {
-		req.Header.Set("Authorization", auth)
-	}
+	forwardAuthHeaders(req, r)
 
 	resp, err := ec.httpClient.Do(req)
 	if err != nil {

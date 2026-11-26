@@ -19,7 +19,7 @@ func TestEdgeCacheMissHitAndSingleflight(t *testing.T) {
 
 	var upstreamHits atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/media/"+digest+"/blob" {
+		if r.URL.Path == "/api/v1/device/blobs/"+digest {
 			upstreamHits.Add(1)
 			time.Sleep(60 * time.Millisecond) // allow concurrent requests to coalesce
 			w.Header().Set("Content-Type", "video/mp4")
@@ -43,7 +43,7 @@ func TestEdgeCacheMissHitAndSingleflight(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			resp, err := http.Get(ts.URL + "/api/v1/media/" + digest + "/blob")
+			resp, err := http.Get(ts.URL + "/api/v1/device/blobs/" + digest)
 			if err != nil {
 				t.Errorf("GET failed: %v", err)
 				return
@@ -62,7 +62,7 @@ func TestEdgeCacheMissHitAndSingleflight(t *testing.T) {
 	}
 
 	// Subsequent sequential fetch -> deterministic HIT
-	resp, err := http.Get(ts.URL + "/api/v1/media/" + digest + "/blob")
+	resp, err := http.Get(ts.URL + "/api/v1/device/blobs/" + digest)
 	if err != nil {
 		t.Fatalf("sequential GET failed: %v", err)
 	}
