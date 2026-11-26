@@ -1,13 +1,23 @@
 import type {
+  ApprovalRequest,
   AuditLog,
+  CatalogPlugin,
   Device,
   DeviceGroup,
   EnrollmentTokenInfo,
+  FleetMapFeature,
+  InstalledPlugin,
+  InteractionAnalytics,
   MediaAsset,
+  NotificationWebhook,
+  OTARelease,
   Playlist,
+  ProofOfPlayRecord,
+  Role,
   Template,
   User,
   Workspace,
+  ZoneOverride,
 } from './types';
 
 const TOKEN_STORAGE_KEY = 'whysignage_jwt';
@@ -146,4 +156,102 @@ export const api = {
     }),
 
   listAuditLogs: () => request<AuditLog[]>('/api/v1/audit-logs'),
+
+  // Phase 2 APIs
+  listRoles: () => request<Role[]>('/api/v1/roles'),
+  createRole: (payload: { name: string; permissions: string[] }) =>
+    request<Role>('/api/v1/roles', { method: 'POST', body: JSON.stringify(payload) }),
+  listUsers: () => request<User[]>('/api/v1/users'),
+  createUser: (payload: { email: string; name: string; password: string; role: string }) =>
+    request<User>('/api/v1/users', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteUser: (id: string) => request<void>(`/api/v1/users/${id}`, { method: 'DELETE' }),
+
+  listApprovals: () => request<ApprovalRequest[]>('/api/v1/approvals'),
+  createApproval: (payload: {
+    resource_type: string;
+    resource_id: string;
+    zone_id?: string;
+    policy: string;
+    required_approvals: number;
+    payload?: unknown;
+  }) => request<ApprovalRequest>('/api/v1/approvals', { method: 'POST', body: JSON.stringify(payload) }),
+  reviewApproval: (id: string, payload: { decision: 'approved' | 'rejected'; comment: string }) =>
+    request<ApprovalRequest>(`/api/v1/approvals/${id}/review`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  listWebhooks: () => request<NotificationWebhook[]>('/api/v1/webhooks'),
+  createWebhook: (payload: { name: string; url: string; events: string[] }) =>
+    request<NotificationWebhook>('/api/v1/webhooks', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteWebhook: (id: string) => request<void>(`/api/v1/webhooks/${id}`, { method: 'DELETE' }),
+
+  listOverrides: () => request<ZoneOverride[]>('/api/v1/overrides'),
+  createOverride: (payload: Partial<ZoneOverride>) =>
+    request<ZoneOverride>('/api/v1/overrides', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteOverride: (id: string) => request<void>(`/api/v1/overrides/${id}`, { method: 'DELETE' }),
+
+  getFleetMap: () => request<{ type: string; features: FleetMapFeature[] }>('/api/v1/fleet/map'),
+  updateDeviceLocation: (
+    id: string,
+    payload: { lat?: number; lng?: number; location_label?: string; ota_channel?: string }
+  ) =>
+    request<Device>(`/api/v1/devices/${id}/location`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  requestScreenshot: (id: string) =>
+    request<{ device_id: string; dispatched_ws: boolean }>(`/api/v1/devices/${id}/screenshot-request`, {
+      method: 'POST',
+    }),
+  getScreenshot: (id: string) =>
+    request<{ device_id: string; image_b64: string; captured_at: string }>(
+      `/api/v1/devices/${id}/screenshot`
+    ),
+  sendDeviceCommand: (id: string, action: string) =>
+    request<{ device_id: string; action: string }>(`/api/v1/devices/${id}/command`, {
+      method: 'POST',
+      body: JSON.stringify({ action }),
+    }),
+
+  listProofOfPlay: (deviceId = '') =>
+    request<ProofOfPlayRecord[]>(
+      `/api/v1/analytics/proof-of-play${deviceId ? `?device_id=${encodeURIComponent(deviceId)}` : ''}`
+    ),
+  getInteractionAnalytics: () => request<InteractionAnalytics>('/api/v1/analytics/interactions'),
+
+  searchPluginStore: (q = '', category = '') =>
+    request<CatalogPlugin[]>(
+      `/api/v1/plugins/store?q=${encodeURIComponent(q)}&category=${encodeURIComponent(category)}`
+    ),
+  listInstalledPlugins: () => request<InstalledPlugin[]>('/api/v1/plugins/installed'),
+  installPlugin: (payload: { plugin_id?: string; manifest?: Record<string, unknown> }) =>
+    request<InstalledPlugin>('/api/v1/plugins/install', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updatePluginConfig: (id: string, config: Record<string, unknown>) =>
+    request<{ id: string }>(`/api/v1/plugins/${id}/config`, {
+      method: 'PUT',
+      body: JSON.stringify({ config }),
+    }),
+  togglePlugin: (id: string, enabled: boolean) =>
+    request<{ id: string; enabled: boolean }>(`/api/v1/plugins/${id}/toggle`, {
+      method: 'PATCH',
+      body: JSON.stringify({ enabled }),
+    }),
+  uninstallPlugin: (id: string) => request<void>(`/api/v1/plugins/${id}`, { method: 'DELETE' }),
+
+  listOTAReleases: () => request<OTARelease[]>('/api/v1/ota/releases'),
+  uploadOTARelease: (file: File, meta: { channel: string; version: string; os_type: string; arch: string; release_notes?: string }) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('channel', meta.channel);
+    fd.append('version', meta.version);
+    fd.append('os_type', meta.os_type);
+    fd.append('arch', meta.arch);
+    if (meta.release_notes) fd.append('release_notes', meta.release_notes);
+    return request<OTARelease>('/api/v1/ota/releases', { method: 'POST', body: fd });
+  },
+  deleteOTARelease: (id: string) => request<void>(`/api/v1/ota/releases/${id}`, { method: 'DELETE' }),
 };

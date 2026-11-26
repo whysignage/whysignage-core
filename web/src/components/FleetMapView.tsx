@@ -1,0 +1,317 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Camera, MapPin, RefreshCw, RotateCcw, Save } from 'lucide-react';
+import * as maplibregl from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import { api } from '../api';
+import { useI18n } from '../i18n';
+import type { FleetMapFeature } from '../types';
+
+interface FleetMapViewProps {
+  features: FleetMapFeature[];
+  onRefresh: () => Promise<void>;
+  onNotify: (msg: string) => void;
+}
+
+export const FleetMapView: React.FC<FleetMapViewProps> = ({
+  features,
+  onRefresh,
+  onNotify,
+}) => {
+  const { t } = useI18n();
+  const mapContainerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<maplibregl.Map | null>(null);
+  const [selectedId, setSelectedId] = useState<string>(features[0]?.properties.device_id ?? '');
+  const [screenshot, setScreenshot] = useState<{ image_b64: string; captured_at: string } | null>(null);
+  const [latInput, setLatInput] = useState('45.4642');
+  const [lngInput, setLngInput] = useState('9.1900');
+  const [locLabel, setLocLabel] = useState('');
+  const [otaChannel, setOtaChannel] = useState('stable');
+
+  const selected = features.find((f) => f.properties.device_id === selectedId) || features[0] || null;
+
+  useEffect(() => {
+    if (!selected) return;
+    setLngInput(String(selected.geometry.coordinates[0]));
+    setLatInput(String(selected.geometry.coordinates[1]));
+    setLocLabel(selected.properties.location_label || '');
+    setOtaChannel(selected.properties.ota_channel || 'stable');
+    api
+      .getScreenshot(selected.properties.device_id)
+      .then((res) => setScreenshot(res))
+      .catch(() => setScreenshot(null));
+  }, [selected?.properties.device_id]);
+
+  useEffect(() => {
+    const container = mapContainerRef.current;
+    if (!container) return;
+    let map: maplibregl.Map | null = null;
+    try {
+      map = new maplibregl.Map({
+        container,
+        style: {
+          version: 8,
+          sources: {
+            osm: {
+              type: 'raster',
+              tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+              tileSize: 256,
+              attribution: '&copy; OpenStreetMap contributors',
+            },
+          },
+          layers: [{ id: 'osm-tiles', type: 'raster', source: 'osm' }],
+        },
+        center: [9.19, 45.4642],
+        zoom: 4,
+      });
+
+      map.on('load', () => {
+        if (!map) return;
+        map.addSource('fleet', {
+          type: 'geojson',
+          data: { type: 'FeatureCollection', features } as never,
+          cluster: true,
+          clusterMaxZoom: 14,
+          clusterRadius: 40,
+        });
+        map.addLayer({
+          id: 'clusters',
+          type: 'circle',
+          source: 'fleet',
+          filter: ['has', 'point_count'],
+          paint: {
+            'circle-color': '#6366f1',
+            'circle-radius': 18,
+          },
+        });
+        map.addLayer({
+          id: 'unclustered-point',
+          type: 'circle',
+          source: 'fleet',
+          filter: ['!', ['has', 'point_count']],
+          paint: {
+            'circle-color': [
+              'match',
+              ['get', 'health_color'],
+              'green',
+              '#10b981',
+              'yellow',
+              '#f59e0b',
+              '#ef4444',
+            ],
+            'circle-radius': 9,
+            'circle-stroke-width': 2,
+            'circle-stroke-color': '#ffffff',
+          },
+        });
+        map.on('click', 'unclustered-point', (e: maplibregl.MapLayerMouseEvent) => {
+          const id = e.features?.[0]?.properties?.device_id;
+          if (id) setSelectedId(String(id));
+        });
+      });
+
+      mapRef.current = map;
+    } catch {
+      // Fallback cleanly in headless/no-WebGL environments (e.g. jsdom tests)
+    }
+
+    return () => {
+      map?.remove();
+      mapRef.current = null;
+    };
+  }, [features]);
+
+  const colorBadge = (c: 'green' | 'yellow' | 'red') =>
+    c === 'green'
+      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+      : c === 'yellow'
+      ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+      : 'bg-rose-500/20 text-rose-300 border-rose-500/40';
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-bold text-white flex items-center gap-2">
+          <MapPin className="w-5 h-5 text-indigo-400" />
+          {t('map.title')}
+        </h2>
+        <div className="flex items-center gap-2 text-xs">
+          <span className="inline-flex items-center gap-1 text-emerald-300">
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400" /> Online
+          </span>
+          <span className="inline-flex items-center gap-1 text-amber-300">
+            <span className="w-2.5 h-2.5 rounded-full bg-amber-400" /> Warning
+          </span>
+          <span className="inline-flex items-center gap-1 text-rose-300">
+            <span className="w-2.5 h-2.5 rounded-full bg-rose-400" /> Offline / Tamper
+          </span>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div className="lg:col-span-2 space-y-3">
+          <div
+            ref={mapContainerRef}
+            className="h-80 sm:h-96 w-full rounded-xl border border-slate-800 bg-slate-900 overflow-hidden"
+          />
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {features.map((f) => (
+              <button
+                key={f.properties.device_id}
+                onClick={() => setSelectedId(f.properties.device_id)}
+                className={`flex items-center justify-between rounded-xl border p-3 text-left transition ${
+                  selected?.properties.device_id === f.properties.device_id
+                    ? 'border-indigo-500 bg-indigo-500/10'
+                    : 'border-slate-800 bg-slate-900/70'
+                }`}
+              >
+                <div>
+                  <div className="font-semibold text-sm text-white">{f.properties.name}</div>
+                  <div className="text-xs text-slate-400">
+                    {f.properties.location_label || 'GPS predefinito'} • {f.properties.os_type}
+                  </div>
+                </div>
+                <span
+                  className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${colorBadge(
+                    f.properties.health_color
+                  )}`}
+                >
+                  {f.properties.health_color}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Side Panel Inspector */}
+        <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4 space-y-4">
+          {selected ? (
+            <>
+              <div>
+                <div className="flex items-center justify-between">
+                  <h3 className="font-bold text-white">{selected.properties.name}</h3>
+                  <span
+                    className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${colorBadge(
+                      selected.properties.health_color
+                    )}`}
+                  >
+                    {selected.properties.status}
+                  </span>
+                </div>
+                <div className="text-xs text-slate-400 font-mono mt-0.5">
+                  {selected.properties.device_id}
+                </div>
+              </div>
+
+              {/* Live Screenshot Preview */}
+              <div className="rounded-lg border border-slate-800 bg-slate-950 p-2 space-y-2">
+                <div className="flex items-center justify-between text-xs text-slate-400">
+                  <span>Live Screenshot</span>
+                  <span>{screenshot?.captured_at ? screenshot.captured_at.slice(0, 19) : 'Nessuno'}</span>
+                </div>
+                {screenshot?.image_b64 ? (
+                  <img
+                    src={`data:image/png;base64,${screenshot.image_b64}`}
+                    alt="Live screen"
+                    className="w-full h-36 object-contain rounded bg-black"
+                  />
+                ) : (
+                  <div className="h-28 flex items-center justify-center text-xs text-slate-500">
+                    Nessuno screenshot acquisito
+                  </div>
+                )}
+                <button
+                  onClick={async () => {
+                    await api.requestScreenshot(selected.properties.device_id);
+                    onNotify('Richiesta screenshot inviata via WebSocket');
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 py-1.5 text-xs font-semibold text-white"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  {t('map.capture')}
+                </button>
+              </div>
+
+              {/* Quick Actions */}
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  onClick={async () => {
+                    await api.sendDeviceCommand(selected.properties.device_id, 'refresh_manifest');
+                    onNotify('Comando refresh inviato');
+                  }}
+                  className="inline-flex items-center justify-center gap-1 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 py-1.5 text-xs text-indigo-200"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" /> Refresh
+                </button>
+                <button
+                  onClick={async () => {
+                    await api.sendDeviceCommand(selected.properties.device_id, 'reboot');
+                    onNotify('Comando riavvio inviato');
+                  }}
+                  className="inline-flex items-center justify-center gap-1 rounded-lg bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 py-1.5 text-xs text-rose-200"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" /> Riavvia
+                </button>
+              </div>
+
+              {/* GPS & OTA Channel */}
+              <div className="space-y-2 text-xs pt-2 border-t border-slate-800">
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="text-slate-400">Latitudine</label>
+                    <input
+                      value={latInput}
+                      onChange={(e) => setLatInput(e.target.value)}
+                      className="w-full mt-0.5 rounded bg-slate-950 border border-slate-700 px-2 py-1 text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-slate-400">Longitudine</label>
+                    <input
+                      value={lngInput}
+                      onChange={(e) => setLngInput(e.target.value)}
+                      className="w-full mt-0.5 rounded bg-slate-950 border border-slate-700 px-2 py-1 text-white"
+                    />
+                  </div>
+                </div>
+                <input
+                  placeholder="Etichetta luogo (es. Milano Duomo)"
+                  value={locLabel}
+                  onChange={(e) => setLocLabel(e.target.value)}
+                  className="w-full rounded bg-slate-950 border border-slate-700 px-2 py-1.5 text-white"
+                />
+                <select
+                  value={otaChannel}
+                  onChange={(e) => setOtaChannel(e.target.value)}
+                  className="w-full rounded bg-slate-950 border border-slate-700 px-2 py-1.5 text-white"
+                >
+                  <option value="stable">Canale OTA: Stable</option>
+                  <option value="beta">Canale OTA: Beta</option>
+                  <option value="canary">Canale OTA: Canary</option>
+                </select>
+                <button
+                  onClick={async () => {
+                    await api.updateDeviceLocation(selected.properties.device_id, {
+                      lat: Number(latInput),
+                      lng: Number(lngInput),
+                      location_label: locLabel,
+                      ota_channel: otaChannel,
+                    });
+                    await onRefresh();
+                    onNotify('Posizione GPS e canale OTA salvati');
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 py-2 font-semibold text-white"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  {t('map.saveLocation')}
+                </button>
+              </div>
+            </>
+          ) : (
+            <p className="text-xs text-slate-400">Nessun dispositivo approvato disponibile sulla mappa.</p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

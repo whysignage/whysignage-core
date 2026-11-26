@@ -15,12 +15,13 @@ import {
 import { Group, Layer, Rect, Stage, Text, Transformer } from 'react-konva';
 import type Konva from 'konva';
 import { api } from '../api';
-import type { Device, Playlist, Template, ZoneSpec } from '../types';
+import type { Device, Playlist, Role, Template, ZoneSpec } from '../types';
 
 interface TemplateEditorViewProps {
   templates: Template[];
   playlists: Playlist[];
   devices: Device[];
+  roles?: Role[];
   onRefresh: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
@@ -37,6 +38,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
   templates,
   playlists,
   devices,
+  roles = [],
   onRefresh,
   onNotify,
 }) => {
@@ -498,6 +500,89 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                     </option>
                   ))}
                 </select>
+              </div>
+
+              {/* Phase 2 Governance & Interactivity Controls */}
+              <div className="pt-2 border-t border-slate-800 space-y-2.5">
+                <div>
+                  <label className="block text-slate-400 mb-1">Ruolo Proprietario Zona</label>
+                  <select
+                    value={selectedZone.owner_role_id || ''}
+                    onChange={(e) => updateSelected({ owner_role_id: e.target.value })}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+                  >
+                    <option value="">Tutti gli Editor/Admin</option>
+                    {roles.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-slate-400 mb-1">Policy Approvazione</label>
+                    <select
+                      value={selectedZone.approval_policy || 'none'}
+                      onChange={(e) =>
+                        updateSelected({
+                          approval_policy: e.target.value as ZoneSpec['approval_policy'],
+                        })
+                      }
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-white"
+                    >
+                      <option value="none">Nessuna</option>
+                      <option value="single">Singola (1)</option>
+                      <option value="quorum">Quorum (2+)</option>
+                      <option value="unanimous">Unanime</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 mb-1">Timeout Inattività (s)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={selectedZone.inactivity_timeout_sec || 0}
+                      onChange={(e) =>
+                        updateSelected({ inactivity_timeout_sec: Number(e.target.value) })
+                      }
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-white"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-slate-400 mb-1">Allowlist Deeplink whysignage://</label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {['playlist.switch', 'template.load', 'zone.audio', 'locale.set', 'events.emit'].map(
+                      (act) => {
+                        const list = selectedZone.allowed_actions || [];
+                        const active = list.includes(act);
+                        return (
+                          <button
+                            key={act}
+                            type="button"
+                            onClick={() =>
+                              updateSelected({
+                                allowed_actions: active
+                                  ? list.filter((x) => x !== act)
+                                  : [...list, act],
+                              })
+                            }
+                            className={`rounded px-2 py-0.5 text-[10px] font-mono ${
+                              active
+                                ? 'bg-indigo-600 text-white'
+                                : 'bg-slate-950 text-slate-400 border border-slate-800'
+                            }`}
+                          >
+                            {act}
+                          </button>
+                        );
+                      }
+                    )}
+                  </div>
+                </div>
               </div>
             </div>
           ) : (

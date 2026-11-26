@@ -1,36 +1,70 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  BarChart3,
+  Clock,
   Film,
   LayoutDashboard,
   LayoutTemplate,
   ListVideo,
   LogOut,
+  MapPin,
   Monitor,
+  Package,
+  Shield,
   Sparkles,
   Wrench,
 } from 'lucide-react';
 import { api, getStoredToken, setStoredToken } from './api';
+import { AnalyticsOtaView } from './components/AnalyticsOtaView';
 import { AuthView } from './components/AuthView';
 import { DevicesView } from './components/DevicesView';
 import { EasyModeView } from './components/EasyModeView';
+import { FleetMapView } from './components/FleetMapView';
+import { GovernanceView } from './components/GovernanceView';
 import { MediaView } from './components/MediaView';
+import { OverridesView } from './components/OverridesView';
 import { OverviewView } from './components/OverviewView';
 import { PlaylistsView } from './components/PlaylistsView';
+import { PluginStoreView } from './components/PluginStoreView';
 import { TemplateEditorView } from './components/TemplateEditorView';
+import { I18nProvider, LocaleCode, useI18n } from './i18n';
 import type {
+  ApprovalRequest,
   AuditLog,
+  CatalogPlugin,
   Device,
   DeviceGroup,
   EnrollmentTokenInfo,
+  FleetMapFeature,
+  InstalledPlugin,
+  InteractionAnalytics,
   MediaAsset,
+  NotificationWebhook,
+  OTARelease,
   Playlist,
+  ProofOfPlayRecord,
+  Role,
   Template,
+  User,
   Workspace,
+  ZoneOverride,
 } from './types';
 
-type Tab = 'easy' | 'overview' | 'devices' | 'media' | 'playlists' | 'templates';
+type Tab =
+  | 'easy'
+  | 'overview'
+  | 'devices'
+  | 'map'
+  | 'templates'
+  | 'playlists'
+  | 'overrides'
+  | 'media'
+  | 'governance'
+  | 'plugins'
+  | 'analytics';
 
-export const App: React.FC = () => {
+const AppInner: React.FC = () => {
+  const { locale, setLocale, t } = useI18n();
   const [loading, setLoading] = useState(true);
   const [needsSetup, setNeedsSetup] = useState(false);
   const [authenticated, setAuthenticated] = useState(Boolean(getStoredToken()));
@@ -43,6 +77,20 @@ export const App: React.FC = () => {
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [tokens, setTokens] = useState<EnrollmentTokenInfo[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+
+  // Phase 2 state
+  const [roles, setRoles] = useState<Role[]>([]);
+  const [users, setUsers] = useState<User[]>([]);
+  const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
+  const [webhooks, setWebhooks] = useState<NotificationWebhook[]>([]);
+  const [overrides, setOverrides] = useState<ZoneOverride[]>([]);
+  const [mapFeatures, setMapFeatures] = useState<FleetMapFeature[]>([]);
+  const [storeCatalog, setStoreCatalog] = useState<CatalogPlugin[]>([]);
+  const [installedPlugins, setInstalledPlugins] = useState<InstalledPlugin[]>([]);
+  const [popRecords, setPopRecords] = useState<ProofOfPlayRecord[]>([]);
+  const [interactions, setInteractions] = useState<InteractionAnalytics | null>(null);
+  const [otaReleases, setOtaReleases] = useState<OTARelease[]>([]);
+
   const [tab, setTab] = useState<Tab>('easy');
   const [toast, setToast] = useState<string>('');
   const [wsLive, setWsLive] = useState(false);
@@ -61,7 +109,7 @@ export const App: React.FC = () => {
       api.listTemplates(),
       api.listPlaylists(),
       api.listEnrollmentTokens(),
-      api.listAuditLogs(),
+      api.listAuditLogs().catch(() => []),
     ]);
     setWorkspace(ws);
     setDevices(devs);
@@ -72,6 +120,44 @@ export const App: React.FC = () => {
     setTokens(etks);
     setAuditLogs(logs);
     setTab((prev) => (ws.ui_mode === 'easy' && prev === 'overview' ? 'easy' : prev));
+
+    // Fetch Phase 2 endpoints resiliently according to user RBAC permissions
+    const [
+      rRoles,
+      rUsers,
+      rApr,
+      rHooks,
+      rOv,
+      rMap,
+      rStore,
+      rInst,
+      rPop,
+      rInt,
+      rOta,
+    ] = await Promise.all([
+      api.listRoles().catch(() => []),
+      api.listUsers().catch(() => []),
+      api.listApprovals().catch(() => []),
+      api.listWebhooks().catch(() => []),
+      api.listOverrides().catch(() => []),
+      api.getFleetMap().catch(() => ({ type: 'FeatureCollection', features: [] })),
+      api.searchPluginStore().catch(() => []),
+      api.listInstalledPlugins().catch(() => []),
+      api.listProofOfPlay().catch(() => []),
+      api.getInteractionAnalytics().catch(() => null),
+      api.listOTAReleases().catch(() => []),
+    ]);
+    setRoles(rRoles);
+    setUsers(rUsers);
+    setApprovals(rApr);
+    setWebhooks(rHooks);
+    setOverrides(rOv);
+    setMapFeatures(rMap.features);
+    setStoreCatalog(rStore);
+    setInstalledPlugins(rInst);
+    setPopRecords(rPop);
+    setInteractions(rInt);
+    setOtaReleases(rOta);
   }, []);
 
   useEffect(() => {
@@ -108,6 +194,8 @@ export const App: React.FC = () => {
           notify('ALLARME INTEGRITÀ: Rilevata manomissione file su un dispositivo!');
         } else if (msg.type === 'device_pending') {
           notify('Nuovo dispositivo in attesa di approvazione');
+        } else if (msg.type === 'approval_created') {
+          notify('Nuova richiesta in attesa di approvazione');
         }
         refreshAll().catch(() => {});
       } catch {
@@ -150,21 +238,25 @@ export const App: React.FC = () => {
 
   const navItems: Array<{ id: Tab; label: string; icon: React.ReactNode }> = isEasy
     ? [
-        { id: 'easy', label: 'Pubblica', icon: <Sparkles className="w-4 h-4" /> },
-        { id: 'devices', label: 'Schermi', icon: <Monitor className="w-4 h-4" /> },
-        { id: 'media', label: 'Media', icon: <Film className="w-4 h-4" /> },
+        { id: 'easy', label: t('nav.easy'), icon: <Sparkles className="w-4 h-4" /> },
+        { id: 'devices', label: t('nav.devices'), icon: <Monitor className="w-4 h-4" /> },
+        { id: 'media', label: t('nav.media'), icon: <Film className="w-4 h-4" /> },
       ]
     : [
-        { id: 'overview', label: 'Panoramica', icon: <LayoutDashboard className="w-4 h-4" /> },
-        { id: 'devices', label: 'Dispositivi', icon: <Monitor className="w-4 h-4" /> },
-        { id: 'templates', label: 'Editor Layout', icon: <LayoutTemplate className="w-4 h-4" /> },
-        { id: 'playlists', label: 'Playlist', icon: <ListVideo className="w-4 h-4" /> },
-        { id: 'media', label: 'Libreria Media', icon: <Film className="w-4 h-4" /> },
+        { id: 'overview', label: t('nav.overview'), icon: <LayoutDashboard className="w-4 h-4" /> },
+        { id: 'devices', label: t('nav.devices'), icon: <Monitor className="w-4 h-4" /> },
+        { id: 'map', label: t('nav.map'), icon: <MapPin className="w-4 h-4" /> },
+        { id: 'templates', label: t('nav.templates'), icon: <LayoutTemplate className="w-4 h-4" /> },
+        { id: 'playlists', label: t('nav.playlists'), icon: <ListVideo className="w-4 h-4" /> },
+        { id: 'overrides', label: t('nav.overrides'), icon: <Clock className="w-4 h-4" /> },
+        { id: 'media', label: t('nav.media'), icon: <Film className="w-4 h-4" /> },
+        { id: 'governance', label: t('nav.governance'), icon: <Shield className="w-4 h-4" /> },
+        { id: 'plugins', label: t('nav.plugins'), icon: <Package className="w-4 h-4" /> },
+        { id: 'analytics', label: t('nav.analytics'), icon: <BarChart3 className="w-4 h-4" /> },
       ];
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
-      {/* Top Bar */}
       <header className="sticky top-0 z-30 border-b border-slate-800 bg-slate-950/90 backdrop-blur px-4 py-3">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -183,12 +275,23 @@ export const App: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2">
+            <select
+              aria-label="Language"
+              value={locale}
+              onChange={(e) => setLocale(e.target.value as LocaleCode)}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs font-semibold text-slate-200"
+            >
+              <option value="it">IT</option>
+              <option value="en">EN</option>
+              <option value="ar">AR (RTL)</option>
+            </select>
+
             <button
               onClick={toggleUIMode}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:border-indigo-500 px-3 py-1.5 text-xs font-semibold text-slate-200"
             >
               {isEasy ? <Wrench className="w-3.5 h-3.5 text-indigo-400" /> : <Sparkles className="w-3.5 h-3.5 text-emerald-400" />}
-              {isEasy ? 'Passa a Pro' : 'Modalità Rapida'}
+              {isEasy ? t('mode.toPro') : t('mode.toEasy')}
             </button>
 
             <button
@@ -197,7 +300,7 @@ export const App: React.FC = () => {
                 setAuthenticated(false);
               }}
               className="rounded-lg border border-slate-800 hover:border-slate-700 p-2 text-slate-400 hover:text-white"
-              title="Esci"
+              title={t('auth.signOut')}
             >
               <LogOut className="w-4 h-4" />
             </button>
@@ -205,9 +308,7 @@ export const App: React.FC = () => {
         </div>
       </header>
 
-      {/* Main Content */}
       <div className="flex-1 max-w-7xl w-full mx-auto flex flex-col md:flex-row gap-6 p-4 pb-24 md:pb-8">
-        {/* Desktop Sidebar */}
         <aside className="hidden md:flex flex-col w-56 shrink-0 gap-1">
           {navItems.map((item) => (
             <button
@@ -248,34 +349,62 @@ export const App: React.FC = () => {
               onNotify={notify}
             />
           )}
+          {tab === 'map' && (
+            <FleetMapView features={mapFeatures} onRefresh={refreshAll} onNotify={notify} />
+          )}
           {tab === 'templates' && (
             <TemplateEditorView
               templates={templates}
               playlists={playlists}
               devices={devices}
+              roles={roles}
               onRefresh={refreshAll}
               onNotify={notify}
             />
           )}
           {tab === 'playlists' && (
-            <PlaylistsView
-              playlists={playlists}
-              media={media}
+            <PlaylistsView playlists={playlists} media={media} onRefresh={refreshAll} onNotify={notify} />
+          )}
+          {tab === 'overrides' && (
+            <OverridesView overrides={overrides} media={media} onRefresh={refreshAll} onNotify={notify} />
+          )}
+          {tab === 'media' && <MediaView media={media} onRefresh={refreshAll} onNotify={notify} />}
+          {tab === 'governance' && (
+            <GovernanceView
+              roles={roles}
+              users={users}
+              approvals={approvals}
+              webhooks={webhooks}
               onRefresh={refreshAll}
               onNotify={notify}
             />
           )}
-          {tab === 'media' && <MediaView media={media} onRefresh={refreshAll} onNotify={notify} />}
+          {tab === 'plugins' && (
+            <PluginStoreView
+              catalog={storeCatalog}
+              installed={installedPlugins}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
+          )}
+          {tab === 'analytics' && (
+            <AnalyticsOtaView
+              popRecords={popRecords}
+              interactions={interactions}
+              otaReleases={otaReleases}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
+          )}
         </main>
       </div>
 
-      {/* Mobile Bottom Nav */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-slate-800 bg-slate-950/95 backdrop-blur flex justify-around py-2">
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-slate-800 bg-slate-950/95 backdrop-blur flex overflow-x-auto gap-2 px-2 py-2">
         {navItems.map((item) => (
           <button
             key={item.id}
             onClick={() => setTab(item.id)}
-            className={`flex flex-col items-center gap-1 px-2 py-1 text-[11px] ${
+            className={`flex flex-col items-center shrink-0 gap-1 px-2.5 py-1 text-[11px] ${
               tab === item.id ? 'text-indigo-400 font-semibold' : 'text-slate-400'
             }`}
           >
@@ -285,7 +414,6 @@ export const App: React.FC = () => {
         ))}
       </nav>
 
-      {/* Toast */}
       {toast && (
         <div className="fixed bottom-16 md:bottom-6 right-4 z-50 rounded-xl border border-indigo-500/40 bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white shadow-2xl">
           {toast}
@@ -294,5 +422,11 @@ export const App: React.FC = () => {
     </div>
   );
 };
+
+export const App: React.FC = () => (
+  <I18nProvider>
+    <AppInner />
+  </I18nProvider>
+);
 
 export default App;
