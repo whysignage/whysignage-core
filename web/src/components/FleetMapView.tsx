@@ -299,6 +299,38 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
                 </button>
               </div>
 
+              {/* Hardware Telemetry & Quick Override */}
+              <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 space-y-2 text-xs">
+                <div className="font-semibold text-slate-300">Telemetria Hardware</div>
+                <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px] text-slate-400">
+                  <div>CPU: {selected.properties.telemetry?.cpu_percent ?? 0}%</div>
+                  <div>RAM libera: {selected.properties.telemetry?.memory_free_mb ?? 0} MB</div>
+                  <div>Temp SoC: {selected.properties.telemetry?.soc_temp_c ?? 0}°C</div>
+                  <div>Latenza: {selected.properties.telemetry?.net_latency_ms ?? 0} ms</div>
+                </div>
+                {selected.properties.warnings?.length > 0 && (
+                  <div className="text-[11px] text-amber-300 font-semibold">
+                    Avvisi: {selected.properties.warnings.join(', ')}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await api.createOverride({
+                      name: `Override Rapido ${selected.properties.name}`,
+                      zone_id: 'main',
+                      target_device_ids: [selected.properties.device_id],
+                      priority: 99,
+                      enabled: true,
+                    });
+                    onNotify(`Override immediato inviato a ${selected.properties.name}`);
+                  }}
+                  className="w-full rounded-lg bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 py-1.5 text-xs font-semibold text-amber-300"
+                >
+                  Attiva Override Immediato
+                </button>
+              </div>
+
               {/* GPS & OTA Channel */}
               <div className="space-y-2 text-xs pt-2 border-t border-slate-800">
                 <div className="grid grid-cols-2 gap-2">

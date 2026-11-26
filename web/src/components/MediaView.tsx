@@ -28,6 +28,20 @@ export const MediaView: React.FC<MediaViewProps> = ({ media, onRefresh, onNotify
     }
   };
 
+  const handleUploadHTML5Zip = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setUploading(true);
+    try {
+      const res = await api.uploadHTML5Zip(files[0]);
+      onNotify(`Pacchetto HTML5 estratto (${res.files_count} file): ${res.entrypoint_url}`);
+      await onRefresh();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Upload HTML5 ZIP fallito');
+    } finally {
+      setUploading(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="rounded-xl border border-dashed border-slate-700 bg-slate-900/50 p-6 text-center">
@@ -46,6 +60,19 @@ export const MediaView: React.FC<MediaViewProps> = ({ media, onRefresh, onNotify
             onChange={(e) => handleUpload(e.target.files)}
           />
         </label>
+        <div className="mt-4 pt-3 border-t border-slate-800/80 flex justify-center">
+          <label className="inline-flex items-center gap-2 rounded-lg border border-indigo-500/40 bg-indigo-500/10 hover:bg-indigo-500/20 px-4 py-2 text-xs font-semibold text-indigo-300 cursor-pointer">
+            <Upload className="w-3.5 h-3.5" />
+            Carica Pacchetto HTML5 Offline (.ZIP con index.html)
+            <input
+              aria-label="Upload HTML5 ZIP"
+              type="file"
+              accept=".zip,application/zip"
+              className="hidden"
+              onChange={(e) => handleUploadHTML5Zip(e.target.files)}
+            />
+          </label>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">

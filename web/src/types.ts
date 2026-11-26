@@ -159,6 +159,8 @@ export interface FleetMapFeature {
       memory_free_mb?: number;
       disk_free_mb?: number;
       ntp_offset_ms?: number;
+      soc_temp_c?: number;
+      net_latency_ms?: number;
     };
   };
 }
@@ -253,6 +255,7 @@ export interface PlaylistItemSpec {
   type: 'video' | 'image' | 'pdf' | 'web' | 'audio' | 'stream';
   duration_ms: number;
   order: number;
+  transition?: 'fade' | 'slide' | 'none';
   interactive_override?: boolean;
   url?: string;
   schedule_rule?: ItemScheduleRule;
@@ -530,6 +533,8 @@ export interface DeviceConfig {
   master_volume: number;
   bandwidth_kbps: number;
   screenshot_interval_sec: number;
+  resolution?: string;
+  ntp_server?: string;
   updated_at?: string;
 }
 
@@ -605,4 +610,27 @@ export interface BillingSummary {
   total_tenants: number;
   total_mrr_cents: number;
   tenants: BillingTenantRow[];
+}
+
+export interface TemplateSchedule {
+  id: string;
+  workspace_id?: string;
+  name: string;
+  template_id: string;
+  target_device_ids: string[];
+  start_date?: string;
+  end_date?: string;
+  days_of_week?: number[];
+  start_hhmm: string;
+  end_hhmm: string;
+  priority: number;
+  enabled: boolean;
+  created_at?: string;
+}
+
+export interface HTML5ZipUploadResponse {
+  asset: MediaAsset;
+  entrypoint_url: string;
+  device_entrypoint_url: string;
+  files_count: number;
 }

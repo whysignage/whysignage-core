@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -95,6 +96,9 @@ func (cs *CacheServer) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /api/sync/status", cs.handleSyncStatus)
 	mux.HandleFunc("GET /api/telemetry", cs.handleTelemetry)
+	mux.HandleFunc("GET /local/v1/telemetry", cs.handleTelemetry)
+	mux.HandleFunc("PUT /local/v1/ntp-server", cs.handleSetNTPServer)
+	mux.HandleFunc("PUT /api/ntp-server", cs.handleSetNTPServer)
 	mux.HandleFunc("POST /api/cache/ensure", cs.handleCacheEnsure)
 	mux.HandleFunc("GET /api/cache/blobs/{sha256}", cs.handleServeBlob)
 	mux.HandleFunc("GET /api/tamper-events", cs.handleTamperEvents)
@@ -148,23 +152,82 @@ func (cs *CacheServer) handleTelemetry(w http.ResponseWriter, r *http.Request) {
 	cs.mu.RLock()
 	sample := cs.lastNTP
 	tamperCount := len(cs.tamperLog)
+	ntpServer := cs.ntpServer
 	cs.mu.RUnlock()
 
 	var offsetMs int64
 	if sample != nil {
 		offsetMs = sample.OffsetMs
 	}
+	memFreeMB := readMemoryFreeMB(memStats)
+	socTempC := readSoCTempC()
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"os":            runtime.GOOS,
-		"arch":          runtime.GOARCH,
-		"cpus":          runtime.NumCPU(),
-		"heap_alloc_mb": memStats.HeapAlloc / (1024 * 1024),
-		"disk_free_mb":  diskFreeMB,
-		"uptime_sec":    int64(time.Since(cs.startedAt).Seconds()),
-		"ntp_offset_ms": offsetMs,
-		"tamper_events": tamperCount,
+		"os":             runtime.GOOS,
+		"arch":           runtime.GOARCH,
+		"cpus":           runtime.NumCPU(),
+		"heap_alloc_mb":  memStats.HeapAlloc / (1024 * 1024),
+		"memory_free_mb": memFreeMB,
+		"disk_free_mb":   diskFreeMB,
+		"soc_temp_c":     socTempC,
+		"uptime_sec":     int64(time.Since(cs.startedAt).Seconds()),
+		"ntp_server":     ntpServer,
+		"ntp_offset_ms":  offsetMs,
+		"tamper_events":  tamperCount,
 	})
+}
+
+func (cs *CacheServer) handleSetNTPServer(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		NTPServer string `json:"ntp_server"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.NTPServer) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "ntp_server required"})
+		return
+	}
+	srv := strings.TrimSpace(req.NTPServer)
+	if !strings.Contains(srv, ":") {
+		srv += ":123"
+	}
+	cs.mu.Lock()
+	cs.ntpServer = srv
+	cs.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]string{"ntp_server": srv})
+}
+
+func readSoCTempC() float64 {
+	raw, err := os.ReadFile("/sys/class/thermal/thermal_zone0/temp")
+	if err != nil {
+		return 0
+	}
+	v, err := strconv.ParseFloat(strings.TrimSpace(string(raw)), 64)
+	if err != nil {
+		return 0
+	}
+	if v > 200 {
+		v = v / 1000.0
+	}
+	return v
+}
+
+func readMemoryFreeMB(ms runtime.MemStats) int64 {
+	raw, err := os.ReadFile("/proc/meminfo")
+	if err == nil {
+		for _, line := range strings.Split(string(raw), "\n") {
+			if strings.HasPrefix(line, "MemAvailable:") {
+				fields := strings.Fields(line)
+				if len(fields) >= 2 {
+					if kb, pErr := strconv.ParseInt(fields[1], 10, 64); pErr == nil {
+						return kb / 1024
+					}
+				}
+			}
+		}
+	}
+	if ms.Sys > ms.Alloc {
+		return int64((ms.Sys - ms.Alloc) / (1024 * 1024))
+	}
+	return 0
 }
 
 func (cs *CacheServer) handleCacheEnsure(w http.ResponseWriter, r *http.Request) {

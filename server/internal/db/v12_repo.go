@@ -13,6 +13,8 @@ type DeviceConfig struct {
 	MasterVolume          int    `json:"master_volume"`
 	BandwidthKbps         int    `json:"bandwidth_kbps"`
 	ScreenshotIntervalSec int    `json:"screenshot_interval_sec"`
+	Resolution            string `json:"resolution"`
+	NTPServer             string `json:"ntp_server"`
 	UpdatedAt             string `json:"updated_at"`
 }
 
@@ -40,10 +42,10 @@ type PluginAsset struct {
 
 func (r *Repository) GetDeviceConfig(ctx context.Context, deviceID string) (*DeviceConfig, error) {
 	row := r.db.QueryRow(ctx, `
-		SELECT device_id, rotation_degrees, master_volume, bandwidth_kbps, screenshot_interval_sec, updated_at
+		SELECT device_id, rotation_degrees, master_volume, bandwidth_kbps, screenshot_interval_sec, resolution, ntp_server, updated_at
 		FROM device_configs WHERE device_id = ?`, deviceID)
 	var cfg DeviceConfig
-	err := row.Scan(&cfg.DeviceID, &cfg.RotationDegrees, &cfg.MasterVolume, &cfg.BandwidthKbps, &cfg.ScreenshotIntervalSec, &cfg.UpdatedAt)
+	err := row.Scan(&cfg.DeviceID, &cfg.RotationDegrees, &cfg.MasterVolume, &cfg.BandwidthKbps, &cfg.ScreenshotIntervalSec, &cfg.Resolution, &cfg.NTPServer, &cfg.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return &DeviceConfig{
 			DeviceID:              deviceID,
@@ -51,26 +53,35 @@ func (r *Repository) GetDeviceConfig(ctx context.Context, deviceID string) (*Dev
 			MasterVolume:          100,
 			BandwidthKbps:         0,
 			ScreenshotIntervalSec: 300,
+			NTPServer:             "pool.ntp.org",
 		}, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	if cfg.NTPServer == "" {
+		cfg.NTPServer = "pool.ntp.org"
 	}
 	return &cfg, nil
 }
 
 func (r *Repository) UpsertDeviceConfig(ctx context.Context, cfg *DeviceConfig) error {
 	cfg.UpdatedAt = nowRFC3339()
+	if cfg.NTPServer == "" {
+		cfg.NTPServer = "pool.ntp.org"
+	}
 	_, err := r.db.Exec(ctx, `
-		INSERT INTO device_configs (device_id, rotation_degrees, master_volume, bandwidth_kbps, screenshot_interval_sec, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?)
+		INSERT INTO device_configs (device_id, rotation_degrees, master_volume, bandwidth_kbps, screenshot_interval_sec, resolution, ntp_server, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(device_id) DO UPDATE SET
 			rotation_degrees = excluded.rotation_degrees,
 			master_volume = excluded.master_volume,
 			bandwidth_kbps = excluded.bandwidth_kbps,
 			screenshot_interval_sec = excluded.screenshot_interval_sec,
+			resolution = excluded.resolution,
+			ntp_server = excluded.ntp_server,
 			updated_at = excluded.updated_at`,
-		cfg.DeviceID, cfg.RotationDegrees, cfg.MasterVolume, cfg.BandwidthKbps, cfg.ScreenshotIntervalSec, cfg.UpdatedAt,
+		cfg.DeviceID, cfg.RotationDegrees, cfg.MasterVolume, cfg.BandwidthKbps, cfg.ScreenshotIntervalSec, cfg.Resolution, cfg.NTPServer, cfg.UpdatedAt,
 	)
 	return err
 }

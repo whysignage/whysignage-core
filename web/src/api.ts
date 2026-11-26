@@ -400,4 +400,23 @@ export const api = {
     request<{ active: boolean; session: import('./types').LiveStreamSession | null }>(
       `/api/v1/devices/${deviceId}/live-stream/status`
     ),
+
+  // v1.4.0: Template-switching Dayparting & Offline HTML5 .ZIP Bundles
+  uploadHTML5Zip: (file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return request<import('./types').HTML5ZipUploadResponse>('/api/v1/media/html5-zip', {
+      method: 'POST',
+      body: fd,
+    });
+  },
+  listTemplateSchedules: () =>
+    request<import('./types').TemplateSchedule[]>('/api/v1/template-schedules'),
+  createTemplateSchedule: (payload: Partial<import('./types').TemplateSchedule>) =>
+    request<import('./types').TemplateSchedule>('/api/v1/template-schedules', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteTemplateSchedule: (id: string) =>
+    request<void>(`/api/v1/template-schedules/${id}`, { method: 'DELETE' }),
 };

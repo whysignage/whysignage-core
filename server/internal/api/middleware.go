@@ -99,7 +99,8 @@ func (s *Server) withSecurityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		if strings.HasPrefix(r.URL.Path, "/wayfinder/pwa/") ||
-			(strings.HasPrefix(r.URL.Path, "/api/v1/plugins/") && strings.Contains(r.URL.Path, "/assets/")) {
+			(strings.HasPrefix(r.URL.Path, "/api/v1/plugins/") && strings.Contains(r.URL.Path, "/assets/")) ||
+			strings.HasPrefix(r.URL.Path, "/api/v1/media/html5/") {
 			w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 		} else {
 			w.Header().Set("X-Frame-Options", "DENY")

@@ -122,6 +122,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerPhase4Routes(mux)
 	s.registerV12Routes(mux)
 	s.registerV13Routes(mux)
+	s.registerV14Routes(mux)
 
 	// Authenticated Device endpoints
 	mux.HandleFunc("GET /api/v1/device/manifest", s.requireDevice(false, s.handleDeviceManifest))
@@ -961,6 +962,46 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 	}
 	var playlists []protocol.PlaylistSpec
 	assetMap := make(map[string]protocol.AssetSpec)
+	plSeen := make(map[string]bool)
+
+	collectTemplateAssets := func(zones []protocol.ZoneSpec) {
+		for _, z := range zones {
+			if z.PlaylistID == "" || plSeen[z.PlaylistID] {
+				continue
+			}
+			plSeen[z.PlaylistID] = true
+			pl, err := s.repo.GetPlaylist(r.Context(), z.PlaylistID)
+			if err != nil {
+				continue
+			}
+			playlists = append(playlists, protocol.PlaylistSpec{
+				ID:            pl.ID,
+				Name:          pl.Name,
+				SyncEnabled:   pl.SyncEnabled,
+				EpochAnchorMs: pl.EpochAnchorMs,
+				Items:         pl.Items,
+			})
+			for _, item := range pl.Items {
+				if item.MediaID == "" {
+					continue
+				}
+				if _, exists := assetMap[item.MediaID]; exists {
+					continue
+				}
+				if asset, err := s.repo.GetMediaAsset(r.Context(), item.MediaID); err == nil {
+					assetMap[item.MediaID] = protocol.AssetSpec{
+						ID:           asset.ID,
+						Filename:     asset.Filename,
+						MimeType:     asset.MimeType,
+						SizeBytes:    asset.SizeBytes,
+						DurationMs:   asset.DurationMs,
+						SHA256Hash:   asset.SHA256Hash,
+						DownloadPath: "/api/v1/device/blobs/" + asset.SHA256Hash,
+					}
+				}
+			}
+		}
+	}
 
 	if dev.TemplateID != "" {
 		if tpl, err := s.repo.GetTemplate(r.Context(), dev.TemplateID); err == nil {
@@ -971,41 +1012,44 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 				Height: tpl.Height,
 				Zones:  tpl.Zones,
 			}
-			plSeen := make(map[string]bool)
-			for _, z := range tpl.Zones {
-				if z.PlaylistID == "" || plSeen[z.PlaylistID] {
-					continue
-				}
-				plSeen[z.PlaylistID] = true
-				pl, err := s.repo.GetPlaylist(r.Context(), z.PlaylistID)
-				if err != nil {
-					continue
-				}
-				playlists = append(playlists, protocol.PlaylistSpec{
-					ID:            pl.ID,
-					Name:          pl.Name,
-					SyncEnabled:   pl.SyncEnabled,
-					EpochAnchorMs: pl.EpochAnchorMs,
-					Items:         pl.Items,
-				})
-				for _, item := range pl.Items {
-					if item.MediaID == "" {
-						continue
-					}
-					if _, exists := assetMap[item.MediaID]; exists {
-						continue
-					}
-					if asset, err := s.repo.GetMediaAsset(r.Context(), item.MediaID); err == nil {
-						assetMap[item.MediaID] = protocol.AssetSpec{
-							ID:           asset.ID,
-							Filename:     asset.Filename,
-							MimeType:     asset.MimeType,
-							SizeBytes:    asset.SizeBytes,
-							DurationMs:   asset.DurationMs,
-							SHA256Hash:   asset.SHA256Hash,
-							DownloadPath: "/api/v1/device/blobs/" + asset.SHA256Hash,
-						}
-					}
+			collectTemplateAssets(tpl.Zones)
+		}
+	}
+
+	var extraTemplates []protocol.TemplateSpec
+	var tplSchedules []protocol.TemplateScheduleSpec
+	extraTplSeen := map[string]bool{tplSpec.ID: true}
+	if allScheds, err := s.repo.ListTemplateSchedules(r.Context(), wsModel.ID); err == nil {
+		for _, sc := range allScheds {
+			if !sc.Enabled {
+				continue
+			}
+			if len(sc.TargetDeviceIDs) > 0 && !containsStr(sc.TargetDeviceIDs, dev.ID) {
+				continue
+			}
+			tplSchedules = append(tplSchedules, protocol.TemplateScheduleSpec{
+				ID:         sc.ID,
+				Name:       sc.Name,
+				TemplateID: sc.TemplateID,
+				StartDate:  sc.StartDate,
+				EndDate:    sc.EndDate,
+				DaysOfWeek: sc.DaysOfWeek,
+				StartHHMM:  sc.StartHHMM,
+				EndHHMM:    sc.EndHHMM,
+				Priority:   sc.Priority,
+				Enabled:    sc.Enabled,
+			})
+			if !extraTplSeen[sc.TemplateID] {
+				if extraTpl, err := s.repo.GetTemplate(r.Context(), sc.TemplateID); err == nil {
+					extraTplSeen[sc.TemplateID] = true
+					extraTemplates = append(extraTemplates, protocol.TemplateSpec{
+						ID:     extraTpl.ID,
+						Name:   extraTpl.Name,
+						Width:  extraTpl.Width,
+						Height: extraTpl.Height,
+						Zones:  extraTpl.Zones,
+					})
+					collectTemplateAssets(extraTpl.Zones)
 				}
 			}
 		}
@@ -1069,21 +1113,25 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 			MasterVolume:          devCfg.MasterVolume,
 			BandwidthKbps:         devCfg.BandwidthKbps,
 			ScreenshotIntervalSec: devCfg.ScreenshotIntervalSec,
+			Resolution:            devCfg.Resolution,
+			NTPServer:             devCfg.NTPServer,
 		}
 	}
 
 	manifest := protocol.Manifest{
-		Version:       1,
-		ManifestID:    fmt.Sprintf("man-%d", time.Now().UTC().UnixMilli()),
-		WorkspaceID:   wsModel.ID,
-		DeviceID:      dev.ID,
-		IssuedAtUTC:   time.Now().UTC().Format(time.RFC3339),
-		Locale:        wsModel.DefaultLocale,
-		Template:      tplSpec,
-		Playlists:     playlists,
-		Assets:        assets,
-		ZoneOverrides: zoneOverrides,
-		DeviceConfig:  devCfgSpec,
+		Version:           1,
+		ManifestID:        fmt.Sprintf("man-%d", time.Now().UTC().UnixMilli()),
+		WorkspaceID:       wsModel.ID,
+		DeviceID:          dev.ID,
+		IssuedAtUTC:       time.Now().UTC().Format(time.RFC3339),
+		Locale:            wsModel.DefaultLocale,
+		Template:          tplSpec,
+		ExtraTemplates:    extraTemplates,
+		TemplateSchedules: tplSchedules,
+		Playlists:         playlists,
+		Assets:            assets,
+		ZoneOverrides:     zoneOverrides,
+		DeviceConfig:      devCfgSpec,
 		Fallback: protocol.FallbackSpec{
 			Mode:  "built_in_brand",
 			Label: wsModel.Name,

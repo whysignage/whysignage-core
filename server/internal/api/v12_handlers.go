@@ -43,10 +43,12 @@ func (s *Server) handleGetDeviceConfig(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleUpdateDeviceConfig(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var req struct {
-		RotationDegrees       int  `json:"rotation_degrees"`
-		MasterVolume          int  `json:"master_volume"`
-		BandwidthKbps         int  `json:"bandwidth_kbps"`
-		ScreenshotIntervalSec *int `json:"screenshot_interval_sec"`
+		RotationDegrees       int     `json:"rotation_degrees"`
+		MasterVolume          int     `json:"master_volume"`
+		BandwidthKbps         int     `json:"bandwidth_kbps"`
+		ScreenshotIntervalSec *int    `json:"screenshot_interval_sec"`
+		Resolution            *string `json:"resolution"`
+		NTPServer             *string `json:"ntp_server"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -67,8 +69,14 @@ func (s *Server) handleUpdateDeviceConfig(w http.ResponseWriter, r *http.Request
 		return
 	}
 	intervalSec := 300
+	resolution := ""
+	ntpServer := "pool.ntp.org"
 	if existing, err := s.repo.GetDeviceConfig(r.Context(), id); err == nil {
 		intervalSec = existing.ScreenshotIntervalSec
+		resolution = existing.Resolution
+		if existing.NTPServer != "" {
+			ntpServer = existing.NTPServer
+		}
 	}
 	if req.ScreenshotIntervalSec != nil {
 		iv := *req.ScreenshotIntervalSec
@@ -78,12 +86,20 @@ func (s *Server) handleUpdateDeviceConfig(w http.ResponseWriter, r *http.Request
 		}
 		intervalSec = iv
 	}
+	if req.Resolution != nil {
+		resolution = strings.TrimSpace(*req.Resolution)
+	}
+	if req.NTPServer != nil && strings.TrimSpace(*req.NTPServer) != "" {
+		ntpServer = strings.TrimSpace(*req.NTPServer)
+	}
 	cfg := &db.DeviceConfig{
 		DeviceID:              id,
 		RotationDegrees:       req.RotationDegrees,
 		MasterVolume:          req.MasterVolume,
 		BandwidthKbps:         req.BandwidthKbps,
 		ScreenshotIntervalSec: intervalSec,
+		Resolution:            resolution,
+		NTPServer:             ntpServer,
 	}
 	if err := s.repo.UpsertDeviceConfig(r.Context(), cfg); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

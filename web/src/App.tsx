@@ -55,6 +55,7 @@ import type {
   Role,
   ScreenshotUpdateEvent,
   Template,
+  TemplateSchedule,
   TenantBranding,
   User,
   Workspace,
@@ -99,6 +100,7 @@ const AppInner: React.FC = () => {
   const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
   const [webhooks, setWebhooks] = useState<NotificationWebhook[]>([]);
   const [overrides, setOverrides] = useState<ZoneOverride[]>([]);
+  const [templateSchedules, setTemplateSchedules] = useState<TemplateSchedule[]>([]);
   const [mapFeatures, setMapFeatures] = useState<FleetMapFeature[]>([]);
   const [storeCatalog, setStoreCatalog] = useState<CatalogPlugin[]>([]);
   const [installedPlugins, setInstalledPlugins] = useState<InstalledPlugin[]>([]);
@@ -172,6 +174,7 @@ const AppInner: React.FC = () => {
       api.getInteractionAnalytics().catch(() => null),
       api.listOTAReleases().catch(() => []),
       api.getPublicBranding().catch(() => null),
+      api.listTemplateSchedules().catch(() => []).then(setTemplateSchedules),
     ]);
     if (rMe?.permissions) setCurrentPermissions(rMe.permissions);
     if (rAllPerms.length > 0) setAllPermissions(rAllPerms);
@@ -441,7 +444,15 @@ const AppInner: React.FC = () => {
             <PlaylistsView playlists={playlists} media={media} onRefresh={refreshAll} onNotify={notify} />
           )}
           {tab === 'overrides' && (
-            <OverridesView overrides={overrides} media={media} onRefresh={refreshAll} onNotify={notify} />
+            <OverridesView
+              overrides={overrides}
+              media={media}
+              templates={templates}
+              devices={devices}
+              templateSchedules={templateSchedules}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
           )}
           {tab === 'media' && <MediaView media={media} onRefresh={refreshAll} onNotify={notify} />}
           {tab === 'governance' && (

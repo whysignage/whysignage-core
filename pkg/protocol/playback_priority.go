@@ -103,22 +103,18 @@ func ResolveZonePlayback(nowUTC time.Time, zoneID string, overrides []ZoneOverri
 	}
 }
 
-func isPlaylistItemActive(nowUTC time.Time, item PlaylistItemSpec) bool {
-	if item.ScheduleRule == nil {
-		return true
-	}
-	rule := item.ScheduleRule
+func isScheduleWindowActive(nowUTC time.Time, startDate, endDate string, daysOfWeek []int, startHHMM, endHHMM string) bool {
 	ymd := nowUTC.Format("2006-01-02")
-	if rule.StartDate != "" && ymd < rule.StartDate {
+	if startDate != "" && ymd < startDate {
 		return false
 	}
-	if rule.EndDate != "" && ymd > rule.EndDate {
+	if endDate != "" && ymd > endDate {
 		return false
 	}
-	if len(rule.DaysOfWeek) > 0 {
+	if len(daysOfWeek) > 0 {
 		wd := int(nowUTC.Weekday())
 		matched := false
-		for _, allowed := range rule.DaysOfWeek {
+		for _, allowed := range daysOfWeek {
 			if allowed == wd {
 				matched = true
 				break
@@ -128,19 +124,56 @@ func isPlaylistItemActive(nowUTC time.Time, item PlaylistItemSpec) bool {
 			return false
 		}
 	}
-	if rule.StartHHMM != "" && rule.EndHHMM != "" {
+	if startHHMM != "" && endHHMM != "" {
 		hhmm := fmt.Sprintf("%02d:%02d", nowUTC.Hour(), nowUTC.Minute())
-		if rule.StartHHMM <= rule.EndHHMM {
-			if hhmm < rule.StartHHMM || hhmm >= rule.EndHHMM {
+		if startHHMM <= endHHMM {
+			if hhmm < startHHMM || hhmm >= endHHMM {
 				return false
 			}
 		} else {
-			if hhmm < rule.StartHHMM && hhmm >= rule.EndHHMM {
+			if hhmm < startHHMM && hhmm >= endHHMM {
 				return false
 			}
 		}
 	}
 	return true
+}
+
+func isPlaylistItemActive(nowUTC time.Time, item PlaylistItemSpec) bool {
+	if item.ScheduleRule == nil {
+		return true
+	}
+	r := item.ScheduleRule
+	return isScheduleWindowActive(nowUTC, r.StartDate, r.EndDate, r.DaysOfWeek, r.StartHHMM, r.EndHHMM)
+}
+
+// ResolveActiveTemplate selects the highest-priority active scheduled template at nowUTC, or falls back to defaultTemplate.
+func ResolveActiveTemplate(nowUTC time.Time, defaultTemplate TemplateSpec, extraTemplates []TemplateSpec, schedules []TemplateScheduleSpec) TemplateSpec {
+	nowUTC = nowUTC.UTC()
+	byID := make(map[string]TemplateSpec, len(extraTemplates)+1)
+	byID[defaultTemplate.ID] = defaultTemplate
+	for _, tpl := range extraTemplates {
+		byID[tpl.ID] = tpl
+	}
+	var matching []TemplateScheduleSpec
+	for _, sc := range schedules {
+		if !sc.Enabled {
+			continue
+		}
+		if _, exists := byID[sc.TemplateID]; !exists {
+			continue
+		}
+		if isScheduleWindowActive(nowUTC, sc.StartDate, sc.EndDate, sc.DaysOfWeek, sc.StartHHMM, sc.EndHHMM) {
+			matching = append(matching, sc)
+		}
+	}
+	if len(matching) == 0 {
+		return defaultTemplate
+	}
+	sort.SliceStable(matching, func(i, j int) bool {
+		return matching[i].Priority < matching[j].Priority
+	})
+	return byID[matching[0].TemplateID]
 }
 
 func isOverrideActive(nowUTC time.Time, ov ZoneOverrideSpec) bool {

@@ -578,6 +578,10 @@ func (s *Server) handleFleetMap(w http.ResponseWriter, r *http.Request) {
 				color = "yellow"
 				warnings = append(warnings, "low_disk")
 			}
+			if tel.SoCTempC >= 75.0 {
+				color = "yellow"
+				warnings = append(warnings, "high_temp")
+			}
 		}
 
 		lat := 45.4642

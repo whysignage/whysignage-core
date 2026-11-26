@@ -11,27 +11,45 @@ import (
 
 // Manifest is the canonical signed payload delivered to paired WhySignage players.
 type Manifest struct {
-	Version        int                `json:"version"`
-	ManifestID     string             `json:"manifest_id"`
-	WorkspaceID    string             `json:"workspace_id"`
-	DeviceID       string             `json:"device_id"`
-	IssuedAtUTC    string             `json:"issued_at_utc"`
-	Locale         string             `json:"locale,omitempty"`
-	Template       TemplateSpec       `json:"template"`
-	Playlists      []PlaylistSpec     `json:"playlists"`
-	Assets         []AssetSpec        `json:"assets"`
-	ZoneOverrides  []ZoneOverrideSpec `json:"zone_overrides,omitempty"`
-	DeviceConfig   *DeviceConfigSpec  `json:"device_config,omitempty"`
-	Fallback       FallbackSpec       `json:"fallback,omitempty"`
-	AllowedActions []string           `json:"allowed_actions,omitempty"`
+	Version           int                    `json:"version"`
+	ManifestID        string                 `json:"manifest_id"`
+	WorkspaceID       string                 `json:"workspace_id"`
+	DeviceID          string                 `json:"device_id"`
+	IssuedAtUTC       string                 `json:"issued_at_utc"`
+	Locale            string                 `json:"locale,omitempty"`
+	Template          TemplateSpec           `json:"template"`
+	ExtraTemplates    []TemplateSpec         `json:"extra_templates,omitempty"`
+	TemplateSchedules []TemplateScheduleSpec `json:"template_schedules,omitempty"`
+	Playlists         []PlaylistSpec         `json:"playlists"`
+	Assets            []AssetSpec            `json:"assets"`
+	ZoneOverrides     []ZoneOverrideSpec     `json:"zone_overrides,omitempty"`
+	DeviceConfig      *DeviceConfigSpec      `json:"device_config,omitempty"`
+	Fallback          FallbackSpec           `json:"fallback,omitempty"`
+	AllowedActions    []string               `json:"allowed_actions,omitempty"`
+}
+
+// TemplateScheduleSpec describes recurring Dayparting/date rules for switching active Template.
+type TemplateScheduleSpec struct {
+	ID         string `json:"id"`
+	Name       string `json:"name,omitempty"`
+	TemplateID string `json:"template_id"`
+	StartDate  string `json:"start_date,omitempty"`
+	EndDate    string `json:"end_date,omitempty"`
+	DaysOfWeek []int  `json:"days_of_week,omitempty"`
+	StartHHMM  string `json:"start_hhmm,omitempty"`
+	EndHHMM    string `json:"end_hhmm,omitempty"`
+	Priority   int    `json:"priority"`
+	Enabled    bool   `json:"enabled"`
 }
 
 // DeviceConfigSpec describes remote hardware and network configuration pushed to a device.
 type DeviceConfigSpec struct {
-	RotationDegrees       int `json:"rotation_degrees"`
-	MasterVolume          int `json:"master_volume"`
-	BandwidthKbps         int `json:"bandwidth_kbps"`
-	ScreenshotIntervalSec int `json:"screenshot_interval_sec"`
+	RotationDegrees       int    `json:"rotation_degrees"`
+	MasterVolume          int    `json:"master_volume"`
+	BandwidthKbps         int    `json:"bandwidth_kbps"`
+	ScreenshotIntervalSec int    `json:"screenshot_interval_sec"`
+	Resolution            string `json:"resolution,omitempty"`
+	NTPServer             string `json:"ntp_server,omitempty"`
 }
 
 // ZoneOverrideSpec represents a Priority 1 (Emergency), 2 (Trigger), or 3 (Timed Slot) zone interruption.
@@ -117,6 +135,7 @@ type PlaylistItemSpec struct {
 	Order               int               `json:"order"`
 	InteractiveOverride *bool             `json:"interactive_override,omitempty"`
 	URL                 string            `json:"url,omitempty"`
+	Transition          string            `json:"transition,omitempty"` // "fade", "slide", "none"
 	ScheduleRule        *ItemScheduleRule `json:"schedule_rule,omitempty"`
 }
 

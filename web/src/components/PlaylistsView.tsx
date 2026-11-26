@@ -22,6 +22,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   const [webUrl, setWebUrl] = useState('');
   const [daypartStart, setDaypartStart] = useState('');
   const [daypartEnd, setDaypartEnd] = useState('');
+  const [transition, setTransition] = useState<'fade' | 'slide' | 'none'>('fade');
 
   const buildScheduleRule = () =>
     daypartStart && daypartEnd
@@ -31,8 +32,12 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   const addMediaItem = (asset: MediaAsset) => {
     const type: PlaylistItemSpec['type'] = asset.mime_type.startsWith('video/')
       ? 'video'
+      : asset.mime_type.startsWith('audio/')
+      ? 'audio'
       : asset.mime_type === 'application/pdf'
       ? 'pdf'
+      : asset.mime_type === 'application/vnd.whysignage.html5+zip'
+      ? 'web'
       : 'image';
     setItems((prev) => [
       ...prev,
@@ -42,6 +47,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
         type,
         duration_ms: asset.duration_ms || 10000,
         order: prev.length,
+        transition,
         schedule_rule: buildScheduleRule(),
       },
     ]);
@@ -57,6 +63,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
         url: webUrl.trim(),
         duration_ms: 15000,
         order: prev.length,
+        transition,
         schedule_rule: buildScheduleRule(),
       },
     ]);
@@ -129,6 +136,20 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
             />
           </label>
         </div>
+
+        <label className="block text-xs text-slate-400">
+          Transizione Elemento
+          <select
+            aria-label="Transizione Elemento"
+            value={transition}
+            onChange={(e) => setTransition(e.target.value as 'fade' | 'slide' | 'none')}
+            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+          >
+            <option value="fade">Fade</option>
+            <option value="slide">Slide</option>
+            <option value="none">None (Taglio Netto)</option>
+          </select>
+        </label>
 
         <div>
           <div className="text-xs text-slate-400 mb-1.5">Aggiungi da Libreria Media:</div>

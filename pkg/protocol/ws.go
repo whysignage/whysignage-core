@@ -25,6 +25,8 @@ type TelemetryPayload struct {
 	CPUPercent   float64 `json:"cpu_percent"`
 	MemoryFreeMB int64   `json:"memory_free_mb"`
 	DiskFreeMB   int64   `json:"disk_free_mb"`
+	SoCTempC     float64 `json:"soc_temp_c,omitempty"`
+	NetLatencyMs int64   `json:"net_latency_ms,omitempty"`
 	NTPOffsetMs  int64   `json:"ntp_offset_ms"`
 	UptimeSec    int64   `json:"uptime_sec"`
 	AppVersion   string  `json:"app_version"`

@@ -107,3 +107,28 @@ func TestResolveZonePlaybackPlaylistDayparting(t *testing.T) {
 		t.Fatalf("expected PriorityFallback outside daypart window, got %+v", dOut)
 	}
 }
+
+func TestResolveActiveTemplateDayparting(t *testing.T) {
+	defTpl := TemplateSpec{ID: "tpl-day", Name: "Day Layout"}
+	eveningTpl := TemplateSpec{ID: "tpl-evening", Name: "Evening Layout"}
+	schedules := []TemplateScheduleSpec{
+		{
+			ID:         "tsc-1",
+			TemplateID: "tpl-evening",
+			DaysOfWeek: []int{int(time.Thursday)},
+			StartHHMM:  "18:00",
+			EndHHMM:    "23:00",
+			Priority:   2,
+			Enabled:    true,
+		},
+	}
+
+	// 20:30 Thursday -> Evening Layout
+	if got := ResolveActiveTemplate(time.Date(2026, 11, 26, 20, 30, 0, 0, time.UTC), defTpl, []TemplateSpec{eveningTpl}, schedules); got.ID != "tpl-evening" {
+		t.Fatalf("expected tpl-evening at 20:30, got %s", got.ID)
+	}
+	// 12:00 Thursday -> default Day Layout
+	if got := ResolveActiveTemplate(time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC), defTpl, []TemplateSpec{eveningTpl}, schedules); got.ID != "tpl-day" {
+		t.Fatalf("expected tpl-day at 12:00, got %s", got.ID)
+	}
+}

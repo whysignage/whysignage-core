@@ -1,5 +1,12 @@
 # Changelog — WhySignage Core
 
+## v1.4.0 (2026-11-26)
+### Completamento Specifiche Tecniche: Template Dayparting, Pacchetti HTML5 Offline, Telemetria SoC & Analytics Wayfinder
+- **Template-Switching Dayparting (`007_v14.sql`, `v14_handlers.go`, `OverridesView.tsx`):** Endpoint `GET/POST/DELETE /api/v1/template-schedules`, propagazione di `extra_templates` + `template_schedules` nel manifest firmato, funzione deterministica `ResolveActiveTemplate` in `pkg/protocol` e pannello UI in `OverridesView.tsx`.
+- **Pacchetti HTML5 Offline `.ZIP` (`v14_repo.go`, `v14_handlers.go`, `MediaView.tsx`):** Upload con estrazione in CAS su `POST /api/v1/media/html5-zip`, serving isolato CSP/SAMEORIGIN su `/api/v1/media/html5/{id}/{path...}` e `/api/v1/device/html5/{id}/{path...}`.
+- **Configurazione Hardware Estesa & Telemetria SoC/Supervisor (`v12_handlers.go`, `supervisor/internal/daemon/cache_server.go`, `FleetMapView.tsx`, `DevicesView.tsx`):** Supporto `device_config.resolution` + `ntp_server`, endpoint supervisor `/local/v1/telemetry` (`soc_temp_c`, `memory_free_mb`, `ntp_offset_ms`) + `PUT /local/v1/ntp-server`, warning `high_temp` nella Fleet Map e pannello telemetria/override rapido.
+- **Analytics Wayfinder, Transizioni Playlist & Onboarding:** Logging automatico rotte Wayfinder su `touch_interactions`, Heatmap Zone & Ranking Wayfinder/Deeplink in `AnalyticsOtaView.tsx`, e selettore transizioni (`fade`, `slide`, `none`) in `PlaylistsView.tsx`.
+
 ## v1.3.0 (2026-11-26)
 ### Anteprima Periodica RBAC, Streaming Schermo Real-Time, Dayparting & Bridge Interattivo
 - **RBAC Granulare Anteprima & Streaming (`server/internal/rbac`):** Aggiunti i permessi `devices.preview` e `devices.stream` (con `GET /api/v1/rbac/permissions`, `GET /api/v1/auth/me` ed editor permessi interattivo per ruolo in `GovernanceView.tsx`).

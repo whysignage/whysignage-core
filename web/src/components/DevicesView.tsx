@@ -56,6 +56,8 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
     master_volume: 100,
     bandwidth_kbps: 0,
     screenshot_interval_sec: 300,
+    resolution: '',
+    ntp_server: '',
   });
   const [powerDraft, setPowerDraft] = useState<PowerSchedule>({
     on_hhmm: '08:00',
@@ -489,6 +491,26 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                       <option value={3600}>Ogni 60 minuti (3600s)</option>
                     </select>
                   </label>
+                  <label className="block">
+                    <span className="text-slate-400">Risoluzione Target</span>
+                    <input
+                      aria-label="Risoluzione Target"
+                      placeholder="1920x1080"
+                      value={cfgDraft.resolution ?? ''}
+                      onChange={(e) => setCfgDraft({ ...cfgDraft, resolution: e.target.value })}
+                      className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white font-mono"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-slate-400">Server NTP Custom</span>
+                    <input
+                      aria-label="Server NTP"
+                      placeholder="pool.ntp.org"
+                      value={cfgDraft.ntp_server ?? ''}
+                      onChange={(e) => setCfgDraft({ ...cfgDraft, ntp_server: e.target.value })}
+                      className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white font-mono"
+                    />
+                  </label>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end pt-2 border-t border-slate-800">
@@ -527,6 +549,8 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                         master_volume: cfgDraft.master_volume,
                         bandwidth_kbps: cfgDraft.bandwidth_kbps,
                         screenshot_interval_sec: cfgDraft.screenshot_interval_sec,
+                        ...(cfgDraft.resolution ? { resolution: cfgDraft.resolution } : {}),
+                        ...(cfgDraft.ntp_server ? { ntp_server: cfgDraft.ntp_server } : {}),
                       });
                       await api.updateDevicePowerSchedule(editingCfgDeviceId, powerDraft);
                       setEditingCfgDeviceId(null);

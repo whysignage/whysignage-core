@@ -54,6 +54,59 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
         </div>
       </div>
 
+      {/* Zone Touch Heatmap & Top Wayfinder/Deeplink Analytics */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-2.5">
+          <h3 className="text-sm font-semibold text-white">Heatmap Zone Interattive</h3>
+          {Object.entries(interactions?.by_zone ?? {}).length === 0 ? (
+            <p className="text-xs text-slate-500">Nessun evento interattivo per zona registrato.</p>
+          ) : (
+            <div className="space-y-2">
+              {(() => {
+                const entries = Object.entries(interactions?.by_zone ?? {}).sort((a, b) => b[1] - a[1]);
+                const maxVal = Math.max(1, ...entries.map(([, c]) => c));
+                return entries.map(([zoneId, count]) => (
+                  <div key={zoneId} className="space-y-1 text-xs">
+                    <div className="flex justify-between text-slate-300 font-mono">
+                      <span>{zoneId}</span>
+                      <span>{count} eventi</span>
+                    </div>
+                    <div className="h-2 rounded-full bg-slate-950 overflow-hidden">
+                      <div
+                        className="h-full bg-indigo-500"
+                        style={{ width: `${Math.round((count / maxVal) * 100)}%` }}
+                      />
+                    </div>
+                  </div>
+                ));
+              })()}
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-2.5">
+          <h3 className="text-sm font-semibold text-white">Top Percorsi Wayfinder &amp; Deeplink</h3>
+          {Object.entries(interactions?.by_deeplink ?? {}).length === 0 ? (
+            <p className="text-xs text-slate-500">Nessun deeplink o rotta Wayfinder registrata.</p>
+          ) : (
+            <div className="space-y-1.5 text-xs">
+              {Object.entries(interactions?.by_deeplink ?? {})
+                .sort((a, b) => b[1] - a[1])
+                .slice(0, 8)
+                .map(([uri, count]) => (
+                  <div
+                    key={uri}
+                    className="flex items-center justify-between rounded-lg bg-slate-950/70 px-3 py-1.5"
+                  >
+                    <span className="font-mono text-indigo-300 truncate">{uri}</span>
+                    <span className="font-semibold text-white shrink-0 ml-2">{count}</span>
+                  </div>
+                ))}
+            </div>
+          )}
+        </div>
+      </div>
+
       {/* Proof-of-Play */}
       <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
         <div className="flex items-center justify-between">

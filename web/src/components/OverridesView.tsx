@@ -2,11 +2,14 @@ import React, { useState } from 'react';
 import { Clock, Plus, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
-import type { MediaAsset, ZoneOverride } from '../types';
+import type { Device, MediaAsset, Template, TemplateSchedule, ZoneOverride } from '../types';
 
 interface OverridesViewProps {
   overrides: ZoneOverride[];
   media: MediaAsset[];
+  templates?: Template[];
+  devices?: Device[];
+  templateSchedules?: TemplateSchedule[];
   onRefresh: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
@@ -14,6 +17,9 @@ interface OverridesViewProps {
 export const OverridesView: React.FC<OverridesViewProps> = ({
   overrides,
   media,
+  templates = [],
+  devices = [],
+  templateSchedules = [],
   onRefresh,
   onNotify,
 }) => {
@@ -26,6 +32,11 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
   const [recurrence, setRecurrence] = useState('daily');
   const [dailyStart, setDailyStart] = useState('12:00');
   const [dailyEnd, setDailyEnd] = useState('12:05');
+  const [tplSchedName, setTplSchedName] = useState('');
+  const [tplSchedTemplateId, setTplSchedTemplateId] = useState('');
+  const [tplSchedDeviceId, setTplSchedDeviceId] = useState('');
+  const [tplSchedStart, setTplSchedStart] = useState('08:00');
+  const [tplSchedEnd, setTplSchedEnd] = useState('12:00');
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -176,6 +187,110 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
             </button>
           </div>
         ))}
+      </div>
+
+      {/* v1.4.0 Template-Switching Dayparting Schedules */}
+      <div className="lg:col-span-2 rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-4">
+        <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+          <Clock className="w-4 h-4 text-emerald-400" />
+          Pianificazione Template (Dayparting Avanzato)
+        </h3>
+        <div className="grid grid-cols-1 md:grid-cols-6 gap-2 text-xs">
+          <input
+            aria-label="Nome Fascia Template"
+            placeholder="es. Menu Mattina"
+            value={tplSchedName}
+            onChange={(e) => setTplSchedName(e.target.value)}
+            className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
+          />
+          <select
+            aria-label="Template Dayparting"
+            value={tplSchedTemplateId}
+            onChange={(e) => setTplSchedTemplateId(e.target.value)}
+            className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
+          >
+            <option value="">-- Seleziona Template --</option>
+            {templates.map((tpl) => (
+              <option key={tpl.id} value={tpl.id}>
+                {tpl.name}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Dispositivo Target Template"
+            value={tplSchedDeviceId}
+            onChange={(e) => setTplSchedDeviceId(e.target.value)}
+            className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
+          >
+            <option value="">Tutti gli schermi</option>
+            {devices.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name}
+              </option>
+            ))}
+          </select>
+          <input
+            aria-label="Inizio Template HH:MM"
+            value={tplSchedStart}
+            onChange={(e) => setTplSchedStart(e.target.value)}
+            placeholder="08:00"
+            className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-white font-mono"
+          />
+          <input
+            aria-label="Fine Template HH:MM"
+            value={tplSchedEnd}
+            onChange={(e) => setTplSchedEnd(e.target.value)}
+            placeholder="12:00"
+            className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-white font-mono"
+          />
+          <button
+            type="button"
+            onClick={async () => {
+              if (!tplSchedName.trim() || !tplSchedTemplateId) return;
+              await api.createTemplateSchedule({
+                name: tplSchedName.trim(),
+                template_id: tplSchedTemplateId,
+                target_device_ids: tplSchedDeviceId ? [tplSchedDeviceId] : [],
+                start_hhmm: tplSchedStart,
+                end_hhmm: tplSchedEnd,
+                priority: 5,
+                enabled: true,
+              });
+              setTplSchedName('');
+              await onRefresh();
+              onNotify('Cambio template programmato salvato!');
+            }}
+            className="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3 py-2 font-semibold text-white"
+          >
+            Aggiungi Fascia
+          </button>
+        </div>
+
+        <div className="space-y-2">
+          {templateSchedules.map((ts) => (
+            <div
+              key={ts.id}
+              className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-xs"
+            >
+              <div>
+                <span className="font-semibold text-white">{ts.name}</span>
+                <span className="ml-2 text-slate-400 font-mono">
+                  Template: {ts.template_id} • {ts.start_hhmm}–{ts.end_hhmm}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  await api.deleteTemplateSchedule(ts.id);
+                  await onRefresh();
+                }}
+                className="text-rose-400"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );

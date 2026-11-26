@@ -165,6 +165,24 @@ func (s *Server) handleComputeWayfinderRoute(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	dest := req.ToPOIID
+	if dest == "" {
+		dest = req.ToNodeID
+	}
+	if dest != "" {
+		devID := r.URL.Query().Get("device_id")
+		if devID == "" {
+			devID = "wayfinder-pwa"
+		}
+		_ = s.repo.InsertTouchInteractionsBatch(r.Context(), rec.WorkspaceID, []protocol.TouchInteractionRecord{{
+			DeviceID:      devID,
+			ZoneID:        "wayfinder",
+			ContentID:     rec.ID,
+			EventType:     "wayfinder_route",
+			DeeplinkURI:   fmt.Sprintf("wayfinder://%s/%s", rec.ID, dest),
+			OccurredAtUTC: time.Now().UTC().Format(time.RFC3339),
+		}})
+	}
 	writeJSON(w, http.StatusOK, res)
 }
 
