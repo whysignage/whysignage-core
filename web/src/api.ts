@@ -262,6 +262,16 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(graph),
     }),
+  updateWayfinderBuilding: (id: string, graph: import('./types').WayfinderBuildingGraph) =>
+    request<import('./types').WayfinderBuildingRecord>(`/api/v1/wayfinder/buildings/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(graph),
+    }),
+  uploadPluginZip: (file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return request<InstalledPlugin>('/api/v1/plugins/upload-zip', { method: 'POST', body: fd });
+  },
   deleteWayfinderBuilding: (id: string) => request<void>(`/api/v1/wayfinder/buildings/${id}`, { method: 'DELETE' }),
   computeWayfinderRoute: (buildingId: string, body: { from_node_id: string; to_node_id?: string; to_poi_id?: string; accessible_only: boolean; locale?: string }) =>
     request<import('./types').WayfinderRouteResult>(`/api/v1/wayfinder/buildings/${buildingId}/route`, {

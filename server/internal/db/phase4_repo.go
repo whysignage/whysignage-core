@@ -93,8 +93,10 @@ type DataBoundSourceRecord struct {
 // Multi-Tenant Workspace Management
 func (r *Repository) ListTenantWorkspaces(ctx context.Context) ([]TenantSummary, error) {
 	rows, err := r.db.Query(ctx, `
-		SELECT id, name, server_id, ui_mode, default_locale, created_at
-		FROM workspaces ORDER BY created_at ASC`)
+		SELECT w.id, w.name, w.server_id, w.ui_mode, w.default_locale, w.created_at,
+		       (SELECT COUNT(1) FROM devices d WHERE d.workspace_id = w.id) AS device_count,
+		       (SELECT COUNT(1) FROM users u WHERE u.workspace_id = w.id) AS user_count
+		FROM workspaces w ORDER BY w.created_at ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -102,11 +104,9 @@ func (r *Repository) ListTenantWorkspaces(ctx context.Context) ([]TenantSummary,
 	var out []TenantSummary
 	for rows.Next() {
 		var t TenantSummary
-		if err := rows.Scan(&t.ID, &t.Name, &t.ServerID, &t.UIMode, &t.DefaultLocale, &t.CreatedAt); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.ServerID, &t.UIMode, &t.DefaultLocale, &t.CreatedAt, &t.DeviceCount, &t.UserCount); err != nil {
 			return nil, err
 		}
-		_ = r.db.QueryRow(ctx, `SELECT COUNT(1) FROM devices WHERE workspace_id = ?`, t.ID).Scan(&t.DeviceCount)
-		_ = r.db.QueryRow(ctx, `SELECT COUNT(1) FROM users WHERE workspace_id = ?`, t.ID).Scan(&t.UserCount)
 		out = append(out, t)
 	}
 	return out, rows.Err()

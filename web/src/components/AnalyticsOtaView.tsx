@@ -61,13 +61,22 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
             <BarChart3 className="w-4 h-4 text-indigo-400" />
             {t('analytics.pop')}
           </h3>
-          <a
-            href="/api/v1/analytics/proof-of-play?format=csv"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs font-semibold text-white"
-          >
-            <Download className="w-3.5 h-3.5" />
-            {t('analytics.exportCsv')}
-          </a>
+          <div className="flex items-center gap-2">
+            <a
+              href="/api/v1/analytics/proof-of-play?format=csv"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs font-semibold text-white"
+            >
+              <Download className="w-3.5 h-3.5" />
+              {t('analytics.exportCsv')}
+            </a>
+            <a
+              href="/api/v1/analytics/proof-of-play?format=pdf"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Esporta PDF
+            </a>
+          </div>
         </div>
         {popRecords.length === 0 ? (
           <p className="text-xs text-slate-400">Nessun passaggio Proof-of-Play registrato.</p>

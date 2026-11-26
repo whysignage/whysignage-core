@@ -48,7 +48,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
               className="rounded-lg border border-slate-700 bg-slate-900 pl-8 pr-3 py-1.5 text-xs text-white"
             />
           </div>
-          {['all', 'widgets', 'wayfinder', 'integrations', 'utilities'].map((c) => (
+          {['all', 'widgets', 'wayfinder', 'integrations', 'ai-edge', 'utilities'].map((c) => (
             <button
               key={c}
               onClick={() => setCategory(c)}
@@ -61,6 +61,21 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
               {c}
             </button>
           ))}
+          <label className="cursor-pointer rounded-lg bg-emerald-600 hover:bg-emerald-500 px-2.5 py-1.5 text-xs font-semibold text-white">
+            Carica Plugin .ZIP
+            <input
+              type="file"
+              accept=".zip"
+              className="hidden"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                await api.uploadPluginZip(file);
+                await onRefresh();
+                onNotify(`Plugin ZIP ${file.name} installato!`);
+              }}
+            />
+          </label>
         </div>
       </div>
 

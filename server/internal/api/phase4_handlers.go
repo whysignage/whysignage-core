@@ -50,6 +50,7 @@ func (s *Server) registerPhase4Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/auth/sso/oidc/{id}/start", s.handleOIDCStart)
 	mux.HandleFunc("POST /api/v1/auth/sso/oidc/{id}/callback", s.handleOIDCCallback)
 	mux.HandleFunc("POST /api/v1/auth/sso/saml/{id}/acs", s.handleSAMLACS)
+	mux.HandleFunc("POST /api/v1/auth/sso/ldap/{id}/login", s.handleLDAPLogin)
 
 	// GDPR-Safe Edge AI & Hardware Sensors
 	mux.HandleFunc("POST /api/v1/device/edge-ai/events", s.requireDevice(false, s.handleIngestEdgeAIEvents))
@@ -466,7 +467,50 @@ func (s *Server) handleSAMLACS(w http.ResponseWriter, r *http.Request) {
 			payload = []byte(body.SAMLResponse)
 		}
 	}
-	id, err := enterprise.ParseSAMLResponse(payload, time.Now().UTC())
+	var certPEM []byte
+	if c, ok := prov.Config["idp_cert_pem"].(string); ok {
+		certPEM = []byte(c)
+	}
+	id, err := enterprise.VerifySAMLResponseWithCert(payload, certPEM, time.Now().UTC())
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+	s.jitProvisionSSOUser(w, r, prov.WorkspaceID, id)
+}
+
+func (s *Server) handleLDAPLogin(w http.ResponseWriter, r *http.Request) {
+	prov, err := s.repo.GetSSOProvider(r.Context(), r.PathValue("id"))
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "sso provider not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Username == "" || req.Password == "" {
+		writeError(w, http.StatusBadRequest, "username and password required")
+		return
+	}
+	str := func(k string) string {
+		if v, ok := prov.Config[k].(string); ok {
+			return v
+		}
+		return ""
+	}
+	useTLS, _ := prov.Config["use_tls"].(bool)
+	id, err := enterprise.AuthenticateLDAP(r.Context(), enterprise.LDAPConfig{
+		Address:        str("address"),
+		UseTLS:         useTLS,
+		BaseDN:         str("base_dn"),
+		UserDNTemplate: str("user_dn_template"),
+		EmailDomain:    str("email_domain"),
+	}, req.Username, req.Password)
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, err.Error())
 		return

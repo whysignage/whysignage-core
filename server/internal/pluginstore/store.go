@@ -225,7 +225,7 @@ func OfficialCatalog() []CatalogEntry {
 				Layers: plugin.Layers{
 					BackendWASM: &plugin.BackendWASMLayer{
 						Entrypoint:    "backend/ha_bridge.wasm",
-						SHA256:        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+						SHA256:        "4340b93b1c5d35f00db6b6222aa3249818e0de4223638f58a93dde8ef5b89a02",
 						MemoryLimitMB: 32,
 					},
 					DashboardUI: &plugin.DashboardUILayer{Entrypoint: "dashboard/index.html", HeightPX: 480},
@@ -284,7 +284,7 @@ func OfficialCatalog() []CatalogEntry {
 				Layers: plugin.Layers{
 					BackendWASM: &plugin.BackendWASMLayer{
 						Entrypoint:    "backend/nextcloud_sync.wasm",
-						SHA256:        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+						SHA256:        "300bda0500f8762c32de28ce70de6d5c100a51f79d151930229db0aa3d8461c2",
 						MemoryLimitMB: 32,
 					},
 					DashboardUI: &plugin.DashboardUILayer{Entrypoint: "dashboard/index.html", HeightPX: 420},
@@ -314,7 +314,7 @@ func OfficialCatalog() []CatalogEntry {
 				Layers: plugin.Layers{
 					BackendWASM: &plugin.BackendWASMLayer{
 						Entrypoint:    "backend/n8n_trigger.wasm",
-						SHA256:        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+						SHA256:        "b8e6dfc6fae66c50999a5197cbeb71090c42d3c0cb269eaadd3e4d472bda744e",
 						MemoryLimitMB: 24,
 					},
 				},

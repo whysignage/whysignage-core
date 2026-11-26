@@ -70,6 +70,7 @@ func (s *Server) registerPhase2Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/plugins/store", s.requirePermission(rbac.PermPluginsManage, s.handlePluginStoreCatalog))
 	mux.HandleFunc("GET /api/v1/plugins/installed", s.requirePermission(rbac.PermPluginsManage, s.handleListInstalledPlugins))
 	mux.HandleFunc("POST /api/v1/plugins/install", s.requirePermission(rbac.PermPluginsManage, s.handleInstallPlugin))
+	mux.HandleFunc("POST /api/v1/plugins/upload-zip", s.requirePermission(rbac.PermPluginsManage, s.handleUploadPluginZip))
 	mux.HandleFunc("PUT /api/v1/plugins/{id}/config", s.requirePermission(rbac.PermPluginsManage, s.handleUpdatePluginConfig))
 	mux.HandleFunc("PATCH /api/v1/plugins/{id}/toggle", s.requirePermission(rbac.PermPluginsManage, s.handleTogglePlugin))
 	mux.HandleFunc("DELETE /api/v1/plugins/{id}", s.requirePermission(rbac.PermPluginsManage, s.handleUninstallPlugin))
@@ -719,6 +720,12 @@ func (s *Server) handleListProofOfPlay(w http.ResponseWriter, r *http.Request) {
 	}
 	if items == nil {
 		items = []protocol.ProofOfPlayRecord{}
+	}
+	if strings.EqualFold(format, "pdf") {
+		w.Header().Set("Content-Type", "application/pdf")
+		w.Header().Set("Content-Disposition", `attachment; filename="whysignage-proof-of-play.pdf"`)
+		_, _ = w.Write(RenderProofOfPlayPDF(claims.WorkspaceID, items))
+		return
 	}
 	if strings.EqualFold(format, "csv") {
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")

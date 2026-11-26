@@ -16,6 +16,7 @@ import (
 	"github.com/whysignage/whysignage-core/pkg/tunnel"
 	"github.com/whysignage/whysignage-core/server/internal/api"
 	"github.com/whysignage/whysignage-core/server/internal/db"
+	"github.com/whysignage/whysignage-core/server/internal/workers"
 )
 
 func envOr(key, fallback string) string {
@@ -72,6 +73,7 @@ func main() {
 	}
 
 	srv := api.NewServer(repo, cas, []byte(jwtSecret), logger)
+	workers.NewScheduler(repo, srv.Hub(), logger).Start(ctx)
 	handler := srv.Handler()
 
 	if relayURL != "" {

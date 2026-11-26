@@ -57,6 +57,9 @@ func NewServer(repo *db.Repository, cas storage.CASStore, jwtSecret []byte, logg
 	}
 }
 
+// Hub exposes the internal WebSocket hub to background workers.
+func (s *Server) Hub() *ws.Hub { return s.hub }
+
 // Handler builds the root http.Handler with all Phase 1 routes.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()

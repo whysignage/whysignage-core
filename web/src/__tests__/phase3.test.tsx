@@ -3,6 +3,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WayfinderEditorView } from '../components/WayfinderEditorView';
 import { TriggersIntegrationsView } from '../components/TriggersIntegrationsView';
 
+vi.mock('react-konva', () => ({
+  Stage: ({ children }: { children?: React.ReactNode }) => <div data-testid="konva-stage">{children}</div>,
+  Layer: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  Rect: () => null,
+  Line: () => null,
+  Circle: () => null,
+  Text: () => null,
+}));
+
 describe('Phase 3 Web Views', () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -40,7 +49,7 @@ describe('Phase 3 Web Views', () => {
     );
 
     render(<WayfinderEditorView />);
-    expect(screen.getByText('Wayfinder Multi-Piano & A* Pathfinding')).toBeInTheDocument();
+    expect(screen.getByText('Wayfinder Multi-Piano & Editor Grafo Konva.js')).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getByText('Sede Centrale (2 piani)')).toBeInTheDocument();
     });
