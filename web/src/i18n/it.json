@@ -30,5 +30,7 @@
   "analytics.exportCsv": "Esporta CSV",
   "analytics.ota": "Rilasci OTA Firmati Ed25519",
   "nav.wayfinder": "Wayfinder Mappe",
-  "nav.triggers": "Trigger & Integrazioni"
+  "nav.triggers": "Trigger & Integrazioni",
+  "nav.videowall": "Videowall & Dati",
+  "nav.enterprise": "Enterprise & AI"
 }

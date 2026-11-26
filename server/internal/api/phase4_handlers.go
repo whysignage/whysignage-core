@@ -1,0 +1,618 @@
+package api
+
+import (
+	"crypto/ed25519"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
+	"github.com/whysignage/whysignage-core/pkg/databound"
+	"github.com/whysignage/whysignage-core/pkg/enterprise"
+	"github.com/whysignage/whysignage-core/pkg/videowall"
+	"github.com/whysignage/whysignage-core/server/internal/db"
+	"github.com/whysignage/whysignage-core/server/internal/rbac"
+)
+
+var forbiddenPIIKeys = []string{
+	"face_image",
+	"raw_audio",
+	"person_name",
+	"biometric_template",
+	"email",
+	"phone",
+}
+
+func (s *Server) registerPhase4Routes(mux *http.ServeMux) {
+	// Multi-Tenancy
+	mux.HandleFunc("GET /api/v1/enterprise/tenants", s.requirePermission(rbac.PermWorkspaceManage, s.handleListTenants))
+	mux.HandleFunc("POST /api/v1/enterprise/tenants", s.requirePermission(rbac.PermWorkspaceManage, s.handleCreateTenant))
+	mux.HandleFunc("POST /api/v1/enterprise/tenants/{id}/switch", s.requirePermission(rbac.PermWorkspaceManage, s.handleSwitchTenant))
+
+	// White-Label Branding
+	mux.HandleFunc("GET /api/v1/branding", s.handlePublicBranding)
+	mux.HandleFunc("PUT /api/v1/enterprise/branding", s.requirePermission(rbac.PermWorkspaceManage, s.handleUpdateBranding))
+
+	// Commercial Open-Core Licensing
+	mux.HandleFunc("GET /api/v1/enterprise/license", s.requirePermission(rbac.PermWorkspaceManage, s.handleGetLicense))
+	mux.HandleFunc("PUT /api/v1/enterprise/license", s.requirePermission(rbac.PermWorkspaceManage, s.handleUpdateLicense))
+
+	// Enterprise SSO (OIDC / SAML 2.0 / LDAP)
+	mux.HandleFunc("GET /api/v1/sso/providers/public", s.handlePublicSSOProviders)
+	mux.HandleFunc("GET /api/v1/enterprise/sso/providers", s.requirePermission(rbac.PermWorkspaceManage, s.handleListSSOProviders))
+	mux.HandleFunc("POST /api/v1/enterprise/sso/providers", s.requirePermission(rbac.PermWorkspaceManage, s.handleCreateSSOProvider))
+	mux.HandleFunc("DELETE /api/v1/enterprise/sso/providers/{id}", s.requirePermission(rbac.PermWorkspaceManage, s.handleDeleteSSOProvider))
+	mux.HandleFunc("GET /api/v1/auth/sso/oidc/{id}/start", s.handleOIDCStart)
+	mux.HandleFunc("POST /api/v1/auth/sso/oidc/{id}/callback", s.handleOIDCCallback)
+	mux.HandleFunc("POST /api/v1/auth/sso/saml/{id}/acs", s.handleSAMLACS)
+
+	// GDPR-Safe Edge AI & Hardware Sensors
+	mux.HandleFunc("POST /api/v1/device/edge-ai/events", s.requireDevice(false, s.handleIngestEdgeAIEvents))
+	mux.HandleFunc("GET /api/v1/analytics/edge-ai", s.requirePermission(rbac.PermAnalyticsRead, s.handleEdgeAISummary))
+
+	// Data-Bound Dynamic Widgets (JSON REST, CSV, RSS)
+	mux.HandleFunc("GET /api/v1/databound/sources", s.requirePermission(rbac.PermPlaylistsRead, s.handleListDataBoundSources))
+	mux.HandleFunc("POST /api/v1/databound/sources", s.requirePermission(rbac.PermPlaylistsWrite, s.handleCreateDataBoundSource))
+	mux.HandleFunc("POST /api/v1/databound/sources/{id}/sync", s.requirePermission(rbac.PermPlaylistsWrite, s.handleSyncDataBoundSource))
+	mux.HandleFunc("GET /api/v1/databound/sources/{id}/data", s.requirePermission(rbac.PermPlaylistsRead, s.handleGetDataBoundData))
+	mux.HandleFunc("DELETE /api/v1/databound/sources/{id}", s.requirePermission(rbac.PermPlaylistsWrite, s.handleDeleteDataBoundSource))
+
+	// Videowall & Bezel Compensation
+	mux.HandleFunc("GET /api/v1/videowalls", s.requirePermission(rbac.PermTemplatesRead, s.handleListVideowalls))
+	mux.HandleFunc("POST /api/v1/videowalls", s.requirePermission(rbac.PermTemplatesWrite, s.handleCreateVideowall))
+	mux.HandleFunc("GET /api/v1/videowalls/{id}/tiles", s.requirePermission(rbac.PermTemplatesRead, s.handleGetVideowallTiles))
+	mux.HandleFunc("DELETE /api/v1/videowalls/{id}", s.requirePermission(rbac.PermTemplatesWrite, s.handleDeleteVideowall))
+}
+
+func (s *Server) handleListTenants(w http.ResponseWriter, r *http.Request) {
+	list, err := s.repo.ListTenantWorkspaces(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if list == nil {
+		list = []db.TenantSummary{}
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleCreateTenant(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name   string `json:"name"`
+		Locale string `json:"locale"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" {
+		writeError(w, http.StatusBadRequest, "tenant name required")
+		return
+	}
+	ws, err := s.repo.CreateTenantWorkspace(r.Context(), strings.TrimSpace(req.Name), strings.TrimSpace(req.Locale))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, ws)
+}
+
+func (s *Server) handleSwitchTenant(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	if claims.Role != "super_admin" {
+		writeError(w, http.StatusForbidden, "only super_admin can switch tenant context")
+		return
+	}
+	targetWS, err := s.repo.GetWorkspaceByID(r.Context(), r.PathValue("id"))
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "tenant workspace not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	roleObj, _ := s.repo.GetRoleBySlug(r.Context(), targetWS.ID, "super_admin")
+	roleID := "role-super-admin"
+	if roleObj != nil {
+		roleID = roleObj.ID
+	}
+	token, err := s.signJWT(&db.User{
+		ID:          claims.UserID,
+		WorkspaceID: targetWS.ID,
+		Email:       claims.Email,
+		Role:        "super_admin",
+		RoleID:      roleID,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"token":     token,
+		"workspace": targetWS,
+	})
+}
+
+func (s *Server) handlePublicBranding(w http.ResponseWriter, r *http.Request) {
+	domain := strings.TrimSpace(r.URL.Query().Get("domain"))
+	if domain != "" {
+		b, err := s.repo.GetBrandingByDomain(r.Context(), domain)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, b)
+		return
+	}
+	wsID := strings.TrimSpace(r.URL.Query().Get("workspace_id"))
+	if wsID == "" {
+		wsID = "ws-default"
+	}
+	b, err := s.repo.GetBranding(r.Context(), wsID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, b)
+}
+
+func (s *Server) handleUpdateBranding(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	var b db.TenantBranding
+	if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid branding json")
+		return
+	}
+	b.WorkspaceID = claims.WorkspaceID
+	if strings.TrimSpace(b.BrandName) == "" {
+		b.BrandName = "WhySignage"
+	}
+	if err := s.repo.SaveBranding(r.Context(), &b); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, b)
+}
+
+func (s *Server) handleGetLicense(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	lic, err := s.repo.GetLatestLicense(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, lic)
+}
+
+func (s *Server) handleUpdateLicense(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	var req struct {
+		ClaimsB64     string `json:"claims_b64"`
+		SignatureB64  string `json:"signature_b64"`
+		PublicKeyB64  string `json:"public_key_b64"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ClaimsB64 == "" || req.SignatureB64 == "" || req.PublicKeyB64 == "" {
+		writeError(w, http.StatusBadRequest, "claims_b64, signature_b64, and public_key_b64 required")
+		return
+	}
+	pubBytes, err := wscrypto.DecodeBase64(req.PublicKeyB64)
+	if err != nil || len(pubBytes) != ed25519.PublicKeySize {
+		writeError(w, http.StatusBadRequest, "invalid ed25519 public_key_b64")
+		return
+	}
+	verified, err := enterprise.VerifyLicense(enterprise.SignedLicense{
+		ClaimsB64:    req.ClaimsB64,
+		SignatureB64: req.SignatureB64,
+	}, ed25519.PublicKey(pubBytes), time.Now().UTC())
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+	claimsRaw, _ := json.Marshal(verified)
+	rec := &db.EnterpriseLicenseRecord{
+		WorkspaceID:  claims.WorkspaceID,
+		OrgName:      verified.OrgName,
+		Tier:         verified.Tier,
+		ClaimsJSON:   string(claimsRaw),
+		SignatureB64: req.SignatureB64,
+		ExpiresAt:    verified.ExpiresAtUTC,
+	}
+	if err := s.repo.SaveLicense(r.Context(), rec); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"record": rec, "verified": verified})
+}
+
+func (s *Server) handlePublicSSOProviders(w http.ResponseWriter, r *http.Request) {
+	list, err := s.repo.ListSSOProviders(r.Context(), "", true)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	type publicProvider struct {
+		ID   string `json:"id"`
+		Kind string `json:"kind"`
+		Name string `json:"name"`
+	}
+	out := make([]publicProvider, 0, len(list))
+	for _, p := range list {
+		out = append(out, publicProvider{ID: p.ID, Kind: p.Kind, Name: p.Name})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleListSSOProviders(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	list, err := s.repo.ListSSOProviders(r.Context(), claims.WorkspaceID, false)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if list == nil {
+		list = []db.SSOProviderRecord{}
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleCreateSSOProvider(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	var req db.SSOProviderRecord
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Kind) == "" || strings.TrimSpace(req.Name) == "" {
+		writeError(w, http.StatusBadRequest, "sso provider kind and name required")
+		return
+	}
+	req.WorkspaceID = claims.WorkspaceID
+	req.Enabled = true
+	if err := s.repo.SaveSSOProvider(r.Context(), &req); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, req)
+}
+
+func (s *Server) handleDeleteSSOProvider(w http.ResponseWriter, r *http.Request) {
+	if err := s.repo.DeleteSSOProvider(r.Context(), r.PathValue("id")); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func oidcConfigFromMap(m map[string]any) enterprise.OIDCConfig {
+	str := func(k string) string {
+		if v, ok := m[k].(string); ok {
+			return v
+		}
+		return ""
+	}
+	return enterprise.OIDCConfig{
+		ClientID:     str("client_id"),
+		ClientSecret: str("client_secret"),
+		AuthorizeURL: str("authorize_url"),
+		TokenURL:     str("token_url"),
+		UserinfoURL:  str("userinfo_url"),
+		RedirectURI:  str("redirect_uri"),
+		Scopes:       str("scopes"),
+	}
+}
+
+func (s *Server) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
+	prov, err := s.repo.GetSSOProvider(r.Context(), r.PathValue("id"))
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "sso provider not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	state := uuid.NewString()
+	verifier := uuid.NewString() + uuid.NewString()
+	authURL, err := enterprise.BuildOIDCAuthorizeURL(oidcConfigFromMap(prov.Config), state, verifier)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{
+		"authorize_url": authURL,
+		"state":         state,
+		"code_verifier": verifier,
+	})
+}
+
+func (s *Server) jitProvisionSSOUser(w http.ResponseWriter, r *http.Request, workspaceID string, id enterprise.SSOIdentity) {
+	u, err := s.repo.GetUserByEmail(r.Context(), id.Email)
+	if errors.Is(err, db.ErrNotFound) {
+		pwHash, _ := wscrypto.HashPassword(uuid.NewString())
+		u = &db.User{
+			WorkspaceID:  workspaceID,
+			Email:        id.Email,
+			Name:         id.Name,
+			PasswordHash: pwHash,
+			Role:         "editor",
+			Locale:       "it",
+		}
+		if len(id.Groups) > 0 && strings.EqualFold(id.Groups[0], "super_admin") {
+			u.Role = "super_admin"
+		}
+		if err := s.repo.CreateUser(r.Context(), u); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	} else if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	token, err := s.signJWT(u)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"token":    token,
+		"user":     u,
+		"identity": id,
+	})
+}
+
+func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
+	prov, err := s.repo.GetSSOProvider(r.Context(), r.PathValue("id"))
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "sso provider not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var req struct {
+		Code         string `json:"code"`
+		CodeVerifier string `json:"code_verifier"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Code == "" {
+		writeError(w, http.StatusBadRequest, "code required")
+		return
+	}
+	id, err := enterprise.ExchangeOIDCCode(r.Context(), nil, oidcConfigFromMap(prov.Config), req.Code, req.CodeVerifier)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+	s.jitProvisionSSOUser(w, r, prov.WorkspaceID, id)
+}
+
+func (s *Server) handleSAMLACS(w http.ResponseWriter, r *http.Request) {
+	prov, err := s.repo.GetSSOProvider(r.Context(), r.PathValue("id"))
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "sso provider not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "failed reading SAMLResponse")
+		return
+	}
+	// Accept either raw XML/Base64 or JSON {"saml_response":"..."}
+	payload := raw
+	if len(raw) > 0 && raw[0] == '{' {
+		var body struct {
+			SAMLResponse string `json:"saml_response"`
+		}
+		if err := json.Unmarshal(raw, &body); err == nil && body.SAMLResponse != "" {
+			payload = []byte(body.SAMLResponse)
+		}
+	}
+	id, err := enterprise.ParseSAMLResponse(payload, time.Now().UTC())
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+	s.jitProvisionSSOUser(w, r, prov.WorkspaceID, id)
+}
+
+func (s *Server) handleIngestEdgeAIEvents(w http.ResponseWriter, r *http.Request) {
+	dev := r.Context().Value(ctxDevice).(*db.Device)
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "failed reading payload")
+		return
+	}
+	var rawMaps []map[string]any
+	if err := json.Unmarshal(raw, &rawMaps); err != nil {
+		var single map[string]any
+		if err2 := json.Unmarshal(raw, &single); err2 != nil {
+			writeError(w, http.StatusBadRequest, "invalid edge ai json")
+			return
+		}
+		rawMaps = []map[string]any{single}
+	}
+	for _, m := range rawMaps {
+		for _, k := range forbiddenPIIKeys {
+			if _, exists := m[k]; exists {
+				writeJSON(w, http.StatusBadRequest, map[string]string{
+					"error": "GDPR_PII_REJECTED",
+					"field": k,
+				})
+				return
+			}
+		}
+	}
+
+	var events []db.EdgeAIEvent
+	_ = json.Unmarshal(raw, &events)
+	if len(events) == 0 && len(rawMaps) == 1 {
+		var singleEv db.EdgeAIEvent
+		_ = json.Unmarshal(raw, &singleEv)
+		events = []db.EdgeAIEvent{singleEv}
+	}
+	for i := range events {
+		events[i].DeviceID = dev.ID
+		if events[i].ZoneID == "" {
+			events[i].ZoneID = "main"
+		}
+		if events[i].SensorKind == "" {
+			events[i].SensorKind = "vision_anonymous"
+		}
+	}
+	if err := s.repo.InsertEdgeAIEvents(r.Context(), dev.WorkspaceID, events); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"ingested": len(events)})
+}
+
+func (s *Server) handleEdgeAISummary(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	sum, err := s.repo.SummarizeEdgeAI(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, sum)
+}
+
+func (s *Server) handleListDataBoundSources(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	list, err := s.repo.ListDataBoundSources(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if list == nil {
+		list = []db.DataBoundSourceRecord{}
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleCreateDataBoundSource(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	var req db.DataBoundSourceRecord
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" || strings.TrimSpace(req.URL) == "" {
+		writeError(w, http.StatusBadRequest, "name and url required")
+		return
+	}
+	req.WorkspaceID = claims.WorkspaceID
+	if req.Kind == "" {
+		req.Kind = "json_rest"
+	}
+	if err := s.repo.SaveDataBoundSource(r.Context(), &req); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, req)
+}
+
+func (s *Server) handleSyncDataBoundSource(w http.ResponseWriter, r *http.Request) {
+	src, err := s.repo.GetDataBoundSource(r.Context(), r.PathValue("id"))
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "databound source not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	rows, syncErr := databound.FetchAndParse(r.Context(), nil, databound.SourceSpec{
+		Kind:     src.Kind,
+		URL:      src.URL,
+		RootPath: src.RootPath,
+		Headers:  src.Headers,
+	})
+	if syncErr != nil {
+		_ = s.repo.UpdateDataBoundCache(r.Context(), src.ID, src.CachedRowsJSON, syncErr.Error())
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": syncErr.Error()})
+		return
+	}
+	raw, _ := json.Marshal(rows)
+	if err := s.repo.UpdateDataBoundCache(r.Context(), src.ID, string(raw), ""); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"rows": rows, "count": len(rows)})
+}
+
+func (s *Server) handleGetDataBoundData(w http.ResponseWriter, r *http.Request) {
+	src, err := s.repo.GetDataBoundSource(r.Context(), r.PathValue("id"))
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "databound source not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write([]byte(src.CachedRowsJSON))
+}
+
+func (s *Server) handleDeleteDataBoundSource(w http.ResponseWriter, r *http.Request) {
+	if err := s.repo.DeleteDataBoundSource(r.Context(), r.PathValue("id")); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleListVideowalls(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	list, err := s.repo.ListVideowalls(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if list == nil {
+		list = []videowall.WallLayout{}
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleCreateVideowall(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	var wall videowall.WallLayout
+	if err := json.NewDecoder(r.Body).Decode(&wall); err != nil || strings.TrimSpace(wall.Name) == "" {
+		writeError(w, http.StatusBadRequest, "videowall name and dimensions required")
+		return
+	}
+	if _, err := videowall.ComputeAllTiles(wall); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	wall.WorkspaceID = claims.WorkspaceID
+	if err := s.repo.SaveVideowall(r.Context(), &wall); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, wall)
+}
+
+func (s *Server) handleGetVideowallTiles(w http.ResponseWriter, r *http.Request) {
+	wall, err := s.repo.GetVideowall(r.Context(), r.PathValue("id"))
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "videowall not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	tiles, err := videowall.ComputeAllTiles(*wall)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"wall": wall, "tiles": tiles})
+}
+
+func (s *Server) handleDeleteVideowall(w http.ResponseWriter, r *http.Request) {
+	if err := s.repo.DeleteVideowall(r.Context(), r.PathValue("id")); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

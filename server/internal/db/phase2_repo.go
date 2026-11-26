@@ -117,10 +117,14 @@ func (r *Repository) EnsureSystemRoles(ctx context.Context, workspaceID string) 
 		if count > 0 {
 			continue
 		}
+		roleID := seed.ID
+		if workspaceID != "ws-default" {
+			roleID = workspaceID + "-" + seed.ID
+		}
 		if _, err := r.db.Exec(ctx, `
 			INSERT INTO roles (id, workspace_id, name, slug, is_system, permissions_json, created_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			seed.ID, workspaceID, seed.Name, seed.Slug, true, string(permsRaw), nowRFC3339(),
+			roleID, workspaceID, seed.Name, seed.Slug, true, string(permsRaw), nowRFC3339(),
 		); err != nil {
 			return err
 		}

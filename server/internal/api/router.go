@@ -113,6 +113,7 @@ func (s *Server) Handler() http.Handler {
 	// Phase 2 routes (RBAC, Approvals, Timed Overrides, Fleet Map, Analytics, Plugin Store, OTA)
 	s.registerPhase2Routes(mux)
 	s.registerPhase3Routes(mux)
+	s.registerPhase4Routes(mux)
 
 	// Authenticated Device endpoints
 	mux.HandleFunc("GET /api/v1/device/manifest", s.requireDevice(false, s.handleDeviceManifest))

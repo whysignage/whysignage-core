@@ -291,4 +291,39 @@ export const api = {
   getBandwidthPolicy: () => request<import('./types').BandwidthPolicy>('/api/v1/bandwidth/policy'),
   updateBandwidthPolicy: (pol: import('./types').BandwidthPolicy) =>
     request<import('./types').BandwidthPolicy>('/api/v1/bandwidth/policy', { method: 'PUT', body: JSON.stringify(pol) }),
+
+  // Phase 4: Multi-Tenancy, White-Label, SSO, Edge AI, Data-Bound & Videowall
+  listTenants: () => request<import('./types').TenantSummary[]>('/api/v1/enterprise/tenants'),
+  createTenant: (body: { name: string; locale?: string }) =>
+    request<Workspace>('/api/v1/enterprise/tenants', { method: 'POST', body: JSON.stringify(body) }),
+  switchTenant: (id: string) =>
+    request<{ token: string; workspace: Workspace }>(`/api/v1/enterprise/tenants/${id}/switch`, { method: 'POST', body: '{}' }),
+
+  getPublicBranding: (domain?: string) =>
+    request<import('./types').TenantBranding>(`/api/v1/branding${domain ? `?domain=${encodeURIComponent(domain)}` : ''}`),
+  updateBranding: (body: Partial<import('./types').TenantBranding>) =>
+    request<import('./types').TenantBranding>('/api/v1/enterprise/branding', { method: 'PUT', body: JSON.stringify(body) }),
+  getEnterpriseLicense: () => request<import('./types').EnterpriseLicenseRecord>('/api/v1/enterprise/license'),
+
+  listPublicSsoProviders: () => request<import('./types').PublicSSOProvider[]>('/api/v1/sso/providers/public'),
+  listSsoProviders: () => request<import('./types').SSOProviderRecord[]>('/api/v1/enterprise/sso/providers'),
+  createSsoProvider: (body: { kind: string; name: string; config?: Record<string, unknown> }) =>
+    request<import('./types').SSOProviderRecord>('/api/v1/enterprise/sso/providers', { method: 'POST', body: JSON.stringify(body) }),
+  deleteSsoProvider: (id: string) => request<void>(`/api/v1/enterprise/sso/providers/${id}`, { method: 'DELETE' }),
+
+  getEdgeAiSummary: () => request<import('./types').EdgeAISummary>('/api/v1/analytics/edge-ai'),
+
+  listDataBoundSources: () => request<import('./types').DataBoundSourceRecord[]>('/api/v1/databound/sources'),
+  createDataBoundSource: (body: { name: string; kind: string; url: string; root_path?: string }) =>
+    request<import('./types').DataBoundSourceRecord>('/api/v1/databound/sources', { method: 'POST', body: JSON.stringify(body) }),
+  syncDataBoundSource: (id: string) =>
+    request<{ rows: Array<Record<string, unknown>>; count: number }>(`/api/v1/databound/sources/${id}/sync`, { method: 'POST', body: '{}' }),
+  deleteDataBoundSource: (id: string) => request<void>(`/api/v1/databound/sources/${id}`, { method: 'DELETE' }),
+
+  listVideowalls: () => request<import('./types').WallLayout[]>('/api/v1/videowalls'),
+  createVideowall: (wall: Partial<import('./types').WallLayout>) =>
+    request<import('./types').WallLayout>('/api/v1/videowalls', { method: 'POST', body: JSON.stringify(wall) }),
+  getVideowallTiles: (id: string) =>
+    request<{ wall: import('./types').WallLayout; tiles: import('./types').TileViewport[] }>(`/api/v1/videowalls/${id}/tiles`),
+  deleteVideowall: (id: string) => request<void>(`/api/v1/videowalls/${id}`, { method: 'DELETE' }),
 };

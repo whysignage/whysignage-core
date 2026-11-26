@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
-import { Monitor, ShieldCheck } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { KeyRound, Monitor, ShieldCheck } from 'lucide-react';
 import { api, setStoredToken } from '../api';
+import type { PublicSSOProvider, TenantBranding } from '../types';
 
 interface AuthViewProps {
   needsSetup: boolean;
@@ -14,6 +15,14 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [branding, setBranding] = useState<TenantBranding | null>(null);
+  const [ssoProviders, setSsoProviders] = useState<PublicSSOProvider[]>([]);
+
+  useEffect(() => {
+    const host = typeof window !== 'undefined' ? window.location.hostname : '';
+    api.getPublicBranding(host).then(setBranding).catch(() => {});
+    api.listPublicSsoProviders().then(setSsoProviders).catch(() => {});
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -40,8 +49,10 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
             <Monitor className="w-6 h-6" />
           </div>
           <div>
-            <h1 className="text-xl font-bold text-white">WhySignage</h1>
-            <p className="text-xs text-slate-400">Open-Source Multi-Zone Digital Signage</p>
+            <h1 className="text-xl font-bold text-white">{branding?.brand_name || 'WhySignage'}</h1>
+            <p className="text-xs text-slate-400">
+              {branding?.subtitle || 'Open-Source Multi-Zone Digital Signage'}
+            </p>
           </div>
         </div>
 
@@ -116,12 +127,29 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
           <button
             type="submit"
             disabled={busy}
+            style={branding?.primary_color ? { backgroundColor: branding.primary_color } : undefined}
             className="w-full flex items-center justify-center gap-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 px-4 py-2.5 text-sm font-semibold text-white transition"
           >
             <ShieldCheck className="w-4 h-4" />
             {busy ? 'Attendere...' : needsSetup ? 'Inizializza Server' : 'Accedi'}
           </button>
         </form>
+
+        {!needsSetup && ssoProviders.length > 0 && (
+          <div className="mt-5 pt-4 border-t border-slate-800 space-y-2">
+            <div className="text-xs text-slate-400 text-center">Enterprise Single Sign-On</div>
+            {ssoProviders.map((prov) => (
+              <a
+                key={prov.id}
+                href={`/api/v1/auth/sso/oidc/${encodeURIComponent(prov.id)}/start`}
+                className="w-full flex items-center justify-center gap-2 rounded-lg border border-slate-700 bg-slate-950 hover:border-indigo-500 px-3 py-2 text-xs font-medium text-slate-200"
+              >
+                <KeyRound className="w-3.5 h-3.5 text-indigo-400" />
+                Accedi con {prov.name} ({prov.kind.toUpperCase()})
+              </a>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

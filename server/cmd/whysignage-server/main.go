@@ -58,8 +58,13 @@ func main() {
 	}
 
 	cas, err := storage.NewStore(storage.Config{
-		Driver:    envOr("STORAGE_DRIVER", "local"),
-		LocalRoot: storageDir,
+		Driver:      envOr("STORAGE_DRIVER", "local"),
+		LocalRoot:   storageDir,
+		S3Bucket:    os.Getenv("S3_BUCKET"),
+		S3Region:    envOr("S3_REGION", "us-east-1"),
+		S3Endpoint:  os.Getenv("S3_ENDPOINT"),
+		S3AccessKey: os.Getenv("S3_ACCESS_KEY"),
+		S3SecretKey: os.Getenv("S3_SECRET_KEY"),
 	})
 	if err != nil {
 		logger.Error("failed to initialize CAS storage", "err", err)

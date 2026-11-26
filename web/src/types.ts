@@ -407,3 +407,109 @@ export interface BandwidthPolicy {
   bypass_for_emergency: boolean;
   pause_outside_window: boolean;
 }
+
+export interface TenantSummary {
+  id: string;
+  name: string;
+  server_id: string;
+  ui_mode: string;
+  default_locale: string;
+  device_count: number;
+  user_count: number;
+  created_at: string;
+}
+
+export interface TenantBranding {
+  workspace_id: string;
+  domain: string;
+  brand_name: string;
+  subtitle: string;
+  logo_url: string;
+  primary_color: string;
+  hide_powered_by: boolean;
+  updated_at?: string;
+}
+
+export interface SSOProviderRecord {
+  id: string;
+  workspace_id: string;
+  kind: 'oidc' | 'saml' | 'ldap';
+  name: string;
+  config: Record<string, unknown>;
+  enabled: boolean;
+  created_at: string;
+}
+
+export interface PublicSSOProvider {
+  id: string;
+  kind: string;
+  name: string;
+}
+
+export interface EnterpriseLicenseRecord {
+  id: string;
+  workspace_id: string;
+  org_name: string;
+  tier: string;
+  claims_json: string;
+  expires_at: string;
+}
+
+export interface EdgeAIEvent {
+  id: string;
+  device_id: string;
+  zone_id: string;
+  sensor_kind: string;
+  occupancy_count: number;
+  dwell_ms_avg: number;
+  intent?: string;
+  occurred_at_utc: string;
+}
+
+export interface EdgeAISummary {
+  total_events: number;
+  avg_occupancy: number;
+  avg_dwell_ms: number;
+  total_voice_intents: number;
+  recent_events: EdgeAIEvent[];
+}
+
+export interface DataBoundSourceRecord {
+  id: string;
+  name: string;
+  kind: 'json_rest' | 'csv' | 'rss';
+  url: string;
+  root_path: string;
+  cached_rows_json: string;
+  last_sync_at: string;
+  last_error: string;
+}
+
+export interface WallLayout {
+  id: string;
+  name: string;
+  rows: number;
+  cols: number;
+  screen_width_px: number;
+  screen_height_px: number;
+  screen_width_mm: number;
+  screen_height_mm: number;
+  bezel_top_mm: number;
+  bezel_bottom_mm: number;
+  bezel_left_mm: number;
+  bezel_right_mm: number;
+  playlist_id?: string;
+  assignments?: Record<string, string>;
+}
+
+export interface TileViewport {
+  row: number;
+  col: number;
+  device_id?: string;
+  crop_x: number;
+  crop_y: number;
+  crop_w: number;
+  crop_h: number;
+  total_canvas_width_mm: number;
+  total_canvas_height_mm: number;
+}

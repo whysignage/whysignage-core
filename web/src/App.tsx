@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   BarChart3,
+  Building2,
   Clock,
   Compass,
   Film,
+  Grid,
   LayoutDashboard,
   LayoutTemplate,
   ListVideo,
@@ -21,6 +23,7 @@ import { AnalyticsOtaView } from './components/AnalyticsOtaView';
 import { AuthView } from './components/AuthView';
 import { DevicesView } from './components/DevicesView';
 import { EasyModeView } from './components/EasyModeView';
+import { EnterpriseView } from './components/EnterpriseView';
 import { FleetMapView } from './components/FleetMapView';
 import { GovernanceView } from './components/GovernanceView';
 import { MediaView } from './components/MediaView';
@@ -30,6 +33,7 @@ import { PlaylistsView } from './components/PlaylistsView';
 import { PluginStoreView } from './components/PluginStoreView';
 import { TemplateEditorView } from './components/TemplateEditorView';
 import { TriggersIntegrationsView } from './components/TriggersIntegrationsView';
+import { VideowallDataView } from './components/VideowallDataView';
 import { WayfinderEditorView } from './components/WayfinderEditorView';
 import { I18nProvider, LocaleCode, useI18n } from './i18n';
 import type {
@@ -49,6 +53,7 @@ import type {
   ProofOfPlayRecord,
   Role,
   Template,
+  TenantBranding,
   User,
   Workspace,
   ZoneOverride,
@@ -67,7 +72,9 @@ type Tab =
   | 'plugins'
   | 'analytics'
   | 'wayfinder'
-  | 'triggers';
+  | 'triggers'
+  | 'videowall'
+  | 'enterprise';
 
 const AppInner: React.FC = () => {
   const { locale, setLocale, t } = useI18n();
@@ -93,6 +100,7 @@ const AppInner: React.FC = () => {
   const [mapFeatures, setMapFeatures] = useState<FleetMapFeature[]>([]);
   const [storeCatalog, setStoreCatalog] = useState<CatalogPlugin[]>([]);
   const [installedPlugins, setInstalledPlugins] = useState<InstalledPlugin[]>([]);
+  const [branding, setBranding] = useState<TenantBranding | null>(null);
   const [popRecords, setPopRecords] = useState<ProofOfPlayRecord[]>([]);
   const [interactions, setInteractions] = useState<InteractionAnalytics | null>(null);
   const [otaReleases, setOtaReleases] = useState<OTARelease[]>([]);
@@ -140,6 +148,7 @@ const AppInner: React.FC = () => {
       rPop,
       rInt,
       rOta,
+      rBrand,
     ] = await Promise.all([
       api.listRoles().catch(() => []),
       api.listUsers().catch(() => []),
@@ -152,7 +161,9 @@ const AppInner: React.FC = () => {
       api.listProofOfPlay().catch(() => []),
       api.getInteractionAnalytics().catch(() => null),
       api.listOTAReleases().catch(() => []),
+      api.getPublicBranding().catch(() => null),
     ]);
+    setBranding(rBrand);
     setRoles(rRoles);
     setUsers(rUsers);
     setApprovals(rApr);
@@ -260,6 +271,8 @@ const AppInner: React.FC = () => {
         { id: 'plugins', label: t('nav.plugins'), icon: <Package className="w-4 h-4" /> },
         { id: 'wayfinder', label: t('nav.wayfinder'), icon: <Compass className="w-4 h-4" /> },
         { id: 'triggers', label: t('nav.triggers'), icon: <Zap className="w-4 h-4" /> },
+        { id: 'videowall', label: t('nav.videowall'), icon: <Grid className="w-4 h-4" /> },
+        { id: 'enterprise', label: t('nav.enterprise'), icon: <Building2 className="w-4 h-4" /> },
         { id: 'analytics', label: t('nav.analytics'), icon: <BarChart3 className="w-4 h-4" /> },
       ];
 
@@ -268,12 +281,15 @@ const AppInner: React.FC = () => {
       <header className="sticky top-0 z-30 border-b border-slate-800 bg-slate-950/90 backdrop-blur px-4 py-3">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="h-9 w-9 rounded-lg bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400">
+            <div
+              className="h-9 w-9 rounded-lg bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400"
+              style={branding?.primary_color ? { borderColor: branding.primary_color, color: branding.primary_color } : undefined}
+            >
               <Monitor className="w-5 h-5" />
             </div>
             <div>
               <div className="font-bold text-sm sm:text-base text-white leading-tight">
-                {workspace?.name || 'WhySignage'}
+                {branding?.brand_name && branding.brand_name !== 'WhySignage' ? branding.brand_name : workspace?.name || 'WhySignage'}
               </div>
               <div className="flex items-center gap-2 text-[11px] text-slate-400">
                 <span className={`h-2 w-2 rounded-full ${wsLive ? 'bg-emerald-400' : 'bg-amber-400'}`} />
@@ -406,6 +422,8 @@ const AppInner: React.FC = () => {
           )}
           {tab === 'wayfinder' && <WayfinderEditorView />}
           {tab === 'triggers' && <TriggersIntegrationsView />}
+          {tab === 'videowall' && <VideowallDataView onNotify={notify} />}
+          {tab === 'enterprise' && <EnterpriseView onRefresh={refreshAll} onNotify={notify} />}
         </main>
       </div>
 

@@ -30,5 +30,7 @@
   "analytics.exportCsv": "تصدير CSV",
   "analytics.ota": "تحديثات OTA الموقعة",
   "nav.wayfinder": "خرائط الإرشاد",
-  "nav.triggers": "المحفزات والتكاملات"
+  "nav.triggers": "المحفزات والتكاملات",
+  "nav.videowall": "جدار الفيديو والبيانات",
+  "nav.enterprise": "المؤسسات والذكاء المحلي"
 }
