@@ -72,3 +72,38 @@ func TestResolveZonePlaybackPriorityHierarchy(t *testing.T) {
 		t.Fatalf("expected PriorityFallback, got %+v", d5)
 	}
 }
+
+func TestResolveZonePlaybackPlaylistDayparting(t *testing.T) {
+	pl := &PlaylistSpec{
+		ID:          "pl-daypart",
+		Name:        "Daypart Loop",
+		SyncEnabled: false,
+		Items: []PlaylistItemSpec{
+			{
+				ID:         "item-morning",
+				MediaID:    "m-morning",
+				Type:       "image",
+				DurationMs: 10000,
+				ScheduleRule: &ItemScheduleRule{
+					DaysOfWeek: []int{int(time.Thursday)},
+					StartHHMM:  "08:00",
+					EndHHMM:    "11:00",
+				},
+			},
+		},
+	}
+
+	// 2026-11-26 is Thursday; 09:30 matches -> playlist
+	tIn := time.Date(2026, 11, 26, 9, 30, 0, 0, time.UTC)
+	dIn := ResolveZonePlayback(tIn, "z1", nil, pl)
+	if dIn.Priority != PriorityBase || dIn.PlaylistItem == nil || dIn.PlaylistItem.ID != "item-morning" {
+		t.Fatalf("expected item-morning during active daypart window, got %+v", dIn)
+	}
+
+	// 14:00 is outside [08:00, 11:00) -> no active items -> safe fallback
+	tOut := time.Date(2026, 11, 26, 14, 0, 0, 0, time.UTC)
+	dOut := ResolveZonePlayback(tOut, "z1", nil, pl)
+	if dOut.Priority != PriorityFallback || dOut.Source != "fallback" {
+		t.Fatalf("expected PriorityFallback outside daypart window, got %+v", dOut)
+	}
+}

@@ -20,6 +20,13 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   const [syncEnabled, setSyncEnabled] = useState(true);
   const [items, setItems] = useState<PlaylistItemSpec[]>([]);
   const [webUrl, setWebUrl] = useState('');
+  const [daypartStart, setDaypartStart] = useState('');
+  const [daypartEnd, setDaypartEnd] = useState('');
+
+  const buildScheduleRule = () =>
+    daypartStart && daypartEnd
+      ? { start_hhmm: daypartStart, end_hhmm: daypartEnd }
+      : undefined;
 
   const addMediaItem = (asset: MediaAsset) => {
     const type: PlaylistItemSpec['type'] = asset.mime_type.startsWith('video/')
@@ -35,6 +42,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
         type,
         duration_ms: asset.duration_ms || 10000,
         order: prev.length,
+        schedule_rule: buildScheduleRule(),
       },
     ]);
   };
@@ -49,6 +57,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
         url: webUrl.trim(),
         duration_ms: 15000,
         order: prev.length,
+        schedule_rule: buildScheduleRule(),
       },
     ]);
     setWebUrl('');
@@ -99,6 +108,27 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
           <Clock className="w-3.5 h-3.5 text-indigo-400" />
           Sincronizzazione Deterministica Multi-Schermo (NTP / Epoch)
         </label>
+
+        <div className="grid grid-cols-2 gap-2 text-xs">
+          <label className="block text-slate-400">
+            Dayparting Dalle (opzionale HH:MM)
+            <input
+              type="time"
+              value={daypartStart}
+              onChange={(e) => setDaypartStart(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+            />
+          </label>
+          <label className="block text-slate-400">
+            Dayparting Alle (opzionale HH:MM)
+            <input
+              type="time"
+              value={daypartEnd}
+              onChange={(e) => setDaypartEnd(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+            />
+          </label>
+        </div>
 
         <div>
           <div className="text-xs text-slate-400 mb-1.5">Aggiungi da Libreria Media:</div>

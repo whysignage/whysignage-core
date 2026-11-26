@@ -1,8 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { Copy, Lock, LockOpen, QrCode, ShieldCheck, SlidersHorizontal, Trash2, UserX } from 'lucide-react';
+import { Camera, Copy, Lock, LockOpen, QrCode, Radio, ShieldCheck, SlidersHorizontal, Trash2, UserX } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { api } from '../api';
-import type { Device, DeviceConfig, DeviceGroup, EnrollmentTokenInfo, Template, Workspace } from '../types';
+import type {
+  Device,
+  DeviceConfig,
+  DeviceGroup,
+  EnrollmentTokenInfo,
+  LiveFrameEvent,
+  PowerSchedule,
+  ScreenshotUpdateEvent,
+  Template,
+  Workspace,
+} from '../types';
+import { LiveScreenModal } from './LiveScreenModal';
 
 interface DevicesViewProps {
   workspace: Workspace | null;
@@ -10,6 +21,10 @@ interface DevicesViewProps {
   groups: DeviceGroup[];
   templates: Template[];
   tokens: EnrollmentTokenInfo[];
+  canPreview?: boolean;
+  canStream?: boolean;
+  liveScreenshots?: Record<string, ScreenshotUpdateEvent>;
+  liveFrames?: Record<string, LiveFrameEvent>;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
@@ -20,6 +35,10 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
   groups,
   templates,
   tokens,
+  canPreview = true,
+  canStream = true,
+  liveScreenshots = {},
+  liveFrames = {},
   onRefresh,
   onNotify,
 }) => {
@@ -36,7 +55,16 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
     rotation_degrees: 0,
     master_volume: 100,
     bandwidth_kbps: 0,
+    screenshot_interval_sec: 300,
   });
+  const [powerDraft, setPowerDraft] = useState<PowerSchedule>({
+    on_hhmm: '08:00',
+    off_hhmm: '20:00',
+    days: [1, 2, 3, 4, 5],
+    enabled: false,
+  });
+  const [previewsByDevice, setPreviewsByDevice] = useState<Record<string, { image_b64: string; captured_at: string }>>({});
+  const [streamingDevice, setStreamingDevice] = useState<{ id: string; name: string } | null>(null);
 
   useEffect(() => {
     const t = setInterval(() => setNowMs(Date.now()), 1000);
@@ -300,19 +328,56 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
 
                     {d.pairing_status !== 'revoked' && (
                       <>
+                        {canPreview && (
+                          <button
+                            onClick={async () => {
+                              await api.requestScreenshot(d.id);
+                              const shot = await api.getScreenshot(d.id).catch(() => null);
+                              if (shot) {
+                                setPreviewsByDevice((prev) => ({ ...prev, [d.id]: shot }));
+                              }
+                              onNotify(`Anteprima richiesta per ${d.name || d.id}`);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/30 bg-indigo-500/10 hover:bg-indigo-500/20 px-2.5 py-1.5 text-xs font-semibold text-indigo-300"
+                          >
+                            <Camera className="w-3.5 h-3.5" />
+                            Aggiorna Anteprima
+                          </button>
+                        )}
+                        {canStream && (
+                          <button
+                            onClick={() =>
+                              setStreamingDevice({ id: d.id, name: d.name || d.hostname || d.id })
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 px-2.5 py-1.5 text-xs font-semibold text-emerald-300"
+                          >
+                            <Radio className="w-3.5 h-3.5" />
+                            Streaming Live
+                          </button>
+                        )}
                         <button
                           onClick={async () => {
                             if (editingCfgDeviceId === d.id) {
                               setEditingCfgDeviceId(null);
                               return;
                             }
-                            const loaded = await api.getDeviceConfig(d.id).catch(() => ({
-                              device_id: d.id,
-                              rotation_degrees: 0 as const,
-                              master_volume: 100,
-                              bandwidth_kbps: 0,
-                            }));
+                            const [loaded, pwr] = await Promise.all([
+                              api.getDeviceConfig(d.id).catch(() => ({
+                                device_id: d.id,
+                                rotation_degrees: 0 as const,
+                                master_volume: 100,
+                                bandwidth_kbps: 0,
+                                screenshot_interval_sec: 300,
+                              })),
+                              api.getDevicePowerSchedule(d.id).catch(() => ({
+                                on_hhmm: '08:00',
+                                off_hhmm: '20:00',
+                                days: [1, 2, 3, 4, 5],
+                                enabled: false,
+                              })),
+                            ]);
                             setCfgDraft(loaded);
+                            setPowerDraft(pwr);
                             setEditingCfgDeviceId(d.id);
                           }}
                           className="inline-flex items-center gap-1 rounded-lg border border-sky-500/30 bg-sky-500/10 hover:bg-sky-500/20 px-2.5 py-1.5 text-xs font-semibold text-sky-300"
@@ -337,65 +402,142 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                 </div>
               );
             })}
+            {canPreview &&
+              activeDevices.some((d) => liveScreenshots[d.id]?.image_b64 || previewsByDevice[d.id]?.image_b64) && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
+                  {activeDevices.map((d) => {
+                    const shot = liveScreenshots[d.id] || previewsByDevice[d.id];
+                    if (!shot?.image_b64) return null;
+                    return (
+                      <div key={`prev-${d.id}`} className="rounded-xl border border-slate-800 bg-slate-950 p-2.5 space-y-1.5 text-xs">
+                        <div className="flex items-center justify-between text-slate-300 font-semibold">
+                          <span>Anteprima Schermo: {d.name || d.hostname}</span>
+                          <span className="text-[10px] text-slate-500">{shot.captured_at.slice(11, 19)}</span>
+                        </div>
+                        <img
+                          src={`data:image/png;base64,${shot.image_b64}`}
+                          alt={`Anteprima ${d.name || d.id}`}
+                          className="w-full h-32 object-contain rounded bg-black"
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             {editingCfgDeviceId && (
-              <div className="rounded-xl border border-sky-500/30 bg-slate-950 p-3.5 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end text-xs">
-                <label className="block">
-                  <span className="text-slate-400">Rotazione Schermo</span>
-                  <select
-                    aria-label="Rotazione Schermo"
-                    value={cfgDraft.rotation_degrees}
-                    onChange={(e) =>
-                      setCfgDraft({
-                        ...cfgDraft,
-                        rotation_degrees: Number(e.target.value) as DeviceConfig['rotation_degrees'],
-                      })
-                    }
-                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+              <div className="rounded-xl border border-sky-500/30 bg-slate-950 p-3.5 space-y-3 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+                  <label className="block">
+                    <span className="text-slate-400">Rotazione Schermo</span>
+                    <select
+                      aria-label="Rotazione Schermo"
+                      value={cfgDraft.rotation_degrees}
+                      onChange={(e) =>
+                        setCfgDraft({
+                          ...cfgDraft,
+                          rotation_degrees: Number(e.target.value) as DeviceConfig['rotation_degrees'],
+                        })
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+                    >
+                      <option value={0}>0°</option>
+                      <option value={90}>90°</option>
+                      <option value={180}>180°</option>
+                      <option value={270}>270°</option>
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="text-slate-400">Volume Master (%)</span>
+                    <input
+                      aria-label="Volume Master"
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={cfgDraft.master_volume}
+                      onChange={(e) => setCfgDraft({ ...cfgDraft, master_volume: Number(e.target.value) })}
+                      className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-slate-400">Limite Banda (kbps)</span>
+                    <input
+                      aria-label="Limite Banda"
+                      type="number"
+                      min={0}
+                      value={cfgDraft.bandwidth_kbps}
+                      onChange={(e) => setCfgDraft({ ...cfgDraft, bandwidth_kbps: Number(e.target.value) })}
+                      className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-slate-400">Frequenza Anteprima</span>
+                    <select
+                      aria-label="Frequenza Anteprima"
+                      value={cfgDraft.screenshot_interval_sec ?? 300}
+                      onChange={(e) =>
+                        setCfgDraft({
+                          ...cfgDraft,
+                          screenshot_interval_sec: Number(e.target.value),
+                        })
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+                    >
+                      <option value={0}>Solo su richiesta</option>
+                      <option value={60}>Ogni 1 minuto (60s)</option>
+                      <option value={300}>Ogni 5 minuti (Default 300s)</option>
+                      <option value={900}>Ogni 15 minuti (900s)</option>
+                      <option value={3600}>Ogni 60 minuti (3600s)</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end pt-2 border-t border-slate-800">
+                  <label className="block">
+                    <span className="text-slate-400">Accensione HDMI-CEC / DDC</span>
+                    <input
+                      aria-label="Accensione Schermo"
+                      type="time"
+                      value={powerDraft.on_hhmm}
+                      onChange={(e) => setPowerDraft({ ...powerDraft, on_hhmm: e.target.value })}
+                      className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-slate-400">Spegnimento HDMI-CEC / DDC</span>
+                    <input
+                      aria-label="Spegnimento Schermo"
+                      type="time"
+                      value={powerDraft.off_hhmm}
+                      onChange={(e) => setPowerDraft({ ...powerDraft, off_hhmm: e.target.value })}
+                      className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+                    />
+                  </label>
+                  <label className="flex items-center gap-2 text-slate-300 pb-1.5">
+                    <input
+                      type="checkbox"
+                      checked={powerDraft.enabled}
+                      onChange={(e) => setPowerDraft({ ...powerDraft, enabled: e.target.checked })}
+                    />
+                    Power Schedule Attivo
+                  </label>
+                  <button
+                    onClick={async () => {
+                      await api.updateDeviceConfig(editingCfgDeviceId, {
+                        rotation_degrees: cfgDraft.rotation_degrees,
+                        master_volume: cfgDraft.master_volume,
+                        bandwidth_kbps: cfgDraft.bandwidth_kbps,
+                        screenshot_interval_sec: cfgDraft.screenshot_interval_sec,
+                      });
+                      await api.updateDevicePowerSchedule(editingCfgDeviceId, powerDraft);
+                      setEditingCfgDeviceId(null);
+                      await onRefresh();
+                      onNotify('Configurazione remota e orari accensione salvati');
+                    }}
+                    className="rounded-lg bg-sky-600 hover:bg-sky-500 px-3 py-2 font-semibold text-white"
                   >
-                    <option value={0}>0°</option>
-                    <option value={90}>90°</option>
-                    <option value={180}>180°</option>
-                    <option value={270}>270°</option>
-                  </select>
-                </label>
-                <label className="block">
-                  <span className="text-slate-400">Volume Master (%)</span>
-                  <input
-                    aria-label="Volume Master"
-                    type="number"
-                    min={0}
-                    max={100}
-                    value={cfgDraft.master_volume}
-                    onChange={(e) => setCfgDraft({ ...cfgDraft, master_volume: Number(e.target.value) })}
-                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
-                  />
-                </label>
-                <label className="block">
-                  <span className="text-slate-400">Limite Banda (kbps)</span>
-                  <input
-                    aria-label="Limite Banda"
-                    type="number"
-                    min={0}
-                    value={cfgDraft.bandwidth_kbps}
-                    onChange={(e) => setCfgDraft({ ...cfgDraft, bandwidth_kbps: Number(e.target.value) })}
-                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
-                  />
-                </label>
-                <button
-                  onClick={async () => {
-                    await api.updateDeviceConfig(editingCfgDeviceId, {
-                      rotation_degrees: cfgDraft.rotation_degrees,
-                      master_volume: cfgDraft.master_volume,
-                      bandwidth_kbps: cfgDraft.bandwidth_kbps,
-                    });
-                    setEditingCfgDeviceId(null);
-                    await onRefresh();
-                    onNotify('Configurazione remota salvata e inviata al player');
-                  }}
-                  className="rounded-lg bg-sky-600 hover:bg-sky-500 px-3 py-2 font-semibold text-white"
-                >
-                  Salva Config
-                </button>
+                    Salva Config
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -491,6 +633,16 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
             </div>
           </form>
         </div>
+      )}
+
+      {streamingDevice && (
+        <LiveScreenModal
+          deviceId={streamingDevice.id}
+          deviceName={streamingDevice.name}
+          liveFrame={liveFrames[streamingDevice.id]}
+          onClose={() => setStreamingDevice(null)}
+          onNotify={onNotify}
+        />
       )}
     </div>
   );

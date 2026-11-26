@@ -201,23 +201,30 @@ func (s *Server) isAdminUser(r *http.Request, claims *UserClaims) bool {
 	return false
 }
 
+func (s *Server) resolveUserPermissions(ctx context.Context, claims *UserClaims) []string {
+	if claims == nil {
+		return nil
+	}
+	if claims.Role == "super_admin" {
+		return []string{rbac.PermAll}
+	}
+	if claims.RoleID != "" {
+		if roleObj, err := s.repo.GetRole(ctx, claims.RoleID); err == nil {
+			return roleObj.Permissions
+		}
+	}
+	if claims.Role != "" {
+		if roleObj, err := s.repo.GetRoleBySlug(ctx, claims.WorkspaceID, claims.Role); err == nil {
+			return roleObj.Permissions
+		}
+	}
+	return nil
+}
+
 func (s *Server) requirePermission(perm string, next http.HandlerFunc) http.HandlerFunc {
 	return s.requireUser(func(w http.ResponseWriter, r *http.Request) {
 		claims := r.Context().Value(ctxUserClaims).(*UserClaims)
-		if claims.Role == "super_admin" {
-			next(w, r)
-			return
-		}
-		var perms []string
-		if claims.RoleID != "" {
-			if roleObj, err := s.repo.GetRole(r.Context(), claims.RoleID); err == nil {
-				perms = roleObj.Permissions
-			}
-		} else if claims.Role != "" {
-			if roleObj, err := s.repo.GetRoleBySlug(r.Context(), claims.WorkspaceID, claims.Role); err == nil {
-				perms = roleObj.Permissions
-			}
-		}
+		perms := s.resolveUserPermissions(r.Context(), claims)
 		if !rbac.HasPermission(perms, perm) {
 			writeError(w, http.StatusForbidden, "missing required permission: "+perm)
 			return

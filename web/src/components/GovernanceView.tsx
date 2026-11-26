@@ -6,6 +6,7 @@ import type { ApprovalRequest, NotificationWebhook, Role, User } from '../types'
 
 interface GovernanceViewProps {
   roles: Role[];
+  allPermissions?: string[];
   users: User[];
   approvals: ApprovalRequest[];
   webhooks: NotificationWebhook[];
@@ -15,6 +16,7 @@ interface GovernanceViewProps {
 
 export const GovernanceView: React.FC<GovernanceViewProps> = ({
   roles,
+  allPermissions,
   users,
   approvals,
   webhooks,
@@ -217,14 +219,64 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
         <div className="space-y-4">
           <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-2">
             <h3 className="text-sm font-semibold text-white">{t('gov.roles')}</h3>
-            {roles.map((r) => (
-              <div key={r.id} className="rounded-lg bg-slate-950/70 p-2.5 text-xs">
-                <div className="font-semibold text-white">{r.name}</div>
-                <div className="text-slate-400 font-mono text-[11px] mt-0.5 truncate">
-                  {r.permissions.join(', ')}
-                </div>
-              </div>
-            ))}
+            {(() => {
+              const permCatalog =
+                allPermissions && allPermissions.length > 0
+                  ? allPermissions
+                  : Array.from(
+                      new Set(
+                        roles
+                          .flatMap((x) => x.permissions)
+                          .filter((p) => p !== '*')
+                          .concat(['devices.preview', 'devices.stream'])
+                      )
+                    );
+              const permLabel = (p: string) =>
+                p === 'devices.preview'
+                  ? 'Anteprima Schermo (devices.preview)'
+                  : p === 'devices.stream'
+                  ? 'Streaming Live (devices.stream)'
+                  : p;
+              return roles.map((r) => {
+                const isSuper = r.slug === 'super_admin' || r.permissions.includes('*');
+                return (
+                  <div key={r.id} className="rounded-lg bg-slate-950/70 p-2.5 text-xs space-y-2">
+                    <div className="font-semibold text-white">{r.name}</div>
+                    {isSuper ? (
+                      <div className="text-slate-400 font-mono text-[11px]">* (accesso completo)</div>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {permCatalog.map((perm) => {
+                          const enabled = r.permissions.includes(perm);
+                          return (
+                            <button
+                              key={perm}
+                              type="button"
+                              aria-label={`${r.slug}:${perm}`}
+                              onClick={async () => {
+                                const next = enabled
+                                  ? r.permissions.filter((x) => x !== perm)
+                                  : [...r.permissions, perm];
+                                await api.updateRole(r.id, { name: r.name, permissions: next });
+                                await onRefresh();
+                                onNotify(`Permesso ${perm} ${enabled ? 'rimosso' : 'assegnato'} a ${r.name}`);
+                              }}
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-medium border ${
+                                enabled
+                                  ? 'bg-indigo-500/20 text-indigo-200 border-indigo-500/40'
+                                  : 'bg-slate-900 text-slate-500 border-slate-800'
+                              }`}
+                            >
+                              {permLabel(perm)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              });
+            })()}
           </div>
 
           <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">

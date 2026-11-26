@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
 	"github.com/whysignage/whysignage-core/pkg/plugin"
@@ -58,8 +59,8 @@ func (s *Server) registerPhase2Routes(mux *http.ServeMux) {
 	// Fleet Map, Location, Screenshots & Remote Commands
 	mux.HandleFunc("GET /api/v1/fleet/map", s.requirePermission(rbac.PermDevicesRead, s.handleFleetMap))
 	mux.HandleFunc("PATCH /api/v1/devices/{id}/location", s.requirePermission(rbac.PermDevicesWrite, s.handleUpdateDeviceLocation))
-	mux.HandleFunc("POST /api/v1/devices/{id}/screenshot-request", s.requirePermission(rbac.PermDevicesWrite, s.handleRequestDeviceScreenshot))
-	mux.HandleFunc("GET /api/v1/devices/{id}/screenshot", s.requirePermission(rbac.PermDevicesRead, s.handleGetDeviceScreenshot))
+	mux.HandleFunc("POST /api/v1/devices/{id}/screenshot-request", s.requirePermission(rbac.PermDevicesPreview, s.handleRequestDeviceScreenshot))
+	mux.HandleFunc("GET /api/v1/devices/{id}/screenshot", s.requirePermission(rbac.PermDevicesPreview, s.handleGetDeviceScreenshot))
 	mux.HandleFunc("POST /api/v1/devices/{id}/command", s.requirePermission(rbac.PermDevicesWrite, s.handleDeviceCommand))
 
 	// Analytics: Proof-of-Play & Touch Interactions
@@ -687,7 +688,11 @@ func (s *Server) handleDeviceScreenshotUpload(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.hub.BroadcastDashboard("screenshot_updated", map[string]string{"device_id": dev.ID})
+	s.hub.BroadcastDashboardPermission(dev.WorkspaceID, rbac.PermDevicesPreview, "screenshot_updated", map[string]string{
+		"device_id":   dev.ID,
+		"image_b64":   req.ImageB64,
+		"captured_at": time.Now().UTC().Format(time.RFC3339),
+	})
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "saved"})
 }
 

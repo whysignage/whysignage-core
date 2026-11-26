@@ -43,9 +43,10 @@ func (s *Server) handleGetDeviceConfig(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleUpdateDeviceConfig(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var req struct {
-		RotationDegrees int `json:"rotation_degrees"`
-		MasterVolume    int `json:"master_volume"`
-		BandwidthKbps   int `json:"bandwidth_kbps"`
+		RotationDegrees       int  `json:"rotation_degrees"`
+		MasterVolume          int  `json:"master_volume"`
+		BandwidthKbps         int  `json:"bandwidth_kbps"`
+		ScreenshotIntervalSec *int `json:"screenshot_interval_sec"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -65,11 +66,24 @@ func (s *Server) handleUpdateDeviceConfig(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "bandwidth_kbps must be >= 0")
 		return
 	}
+	intervalSec := 300
+	if existing, err := s.repo.GetDeviceConfig(r.Context(), id); err == nil {
+		intervalSec = existing.ScreenshotIntervalSec
+	}
+	if req.ScreenshotIntervalSec != nil {
+		iv := *req.ScreenshotIntervalSec
+		if iv != 0 && (iv < 30 || iv > 86400) {
+			writeError(w, http.StatusBadRequest, "screenshot_interval_sec must be 0 or between 30 and 86400")
+			return
+		}
+		intervalSec = iv
+	}
 	cfg := &db.DeviceConfig{
-		DeviceID:        id,
-		RotationDegrees: req.RotationDegrees,
-		MasterVolume:    req.MasterVolume,
-		BandwidthKbps:   req.BandwidthKbps,
+		DeviceID:              id,
+		RotationDegrees:       req.RotationDegrees,
+		MasterVolume:          req.MasterVolume,
+		BandwidthKbps:         req.BandwidthKbps,
+		ScreenshotIntervalSec: intervalSec,
 	}
 	if err := s.repo.UpsertDeviceConfig(r.Context(), cfg); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

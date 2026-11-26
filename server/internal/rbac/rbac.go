@@ -11,6 +11,8 @@ const (
 	PermDevicesRead     = "devices.read"
 	PermDevicesWrite    = "devices.write"
 	PermDevicesApprove  = "devices.approve"
+	PermDevicesPreview  = "devices.preview"
+	PermDevicesStream   = "devices.stream"
 	PermMediaRead       = "media.read"
 	PermMediaWrite      = "media.write"
 	PermTemplatesRead   = "templates.read"
@@ -24,6 +26,29 @@ const (
 	PermUsersManage     = "users.manage"
 	PermWorkspaceManage = "workspace.manage"
 )
+
+// AllPermissions returns all assignable granular permissions in stable order.
+func AllPermissions() []string {
+	return []string{
+		PermDevicesRead,
+		PermDevicesWrite,
+		PermDevicesApprove,
+		PermDevicesPreview,
+		PermDevicesStream,
+		PermMediaRead,
+		PermMediaWrite,
+		PermTemplatesRead,
+		PermTemplatesWrite,
+		PermPlaylistsRead,
+		PermPlaylistsWrite,
+		PermApprovalsReview,
+		PermPluginsManage,
+		PermOTAManage,
+		PermAnalyticsRead,
+		PermUsersManage,
+		PermWorkspaceManage,
+	}
+}
 
 // RoleSeed describes one of the 6 default RBAC system roles.
 type RoleSeed struct {
@@ -48,6 +73,7 @@ func DefaultRoles() []RoleSeed {
 			Slug: "admin",
 			Permissions: []string{
 				PermDevicesRead, PermDevicesWrite, PermDevicesApprove,
+				PermDevicesPreview, PermDevicesStream,
 				PermMediaRead, PermMediaWrite,
 				PermTemplatesRead, PermTemplatesWrite,
 				PermPlaylistsRead, PermPlaylistsWrite,
@@ -71,7 +97,7 @@ func DefaultRoles() []RoleSeed {
 			Name: "Revisore / Approver",
 			Slug: "approver",
 			Permissions: []string{
-				PermDevicesRead, PermMediaRead, PermTemplatesRead,
+				PermDevicesRead, PermDevicesPreview, PermMediaRead, PermTemplatesRead,
 				PermPlaylistsRead, PermApprovalsReview, PermAnalyticsRead,
 			},
 		},
@@ -81,6 +107,7 @@ func DefaultRoles() []RoleSeed {
 			Slug: "tech_operator",
 			Permissions: []string{
 				PermDevicesRead, PermDevicesWrite, PermDevicesApprove,
+				PermDevicesPreview, PermDevicesStream,
 				PermOTAManage, PermAnalyticsRead,
 			},
 		},

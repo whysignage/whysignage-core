@@ -367,4 +367,37 @@ export const api = {
     }),
   getBillingSummary: () =>
     request<import('./types').BillingSummary>('/api/v1/enterprise/billing/summary'),
+
+  // v1.3.0: RBAC session permissions, Role Editor, Power Schedule & Real-Time Live Screen Streaming
+  authMe: () => request<import('./types').CurrentUserSession>('/api/v1/auth/me'),
+  listAllPermissions: () => request<string[]>('/api/v1/rbac/permissions'),
+  updateRole: (id: string, payload: { name: string; permissions: string[] }) =>
+    request<Role>(`/api/v1/roles/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  getDevicePowerSchedule: (id: string) =>
+    request<import('./types').PowerSchedule>(`/api/v1/devices/${id}/power-schedule`),
+  updateDevicePowerSchedule: (id: string, sched: import('./types').PowerSchedule) =>
+    request<import('./types').PowerSchedule>(`/api/v1/devices/${id}/power-schedule`, {
+      method: 'PUT',
+      body: JSON.stringify(sched),
+    }),
+  startLiveStream: (
+    deviceId: string,
+    opts: { fps?: number; max_duration_sec?: number; quality?: 'low' | 'medium' | 'high' } = {}
+  ) =>
+    request<{ session: import('./types').LiveStreamSession; dispatched_ws: boolean }>(
+      `/api/v1/devices/${deviceId}/live-stream/start`,
+      { method: 'POST', body: JSON.stringify(opts) }
+    ),
+  stopLiveStream: (deviceId: string) =>
+    request<{ stopped: boolean; dispatched_ws: boolean }>(
+      `/api/v1/devices/${deviceId}/live-stream/stop`,
+      { method: 'POST', body: '{}' }
+    ),
+  getLiveStreamStatus: (deviceId: string) =>
+    request<{ active: boolean; session: import('./types').LiveStreamSession | null }>(
+      `/api/v1/devices/${deviceId}/live-stream/status`
+    ),
 };

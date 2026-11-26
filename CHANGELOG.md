@@ -1,5 +1,12 @@
 # Changelog — WhySignage Core
 
+## v1.3.0 (2026-11-26)
+### Anteprima Periodica RBAC, Streaming Schermo Real-Time, Dayparting & Bridge Interattivo
+- **RBAC Granulare Anteprima & Streaming (`server/internal/rbac`):** Aggiunti i permessi `devices.preview` e `devices.stream` (con `GET /api/v1/rbac/permissions`, `GET /api/v1/auth/me` ed editor permessi interattivo per ruolo in `GovernanceView.tsx`).
+- **Anteprima Periodica Schermo Configurabile (`006_v13.sql`, `v12_handlers.go`):** Campo `screenshot_interval_sec` per dispositivo (default `300s`, disabilitabile con `0` o personalizzabile `30–86400s`), propagato nel manifest firmato e selezionabile in `DevicesView.tsx`.
+- **Streaming Schermo "In Tempo Reale" On-Demand (`ws/hub.go`, `v13_stream_handlers.go`, `LiveScreenModal.tsx`):** Sessioni stream controllate via `POST /api/v1/devices/{id}/live-stream/{start,stop,status}`, relay `live_frame` via WebSocket con filtro stretto RBAC per ruolo (`BroadcastDashboardPermission` su `devices.stream`) + endpoint HTTP fallback `POST /api/v1/device/live-frame`.
+- **Dayparting Playlist & Power Schedule UI:** Filtro `ItemScheduleRule` (`start_date`, `end_date`, `days_of_week`, `start_hhmm`, `end_hhmm`) in `pkg/protocol/playback_priority.go` e pannello Power Schedule HDMI-CEC/DDC in `DevicesView.tsx` + `PlaylistsView.tsx`.
+
 ## v1.2.0 (2026-11-26)
 ### Completamento Operativo, Distribuzione, Quotas & Plugin Registry
 - **Telemetria Hardware & Configurazione Remota (`server/internal/api/v12_handlers.go`, `005_v12.sql`):** Endpoint `POST /api/v1/device/telemetry`, `GET/PATCH /api/v1/devices/{id}/config` (`rotation_degrees`, `master_volume`, `bandwidth_kbps`) e propagazione nel manifest firmato Ed25519.

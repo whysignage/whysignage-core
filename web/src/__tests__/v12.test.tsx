@@ -26,6 +26,12 @@ vi.mock('../api', async () => {
         master_volume: 65,
         bandwidth_kbps: 4096,
       }),
+      getDevicePowerSchedule: vi.fn().mockResolvedValue({
+        on_hhmm: '08:00',
+        off_hhmm: '20:00',
+        enabled: false,
+      }),
+      updateDevicePowerSchedule: vi.fn().mockResolvedValue({}),
       listTenants: vi.fn().mockResolvedValue([
         { id: 'ws-1', name: 'Acme HQ', server_id: 'srv-123', ui_mode: 'pro', default_locale: 'it', device_count: 1, user_count: 2 },
       ]),

@@ -28,9 +28,10 @@ type Manifest struct {
 
 // DeviceConfigSpec describes remote hardware and network configuration pushed to a device.
 type DeviceConfigSpec struct {
-	RotationDegrees int `json:"rotation_degrees"`
-	MasterVolume    int `json:"master_volume"`
-	BandwidthKbps   int `json:"bandwidth_kbps"`
+	RotationDegrees       int `json:"rotation_degrees"`
+	MasterVolume          int `json:"master_volume"`
+	BandwidthKbps         int `json:"bandwidth_kbps"`
+	ScreenshotIntervalSec int `json:"screenshot_interval_sec"`
 }
 
 // ZoneOverrideSpec represents a Priority 1 (Emergency), 2 (Trigger), or 3 (Timed Slot) zone interruption.
@@ -98,15 +99,25 @@ type PlaylistSpec struct {
 	Items         []PlaylistItemSpec `json:"items"`
 }
 
+// ItemScheduleRule defines Dayparting / weekday / date-range visibility for a playlist item.
+type ItemScheduleRule struct {
+	StartDate  string `json:"start_date,omitempty"`
+	EndDate    string `json:"end_date,omitempty"`
+	DaysOfWeek []int  `json:"days_of_week,omitempty"` // 0=Sunday .. 6=Saturday
+	StartHHMM  string `json:"start_hhmm,omitempty"`
+	EndHHMM    string `json:"end_hhmm,omitempty"`
+}
+
 // PlaylistItemSpec defines a single item inside a playlist.
 type PlaylistItemSpec struct {
-	ID                  string `json:"id"`
-	MediaID             string `json:"media_id,omitempty"`
-	Type                string `json:"type"`
-	DurationMs          int64  `json:"duration_ms"`
-	Order               int    `json:"order"`
-	InteractiveOverride *bool  `json:"interactive_override,omitempty"`
-	URL                 string `json:"url,omitempty"`
+	ID                  string            `json:"id"`
+	MediaID             string            `json:"media_id,omitempty"`
+	Type                string            `json:"type"`
+	DurationMs          int64             `json:"duration_ms"`
+	Order               int               `json:"order"`
+	InteractiveOverride *bool             `json:"interactive_override,omitempty"`
+	URL                 string            `json:"url,omitempty"`
+	ScheduleRule        *ItemScheduleRule `json:"schedule_rule,omitempty"`
 }
 
 // AssetSpec describes a content-addressed media asset referenced by a playlist.

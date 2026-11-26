@@ -239,6 +239,14 @@ export interface Template {
   updated_at: string;
 }
 
+export interface ItemScheduleRule {
+  start_date?: string;
+  end_date?: string;
+  days_of_week?: number[];
+  start_hhmm?: string;
+  end_hhmm?: string;
+}
+
 export interface PlaylistItemSpec {
   id: string;
   media_id?: string;
@@ -247,6 +255,7 @@ export interface PlaylistItemSpec {
   order: number;
   interactive_override?: boolean;
   url?: string;
+  schedule_rule?: ItemScheduleRule;
 }
 
 export interface Playlist {
@@ -520,7 +529,48 @@ export interface DeviceConfig {
   rotation_degrees: 0 | 90 | 180 | 270;
   master_volume: number;
   bandwidth_kbps: number;
+  screenshot_interval_sec: number;
   updated_at?: string;
+}
+
+export interface PowerSchedule {
+  device_id?: string;
+  on_hhmm: string;
+  off_hhmm: string;
+  days?: number[];
+  enabled: boolean;
+}
+
+export interface LiveStreamSession {
+  stream_id: string;
+  device_id: string;
+  workspace_id: string;
+  started_by_user_id: string;
+  fps: number;
+  quality: 'low' | 'medium' | 'high';
+  started_at: string;
+  expires_at: string;
+  frames_relayed: number;
+}
+
+export interface LiveFrameEvent {
+  device_id: string;
+  stream_id: string;
+  seq?: number;
+  captured_at?: string;
+  mime_type?: string;
+  frame_b64: string;
+}
+
+export interface ScreenshotUpdateEvent {
+  device_id: string;
+  image_b64: string;
+  captured_at: string;
+}
+
+export interface CurrentUserSession {
+  user: User;
+  permissions: string[];
 }
 
 export interface TenantQuota {

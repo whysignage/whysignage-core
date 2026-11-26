@@ -68,6 +68,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/auth/status", s.handleAuthStatus)
 	mux.HandleFunc("POST /api/v1/auth/setup", s.handleAuthSetup)
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleAuthLogin)
+	mux.HandleFunc("GET /api/v1/auth/me", s.requireUser(s.handleAuthMe))
 
 	// Zero-Trust Pairing endpoints
 	mux.HandleFunc("POST /api/v1/pair/request", s.handlePairRequest)
@@ -120,6 +121,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerPhase3Routes(mux)
 	s.registerPhase4Routes(mux)
 	s.registerV12Routes(mux)
+	s.registerV13Routes(mux)
 
 	// Authenticated Device endpoints
 	mux.HandleFunc("GET /api/v1/device/manifest", s.requireDevice(false, s.handleDeviceManifest))
@@ -1063,9 +1065,10 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 	var devCfgSpec *protocol.DeviceConfigSpec
 	if devCfg, cfgErr := s.repo.GetDeviceConfig(r.Context(), dev.ID); cfgErr == nil {
 		devCfgSpec = &protocol.DeviceConfigSpec{
-			RotationDegrees: devCfg.RotationDegrees,
-			MasterVolume:    devCfg.MasterVolume,
-			BandwidthKbps:   devCfg.BandwidthKbps,
+			RotationDegrees:       devCfg.RotationDegrees,
+			MasterVolume:          devCfg.MasterVolume,
+			BandwidthKbps:         devCfg.BandwidthKbps,
+			ScreenshotIntervalSec: devCfg.ScreenshotIntervalSec,
 		}
 	}
 
@@ -1147,9 +1150,11 @@ func (s *Server) handleDeviceWS(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDashboardWS(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	perms := s.resolveUserPermissions(r.Context(), claims)
 	conn, err := s.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}
-	s.hub.RegisterDashboard(conn)
+	s.hub.RegisterDashboard(conn, claims.WorkspaceID, perms)
 }

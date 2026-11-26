@@ -62,30 +62,38 @@ func ResolveZonePlayback(nowUTC time.Time, zoneID string, overrides []ZoneOverri
 	}
 
 	if basePlaylist != nil && len(basePlaylist.Items) > 0 {
-		if basePlaylist.SyncEnabled {
-			syncItems := make([]SyncItem, len(basePlaylist.Items))
-			for i, it := range basePlaylist.Items {
-				dur := it.DurationMs
-				if dur <= 0 {
-					dur = 10000
-				}
-				syncItems[i] = SyncItem{ID: it.ID, DurationMs: dur}
-			}
-			if st, err := ComputePlaybackState(nowUTC.UnixMilli(), basePlaylist.EpochAnchorMs, syncItems, 2000); err == nil {
-				it := basePlaylist.Items[st.ItemIndex]
-				return PlaybackDecision{
-					Priority:     PriorityBase,
-					Source:       "playlist",
-					PlaylistItem: &it,
-					SeekOffsetMs: st.SeekOffsetMs,
-				}
+		activeItems := make([]PlaylistItemSpec, 0, len(basePlaylist.Items))
+		for _, it := range basePlaylist.Items {
+			if isPlaylistItemActive(nowUTC, it) {
+				activeItems = append(activeItems, it)
 			}
 		}
-		it := basePlaylist.Items[0]
-		return PlaybackDecision{
-			Priority:     PriorityBase,
-			Source:       "playlist",
-			PlaylistItem: &it,
+		if len(activeItems) > 0 {
+			if basePlaylist.SyncEnabled {
+				syncItems := make([]SyncItem, len(activeItems))
+				for i, it := range activeItems {
+					dur := it.DurationMs
+					if dur <= 0 {
+						dur = 10000
+					}
+					syncItems[i] = SyncItem{ID: it.ID, DurationMs: dur}
+				}
+				if st, err := ComputePlaybackState(nowUTC.UnixMilli(), basePlaylist.EpochAnchorMs, syncItems, 2000); err == nil {
+					it := activeItems[st.ItemIndex]
+					return PlaybackDecision{
+						Priority:     PriorityBase,
+						Source:       "playlist",
+						PlaylistItem: &it,
+						SeekOffsetMs: st.SeekOffsetMs,
+					}
+				}
+			}
+			it := activeItems[0]
+			return PlaybackDecision{
+				Priority:     PriorityBase,
+				Source:       "playlist",
+				PlaylistItem: &it,
+			}
 		}
 	}
 
@@ -93,6 +101,46 @@ func ResolveZonePlayback(nowUTC time.Time, zoneID string, overrides []ZoneOverri
 		Priority: PriorityFallback,
 		Source:   "fallback",
 	}
+}
+
+func isPlaylistItemActive(nowUTC time.Time, item PlaylistItemSpec) bool {
+	if item.ScheduleRule == nil {
+		return true
+	}
+	rule := item.ScheduleRule
+	ymd := nowUTC.Format("2006-01-02")
+	if rule.StartDate != "" && ymd < rule.StartDate {
+		return false
+	}
+	if rule.EndDate != "" && ymd > rule.EndDate {
+		return false
+	}
+	if len(rule.DaysOfWeek) > 0 {
+		wd := int(nowUTC.Weekday())
+		matched := false
+		for _, allowed := range rule.DaysOfWeek {
+			if allowed == wd {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	if rule.StartHHMM != "" && rule.EndHHMM != "" {
+		hhmm := fmt.Sprintf("%02d:%02d", nowUTC.Hour(), nowUTC.Minute())
+		if rule.StartHHMM <= rule.EndHHMM {
+			if hhmm < rule.StartHHMM || hhmm >= rule.EndHHMM {
+				return false
+			}
+		} else {
+			if hhmm < rule.StartHHMM && hhmm >= rule.EndHHMM {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func isOverrideActive(nowUTC time.Time, ov ZoneOverrideSpec) bool {

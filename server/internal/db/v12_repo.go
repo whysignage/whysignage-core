@@ -8,11 +8,12 @@ import (
 
 // DeviceConfig stores per-screen remote configuration enforced via signed manifests.
 type DeviceConfig struct {
-	DeviceID        string `json:"device_id"`
-	RotationDegrees int    `json:"rotation_degrees"`
-	MasterVolume    int    `json:"master_volume"`
-	BandwidthKbps   int    `json:"bandwidth_kbps"`
-	UpdatedAt       string `json:"updated_at"`
+	DeviceID              string `json:"device_id"`
+	RotationDegrees       int    `json:"rotation_degrees"`
+	MasterVolume          int    `json:"master_volume"`
+	BandwidthKbps         int    `json:"bandwidth_kbps"`
+	ScreenshotIntervalSec int    `json:"screenshot_interval_sec"`
+	UpdatedAt             string `json:"updated_at"`
 }
 
 // TenantQuota defines commercial plan limits and reseller billing metadata per workspace.
@@ -39,16 +40,17 @@ type PluginAsset struct {
 
 func (r *Repository) GetDeviceConfig(ctx context.Context, deviceID string) (*DeviceConfig, error) {
 	row := r.db.QueryRow(ctx, `
-		SELECT device_id, rotation_degrees, master_volume, bandwidth_kbps, updated_at
+		SELECT device_id, rotation_degrees, master_volume, bandwidth_kbps, screenshot_interval_sec, updated_at
 		FROM device_configs WHERE device_id = ?`, deviceID)
 	var cfg DeviceConfig
-	err := row.Scan(&cfg.DeviceID, &cfg.RotationDegrees, &cfg.MasterVolume, &cfg.BandwidthKbps, &cfg.UpdatedAt)
+	err := row.Scan(&cfg.DeviceID, &cfg.RotationDegrees, &cfg.MasterVolume, &cfg.BandwidthKbps, &cfg.ScreenshotIntervalSec, &cfg.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return &DeviceConfig{
-			DeviceID:        deviceID,
-			RotationDegrees: 0,
-			MasterVolume:    100,
-			BandwidthKbps:   0,
+			DeviceID:              deviceID,
+			RotationDegrees:       0,
+			MasterVolume:          100,
+			BandwidthKbps:         0,
+			ScreenshotIntervalSec: 300,
 		}, nil
 	}
 	if err != nil {
@@ -60,14 +62,15 @@ func (r *Repository) GetDeviceConfig(ctx context.Context, deviceID string) (*Dev
 func (r *Repository) UpsertDeviceConfig(ctx context.Context, cfg *DeviceConfig) error {
 	cfg.UpdatedAt = nowRFC3339()
 	_, err := r.db.Exec(ctx, `
-		INSERT INTO device_configs (device_id, rotation_degrees, master_volume, bandwidth_kbps, updated_at)
-		VALUES (?, ?, ?, ?, ?)
+		INSERT INTO device_configs (device_id, rotation_degrees, master_volume, bandwidth_kbps, screenshot_interval_sec, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT(device_id) DO UPDATE SET
 			rotation_degrees = excluded.rotation_degrees,
 			master_volume = excluded.master_volume,
 			bandwidth_kbps = excluded.bandwidth_kbps,
+			screenshot_interval_sec = excluded.screenshot_interval_sec,
 			updated_at = excluded.updated_at`,
-		cfg.DeviceID, cfg.RotationDegrees, cfg.MasterVolume, cfg.BandwidthKbps, cfg.UpdatedAt,
+		cfg.DeviceID, cfg.RotationDegrees, cfg.MasterVolume, cfg.BandwidthKbps, cfg.ScreenshotIntervalSec, cfg.UpdatedAt,
 	)
 	return err
 }

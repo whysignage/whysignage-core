@@ -1,19 +1,28 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, MapPin, RefreshCw, RotateCcw, Save } from 'lucide-react';
+import { Camera, Lock, MapPin, Radio, RefreshCw, RotateCcw, Save } from 'lucide-react';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { api } from '../api';
 import { useI18n } from '../i18n';
-import type { FleetMapFeature } from '../types';
+import type { FleetMapFeature, LiveFrameEvent, ScreenshotUpdateEvent } from '../types';
+import { LiveScreenModal } from './LiveScreenModal';
 
 interface FleetMapViewProps {
   features: FleetMapFeature[];
+  canPreview?: boolean;
+  canStream?: boolean;
+  liveScreenshots?: Record<string, ScreenshotUpdateEvent>;
+  liveFrames?: Record<string, LiveFrameEvent>;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
 
 export const FleetMapView: React.FC<FleetMapViewProps> = ({
   features,
+  canPreview = true,
+  canStream = true,
+  liveScreenshots = {},
+  liveFrames = {},
   onRefresh,
   onNotify,
 }) => {
@@ -22,6 +31,7 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
   const mapRef = useRef<maplibregl.Map | null>(null);
   const [selectedId, setSelectedId] = useState<string>(features[0]?.properties.device_id ?? '');
   const [screenshot, setScreenshot] = useState<{ image_b64: string; captured_at: string } | null>(null);
+  const [streamingDevice, setStreamingDevice] = useState<{ id: string; name: string } | null>(null);
   const [latInput, setLatInput] = useState('45.4642');
   const [lngInput, setLngInput] = useState('9.1900');
   const [locLabel, setLocLabel] = useState('');
@@ -35,11 +45,15 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
     setLatInput(String(selected.geometry.coordinates[1]));
     setLocLabel(selected.properties.location_label || '');
     setOtaChannel(selected.properties.ota_channel || 'stable');
+    if (!canPreview) {
+      setScreenshot(null);
+      return;
+    }
     api
       .getScreenshot(selected.properties.device_id)
       .then((res) => setScreenshot(res))
       .catch(() => setScreenshot(null));
-  }, [selected?.properties.device_id]);
+  }, [selected?.properties.device_id, canPreview]);
 
   useEffect(() => {
     const container = mapContainerRef.current;
@@ -203,34 +217,65 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
                 </div>
               </div>
 
-              {/* Live Screenshot Preview */}
-              <div className="rounded-lg border border-slate-800 bg-slate-950 p-2 space-y-2">
-                <div className="flex items-center justify-between text-xs text-slate-400">
-                  <span>Live Screenshot</span>
-                  <span>{screenshot?.captured_at ? screenshot.captured_at.slice(0, 19) : 'Nessuno'}</span>
-                </div>
-                {screenshot?.image_b64 ? (
-                  <img
-                    src={`data:image/png;base64,${screenshot.image_b64}`}
-                    alt="Live screen"
-                    className="w-full h-36 object-contain rounded bg-black"
-                  />
-                ) : (
-                  <div className="h-28 flex items-center justify-center text-xs text-slate-500">
-                    Nessuno screenshot acquisito
+              {/* Live Screenshot Preview & On-Demand Live Stream (RBAC restricted) */}
+              {canPreview ? (
+                <div className="rounded-lg border border-slate-800 bg-slate-950 p-2 space-y-2">
+                  {(() => {
+                    const liveShot = liveScreenshots[selected.properties.device_id];
+                    const effectiveShot = liveShot || screenshot;
+                    return (
+                      <>
+                        <div className="flex items-center justify-between text-xs text-slate-400">
+                          <span>Anteprima Schermo</span>
+                          <span>{effectiveShot?.captured_at ? effectiveShot.captured_at.slice(0, 19) : 'Nessuno'}</span>
+                        </div>
+                        {effectiveShot?.image_b64 ? (
+                          <img
+                            src={`data:image/png;base64,${effectiveShot.image_b64}`}
+                            alt="Live screen"
+                            className="w-full h-36 object-contain rounded bg-black"
+                          />
+                        ) : (
+                          <div className="h-28 flex items-center justify-center text-xs text-slate-500">
+                            Nessuno screenshot acquisito
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
+                  <div className="grid grid-cols-1 gap-1.5">
+                    <button
+                      onClick={async () => {
+                        await api.requestScreenshot(selected.properties.device_id);
+                        onNotify('Richiesta screenshot inviata via WebSocket');
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 py-1.5 text-xs font-semibold text-white"
+                    >
+                      <Camera className="w-3.5 h-3.5" />
+                      {t('map.capture')}
+                    </button>
+                    {canStream && (
+                      <button
+                        onClick={() =>
+                          setStreamingDevice({
+                            id: selected.properties.device_id,
+                            name: selected.properties.name,
+                          })
+                        }
+                        className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 py-1.5 text-xs font-semibold text-emerald-300"
+                      >
+                        <Radio className="w-3.5 h-3.5" />
+                        Streaming Live
+                      </button>
+                    )}
                   </div>
-                )}
-                <button
-                  onClick={async () => {
-                    await api.requestScreenshot(selected.properties.device_id);
-                    onNotify('Richiesta screenshot inviata via WebSocket');
-                  }}
-                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 py-1.5 text-xs font-semibold text-white"
-                >
-                  <Camera className="w-3.5 h-3.5" />
-                  {t('map.capture')}
-                </button>
-              </div>
+                </div>
+              ) : (
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-xs text-slate-500 flex items-center gap-2">
+                  <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  Anteprima schermo e streaming live riservati ai ruoli autorizzati (`devices.preview` / `devices.stream`).
+                </div>
+              )}
 
               {/* Quick Actions */}
               <div className="grid grid-cols-2 gap-2">
@@ -312,6 +357,16 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
           )}
         </div>
       </div>
+
+      {streamingDevice && (
+        <LiveScreenModal
+          deviceId={streamingDevice.id}
+          deviceName={streamingDevice.name}
+          liveFrame={liveFrames[streamingDevice.id]}
+          onClose={() => setStreamingDevice(null)}
+          onNotify={onNotify}
+        />
+      )}
     </div>
   );
 };

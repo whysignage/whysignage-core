@@ -46,12 +46,14 @@ import type {
   FleetMapFeature,
   InstalledPlugin,
   InteractionAnalytics,
+  LiveFrameEvent,
   MediaAsset,
   NotificationWebhook,
   OTARelease,
   Playlist,
   ProofOfPlayRecord,
   Role,
+  ScreenshotUpdateEvent,
   Template,
   TenantBranding,
   User,
@@ -104,6 +106,10 @@ const AppInner: React.FC = () => {
   const [popRecords, setPopRecords] = useState<ProofOfPlayRecord[]>([]);
   const [interactions, setInteractions] = useState<InteractionAnalytics | null>(null);
   const [otaReleases, setOtaReleases] = useState<OTARelease[]>([]);
+  const [currentPermissions, setCurrentPermissions] = useState<string[]>(['*']);
+  const [allPermissions, setAllPermissions] = useState<string[]>([]);
+  const [liveScreenshots, setLiveScreenshots] = useState<Record<string, ScreenshotUpdateEvent>>({});
+  const [liveFrames, setLiveFrames] = useState<Record<string, LiveFrameEvent>>({});
 
   const [tab, setTab] = useState<Tab>('easy');
   const [toast, setToast] = useState<string>('');
@@ -137,6 +143,8 @@ const AppInner: React.FC = () => {
 
     // Fetch Phase 2 endpoints resiliently according to user RBAC permissions
     const [
+      rMe,
+      rAllPerms,
       rRoles,
       rUsers,
       rApr,
@@ -150,6 +158,8 @@ const AppInner: React.FC = () => {
       rOta,
       rBrand,
     ] = await Promise.all([
+      api.authMe().catch(() => null),
+      api.listAllPermissions().catch(() => []),
       api.listRoles().catch(() => []),
       api.listUsers().catch(() => []),
       api.listApprovals().catch(() => []),
@@ -163,6 +173,8 @@ const AppInner: React.FC = () => {
       api.listOTAReleases().catch(() => []),
       api.getPublicBranding().catch(() => null),
     ]);
+    if (rMe?.permissions) setCurrentPermissions(rMe.permissions);
+    if (rAllPerms.length > 0) setAllPermissions(rAllPerms);
     setBranding(rBrand);
     setRoles(rRoles);
     setUsers(rUsers);
@@ -207,6 +219,28 @@ const AppInner: React.FC = () => {
     ws.onmessage = (ev) => {
       try {
         const msg = JSON.parse(ev.data);
+        if (msg.type === 'live_frame' && msg.payload?.device_id) {
+          setLiveFrames((prev) => ({
+            ...prev,
+            [String(msg.payload.device_id)]: msg.payload as LiveFrameEvent,
+          }));
+          return;
+        }
+        if (msg.type === 'live_stream_stopped') {
+          notify('Sessione streaming live terminata');
+          return;
+        }
+        if (msg.type === 'screenshot_updated' && msg.payload?.device_id) {
+          setLiveScreenshots((prev) => ({
+            ...prev,
+            [String(msg.payload.device_id)]: {
+              device_id: String(msg.payload.device_id),
+              image_b64: String(msg.payload.image_b64 || ''),
+              captured_at: String(msg.payload.captured_at || new Date().toISOString()),
+            },
+          }));
+          return;
+        }
         if (msg.type === 'tamper_alert') {
           notify('ALLARME INTEGRITÀ: Rilevata manomissione file su un dispositivo!');
         } else if (msg.type === 'device_pending') {
@@ -250,6 +284,11 @@ const AppInner: React.FC = () => {
       />
     );
   }
+
+  const can = (perm: string) =>
+    currentPermissions.includes('*') || currentPermissions.includes(perm);
+  const canPreview = can('devices.preview');
+  const canStream = can('devices.stream');
 
   const isEasy = workspace?.ui_mode === 'easy';
 
@@ -369,12 +408,24 @@ const AppInner: React.FC = () => {
               groups={groups}
               templates={templates}
               tokens={tokens}
+              canPreview={canPreview}
+              canStream={canStream}
+              liveScreenshots={liveScreenshots}
+              liveFrames={liveFrames}
               onRefresh={refreshAll}
               onNotify={notify}
             />
           )}
           {tab === 'map' && (
-            <FleetMapView features={mapFeatures} onRefresh={refreshAll} onNotify={notify} />
+            <FleetMapView
+              features={mapFeatures}
+              canPreview={canPreview}
+              canStream={canStream}
+              liveScreenshots={liveScreenshots}
+              liveFrames={liveFrames}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
           )}
           {tab === 'templates' && (
             <TemplateEditorView
@@ -396,6 +447,7 @@ const AppInner: React.FC = () => {
           {tab === 'governance' && (
             <GovernanceView
               roles={roles}
+              allPermissions={allPermissions}
               users={users}
               approvals={approvals}
               webhooks={webhooks}
