@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -114,5 +115,54 @@ func TestCheckOtaMessageAndPlaylistUpdateManifestPush(t *testing.T) {
 	}
 	if wsEv.Type != "manifest_update" {
 		t.Fatalf("expected manifest_update event, got %q", wsEv.Type)
+	}
+
+	// 4. Enabling sync_enabled + transition="slide" pushes manifest_update and updates signed manifest
+	updSyncRec := doJSON(t, h, http.MethodPut, "/api/v1/playlists/"+pl.ID, adminToken, map[string]any{
+		"name":         "Synced Slide Playlist",
+		"sync_enabled": true,
+		"items": []protocol.PlaylistItemSpec{
+			{ID: "it-1", MediaID: "med-a", Type: "image", DurationMs: 5000, Order: 0, Transition: "slide"},
+			{ID: "it-2", MediaID: "med-b", Type: "image", DurationMs: 5000, Order: 1, Transition: "none"},
+		},
+	})
+	if updSyncRec.Code != http.StatusOK {
+		t.Fatalf("update synced playlist failed: %d %s", updSyncRec.Code, updSyncRec.Body.String())
+	}
+
+	_ = devConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var wsEv2 struct {
+		Type string `json:"type"`
+	}
+	if err := devConn.ReadJSON(&wsEv2); err != nil {
+		t.Fatalf("expected second manifest_update over device WS, got err: %v", err)
+	}
+	if wsEv2.Type != "manifest_update" {
+		t.Fatalf("expected manifest_update event, got %q", wsEv2.Type)
+	}
+
+	manRec := doDeviceSigned(t, h, http.MethodGet, "/api/v1/device/manifest", devID, devPriv, nil)
+	if manRec.Code != http.StatusOK {
+		t.Fatalf("manifest fetch failed: %d %s", manRec.Code, manRec.Body.String())
+	}
+	var env protocol.SignedManifestEnvelope
+	_ = json.Unmarshal(manRec.Body.Bytes(), &env)
+	rawMan, err := base64.StdEncoding.DecodeString(env.ManifestBytesB64)
+	if err != nil {
+		t.Fatalf("decode manifest envelope: %v", err)
+	}
+	var man protocol.Manifest
+	if err := json.Unmarshal(rawMan, &man); err != nil {
+		t.Fatalf("unmarshal manifest: %v", err)
+	}
+	if len(man.Playlists) != 1 {
+		t.Fatalf("expected 1 playlist in manifest, got %d", len(man.Playlists))
+	}
+	gotPl := man.Playlists[0]
+	if !gotPl.SyncEnabled || gotPl.EpochAnchorMs != 1767225600000 {
+		t.Fatalf("expected sync_enabled=true and default epoch_anchor_ms, got sync=%v epoch=%d", gotPl.SyncEnabled, gotPl.EpochAnchorMs)
+	}
+	if len(gotPl.Items) != 2 || gotPl.Items[0].Transition != "slide" || gotPl.Items[1].Transition != "none" {
+		t.Fatalf("expected item transitions slide/none in signed manifest, got %+v", gotPl.Items)
 	}
 }

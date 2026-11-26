@@ -825,14 +825,42 @@ func (s *Server) notifyTemplateDevices(ctx context.Context, workspaceID string, 
 	if err != nil {
 		return
 	}
+	scheduledTargets := make(map[string]struct{})
+	scheduleAll := false
+	if scheds, err := s.repo.ListTemplateSchedules(ctx, workspaceID); err == nil {
+		for _, sc := range scheds {
+			if !sc.Enabled {
+				continue
+			}
+			if _, ok := templateIDs[sc.TemplateID]; !ok {
+				continue
+			}
+			if len(sc.TargetDeviceIDs) == 0 {
+				scheduleAll = true
+				break
+			}
+			for _, devID := range sc.TargetDeviceIDs {
+				scheduledTargets[devID] = struct{}{}
+			}
+		}
+	}
+
+	matched := 0
+	delivered := 0
 	for _, d := range devs {
 		if d.PairingStatus != "approved" {
 			continue
 		}
-		if _, ok := templateIDs[d.TemplateID]; ok {
-			s.hub.SendToDevice(d.ID, "manifest_update", payload)
+		_, directMatch := templateIDs[d.TemplateID]
+		_, schedMatch := scheduledTargets[d.ID]
+		if directMatch || scheduleAll || schedMatch {
+			matched++
+			if s.hub.SendToDevice(d.ID, "manifest_update", payload) {
+				delivered++
+			}
 		}
 	}
+	s.logger.Info("manifest_update pushed", "matched_devices", matched, "delivered_ws", delivered)
 }
 
 func (s *Server) handleDeleteTemplate(w http.ResponseWriter, r *http.Request) {
@@ -865,6 +893,9 @@ func (s *Server) handleCreatePlaylist(w http.ResponseWriter, r *http.Request) {
 	}
 	p.ID = ""
 	p.WorkspaceID = claims.WorkspaceID
+	if p.EpochAnchorMs <= 0 {
+		p.EpochAnchorMs = 1767225600000
+	}
 	if err := s.repo.SavePlaylist(r.Context(), &p); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -891,6 +922,9 @@ func (s *Server) handleUpdatePlaylist(w http.ResponseWriter, r *http.Request) {
 	}
 	p.ID = id
 	p.WorkspaceID = claims.WorkspaceID
+	if p.EpochAnchorMs <= 0 {
+		p.EpochAnchorMs = 1767225600000
+	}
 	if err := s.repo.SavePlaylist(r.Context(), &p); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

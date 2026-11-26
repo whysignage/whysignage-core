@@ -183,6 +183,61 @@ describe('UX live fixes verification', () => {
     );
   });
 
+  it('updates sync_enabled and applies transition changes to all existing items and per-item overrides on edit', async () => {
+    const playlists: Playlist[] = [
+      {
+        id: 'pl-sync-edit',
+        workspace_id: 'ws-1',
+        name: 'Dual Monitor Promo',
+        sync_enabled: false,
+        epoch_anchor_ms: 1767225600000,
+        items: [
+          { id: 'it-1', media_id: 'med-1', type: 'image', duration_ms: 5000, order: 0 },
+          { id: 'it-2', media_id: 'med-2', type: 'image', duration_ms: 5000, order: 1 },
+        ],
+        created_at: '2026-11-26T18:00:00Z',
+        updated_at: '2026-11-26T18:00:00Z',
+      },
+    ];
+
+    render(
+      <PlaylistsView
+        playlists={playlists}
+        media={[]}
+        onRefresh={vi.fn().mockResolvedValue(undefined)}
+        onNotify={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByText('Modifica'));
+
+    const syncCheckbox = screen.getByRole('checkbox');
+    fireEvent.click(syncCheckbox);
+
+    fireEvent.change(screen.getByLabelText('Transizione Elemento'), {
+      target: { value: 'slide' },
+    });
+    fireEvent.change(screen.getByLabelText('Transizione elemento 2'), {
+      target: { value: 'none' },
+    });
+
+    fireEvent.click(screen.getByText('Salva Modifiche'));
+
+    await waitFor(() =>
+      expect(api.updatePlaylist).toHaveBeenCalledWith(
+        'pl-sync-edit',
+        expect.objectContaining({
+          name: 'Dual Monitor Promo',
+          sync_enabled: true,
+          items: [
+            expect.objectContaining({ id: 'it-1', order: 0, transition: 'slide' }),
+            expect.objectContaining({ id: 'it-2', order: 1, transition: 'none' }),
+          ],
+        })
+      )
+    );
+  });
+
   it('shows physical screen bezel, power schedule clarification, and server message for OTA check', async () => {
     const onNotify = vi.fn();
     const dev: Device = {

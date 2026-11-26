@@ -34,13 +34,17 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
       : undefined;
 
   const startEdit = (pl: Playlist) => {
+    const initialTr =
+      (pl.items.find((it) => it.transition)?.transition as 'fade' | 'slide' | 'none' | undefined) ||
+      'fade';
     setEditingId(pl.id);
     setName(pl.name);
     setSyncEnabled(pl.sync_enabled);
+    setTransition(initialTr);
     setItems(
       [...pl.items]
         .sort((a, b) => a.order - b.order)
-        .map((it, idx) => ({ ...it, order: idx }))
+        .map((it, idx) => ({ ...it, order: idx, transition: it.transition || initialTr }))
     );
   };
 
@@ -48,7 +52,17 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
     setEditingId(null);
     setName('');
     setSyncEnabled(true);
+    setTransition('fade');
     setItems([]);
+  };
+
+  const handleGlobalTransitionChange = (nextTr: 'fade' | 'slide' | 'none') => {
+    setTransition(nextTr);
+    setItems((prev) => prev.map((it) => ({ ...it, transition: nextTr })));
+  };
+
+  const updateItemTransition = (id: string, nextTr: 'fade' | 'slide' | 'none') => {
+    setItems((prev) => prev.map((it) => (it.id === id ? { ...it, transition: nextTr } : it)));
   };
 
   const addMediaItem = (asset: MediaAsset) => {
@@ -113,7 +127,11 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
-    const normalizedItems = items.map((it, idx) => ({ ...it, order: idx }));
+    const normalizedItems = items.map((it, idx) => ({
+      ...it,
+      order: idx,
+      transition: it.transition || transition,
+    }));
     if (editingId) {
       await api.updatePlaylist(editingId, {
         name: name.trim(),
@@ -203,11 +221,13 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
         </div>
 
         <label className="block text-xs text-slate-400">
-          Transizione Elemento
+          Transizione Elemento (applica a tutti gli elementi)
           <select
             aria-label="Transizione Elemento"
             value={transition}
-            onChange={(e) => setTransition(e.target.value as 'fade' | 'slide' | 'none')}
+            onChange={(e) =>
+              handleGlobalTransitionChange(e.target.value as 'fade' | 'slide' | 'none')
+            }
             className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
           >
             <option value="fade">Fade</option>
@@ -259,6 +279,18 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                 #{idx + 1} [{it.type}] {resolveItemLabel(it)}
               </span>
               <div className="flex items-center gap-1.5 shrink-0">
+                <select
+                  aria-label={`Transizione elemento ${idx + 1}`}
+                  value={it.transition || transition}
+                  onChange={(e) =>
+                    updateItemTransition(it.id, e.target.value as 'fade' | 'slide' | 'none')
+                  }
+                  className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-200"
+                >
+                  <option value="fade">Fade</option>
+                  <option value="slide">Slide</option>
+                  <option value="none">None</option>
+                </select>
                 <input
                   type="number"
                   min={1}
@@ -322,6 +354,19 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
             .slice(0, 3)
             .map((it) => resolveItemLabel(it))
             .join(' → ');
+          const trValues = Array.from(
+            new Set(pl.items.map((it) => it.transition || 'fade'))
+          );
+          const trLabel =
+            pl.items.length === 0
+              ? 'Fade'
+              : trValues.length === 1
+              ? trValues[0] === 'slide'
+                ? 'Slide'
+                : trValues[0] === 'none'
+                ? 'None'
+                : 'Fade'
+              : 'Mista';
           return (
             <div
               key={pl.id}
@@ -335,7 +380,8 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                 <div className="font-semibold text-sm text-white truncate">{pl.name}</div>
                 <div className="text-xs text-slate-400">
                   {pl.items.length} elementi •{' '}
-                  {pl.sync_enabled ? 'Sync NTP/Epoch Attivo' : 'Loop Sequenziale'}
+                  {pl.sync_enabled ? 'Sync NTP/Epoch Attivo' : 'Loop Sequenziale'} •{' '}
+                  Transizione: {trLabel}
                 </div>
                 {previewLabels && (
                   <div className="text-[11px] text-slate-500 truncate mt-0.5">
