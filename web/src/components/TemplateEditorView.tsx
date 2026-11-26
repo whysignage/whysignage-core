@@ -34,6 +34,43 @@ const ASPECT_PRESETS = [
   { label: '21:9 Ultrawide (2560x1080)', w: 2560, h: 1080 },
 ];
 
+const LAYOUT_PRESETS: Array<{ id: string; label: string; zones: ZoneSpec[] }> = [
+  {
+    id: 'preset-1z',
+    label: '1 Zona (Fullscreen)',
+    zones: [
+      { id: 'zone-main', name: 'Fullscreen', x: 0, y: 0, w: 1, h: 1, z_index: 1, audio_enabled: true, volume: 80, interactive: false, playlist_id: '' },
+    ],
+  },
+  {
+    id: 'preset-2z',
+    label: '2 Zone (Split 70/30)',
+    zones: [
+      { id: 'zone-1', name: 'Video Principale', x: 0, y: 0, w: 0.7, h: 1, z_index: 1, audio_enabled: true, volume: 80, interactive: false, playlist_id: '' },
+      { id: 'zone-2', name: 'Sidebar Info', x: 0.7, y: 0, w: 0.3, h: 1, z_index: 2, audio_enabled: false, volume: 0, interactive: true, playlist_id: '' },
+    ],
+  },
+  {
+    id: 'preset-3z',
+    label: '3 Zone (Main + Sidebar + Ticker)',
+    zones: [
+      { id: 'zone-1', name: 'Main Stage', x: 0, y: 0, w: 0.75, h: 0.85, z_index: 1, audio_enabled: true, volume: 80, interactive: false, playlist_id: '' },
+      { id: 'zone-2', name: 'Sidebar', x: 0.75, y: 0, w: 0.25, h: 0.85, z_index: 2, audio_enabled: false, volume: 0, interactive: true, playlist_id: '' },
+      { id: 'zone-3', name: 'Ticker Footer', x: 0, y: 0.85, w: 1, h: 0.15, z_index: 3, audio_enabled: false, volume: 0, interactive: false, playlist_id: '' },
+    ],
+  },
+  {
+    id: 'preset-4z',
+    label: '4 Zone (Griglia 2x2)',
+    zones: [
+      { id: 'zone-1', name: 'Top-Left', x: 0, y: 0, w: 0.5, h: 0.5, z_index: 1, audio_enabled: true, volume: 80, interactive: false, playlist_id: '' },
+      { id: 'zone-2', name: 'Top-Right', x: 0.5, y: 0, w: 0.5, h: 0.5, z_index: 2, audio_enabled: false, volume: 0, interactive: false, playlist_id: '' },
+      { id: 'zone-3', name: 'Bottom-Left', x: 0, y: 0.5, w: 0.5, h: 0.5, z_index: 3, audio_enabled: false, volume: 0, interactive: true, playlist_id: '' },
+      { id: 'zone-4', name: 'Bottom-Right', x: 0.5, y: 0.5, w: 0.5, h: 0.5, z_index: 4, audio_enabled: false, volume: 0, interactive: true, playlist_id: '' },
+    ],
+  },
+];
+
 export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
   templates,
   playlists,
@@ -218,6 +255,26 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
           >
             {ASPECT_PRESETS.map((p) => (
               <option key={p.label} value={`${p.w}x${p.h}`}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Preset Layout Zone"
+            defaultValue=""
+            onChange={(e) => {
+              const found = LAYOUT_PRESETS.find((p) => p.id === e.target.value);
+              if (found) {
+                commitZones(found.zones);
+                setSelectedZoneId(found.zones[0]?.id ?? '');
+                onNotify(`Preset applicato: ${found.label}`);
+              }
+            }}
+            className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200"
+          >
+            <option value="">-- Preset Zone (1/2/3/4) --</option>
+            {LAYOUT_PRESETS.map((p) => (
+              <option key={p.id} value={p.id}>
                 {p.label}
               </option>
             ))}

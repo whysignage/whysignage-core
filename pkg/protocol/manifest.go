@@ -24,8 +24,28 @@ type Manifest struct {
 	Assets            []AssetSpec            `json:"assets"`
 	ZoneOverrides     []ZoneOverrideSpec     `json:"zone_overrides,omitempty"`
 	DeviceConfig      *DeviceConfigSpec      `json:"device_config,omitempty"`
+	BandwidthPolicy   *BandwidthPolicySpec   `json:"bandwidth_policy,omitempty"`
+	PowerSchedule     *PowerScheduleSpec     `json:"power_schedule,omitempty"`
 	Fallback          FallbackSpec           `json:"fallback,omitempty"`
 	AllowedActions    []string               `json:"allowed_actions,omitempty"`
+}
+
+// BandwidthPolicySpec defines scheduled download throttling windows delivered in the signed manifest.
+type BandwidthPolicySpec struct {
+	WindowStartHHMM    string `json:"window_start_hhmm,omitempty"`
+	WindowEndHHMM      string `json:"window_end_hhmm,omitempty"`
+	MaxBytesPerSec     int64  `json:"max_bytes_per_sec"`
+	BypassForEmergency bool   `json:"bypass_for_emergency"`
+	PauseOutsideWindow bool   `json:"pause_outside_window"`
+}
+
+// PowerScheduleSpec defines HDMI-CEC / DDC-CI wake/sleep automation pushed to the device supervisor.
+type PowerScheduleSpec struct {
+	Enabled      bool   `json:"enabled"`
+	WakeHHMM     string `json:"wake_hhmm,omitempty"`
+	SleepHHMM    string `json:"sleep_hhmm,omitempty"`
+	DaysOfWeek   []int  `json:"days_of_week,omitempty"`
+	DefaultInput string `json:"default_input,omitempty"`
 }
 
 // TemplateScheduleSpec describes recurring Dayparting/date rules for switching active Template.

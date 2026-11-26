@@ -419,4 +419,10 @@ export const api = {
     }),
   deleteTemplateSchedule: (id: string) =>
     request<void>(`/api/v1/template-schedules/${id}`, { method: 'DELETE' }),
+
+  // v1.5.0: Fleet Geocoding & Per-Device Audit Event Log
+  geocodeAddress: (q: string) =>
+    request<import('./types').GeocodeResult>(`/api/v1/fleet/geocode?q=${encodeURIComponent(q)}`),
+  listDeviceEvents: (deviceId: string) =>
+    request<AuditLog[]>(`/api/v1/devices/${deviceId}/events`),
 };

@@ -193,6 +193,17 @@ func (s *Server) handleWayfinderPWA(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	loc := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("locale")))
+	if loc != "it" && loc != "en" && loc != "ar" {
+		loc = strings.ToLower(strings.TrimSpace(rec.DefaultLocale))
+	}
+	if loc != "it" && loc != "en" && loc != "ar" {
+		loc = "it"
+	}
+	dir := "ltr"
+	if loc == "ar" {
+		dir = "rtl"
+	}
 	fromParam := r.URL.Query().Get("from")
 	toParam := r.URL.Query().Get("to")
 	accParam := r.URL.Query().Get("accessible") == "true" || r.URL.Query().Get("accessible") == "1"
@@ -200,7 +211,7 @@ func (s *Server) handleWayfinderPWA(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = fmt.Fprintf(w, `<!doctype html>
-<html lang="%s">
+<html lang="%s" dir="%s">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
@@ -210,57 +221,103 @@ func (s *Server) handleWayfinderPWA(w http.ResponseWriter, r *http.Request) {
     .card{background:#1e293b;border-radius:12px;padding:16px;margin-bottom:12px;border:1px solid #334155}
     select,button{width:100%%;padding:10px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#f8fafc;margin-top:8px}
     button{background:#2563eb;border:none;font-weight:600;cursor:pointer}
-    ol{padding-left:20px;line-height:1.6}
-    .badge{display:inline-block;padding:2px 8px;border-radius:999px;background:#0ea5e9;font-size:12px;margin-right:6px}
+    ol{padding-inline-start:20px;line-height:1.6}
+    .badge{display:inline-block;padding:2px 8px;border-radius:999px;background:#0ea5e9;font-size:12px;margin-inline-end:6px}
   </style>
 </head>
 <body>
   <div class="card">
-    <h2 style="margin:0 0 8px">%s</h2>
-    <span class="badge">WhySignage Mobile Wayfinder PWA</span>
-    <label style="display:block;margin-top:10px">Partenza: <select id="fromSel"></select></label>
-    <label style="display:block;margin-top:8px">Destinazione: <select id="toSel"></select></label>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+      <h2 style="margin:0">%s</h2>
+      <select id="locSel" style="width:auto;margin-top:0">
+        <option value="it">Italiano</option>
+        <option value="en">English</option>
+        <option value="ar">العربية</option>
+      </select>
+    </div>
+    <span class="badge" style="margin-top:8px">WhySignage Mobile Wayfinder PWA</span>
+    <label style="display:block;margin-top:10px"><span id="lblFrom">Partenza:</span> <select id="fromSel"></select></label>
+    <label style="display:block;margin-top:8px"><span id="lblTo">Destinazione:</span> <select id="toSel"></select></label>
     <label style="display:flex;align-items:center;gap:8px;margin-top:10px">
-      <input type="checkbox" id="accChk" style="width:auto" %s /> Percorso accessibile PMR / ascensori
+      <input type="checkbox" id="accChk" style="width:auto" %s /> <span id="lblAcc">Percorso accessibile PMR / ascensori</span>
     </label>
-    <button onclick="computeRoute()">Calcola Percorso</button>
+    <button id="btnCompute" onclick="computeRoute()">Calcola Percorso</button>
   </div>
   <div id="result" class="card">Seleziona partenza e destinazione.</div>
   <script>
     const building = %s;
+    const I18N = {
+      it: { from: 'Partenza:', to: 'Destinazione:', acc: 'Percorso accessibile PMR / ascensori', btn: 'Calcola Percorso', empty: 'Seleziona partenza e destinazione.', dist: 'Distanza:', err: 'Nessun percorso disponibile' },
+      en: { from: 'Start:', to: 'Destination:', acc: 'Accessible route (elevators/ramps)', btn: 'Find Route', empty: 'Select start and destination.', dist: 'Distance:', err: 'No route available' },
+      ar: { from: 'نقطة البداية:', to: 'الوجهة:', acc: 'مسار ميسر لذوي الهمم', btn: 'حساب المسار', empty: 'اختر نقطة البداية والوجهة.', dist: 'المسافة:', err: 'لا يوجد مسار متاح' }
+    };
+    let activeLocale = %q;
+    const locSel = document.getElementById('locSel');
     const fromSel = document.getElementById('fromSel');
     const toSel = document.getElementById('toSel');
-    for (const n of building.nodes) {
-      const o = new Option(n.label || n.id, n.id);
-      fromSel.add(o);
+    locSel.value = activeLocale;
+
+    function populateSelectors() {
+      const prevFrom = fromSel.value;
+      const prevTo = toSel.value;
+      fromSel.innerHTML = '';
+      toSel.innerHTML = '';
+      for (const n of building.nodes) {
+        fromSel.add(new Option(n.label || n.id, n.id));
+      }
+      for (const p of building.pois) {
+        const pname = (p.i18n_names && p.i18n_names[activeLocale]) || p.name;
+        toSel.add(new Option(pname, p.node_id));
+      }
+      if (prevFrom) fromSel.value = prevFrom;
+      if (prevTo) toSel.value = prevTo;
     }
-    for (const p of building.pois) {
-      const o = new Option(p.name, p.node_id);
-      toSel.add(o);
+
+    function applyLocale(nextLoc) {
+      activeLocale = I18N[nextLoc] ? nextLoc : 'it';
+      const dict = I18N[activeLocale];
+      document.documentElement.lang = activeLocale;
+      document.documentElement.dir = activeLocale === 'ar' ? 'rtl' : 'ltr';
+      document.getElementById('lblFrom').textContent = dict.from;
+      document.getElementById('lblTo').textContent = dict.to;
+      document.getElementById('lblAcc').textContent = dict.acc;
+      document.getElementById('btnCompute').textContent = dict.btn;
+      document.getElementById('result').textContent = dict.empty;
+      populateSelectors();
     }
+
+    locSel.addEventListener('change', () => {
+      applyLocale(locSel.value);
+      if (fromSel.value && toSel.value) computeRoute();
+    });
+
+    applyLocale(activeLocale);
     if (%q) fromSel.value = %q;
     if (%q) toSel.value = %q;
     async function computeRoute() {
+      const dict = I18N[activeLocale] || I18N.it;
       const resp = await fetch('/wayfinder/pwa/' + encodeURIComponent(building.id) + '/route', {
         method: 'POST',
         headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({from_node_id: fromSel.value, to_node_id: toSel.value, accessible_only: document.getElementById('accChk').checked})
+        body: JSON.stringify({from_node_id: fromSel.value, to_node_id: toSel.value, accessible_only: document.getElementById('accChk').checked, locale: activeLocale})
       });
       const data = await resp.json();
       const box = document.getElementById('result');
-      if (!resp.ok) { box.textContent = data.error || 'Nessun percorso disponibile'; return; }
-      box.innerHTML = '<strong>Distanza: ' + data.total_distance_m + 'm (~' + data.estimated_walk_sec + 's)</strong><ol>' +
+      if (!resp.ok) { box.textContent = data.error || dict.err; return; }
+      box.innerHTML = '<strong>' + dict.dist + ' ' + data.total_distance_m + 'm (~' + data.estimated_walk_sec + 's)</strong><ol>' +
         data.steps.map(s => '<li>' + s.instruction + '</li>').join('') + '</ol>';
     }
     if (%q && %q) computeRoute();
   </script>
 </body>
 </html>`,
-		html.EscapeString(rec.DefaultLocale),
+		html.EscapeString(loc),
+		html.EscapeString(dir),
 		html.EscapeString(rec.Name),
 		html.EscapeString(rec.Name),
 		map[bool]string{true: "checked", false: ""}[accParam],
 		string(graphJSON),
+		loc,
 		fromParam, fromParam, toParam, toParam, fromParam, toParam,
 	)
 }

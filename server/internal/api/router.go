@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -26,15 +27,16 @@ import (
 
 // Server exposes the HTTP + WebSocket API and embedded web dashboard.
 type Server struct {
-	repo         *db.Repository
-	cas          storage.CASStore
-	pairing      *pairing.Service
-	hub          *ws.Hub
-	notifier     *notify.Dispatcher
-	jwtSecret    []byte
-	loginLimiter *ipRateLimiter
-	logger       *slog.Logger
-	upgrader     websocket.Upgrader
+	repo           *db.Repository
+	cas            storage.CASStore
+	pairing        *pairing.Service
+	hub            *ws.Hub
+	notifier       *notify.Dispatcher
+	jwtSecret      []byte
+	loginLimiter   *ipRateLimiter
+	geocodeBaseURL string
+	logger         *slog.Logger
+	upgrader       websocket.Upgrader
 }
 
 // NewServer constructs an API Server instance.
@@ -42,19 +44,29 @@ func NewServer(repo *db.Repository, cas storage.CASStore, jwtSecret []byte, logg
 	if logger == nil {
 		logger = slog.Default()
 	}
+	geoBase := strings.TrimSpace(os.Getenv("GEOCODE_BASE_URL"))
+	if geoBase == "" {
+		geoBase = "https://nominatim.openstreetmap.org"
+	}
 	return &Server{
-		repo:         repo,
-		cas:          cas,
-		pairing:      pairing.NewService(repo),
-		hub:          ws.NewHub(repo, logger),
-		notifier:     notify.NewDispatcher(logger),
-		jwtSecret:    jwtSecret,
-		loginLimiter: newIPRateLimiter(15, time.Minute),
-		logger:       logger,
+		repo:           repo,
+		cas:            cas,
+		pairing:        pairing.NewService(repo),
+		hub:            ws.NewHub(repo, logger),
+		notifier:       notify.NewDispatcher(logger),
+		jwtSecret:      jwtSecret,
+		loginLimiter:   newIPRateLimiter(15, time.Minute),
+		geocodeBaseURL: strings.TrimRight(geoBase, "/"),
+		logger:         logger,
 		upgrader: websocket.Upgrader{
 			CheckOrigin: func(r *http.Request) bool { return true },
 		},
 	}
+}
+
+// SetGeocodeBaseURL overrides the geocoding upstream URL (primarily for unit tests).
+func (s *Server) SetGeocodeBaseURL(u string) {
+	s.geocodeBaseURL = strings.TrimRight(strings.TrimSpace(u), "/")
 }
 
 // Hub exposes the internal WebSocket hub to background workers.
@@ -123,6 +135,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerV12Routes(mux)
 	s.registerV13Routes(mux)
 	s.registerV14Routes(mux)
+	s.registerV15Routes(mux)
 
 	// Authenticated Device endpoints
 	mux.HandleFunc("GET /api/v1/device/manifest", s.requireDevice(false, s.handleDeviceManifest))
@@ -1118,6 +1131,56 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	var bwSpec *protocol.BandwidthPolicySpec
+	if bwPol, bwErr := s.repo.GetBandwidthPolicy(r.Context(), dev.WorkspaceID); bwErr == nil {
+		if bwPol.MaxBytesPerSec > 0 || bwPol.WindowStartHHMM != "" || bwPol.PauseOutsideWindow {
+			bwSpec = &protocol.BandwidthPolicySpec{
+				WindowStartHHMM:    bwPol.WindowStartHHMM,
+				WindowEndHHMM:      bwPol.WindowEndHHMM,
+				MaxBytesPerSec:     bwPol.MaxBytesPerSec,
+				BypassForEmergency: bwPol.BypassForEmergency,
+				PauseOutsideWindow: bwPol.PauseOutsideWindow,
+			}
+		}
+	}
+
+	var pwrSpec *protocol.PowerScheduleSpec
+	if rawPwr, pwrErr := s.repo.GetDevicePowerSchedule(r.Context(), dev.ID); pwrErr == nil && len(rawPwr) > 2 {
+		var pwrDTO struct {
+			Enabled      bool   `json:"enabled"`
+			WakeHHMM     string `json:"wake_hhmm"`
+			OnHHMM       string `json:"on_hhmm"`
+			SleepHHMM    string `json:"sleep_hhmm"`
+			OffHHMM      string `json:"off_hhmm"`
+			DaysOfWeek   []int  `json:"days_of_week"`
+			Days         []int  `json:"days"`
+			DefaultInput string `json:"default_input"`
+		}
+		if json.Unmarshal(rawPwr, &pwrDTO) == nil {
+			wake := pwrDTO.WakeHHMM
+			if wake == "" {
+				wake = pwrDTO.OnHHMM
+			}
+			sleep := pwrDTO.SleepHHMM
+			if sleep == "" {
+				sleep = pwrDTO.OffHHMM
+			}
+			days := pwrDTO.DaysOfWeek
+			if len(days) == 0 {
+				days = pwrDTO.Days
+			}
+			if pwrDTO.Enabled || wake != "" || sleep != "" {
+				pwrSpec = &protocol.PowerScheduleSpec{
+					Enabled:      pwrDTO.Enabled,
+					WakeHHMM:     wake,
+					SleepHHMM:    sleep,
+					DaysOfWeek:   days,
+					DefaultInput: pwrDTO.DefaultInput,
+				}
+			}
+		}
+	}
+
 	manifest := protocol.Manifest{
 		Version:           1,
 		ManifestID:        fmt.Sprintf("man-%d", time.Now().UTC().UnixMilli()),
@@ -1132,6 +1195,8 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		Assets:            assets,
 		ZoneOverrides:     zoneOverrides,
 		DeviceConfig:      devCfgSpec,
+		BandwidthPolicy:   bwSpec,
+		PowerSchedule:     pwrSpec,
 		Fallback: protocol.FallbackSpec{
 			Mode:  "built_in_brand",
 			Label: wsModel.Name,

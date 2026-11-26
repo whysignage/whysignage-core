@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.whysignage.helper</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/whysignage-helper</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/var/log/whysignage/helper.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/var/log/whysignage/helper.err.log</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HELPER_LISTEN_ADDR</key>
+    <string>127.0.0.1:47890</string>
+  </dict>
+</dict>
+</plist>

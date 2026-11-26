@@ -490,6 +490,41 @@ export const WayfinderEditorView: React.FC = () => {
                 </select>
               </label>
 
+              {(() => {
+                const activePoi = (graph?.pois ?? []).find((p) => p.id === toPoiId) ?? graph?.pois?.[0];
+                if (!activePoi || !graph) return null;
+                const setPoiLocaleName = (lang: string, val: string) => {
+                  setDraftGraph({
+                    ...graph,
+                    pois: graph.pois.map((item) =>
+                      item.id === activePoi.id
+                        ? { ...item, i18n_names: { ...(item.i18n_names ?? {}), [lang]: val } }
+                        : item
+                    ),
+                  });
+                };
+                return (
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5 space-y-1.5 text-xs">
+                    <div className="text-slate-400 font-semibold">Traduzioni POI ({activePoi.name})</div>
+                    <input
+                      aria-label="POI Nome Inglese"
+                      placeholder="Nome EN (es. Information Desk)"
+                      value={activePoi.i18n_names?.en ?? ''}
+                      onChange={(e) => setPoiLocaleName('en', e.target.value)}
+                      className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-white"
+                    />
+                    <input
+                      aria-label="POI Nome Arabo"
+                      dir="rtl"
+                      placeholder="Nome AR (es. مكتب المعلومات)"
+                      value={activePoi.i18n_names?.ar ?? ''}
+                      onChange={(e) => setPoiLocaleName('ar', e.target.value)}
+                      className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-white"
+                    />
+                  </div>
+                );
+              })()}
+
               <label className="flex items-center gap-2 text-slate-300 cursor-pointer">
                 <input
                   type="checkbox"

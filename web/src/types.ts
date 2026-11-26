@@ -328,6 +328,13 @@ export interface WayfinderPOI {
   name: string;
   category: string;
   description?: string;
+  i18n_names?: Record<string, string>;
+}
+
+export interface GeocodeResult {
+  lat: number;
+  lng: number;
+  display_name: string;
 }
 
 export interface WayfinderBuildingGraph {

@@ -389,6 +389,24 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                         </button>
                         <button
                           onClick={async () => {
+                            await api.sendDeviceCommand(d.id, 'display_on');
+                            onNotify('Comando HDMI-CEC Schermo ON inviato');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 px-2 py-1.5 text-xs font-semibold text-emerald-300"
+                        >
+                          Schermo ON
+                        </button>
+                        <button
+                          onClick={async () => {
+                            await api.sendDeviceCommand(d.id, 'display_off');
+                            onNotify('Comando HDMI-CEC Schermo OFF inviato');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 px-2 py-1.5 text-xs font-semibold text-amber-300"
+                        >
+                          Schermo OFF
+                        </button>
+                        <button
+                          onClick={async () => {
                             await api.revokeDevice(d.id);
                             await onRefresh();
                             onNotify('Dispositivo revocato istantaneamente');

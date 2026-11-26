@@ -1,5 +1,13 @@
 # Changelog — WhySignage Core
 
+## v1.5.0 (2026-11-26)
+### Chiusura End-to-End Specifica Tecnica: Manifest Power/Bandwidth, Geocoding Flotta, Log Errori, i18n RTL & Installer OS
+- **Manifest Esteso & Automazione Client (`pkg/protocol/manifest.go`, `router.go`):** Inclusione automatica di `bandwidth_policy` (finestra/banda) e `power_schedule` (normalizzato `wake_hhmm`/`sleep_hhmm`) nel manifest firmato Ed25519.
+- **Geocoding Indirizzi & Event Log Dispositivo (`v15_handlers.go`):** Nuovi endpoint `GET /api/v1/fleet/geocode` (OpenStreetMap Nominatim proxy configurabile) e `GET /api/v1/devices/{id}/events` con filtri per device su `audit_logs` (es. `TAMPER_DETECTED`).
+- **Wayfinder Mobile PWA Multilingua RTL (`phase3_handlers.go`):** Supporto `?locale=it|en|ar`, selettore lingua interattivo, layout `dir="rtl"` per arabo e traduzione dinamica dei POI (`i18n_names`).
+- **Web Console Completa (`TemplateEditorView.tsx`, `FleetMapView.tsx`, `DevicesView.tsx`, `WayfinderEditorView.tsx`):** Preset layout 1/2/3/4 zone con Undo/Redo, ricerca indirizzo geocoding, comandi manuali `Schermo ON/OFF` HDMI-CEC, pannello **Log Errori & Eventi Recenti** e editor traduzioni `EN`/`AR` sui POI Wayfinder.
+- **Servizi OS Nativi Supervisor:** Aggiunti manifesti [com.whysignage.helper.plist](deploy/launchd/com.whysignage.helper.plist) (`launchd` macOS) e [install-helper-service.ps1](deploy/windows/install-helper-service.ps1) (Windows Service).
+
 ## v1.4.0 (2026-11-26)
 ### Completamento Specifiche Tecniche: Template Dayparting, Pacchetti HTML5 Offline, Telemetria SoC & Analytics Wayfinder
 - **Template-Switching Dayparting (`007_v14.sql`, `v14_handlers.go`, `OverridesView.tsx`):** Endpoint `GET/POST/DELETE /api/v1/template-schedules`, propagazione di `extra_templates` + `template_schedules` nel manifest firmato, funzione deterministica `ResolveActiveTemplate` in `pkg/protocol` e pannello UI in `OverridesView.tsx`.

@@ -4,7 +4,7 @@ import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { api } from '../api';
 import { useI18n } from '../i18n';
-import type { FleetMapFeature, LiveFrameEvent, ScreenshotUpdateEvent } from '../types';
+import type { AuditLog, FleetMapFeature, LiveFrameEvent, ScreenshotUpdateEvent } from '../types';
 import { LiveScreenModal } from './LiveScreenModal';
 
 interface FleetMapViewProps {
@@ -36,6 +36,8 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
   const [lngInput, setLngInput] = useState('9.1900');
   const [locLabel, setLocLabel] = useState('');
   const [otaChannel, setOtaChannel] = useState('stable');
+  const [addrQuery, setAddrQuery] = useState('');
+  const [deviceEvents, setDeviceEvents] = useState<AuditLog[]>([]);
 
   const selected = features.find((f) => f.properties.device_id === selectedId) || features[0] || null;
 
@@ -45,6 +47,9 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
     setLatInput(String(selected.geometry.coordinates[1]));
     setLocLabel(selected.properties.location_label || '');
     setOtaChannel(selected.properties.ota_channel || 'stable');
+    (api.listDeviceEvents ? api.listDeviceEvents(selected.properties.device_id) : Promise.resolve([]))
+      .then((evs) => setDeviceEvents(evs))
+      .catch(() => setDeviceEvents([]));
     if (!canPreview) {
       setScreenshot(null);
       return;
@@ -329,10 +334,80 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
                 >
                   Attiva Override Immediato
                 </button>
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await api.sendDeviceCommand(selected.properties.device_id, 'display_on');
+                      onNotify('Comando HDMI-CEC Schermo ON inviato');
+                    }}
+                    className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 py-1 text-[11px] font-semibold text-emerald-300"
+                  >
+                    Schermo ON
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await api.sendDeviceCommand(selected.properties.device_id, 'display_off');
+                      onNotify('Comando HDMI-CEC Schermo OFF inviato');
+                    }}
+                    className="rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 py-1 text-[11px] font-semibold text-rose-300"
+                  >
+                    Schermo OFF
+                  </button>
+                </div>
+              </div>
+
+              {/* Recent Device Logs & Security Events */}
+              <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 space-y-1.5 text-xs">
+                <div className="font-semibold text-slate-300">Log Errori &amp; Eventi Recenti</div>
+                {deviceEvents.length === 0 ? (
+                  <p className="text-[11px] text-slate-500">Nessun evento recente registrato.</p>
+                ) : (
+                  <div className="space-y-1 max-h-28 overflow-y-auto">
+                    {deviceEvents.slice(0, 6).map((ev) => (
+                      <div key={ev.id} className="flex items-center justify-between text-[11px]">
+                        <span
+                          className={
+                            ev.severity === 'critical'
+                              ? 'text-rose-400 font-mono font-semibold'
+                              : 'text-slate-300 font-mono'
+                          }
+                        >
+                          [{ev.severity}] {ev.action}
+                        </span>
+                        <span className="text-slate-500">{ev.created_at?.slice(11, 19)}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* GPS & OTA Channel */}
               <div className="space-y-2 text-xs pt-2 border-t border-slate-800">
+                <div className="flex gap-1.5">
+                  <input
+                    aria-label="Cerca Indirizzo Geocoding"
+                    placeholder="Cerca indirizzo (es. Duomo Milano)"
+                    value={addrQuery}
+                    onChange={(e) => setAddrQuery(e.target.value)}
+                    className="flex-1 rounded bg-slate-950 border border-slate-700 px-2 py-1 text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!addrQuery.trim()) return;
+                      const res = await api.geocodeAddress(addrQuery.trim());
+                      setLatInput(String(res.lat));
+                      setLngInput(String(res.lng));
+                      setLocLabel(res.display_name || addrQuery.trim());
+                      onNotify(`Coordinate trovate: ${res.lat.toFixed(4)}, ${res.lng.toFixed(4)}`);
+                    }}
+                    className="rounded bg-slate-800 hover:bg-slate-700 px-2.5 py-1 font-semibold text-slate-200"
+                  >
+                    Cerca
+                  </button>
+                </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <label className="text-slate-400">Latitudine</label>
