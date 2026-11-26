@@ -1,0 +1,23 @@
+[Unit]
+Description=WhySignage LAN Edge Cache Proxy
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=whysignage
+Group=whysignage
+Environment=EDGECACHE_PORT=8090
+Environment=CACHE_DIR=/var/cache/whysignage-edge
+EnvironmentFile=-/etc/whysignage/edge-cache.env
+ExecStart=/usr/local/bin/whysignage-edge-cache
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/cache/whysignage-edge
+
+[Install]
+WantedBy=multi-user.target

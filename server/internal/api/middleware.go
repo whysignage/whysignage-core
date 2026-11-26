@@ -8,7 +8,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -56,11 +58,72 @@ func clientIP(r *http.Request) string {
 	return host
 }
 
+type ipRateLimiter struct {
+	mu      sync.Mutex
+	maxHits int
+	window  time.Duration
+	hits    map[string][]time.Time
+}
+
+func newIPRateLimiter(maxHits int, window time.Duration) *ipRateLimiter {
+	return &ipRateLimiter{
+		maxHits: maxHits,
+		window:  window,
+		hits:    make(map[string][]time.Time),
+	}
+}
+
+func (l *ipRateLimiter) Allow(ip string) bool {
+	now := time.Now().UTC()
+	cutoff := now.Add(-l.window)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	prev := l.hits[ip]
+	kept := prev[:0]
+	for _, ts := range prev {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	if len(kept) >= l.maxHits {
+		l.hits[ip] = kept
+		return false
+	}
+	l.hits[ip] = append(kept, now)
+	return true
+}
+
+func (s *Server) withSecurityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		if strings.HasPrefix(r.URL.Path, "/wayfinder/pwa/") {
+			w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+		} else {
+			w.Header().Set("X-Frame-Options", "DENY")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func (s *Server) withCORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
+		allowedRaw := strings.TrimSpace(os.Getenv("CORS_ALLOWED_ORIGINS"))
+		reqOrigin := r.Header.Get("Origin")
+		if allowedRaw == "" {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+		} else if reqOrigin != "" {
+			for _, allowed := range strings.Split(allowedRaw, ",") {
+				if strings.TrimSpace(allowed) == reqOrigin {
+					w.Header().Set("Access-Control-Allow-Origin", reqOrigin)
+					w.Header().Set("Vary", "Origin")
+					break
+				}
+			}
+		}
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Device-ID, X-Device-Timestamp, X-Device-Signature")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Device-ID, X-Device-Timestamp, X-Device-Signature, X-WhySignage-Timestamp, X-WhySignage-Nonce, X-WhySignage-Signature")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -88,6 +151,9 @@ func (s *Server) signJWT(u *db.User) (string, error) {
 
 func (s *Server) parseJWT(tokenStr string) (*UserClaims, error) {
 	tok, err := jwt.ParseWithClaims(tokenStr, &UserClaims{}, func(t *jwt.Token) (any, error) {
+		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
+			return nil, jwt.ErrTokenSignatureInvalid
+		}
 		return s.jwtSecret, nil
 	})
 	if err != nil {

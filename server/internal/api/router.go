@@ -26,14 +26,15 @@ import (
 
 // Server exposes the HTTP + WebSocket API and embedded web dashboard.
 type Server struct {
-	repo      *db.Repository
-	cas       storage.CASStore
-	pairing   *pairing.Service
-	hub       *ws.Hub
-	notifier  *notify.Dispatcher
-	jwtSecret []byte
-	logger    *slog.Logger
-	upgrader  websocket.Upgrader
+	repo         *db.Repository
+	cas          storage.CASStore
+	pairing      *pairing.Service
+	hub          *ws.Hub
+	notifier     *notify.Dispatcher
+	jwtSecret    []byte
+	loginLimiter *ipRateLimiter
+	logger       *slog.Logger
+	upgrader     websocket.Upgrader
 }
 
 // NewServer constructs an API Server instance.
@@ -42,13 +43,14 @@ func NewServer(repo *db.Repository, cas storage.CASStore, jwtSecret []byte, logg
 		logger = slog.Default()
 	}
 	return &Server{
-		repo:      repo,
-		cas:       cas,
-		pairing:   pairing.NewService(repo),
-		hub:       ws.NewHub(repo, logger),
-		notifier:  notify.NewDispatcher(logger),
-		jwtSecret: jwtSecret,
-		logger:    logger,
+		repo:         repo,
+		cas:          cas,
+		pairing:      pairing.NewService(repo),
+		hub:          ws.NewHub(repo, logger),
+		notifier:     notify.NewDispatcher(logger),
+		jwtSecret:    jwtSecret,
+		loginLimiter: newIPRateLimiter(15, time.Minute),
+		logger:       logger,
 		upgrader: websocket.Upgrader{
 			CheckOrigin: func(r *http.Request) bool { return true },
 		},
@@ -127,7 +129,7 @@ func (s *Server) Handler() http.Handler {
 	// Embedded Web Dashboard SPA
 	mux.Handle("/", webui.Handler())
 
-	return s.withCORS(mux)
+	return s.withSecurityHeaders(s.withCORS(mux))
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -217,6 +219,10 @@ func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
+	if s.loginLimiter != nil && !s.loginLimiter.Allow(clientIP(r)) {
+		writeError(w, http.StatusTooManyRequests, "too many login attempts, retry later")
+		return
+	}
 	var req struct {
 		Email    string `json:"email"`
 		Password string `json:"password"`

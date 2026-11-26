@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -298,6 +299,35 @@ func oidcConfigFromMap(m map[string]any) enterprise.OIDCConfig {
 	}
 }
 
+var (
+	oidcStatesMu sync.Mutex
+	oidcStates   = make(map[string]time.Time)
+)
+
+func recordOIDCState(state string) {
+	now := time.Now().UTC()
+	oidcStatesMu.Lock()
+	defer oidcStatesMu.Unlock()
+	for k, exp := range oidcStates {
+		if now.After(exp) {
+			delete(oidcStates, k)
+		}
+	}
+	oidcStates[state] = now.Add(10 * time.Minute)
+}
+
+func consumeOIDCState(state string) bool {
+	now := time.Now().UTC()
+	oidcStatesMu.Lock()
+	defer oidcStatesMu.Unlock()
+	exp, ok := oidcStates[state]
+	if !ok {
+		return false
+	}
+	delete(oidcStates, state)
+	return now.Before(exp)
+}
+
 func (s *Server) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 	prov, err := s.repo.GetSSOProvider(r.Context(), r.PathValue("id"))
 	if errors.Is(err, db.ErrNotFound) {
@@ -315,6 +345,7 @@ func (s *Server) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	recordOIDCState(prov.ID + ":" + state)
 	writeJSON(w, http.StatusOK, map[string]string{
 		"authorize_url": authURL,
 		"state":         state,
@@ -370,11 +401,38 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Code         string `json:"code"`
 		CodeVerifier string `json:"code_verifier"`
+		State        string `json:"state"`
+		IDToken      string `json:"id_token"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Code == "" {
-		writeError(w, http.StatusBadRequest, "code required")
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || (req.Code == "" && req.IDToken == "") {
+		writeError(w, http.StatusBadRequest, "code or id_token required")
 		return
 	}
+	if strings.TrimSpace(req.State) != "" && !consumeOIDCState(prov.ID+":"+strings.TrimSpace(req.State)) {
+		writeError(w, http.StatusUnauthorized, "invalid or replayed OIDC state")
+		return
+	}
+
+	if req.IDToken != "" {
+		if jwksURL, ok := prov.Config["jwks_url"].(string); ok && strings.TrimSpace(jwksURL) != "" {
+			resp, jErr := http.Get(strings.TrimSpace(jwksURL))
+			if jErr != nil || resp.StatusCode != http.StatusOK {
+				writeError(w, http.StatusUnauthorized, "failed fetching OIDC JWKS")
+				return
+			}
+			jwksRaw, _ := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
+			resp.Body.Close()
+			cfg := oidcConfigFromMap(prov.Config)
+			id, vErr := enterprise.VerifyIDTokenRS256(req.IDToken, jwksRaw, cfg.ClientID, time.Now().UTC())
+			if vErr != nil {
+				writeError(w, http.StatusUnauthorized, vErr.Error())
+				return
+			}
+			s.jitProvisionSSOUser(w, r, prov.WorkspaceID, id)
+			return
+		}
+	}
+
 	id, err := enterprise.ExchangeOIDCCode(r.Context(), nil, oidcConfigFromMap(prov.Config), req.Code, req.CodeVerifier)
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, err.Error())

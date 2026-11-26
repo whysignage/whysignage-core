@@ -1,0 +1,21 @@
+[Unit]
+Description=WhySignage Central Server
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=whysignage
+Group=whysignage
+EnvironmentFile=-/etc/whysignage/server.env
+ExecStart=/usr/local/bin/whysignage-server
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/whysignage
+
+[Install]
+WantedBy=multi-user.target

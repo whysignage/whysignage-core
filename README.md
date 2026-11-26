@@ -1,34 +1,22 @@
-# WhySignage Core (`whysignage-core`)
+# WhySignage Core (`whysignage-core`) — v1.0.0
 
-Backend centrale, Relay Rendezvous 3-Tier, Supervisor Daemon desktop, pacchetti Go condivisi e Web Dashboard responsive per **WhySignage — Open-Source Multi-Zone Digital Signage**.
+Piattaforma backend, Relay Rendezvous E2E, LAN Edge Cache, Supervisor Daemon e Web Dashboard (**AGPLv3**) per **WhySignage — Open-Source Multi-Zone Digital Signage**.
 
-## Architettura del Repository
+## Moduli Principali
+- [`pkg/`](./pkg): Librerie Go pure (`CGO_ENABLED=0`) per crittografia Ed25519/X25519, protocollo manifest & Epoch sync, CAS locale & S3 SigV4, throttling banda, NTP, Wazero WASM, Wayfinder A\* multi-piano, MQTT 3.1.1 Home Assistant, Data-Bound parser, Videowall Bezel e Enterprise SSO/JWKS/License.
+- [`server/`](./server): Server centrale SQLite/PostgreSQL con Zero-Trust Pairing, RBAC 6 ruoli, Approval Quorum, Trigger HMAC/CAP 1.2, Connettori Open-Source, Multi-Tenancy, White-Label, SSO (OIDC/SAML/LDAP), Plugin Store (14 plugin ufficiali), OTA firmato Ed25519 e `/metrics` Prometheus.
+- [`relay/`](./relay): Nodo Rendezvous E2E (`whysignage-relay`) con fair-use throttling Tier 1/2.
+- [`edgecache/`](./edgecache): Proxy LAN (`whysignage-edge-cache`) con CAS locale verificato e deduplicazione `singleflight`.
+- [`supervisor/`](./supervisor): Daemon client (`whysignage-helper`) con Pre-Playback Gate, watchdog, power HDMI-CEC/DDC-CI e OTA atomico A/B.
+- [`web/`](./web): Dashboard React + TypeScript + Tailwind CSS + Konva.js + MapLibre incorporata nel binario Go (`it`/`en`/`ar` RTL).
+- [`deploy/`](./deploy) & [`docs/`](./docs): Stack locale e produzione con TLS Caddy, PostgreSQL, MinIO S3, systemd e guida operativa.
 
-- [`pkg/`](./pkg): Pacchetti Go condivisi (`crypto`, `protocol`, `storage`, `ntp`, `plugin` Wazero WASM).
-- [`server/`](./server): Server centrale (`ghcr.io/whysignage/server`) con supporto SQLite (zero-config) e PostgreSQL, CAS SHA-256, firma manifest Ed25519, Zero-Trust Pairing e WebSocket real-time.
-- [`relay/`](./relay): Nodo Rendezvous/Relay E2E (`ghcr.io/whysignage/relay`) con P2P signaling e fair-use bandwidth throttling Tier 1/2.
-- [`supervisor/`](./supervisor): Daemon desktop (`whysignage-helper`) con cache HTTP locale, verifica integrità Pre-Playback SHA-256, sync NTP e watchdog anti-crash.
-- [`web/`](./web): Dashboard Web React + TypeScript + Tailwind CSS + Konva.js (Easy Mode + Pro Mode), compilata e incorporata direttamente nel binario del server.
-- [`deploy/`](./deploy): `Dockerfile.server`, `Dockerfile.relay`, `docker-compose.yml` e unit `systemd`.
-- [`docs/`](./docs): Specifica tecnica e Architectural Decision Records (ADR).
-
-## Avvio Rapido (Docker Compose)
-
+## Quickstart Sviluppo
 ```bash
-cd deploy
-docker compose up --build
-```
-La dashboard sarà disponibile su `http://localhost:8080`.
-
-## Sviluppo Locale
-
-```bash
-# 1. Compila la Web Dashboard incorporata
-cd web && npm install && npm run build && cd ..
-
-# 2. Esegui tutti i test Go con race detector
-go test -race ./pkg/... ./server/... ./relay/... ./supervisor/...
-
-# 3. Avvia il server centrale (SQLite zero-config)
+cd web && npm ci && npm run build && cd ..
+go test -race ./pkg/... ./server/... ./relay/... ./supervisor/... ./edgecache/...
 go run ./server/cmd/whysignage-server
 ```
+
+## Deploy Produzione (`docker-compose.prod.yml`)
+Vedi [`docs/PRODUCTION_DEPLOY.md`](./docs/PRODUCTION_DEPLOY.md).
