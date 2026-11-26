@@ -18,6 +18,158 @@ interface FleetMapViewProps {
 }
 
 const DEFAULT_CENTER: [number, number] = [9.19, 45.4642];
+export const DETAIL_LABEL_ZOOM = 11;
+export const CLUSTER_MAX_ZOOM = 15;
+
+export interface MapCluster {
+  lng: number;
+  lat: number;
+  items: FleetMapFeature[];
+  healthColor: 'green' | 'yellow' | 'red';
+}
+
+function projectToMercatorPx(lng: number, lat: number, zoom: number): { x: number; y: number } {
+  const clampedLat = Math.max(-85.05112878, Math.min(85.05112878, lat));
+  const scale = 256 * Math.pow(2, zoom);
+  const x = ((lng + 180) / 360) * scale;
+  const sinLat = Math.sin((clampedLat * Math.PI) / 180);
+  const y = (0.5 - Math.log((1 + sinLat) / (1 - sinLat)) / (4 * Math.PI)) * scale;
+  return { x, y };
+}
+
+function worstHealthColor(
+  a: 'green' | 'yellow' | 'red',
+  b: 'green' | 'yellow' | 'red'
+): 'green' | 'yellow' | 'red' {
+  if (a === 'red' || b === 'red') return 'red';
+  if (a === 'yellow' || b === 'yellow') return 'yellow';
+  return 'green';
+}
+
+export function buildMapClusters(
+  features: FleetMapFeature[],
+  zoom: number,
+  radiusPx = 44
+): MapCluster[] {
+  const valid = features.filter(
+    (f) => Number.isFinite(f.geometry.coordinates[0]) && Number.isFinite(f.geometry.coordinates[1])
+  );
+  if (zoom >= CLUSTER_MAX_ZOOM) {
+    return valid.map((f) => ({
+      lng: f.geometry.coordinates[0],
+      lat: f.geometry.coordinates[1],
+      items: [f],
+      healthColor: f.properties.health_color,
+    }));
+  }
+
+  const rSq = radiusPx * radiusPx;
+  const clusters: Array<MapCluster & { px: number; py: number; sumLng: number; sumLat: number }> = [];
+
+  for (const f of valid) {
+    const [lng, lat] = f.geometry.coordinates;
+    const pt = projectToMercatorPx(lng, lat, zoom);
+    let target: (typeof clusters)[number] | null = null;
+    for (const c of clusters) {
+      const dx = pt.x - c.px;
+      const dy = pt.y - c.py;
+      if (dx * dx + dy * dy <= rSq) {
+        target = c;
+        break;
+      }
+    }
+    if (target) {
+      target.items.push(f);
+      target.sumLng += lng;
+      target.sumLat += lat;
+      target.lng = target.sumLng / target.items.length;
+      target.lat = target.sumLat / target.items.length;
+      const nextPt = projectToMercatorPx(target.lng, target.lat, zoom);
+      target.px = nextPt.x;
+      target.py = nextPt.y;
+      target.healthColor = worstHealthColor(target.healthColor, f.properties.health_color);
+    } else {
+      clusters.push({
+        lng,
+        lat,
+        items: [f],
+        healthColor: f.properties.health_color,
+        px: pt.x,
+        py: pt.y,
+        sumLng: lng,
+        sumLat: lat,
+      });
+    }
+  }
+
+  return clusters.map(({ lng, lat, items, healthColor }) => ({ lng, lat, items, healthColor }));
+}
+
+function healthDotHex(color: 'green' | 'yellow' | 'red'): string {
+  return color === 'green' ? '#10b981' : color === 'yellow' ? '#f59e0b' : '#ef4444';
+}
+
+function createClusterBadgeElement(cluster: MapCluster, isSelected: boolean): HTMLButtonElement {
+  const count = cluster.items.length;
+  const size = count >= 10 ? 40 : count > 1 ? 36 : 32;
+  const names = cluster.items.slice(0, 5).map((f) => f.properties.name || f.properties.device_id);
+  const el = document.createElement('button');
+  el.type = 'button';
+  el.setAttribute('data-marker-kind', 'cluster-badge');
+  el.title = `${count} schermi: ${names.join(', ')}${count > 5 ? ` (+${count - 5})` : ''}`;
+  el.textContent = String(count);
+  el.style.width = `${size}px`;
+  el.style.height = `${size}px`;
+  el.style.borderRadius = '9999px';
+  el.style.display = 'flex';
+  el.style.alignItems = 'center';
+  el.style.justifyContent = 'center';
+  el.style.background = healthDotHex(cluster.healthColor);
+  el.style.border = isSelected ? '3px solid #818cf8' : '2px solid #ffffff';
+  el.style.boxShadow = isSelected
+    ? '0 0 0 3px rgba(99, 102, 241, 0.45), 0 4px 12px rgba(0,0,0,0.45)'
+    : '0 4px 12px rgba(0,0,0,0.45)';
+  el.style.color = '#ffffff';
+  el.style.fontSize = count >= 100 ? '11px' : '13px';
+  el.style.fontWeight = '700';
+  el.style.cursor = 'pointer';
+  return el;
+}
+
+function createDeviceDetailElement(f: FleetMapFeature, isSelected: boolean): HTMLButtonElement {
+  const el = document.createElement('button');
+  el.type = 'button';
+  el.setAttribute('data-marker-kind', 'device-detail');
+  el.title = `${f.properties.name}${f.properties.location_label ? ` — ${f.properties.location_label}` : ''}`;
+  el.style.display = 'inline-flex';
+  el.style.alignItems = 'center';
+  el.style.gap = '6px';
+  el.style.padding = '4px 9px';
+  el.style.borderRadius = '9999px';
+  el.style.background = isSelected ? 'rgba(49, 46, 129, 0.95)' : 'rgba(15, 23, 42, 0.92)';
+  el.style.border = isSelected ? '2px solid #818cf8' : '1px solid rgba(148, 163, 184, 0.5)';
+  el.style.color = '#ffffff';
+  el.style.fontSize = '11px';
+  el.style.fontWeight = '600';
+  el.style.cursor = 'pointer';
+  el.style.boxShadow = '0 4px 12px rgba(0,0,0,0.45)';
+  el.style.whiteSpace = 'nowrap';
+
+  const dot = document.createElement('span');
+  dot.style.width = '10px';
+  dot.style.height = '10px';
+  dot.style.borderRadius = '9999px';
+  dot.style.background = healthDotHex(f.properties.health_color);
+  dot.style.border = '1.5px solid #ffffff';
+  dot.style.flexShrink = '0';
+
+  const label = document.createElement('span');
+  label.textContent = f.properties.name || f.properties.device_id;
+
+  el.appendChild(dot);
+  el.appendChild(label);
+  return el;
+}
 
 function getInitialCenter(list: FleetMapFeature[]): { center: [number, number]; zoom: number } {
   const gpsFeat = list.find((f) => f.properties.has_gps) || list[0];
@@ -47,6 +199,7 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
   const lastCoordsKeyRef = useRef('');
 
   const [selectedId, setSelectedId] = useState<string>(features[0]?.properties.device_id ?? '');
+  const [mapZoom, setMapZoom] = useState<number>(() => getInitialCenter(features).zoom);
   const [screenshot, setScreenshot] = useState<{ image_b64: string; captured_at: string } | null>(null);
   const [streamingDevice, setStreamingDevice] = useState<{ id: string; name: string } | null>(null);
   const [latInput, setLatInput] = useState('45.4642');
@@ -78,6 +231,7 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
     } else if (typeof maybeMap.setCenter === 'function') {
       maybeMap.setCenter([lng, lat]);
     }
+    setMapZoom(zoom);
   }, []);
 
   const fitToFleet = useCallback(
@@ -89,7 +243,7 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
       if (valid.length === 0) return;
       if (valid.length === 1) {
         const [lng, lat] = valid[0].geometry.coordinates;
-        flyToCoords(map, lng, lat, valid[0].properties.has_gps ? 13 : 5);
+        flyToCoords(map, lng, lat, valid[0].properties.has_gps ? 13 : 4);
         return;
       }
       const BoundsCtor = (maplibregl as unknown as { LngLatBounds?: new () => maplibregl.LngLatBounds }).LngLatBounds;
@@ -159,49 +313,21 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
         maybeCtrlMap.addControl(new NavCtrl(), 'top-right');
       }
 
+      const syncZoom = () => {
+        const maybeGetZoom = (map as unknown as { getZoom?: () => number } | null)?.getZoom;
+        if (typeof maybeGetZoom === 'function') {
+          const z = maybeGetZoom.call(map);
+          if (Number.isFinite(z)) {
+            setMapZoom(Math.round(z * 2) / 2);
+          }
+        }
+      };
+      map.on('zoom', syncZoom);
+      map.on('zoomend', syncZoom);
+
       map.on('load', () => {
         if (!map) return;
-        map.addSource('fleet', {
-          type: 'geojson',
-          data: { type: 'FeatureCollection', features: featuresRef.current } as never,
-          cluster: true,
-          clusterMaxZoom: 14,
-          clusterRadius: 40,
-        });
-        map.addLayer({
-          id: 'clusters',
-          type: 'circle',
-          source: 'fleet',
-          filter: ['has', 'point_count'],
-          paint: {
-            'circle-color': '#6366f1',
-            'circle-radius': 18,
-          },
-        });
-        map.addLayer({
-          id: 'unclustered-point',
-          type: 'circle',
-          source: 'fleet',
-          filter: ['!', ['has', 'point_count']],
-          paint: {
-            'circle-color': [
-              'match',
-              ['get', 'health_color'],
-              'green',
-              '#10b981',
-              'yellow',
-              '#f59e0b',
-              '#ef4444',
-            ],
-            'circle-radius': 9,
-            'circle-stroke-width': 2,
-            'circle-stroke-color': '#ffffff',
-          },
-        });
-        map.on('click', 'unclustered-point', (e: maplibregl.MapLayerMouseEvent) => {
-          const id = e.features?.[0]?.properties?.device_id;
-          if (id) setSelectedId(String(id));
-        });
+        syncZoom();
         if (!lastCoordsKeyRef.current && featuresRef.current.length > 0) {
           lastCoordsKeyRef.current = featuresRef.current
             .map((f) => `${f.properties.device_id}:${f.geometry.coordinates[0]},${f.geometry.coordinates[1]}`)
@@ -228,9 +354,6 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
     const map = mapRef.current;
     if (!map) return;
 
-    const src = map.getSource?.('fleet') as { setData?: (data: unknown) => void } | undefined;
-    src?.setData?.({ type: 'FeatureCollection', features });
-
     markersRef.current.forEach((m) => m.remove());
     markersRef.current = [];
 
@@ -238,55 +361,45 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
       Marker?: new (opts?: { element?: HTMLElement }) => maplibregl.Marker;
     }).Marker;
     if (typeof MarkerCtor === 'function') {
-      for (const f of features) {
-        const [lng, lat] = f.geometry.coordinates;
-        if (!Number.isFinite(lng) || !Number.isFinite(lat)) continue;
+      const clusters = buildMapClusters(features, mapZoom);
+      for (const cluster of clusters) {
+        const isSel = cluster.items.some((f) => f.properties.device_id === selected?.properties.device_id);
+        const showDetailLabel = cluster.items.length === 1 && mapZoom >= DETAIL_LABEL_ZOOM;
 
-        const isSel = selected?.properties.device_id === f.properties.device_id;
-        const dotColor =
-          f.properties.health_color === 'green'
-            ? '#10b981'
-            : f.properties.health_color === 'yellow'
-            ? '#f59e0b'
-            : '#ef4444';
+        let el: HTMLButtonElement;
+        if (showDetailLabel) {
+          const single = cluster.items[0];
+          el = createDeviceDetailElement(single, isSel);
+          el.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            setSelectedId(single.properties.device_id);
+            flyToCoords(mapRef.current, cluster.lng, cluster.lat, Math.max(mapZoom, 13));
+          });
+        } else {
+          el = createClusterBadgeElement(cluster, isSel);
+          el.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            if (cluster.items.length === 1) {
+              const single = cluster.items[0];
+              setSelectedId(single.properties.device_id);
+              flyToCoords(mapRef.current, cluster.lng, cluster.lat, 13);
+            } else {
+              const allIdentical = cluster.items.every(
+                (f) =>
+                  Math.abs(f.geometry.coordinates[0] - cluster.lng) < 1e-5 &&
+                  Math.abs(f.geometry.coordinates[1] - cluster.lat) < 1e-5
+              );
+              if (allIdentical) {
+                setSelectedId(cluster.items[0].properties.device_id);
+                flyToCoords(mapRef.current, cluster.lng, cluster.lat, Math.min(mapZoom + 3, 15));
+              } else {
+                fitToFleet(mapRef.current, cluster.items);
+              }
+            }
+          });
+        }
 
-        const el = document.createElement('button');
-        el.type = 'button';
-        el.title = `${f.properties.name}${f.properties.location_label ? ` — ${f.properties.location_label}` : ''}`;
-        el.style.display = 'inline-flex';
-        el.style.alignItems = 'center';
-        el.style.gap = '6px';
-        el.style.padding = '4px 8px';
-        el.style.borderRadius = '9999px';
-        el.style.background = isSel ? 'rgba(49, 46, 129, 0.95)' : 'rgba(15, 23, 42, 0.92)';
-        el.style.border = isSel ? '2px solid #818cf8' : '1px solid rgba(148, 163, 184, 0.5)';
-        el.style.color = '#ffffff';
-        el.style.fontSize = '11px';
-        el.style.fontWeight = '600';
-        el.style.cursor = 'pointer';
-        el.style.boxShadow = '0 4px 12px rgba(0,0,0,0.45)';
-        el.style.whiteSpace = 'nowrap';
-
-        const dot = document.createElement('span');
-        dot.style.width = '10px';
-        dot.style.height = '10px';
-        dot.style.borderRadius = '9999px';
-        dot.style.background = dotColor;
-        dot.style.border = '1.5px solid #ffffff';
-        dot.style.flexShrink = '0';
-
-        const label = document.createElement('span');
-        label.textContent = f.properties.name || f.properties.device_id;
-
-        el.appendChild(dot);
-        el.appendChild(label);
-        el.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          setSelectedId(f.properties.device_id);
-          flyToCoords(mapRef.current, lng, lat, 13);
-        });
-
-        const marker = new MarkerCtor({ element: el }).setLngLat([lng, lat]).addTo(map);
+        const marker = new MarkerCtor({ element: el }).setLngLat([cluster.lng, cluster.lat]).addTo(map);
         markersRef.current.push(marker);
       }
     }
@@ -298,7 +411,7 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
       lastCoordsKeyRef.current = coordsKey;
       fitToFleet(map, features);
     }
-  }, [features, selected?.properties.device_id, fitToFleet, flyToCoords]);
+  }, [features, selected?.properties.device_id, mapZoom, fitToFleet, flyToCoords]);
 
   const colorBadge = (c: 'green' | 'yellow' | 'red') =>
     c === 'green'

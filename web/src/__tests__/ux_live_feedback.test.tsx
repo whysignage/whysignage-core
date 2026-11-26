@@ -3,16 +3,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api';
 import { DevicesView } from '../components/DevicesView';
 import { EasyModeView } from '../components/EasyModeView';
-import { FleetMapView } from '../components/FleetMapView';
+import { buildMapClusters, DETAIL_LABEL_ZOOM, FleetMapView } from '../components/FleetMapView';
 import { LiveScreenModal } from '../components/LiveScreenModal';
 import { PlaylistsView } from '../components/PlaylistsView';
 import { I18nProvider } from '../i18n';
 import type { Device, FleetMapFeature, MediaAsset, Playlist } from '../types';
 
-const { mapCtorSpy, markerSetLngLatSpy, markerAddToSpy } = vi.hoisted(() => ({
+const { mapCtorSpy, markerSetLngLatSpy, markerAddToSpy, markerElements } = vi.hoisted(() => ({
   mapCtorSpy: vi.fn(),
   markerSetLngLatSpy: vi.fn(),
   markerAddToSpy: vi.fn(),
+  markerElements: [] as HTMLElement[],
 }));
 
 vi.mock('maplibre-gl', () => ({
@@ -24,12 +25,14 @@ vi.mock('maplibre-gl', () => ({
       addSource: vi.fn(),
       addLayer: vi.fn(),
       getSource: vi.fn(),
+      getZoom: vi.fn(() => opts?.zoom ?? 4),
       flyTo: vi.fn(),
       fitBounds: vi.fn(),
       addControl: vi.fn(),
     };
   }),
-  Marker: vi.fn(() => {
+  Marker: vi.fn((opts?: { element?: HTMLElement }) => {
+    if (opts?.element) markerElements.push(opts.element);
     const inst = {
       setLngLat: (...args: unknown[]) => {
         markerSetLngLatSpy(...args);
@@ -296,5 +299,74 @@ describe('UX live fixes verification', () => {
       target: { value: 'inesistente' },
     });
     expect(screen.getByText('Nessuno schermo trovato.')).toBeInTheDocument();
+  });
+
+  it('groups nearby devices into numbered cluster badges when zoomed out and shows detail names when zoomed in', () => {
+    markerElements.length = 0;
+    const nearby: FleetMapFeature[] = [
+      {
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [-16.408584, 28.3173463] },
+        properties: {
+          device_id: 'dev-1',
+          name: 'Display Nord',
+          os_type: 'darwin',
+          status: 'online',
+          health_color: 'green',
+          warnings: [],
+          location_label: 'Güímar',
+          has_gps: true,
+          ota_channel: 'stable',
+          template_id: 'tpl-1',
+          last_heartbeat: '',
+          last_screenshot_at: '',
+          telemetry: {},
+        },
+      },
+      {
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [-16.409, 28.318] },
+        properties: {
+          device_id: 'dev-2',
+          name: 'Display Sud',
+          os_type: 'linux',
+          status: 'offline',
+          health_color: 'red',
+          warnings: [],
+          location_label: 'Güímar',
+          has_gps: true,
+          ota_channel: 'stable',
+          template_id: 'tpl-1',
+          last_heartbeat: '',
+          last_screenshot_at: '',
+          telemetry: {},
+        },
+      },
+    ];
+
+    const clustered = buildMapClusters(nearby, 6);
+    expect(clustered).toHaveLength(1);
+    expect(clustered[0].items).toHaveLength(2);
+    expect(clustered[0].healthColor).toBe('red');
+
+    const separated = buildMapClusters(nearby, 15);
+    expect(separated).toHaveLength(2);
+
+    // Zoomed out (has_gps: false -> zoom 4 < DETAIL_LABEL_ZOOM) renders numbered badge marker
+    expect(DETAIL_LABEL_ZOOM).toBe(11);
+    render(
+      <I18nProvider>
+        <FleetMapView
+          features={[{ ...nearby[0], properties: { ...nearby[0].properties, has_gps: false } }]}
+          canPreview={false}
+          canStream={false}
+          onRefresh={vi.fn().mockResolvedValue(undefined)}
+          onNotify={vi.fn()}
+        />
+      </I18nProvider>
+    );
+    const lastMarker = markerElements[markerElements.length - 1];
+    expect(lastMarker?.getAttribute('data-marker-kind')).toBe('cluster-badge');
+    expect(lastMarker?.textContent).toBe('1');
   });
 });
