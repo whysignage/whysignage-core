@@ -1,0 +1,42 @@
+replicaCount:
+  server: 1
+  relay: 1
+
+image:
+  server:
+    repository: ghcr.io/whysignage/server
+    tag: "1.2.0"
+    pullPolicy: IfNotPresent
+  relay:
+    repository: ghcr.io/whysignage/relay
+    tag: "1.2.0"
+    pullPolicy: IfNotPresent
+
+service:
+  serverPort: 8080
+  relayPort: 8090
+  type: ClusterIP
+
+ingress:
+  enabled: true
+  className: nginx
+  host: signage.example.com
+  tlsSecretName: whysignage-tls
+
+persistence:
+  enabled: true
+  size: 20Gi
+  storageClassName: ""
+
+config:
+  databaseUrl: "sqlite:///data/whysignage.db"
+  storageDriver: "local"
+  corsAllowedOrigins: ""
+  smtpHost: ""
+  smtpPort: "587"
+  smtpFrom: ""
+
+secrets:
+  jwtSecret: ""
+  smtpUser: ""
+  smtpPass: ""

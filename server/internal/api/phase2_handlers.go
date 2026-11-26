@@ -909,7 +909,10 @@ func (s *Server) handleTogglePlugin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUninstallPlugin(w http.ResponseWriter, r *http.Request) {
-	if err := s.repo.DeleteInstalledPlugin(r.Context(), r.PathValue("id")); err != nil {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	_ = s.repo.DeletePluginAssets(r.Context(), claims.WorkspaceID, id)
+	if err := s.repo.DeleteInstalledPlugin(r.Context(), id); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

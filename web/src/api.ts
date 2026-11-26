@@ -336,4 +336,35 @@ export const api = {
   getVideowallTiles: (id: string) =>
     request<{ wall: import('./types').WallLayout; tiles: import('./types').TileViewport[] }>(`/api/v1/videowalls/${id}/tiles`),
   deleteVideowall: (id: string) => request<void>(`/api/v1/videowalls/${id}`, { method: 'DELETE' }),
+
+  // v1.2.0: Device Remote Config, Plugin Assets/Registry, Reseller Quotas & Billing
+  getDeviceConfig: (id: string) =>
+    request<import('./types').DeviceConfig>(`/api/v1/devices/${id}/config`),
+  updateDeviceConfig: (id: string, cfg: Partial<import('./types').DeviceConfig>) =>
+    request<import('./types').DeviceConfig>(`/api/v1/devices/${id}/config`, {
+      method: 'PATCH',
+      body: JSON.stringify(cfg),
+    }),
+  getPluginAssetUrl: (pluginId: string, assetPath: string) => {
+    const clean = assetPath.replace(/^\/+/, '');
+    const tok = getStoredToken();
+    return `/api/v1/plugins/${encodeURIComponent(pluginId)}/assets/${clean}${tok ? `?token=${encodeURIComponent(tok)}` : ''}`;
+  },
+  verifyPluginRegistry: (envelope: Record<string, unknown>, trusted_public_key_b64 = '') =>
+    request<{ version: number; generated_at_utc: string; plugins: CatalogPlugin[] }>(
+      '/api/v1/plugins/registry/verify',
+      {
+        method: 'POST',
+        body: JSON.stringify({ envelope, trusted_public_key_b64 }),
+      }
+    ),
+  getTenantQuota: (id: string) =>
+    request<import('./types').TenantQuota>(`/api/v1/enterprise/tenants/${id}/quota`),
+  updateTenantQuota: (id: string, quota: Partial<import('./types').TenantQuota>) =>
+    request<import('./types').TenantQuota>(`/api/v1/enterprise/tenants/${id}/quota`, {
+      method: 'PUT',
+      body: JSON.stringify(quota),
+    }),
+  getBillingSummary: () =>
+    request<import('./types').BillingSummary>('/api/v1/enterprise/billing/summary'),
 };

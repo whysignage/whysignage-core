@@ -1,5 +1,13 @@
 # Changelog — WhySignage Core
 
+## v1.2.0 (2026-11-26)
+### Completamento Operativo, Distribuzione, Quotas & Plugin Registry
+- **Telemetria Hardware & Configurazione Remota (`server/internal/api/v12_handlers.go`, `005_v12.sql`):** Endpoint `POST /api/v1/device/telemetry`, `GET/PATCH /api/v1/devices/{id}/config` (`rotation_degrees`, `master_volume`, `bandwidth_kbps`) e propagazione nel manifest firmato Ed25519.
+- **Asset Plugin Persistenti, Sandboxed Iframe & Registry Firmato (`pkg/plugin/registry.go`):** Salvataggio in CAS di dashboard/widget HTML5 da `.ZIP`, serving autenticato e isolato CSP su `GET /api/v1/plugins/{id}/assets/{path...}` e `GET /api/v1/device/plugins/{id}/assets/{path...}`, e verifica registry Ed25519 su `POST /api/v1/plugins/registry/verify`.
+- **Polling Background iCal/CalDAV & OASIS CAP (`server/internal/workers/scheduler.go`):** Loop periodico automatico per regole trigger `ical`/`caldav` (Priorità 2) e feed XML/JSON `cap` (Priorità 1) con broadcast WebSocket.
+- **Portali & Quote Commerciali Rivenditori:** Tabella `tenant_quotas`, enforcement HTTP `402 QUOTA_EXCEEDED` su `max_devices` e `max_storage_mb`, API `/api/v1/enterprise/tenants/{id}/quota` + `/api/v1/enterprise/billing/summary` e pannelli dedicati nella Web Dashboard (`PluginStoreView`, `DevicesView`, `EnterpriseView`).
+- **Distribuzione & Release CI/CD:** Helm Chart Kubernetes ([deploy/helm/whysignage/](deploy/helm/whysignage/)), Auto-Installer Linux one-liner ([deploy/install-linux.sh](deploy/install-linux.sh)) e pipeline tag release ([.github/workflows/release.yml](.github/workflows/release.yml)).
+
 ## v1.1.0 (2026-11-26)
 ### Completamento Funzionale Completo (Zero Placeholder)
 - **Background Workers (`server/internal/workers`):** Scheduler asincrono integrato nel server per auto-polling dei datasource DataBound (JSON/CSV/RSS) e loop trigger MQTT real-time con broadcast WebSocket.

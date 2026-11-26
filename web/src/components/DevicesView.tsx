@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Copy, Lock, LockOpen, QrCode, ShieldCheck, Trash2, UserX } from 'lucide-react';
+import { Copy, Lock, LockOpen, QrCode, ShieldCheck, SlidersHorizontal, Trash2, UserX } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { api } from '../api';
-import type { Device, DeviceGroup, EnrollmentTokenInfo, Template, Workspace } from '../types';
+import type { Device, DeviceConfig, DeviceGroup, EnrollmentTokenInfo, Template, Workspace } from '../types';
 
 interface DevicesViewProps {
   workspace: Workspace | null;
@@ -30,6 +30,13 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
   const [assignTemplateId, setAssignTemplateId] = useState('');
   const [createdToken, setCreatedToken] = useState<{ token: string; qr_payload: string } | null>(null);
   const [nowMs, setNowMs] = useState(Date.now());
+  const [editingCfgDeviceId, setEditingCfgDeviceId] = useState<string | null>(null);
+  const [cfgDraft, setCfgDraft] = useState<DeviceConfig>({
+    device_id: '',
+    rotation_degrees: 0,
+    master_volume: 100,
+    bandwidth_kbps: 0,
+  });
 
   useEffect(() => {
     const t = setInterval(() => setNowMs(Date.now()), 1000);
@@ -292,22 +299,105 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                     </select>
 
                     {d.pairing_status !== 'revoked' && (
-                      <button
-                        onClick={async () => {
-                          await api.revokeDevice(d.id);
-                          await onRefresh();
-                          onNotify('Dispositivo revocato istantaneamente');
-                        }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-1.5 text-xs font-semibold text-rose-300"
-                      >
-                        <UserX className="w-3.5 h-3.5" />
-                        Revoca
-                      </button>
+                      <>
+                        <button
+                          onClick={async () => {
+                            if (editingCfgDeviceId === d.id) {
+                              setEditingCfgDeviceId(null);
+                              return;
+                            }
+                            const loaded = await api.getDeviceConfig(d.id).catch(() => ({
+                              device_id: d.id,
+                              rotation_degrees: 0 as const,
+                              master_volume: 100,
+                              bandwidth_kbps: 0,
+                            }));
+                            setCfgDraft(loaded);
+                            setEditingCfgDeviceId(d.id);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-sky-500/30 bg-sky-500/10 hover:bg-sky-500/20 px-2.5 py-1.5 text-xs font-semibold text-sky-300"
+                        >
+                          <SlidersHorizontal className="w-3.5 h-3.5" />
+                          Config Remota
+                        </button>
+                        <button
+                          onClick={async () => {
+                            await api.revokeDevice(d.id);
+                            await onRefresh();
+                            onNotify('Dispositivo revocato istantaneamente');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-1.5 text-xs font-semibold text-rose-300"
+                        >
+                          <UserX className="w-3.5 h-3.5" />
+                          Revoca
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>
               );
             })}
+            {editingCfgDeviceId && (
+              <div className="rounded-xl border border-sky-500/30 bg-slate-950 p-3.5 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end text-xs">
+                <label className="block">
+                  <span className="text-slate-400">Rotazione Schermo</span>
+                  <select
+                    aria-label="Rotazione Schermo"
+                    value={cfgDraft.rotation_degrees}
+                    onChange={(e) =>
+                      setCfgDraft({
+                        ...cfgDraft,
+                        rotation_degrees: Number(e.target.value) as DeviceConfig['rotation_degrees'],
+                      })
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+                  >
+                    <option value={0}>0°</option>
+                    <option value={90}>90°</option>
+                    <option value={180}>180°</option>
+                    <option value={270}>270°</option>
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="text-slate-400">Volume Master (%)</span>
+                  <input
+                    aria-label="Volume Master"
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={cfgDraft.master_volume}
+                    onChange={(e) => setCfgDraft({ ...cfgDraft, master_volume: Number(e.target.value) })}
+                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-slate-400">Limite Banda (kbps)</span>
+                  <input
+                    aria-label="Limite Banda"
+                    type="number"
+                    min={0}
+                    value={cfgDraft.bandwidth_kbps}
+                    onChange={(e) => setCfgDraft({ ...cfgDraft, bandwidth_kbps: Number(e.target.value) })}
+                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+                  />
+                </label>
+                <button
+                  onClick={async () => {
+                    await api.updateDeviceConfig(editingCfgDeviceId, {
+                      rotation_degrees: cfgDraft.rotation_degrees,
+                      master_volume: cfgDraft.master_volume,
+                      bandwidth_kbps: cfgDraft.bandwidth_kbps,
+                    });
+                    setEditingCfgDeviceId(null);
+                    await onRefresh();
+                    onNotify('Configurazione remota salvata e inviata al player');
+                  }}
+                  className="rounded-lg bg-sky-600 hover:bg-sky-500 px-3 py-2 font-semibold text-white"
+                >
+                  Salva Config
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>

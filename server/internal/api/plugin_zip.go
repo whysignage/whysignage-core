@@ -7,8 +7,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"mime"
 	"net/http"
 	"path"
+	"path/filepath"
 	"strings"
 
 	"github.com/whysignage/whysignage-core/pkg/plugin"
@@ -71,9 +73,11 @@ func (s *Server) handleUploadPluginZip(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	wasmEntry := ""
 	wasmSHA := ""
 	if man.Layers.BackendWASM != nil {
 		ep := path.Clean(strings.TrimLeft(man.Layers.BackendWASM.Entrypoint, "/"))
+		wasmEntry = ep
 		wasmBytes, hasWASM := files[ep]
 		if !hasWASM {
 			writeError(w, http.StatusBadRequest, "missing wasm entrypoint in zip: "+ep)
@@ -96,6 +100,28 @@ func (s *Server) handleUploadPluginZip(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		wasmSHA = meta.SHA256
+	}
+
+	_ = s.repo.DeletePluginAssets(r.Context(), claims.WorkspaceID, man.ID)
+	for relPath, content := range files {
+		if relPath == "plugin.json" || (wasmEntry != "" && relPath == wasmEntry) {
+			continue
+		}
+		meta, err := s.cas.Put(r.Context(), bytes.NewReader(content))
+		if err != nil {
+			continue
+		}
+		mimeType := mime.TypeByExtension(strings.ToLower(filepath.Ext(relPath)))
+		if mimeType == "" {
+			mimeType = "application/octet-stream"
+		}
+		_ = s.repo.UpsertPluginAsset(r.Context(), &db.PluginAsset{
+			WorkspaceID: claims.WorkspaceID,
+			PluginID:    man.ID,
+			AssetPath:   relPath,
+			SHA256:      meta.SHA256,
+			MimeType:    mimeType,
+		})
 	}
 
 	installed := &db.InstalledPlugin{

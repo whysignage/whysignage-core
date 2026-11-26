@@ -21,8 +21,16 @@ type Manifest struct {
 	Playlists      []PlaylistSpec     `json:"playlists"`
 	Assets         []AssetSpec        `json:"assets"`
 	ZoneOverrides  []ZoneOverrideSpec `json:"zone_overrides,omitempty"`
+	DeviceConfig   *DeviceConfigSpec  `json:"device_config,omitempty"`
 	Fallback       FallbackSpec       `json:"fallback,omitempty"`
 	AllowedActions []string           `json:"allowed_actions,omitempty"`
+}
+
+// DeviceConfigSpec describes remote hardware and network configuration pushed to a device.
+type DeviceConfigSpec struct {
+	RotationDegrees int `json:"rotation_degrees"`
+	MasterVolume    int `json:"master_volume"`
+	BandwidthKbps   int `json:"bandwidth_kbps"`
 }
 
 // ZoneOverrideSpec represents a Priority 1 (Emergency), 2 (Trigger), or 3 (Timed Slot) zone interruption.

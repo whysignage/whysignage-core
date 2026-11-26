@@ -119,6 +119,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerPhase2Routes(mux)
 	s.registerPhase3Routes(mux)
 	s.registerPhase4Routes(mux)
+	s.registerV12Routes(mux)
 
 	// Authenticated Device endpoints
 	mux.HandleFunc("GET /api/v1/device/manifest", s.requireDevice(false, s.handleDeviceManifest))
@@ -424,6 +425,12 @@ func (s *Server) handleApproveDevice(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
+	if q, err := s.repo.GetTenantQuota(r.Context(), claims.WorkspaceID); err == nil && q.MaxDevices > 0 {
+		if approvedCount, cntErr := s.repo.CountApprovedDevices(r.Context(), claims.WorkspaceID); cntErr == nil && approvedCount >= q.MaxDevices {
+			writeError(w, http.StatusPaymentRequired, "QUOTA_EXCEEDED: max_devices limit reached")
+			return
+		}
+	}
 	dev, err := s.pairing.ApproveDevice(r.Context(), claims.UserID, id, req)
 	if err != nil {
 		switch {
@@ -630,6 +637,14 @@ func (s *Server) handleUploadMedia(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if q, err := s.repo.GetTenantQuota(r.Context(), claims.WorkspaceID); err == nil && q.MaxStorageMB > 0 {
+		if usedBytes, usedErr := s.repo.GetWorkspaceStorageBytes(r.Context(), claims.WorkspaceID); usedErr == nil {
+			if usedBytes+blobMeta.SizeBytes > int64(q.MaxStorageMB)*1024*1024 {
+				writeError(w, http.StatusPaymentRequired, "QUOTA_EXCEEDED: max_storage_mb limit reached")
+				return
+			}
+		}
 	}
 
 	mimeType := header.Header.Get("Content-Type")
@@ -1045,6 +1060,15 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		playlists = []protocol.PlaylistSpec{}
 	}
 
+	var devCfgSpec *protocol.DeviceConfigSpec
+	if devCfg, cfgErr := s.repo.GetDeviceConfig(r.Context(), dev.ID); cfgErr == nil {
+		devCfgSpec = &protocol.DeviceConfigSpec{
+			RotationDegrees: devCfg.RotationDegrees,
+			MasterVolume:    devCfg.MasterVolume,
+			BandwidthKbps:   devCfg.BandwidthKbps,
+		}
+	}
+
 	manifest := protocol.Manifest{
 		Version:       1,
 		ManifestID:    fmt.Sprintf("man-%d", time.Now().UTC().UnixMilli()),
@@ -1056,6 +1080,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		Playlists:     playlists,
 		Assets:        assets,
 		ZoneOverrides: zoneOverrides,
+		DeviceConfig:  devCfgSpec,
 		Fallback: protocol.FallbackSpec{
 			Mode:  "built_in_brand",
 			Label: wsModel.Name,

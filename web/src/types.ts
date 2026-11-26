@@ -184,6 +184,7 @@ export interface InstalledPlugin {
   license: string;
   verified_official: boolean;
   enabled: boolean;
+  manifest_json?: string;
   config_json: string;
   installed_at: string;
 }
@@ -512,4 +513,46 @@ export interface TileViewport {
   crop_h: number;
   total_canvas_width_mm: number;
   total_canvas_height_mm: number;
+}
+
+export interface DeviceConfig {
+  device_id: string;
+  rotation_degrees: 0 | 90 | 180 | 270;
+  master_volume: number;
+  bandwidth_kbps: number;
+  updated_at?: string;
+}
+
+export interface TenantQuota {
+  workspace_id: string;
+  plan_tier: string;
+  max_devices: number;
+  max_storage_mb: number;
+  max_users: number;
+  monthly_price_cents: number;
+  billing_email: string;
+  billing_status: string;
+  updated_at?: string;
+}
+
+export interface BillingTenantRow {
+  workspace_id: string;
+  name: string;
+  server_id: string;
+  plan_tier: string;
+  device_count: number;
+  max_devices: number;
+  storage_used_mb: number;
+  max_storage_mb: number;
+  user_count: number;
+  max_users: number;
+  monthly_price_cents: number;
+  billing_email: string;
+  billing_status: string;
+}
+
+export interface BillingSummary {
+  total_tenants: number;
+  total_mrr_cents: number;
+  tenants: BillingTenantRow[];
 }

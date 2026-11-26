@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { BadgeCheck, Download, Package, Search, Trash2 } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { BadgeCheck, Download, Package, Search, Settings, Trash2, X } from 'lucide-react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import type { CatalogPlugin, InstalledPlugin } from '../types';
@@ -20,6 +20,45 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
   const { t } = useI18n();
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('all');
+  const [configPlugin, setConfigPlugin] = useState<{
+    plugin: InstalledPlugin;
+    entrypoint: string;
+    heightPx: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!configPlugin) return;
+    const onMessage = async (ev: MessageEvent) => {
+      if (ev.data && typeof ev.data === 'object' && ev.data.type === 'whysignage:save_config') {
+        await api.updatePluginConfig(configPlugin.plugin.id, ev.data.config || {});
+        await onRefresh();
+        onNotify(`Configurazione plugin ${configPlugin.plugin.name} salvata`);
+        setConfigPlugin(null);
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [configPlugin, onRefresh, onNotify]);
+
+  const getDashboardLayer = (p: InstalledPlugin): { entrypoint: string; heightPx: number } | null => {
+    let manifest: Record<string, unknown> | undefined;
+    if (p.manifest_json) {
+      try {
+        manifest = JSON.parse(p.manifest_json) as Record<string, unknown>;
+      } catch {
+        manifest = undefined;
+      }
+    }
+    if (!manifest) {
+      manifest = catalog.find((c) => c.id === p.id)?.manifest;
+    }
+    const layers = (manifest?.layers as Record<string, unknown> | undefined) || undefined;
+    const dash = (layers?.dashboard_ui as Record<string, unknown> | undefined) || undefined;
+    const entrypoint = typeof dash?.entrypoint === 'string' ? dash.entrypoint : '';
+    if (!entrypoint) return null;
+    const heightPx = typeof dash?.height_px === 'number' && dash.height_px > 120 ? dash.height_px : 320;
+    return { entrypoint, heightPx };
+  };
 
   const installedIds = new Set(installed.map((p) => p.id));
 
@@ -141,28 +180,77 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
       {installed.length > 0 && (
         <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-2">
           <h3 className="text-sm font-semibold text-white">Plugin Installati ({installed.length})</h3>
-          {installed.map((p) => (
-            <div
-              key={p.id}
-              className="flex items-center justify-between rounded-lg bg-slate-950/70 px-3 py-2 text-xs"
-            >
+          {installed.map((p) => {
+            const dashLayer = getDashboardLayer(p);
+            return (
+              <div
+                key={p.id}
+                className="flex items-center justify-between rounded-lg bg-slate-950/70 px-3 py-2 text-xs"
+              >
+                <div>
+                  <span className="font-semibold text-white">{p.name}</span>
+                  <span className="ml-2 font-mono text-slate-400">v{p.version}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  {dashLayer && (
+                    <button
+                      onClick={() =>
+                        setConfigPlugin({
+                          plugin: p,
+                          entrypoint: dashLayer.entrypoint,
+                          heightPx: dashLayer.heightPx,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-300"
+                    >
+                      <Settings className="w-3 h-3" />
+                      Configura UI
+                    </button>
+                  )}
+                  <button
+                    onClick={async () => {
+                      await api.togglePlugin(p.id, !p.enabled);
+                      await onRefresh();
+                    }}
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                      p.enabled ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    {p.enabled ? 'Attivo' : 'Disabilitato'}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {configPlugin && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4">
+          <div className="w-full max-w-2xl rounded-2xl border border-slate-800 bg-slate-900 p-4 space-y-3">
+            <div className="flex items-center justify-between">
               <div>
-                <span className="font-semibold text-white">{p.name}</span>
-                <span className="ml-2 font-mono text-slate-400">v{p.version}</span>
+                <h4 className="font-semibold text-white text-sm">
+                  Impostazioni Plugin — {configPlugin.plugin.name}
+                </h4>
+                <p className="text-[11px] font-mono text-slate-400">{configPlugin.entrypoint}</p>
               </div>
               <button
-                onClick={async () => {
-                  await api.togglePlugin(p.id, !p.enabled);
-                  await onRefresh();
-                }}
-                className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                  p.enabled ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'
-                }`}
+                aria-label="Chiudi Configurazione Plugin"
+                onClick={() => setConfigPlugin(null)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
               >
-                {p.enabled ? 'Attivo' : 'Disabilitato'}
+                <X className="w-4 h-4" />
               </button>
             </div>
-          ))}
+            <iframe
+              title={`Configurazione ${configPlugin.plugin.name}`}
+              sandbox="allow-scripts"
+              src={api.getPluginAssetUrl(configPlugin.plugin.id, configPlugin.entrypoint)}
+              style={{ height: `${configPlugin.heightPx}px` }}
+              className="w-full rounded-xl border border-slate-800 bg-slate-950"
+            />
+          </div>
         </div>
       )}
     </div>
