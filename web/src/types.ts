@@ -8,6 +8,7 @@ export interface Workspace {
   server_pub_x25519: string;
   pairing_window_until?: string;
   max_pending_devices: number;
+  kiosk_password_set?: boolean;
   created_at: string;
 }
 
@@ -36,6 +37,7 @@ export interface DeviceGroup {
   workspace_id: string;
   name: string;
   description: string;
+  kiosk_password_set?: boolean;
   created_at: string;
 }
 
@@ -71,7 +73,10 @@ export type TransitionType =
   | 'cover'
   | 'wipe'
   | 'zoom'
-  | 'flip';
+  | 'flip'
+  | 'cube'
+  | 'iris'
+  | 'blur';
 
 export type TransitionDirection = 'left' | 'right' | 'up' | 'down';
 
@@ -577,6 +582,7 @@ export interface DeviceConfig {
   force_template_resolution?: boolean;
   display_fit?: 'contain' | 'cover' | 'fill';
   letterbox_color?: string;
+  kiosk_password_set?: boolean;
   updated_at?: string;
 }
 

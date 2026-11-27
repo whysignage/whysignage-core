@@ -803,3 +803,164 @@ func TestDeviceResolutionTelemetryAndDisplayFitConfig(t *testing.T) {
 		t.Fatalf("expected resolution/fit config in signed manifest, got %+v", man.DeviceConfig)
 	}
 }
+
+func TestHierarchicalRemoteKioskUnlockPasswordAndSecurity(t *testing.T) {
+	h, _, wsModel := newTestServer(t)
+	adminToken := setupAdminToken(t, h)
+	devID, devPriv := pairTestDevice(t, h, adminToken, wsModel.ServerID, "Kiosk Password Display")
+
+	// 0. Crypto helper unit sanity
+	directHash, err := wscrypto.HashKioskPassword("segreto123")
+	if err != nil {
+		t.Fatalf("HashKioskPassword failed: %v", err)
+	}
+	if !wscrypto.VerifyKioskPassword("segreto123", directHash) {
+		t.Fatal("expected VerifyKioskPassword to match")
+	}
+	if wscrypto.VerifyKioskPassword("sbagliata", directHash) {
+		t.Fatal("expected VerifyKioskPassword to reject wrong password")
+	}
+
+	// 1. Assign a template first so we can verify PATCH device group_id does not wipe template_id
+	tplRec := doJSON(t, h, http.MethodPost, "/api/v1/templates", adminToken, map[string]any{
+		"name":   "Kiosk Tpl",
+		"width":  1920,
+		"height": 1080,
+		"zones":  []any{},
+	})
+	var tpl db.Template
+	_ = json.Unmarshal(tplRec.Body.Bytes(), &tpl)
+	_ = doJSON(t, h, http.MethodPatch, "/api/v1/devices/"+devID, adminToken, map[string]any{
+		"template_id": tpl.ID,
+	})
+
+	fetchManifestHash := func() string {
+		manRec := doDeviceSigned(t, h, http.MethodGet, "/api/v1/device/manifest", devID, devPriv, nil)
+		if manRec.Code != http.StatusOK {
+			t.Fatalf("manifest fetch failed: %d %s", manRec.Code, manRec.Body.String())
+		}
+		var env protocol.SignedManifestEnvelope
+		_ = json.Unmarshal(manRec.Body.Bytes(), &env)
+		rawMan, _ := base64.StdEncoding.DecodeString(env.ManifestBytesB64)
+		var man protocol.Manifest
+		_ = json.Unmarshal(rawMan, &man)
+		if man.DeviceConfig == nil {
+			t.Fatal("expected non-nil device_config in manifest")
+		}
+		return man.DeviceConfig.KioskUnlockPasswordHash
+	}
+
+	// Initially no password hash
+	if got := fetchManifestHash(); got != "" {
+		t.Fatalf("expected empty kiosk password hash initially, got %q", got)
+	}
+
+	// 2. Reject short password (< 4 chars)
+	shortWs := doJSON(t, h, http.MethodPatch, "/api/v1/workspace", adminToken, map[string]any{
+		"kiosk_unlock_password": "123",
+	})
+	if shortWs.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for short workspace kiosk password, got %d", shortWs.Code)
+	}
+
+	// 3. Workspace-wide ("all") password propagates to device manifest without leaking plaintext/hash on admin JSON
+	wsRec := doJSON(t, h, http.MethodPatch, "/api/v1/workspace", adminToken, map[string]any{
+		"kiosk_unlock_password": "all-pass-1",
+	})
+	if wsRec.Code != http.StatusOK {
+		t.Fatalf("workspace update failed: %d %s", wsRec.Code, wsRec.Body.String())
+	}
+	if strings.Contains(wsRec.Body.String(), "all-pass-1") || strings.Contains(wsRec.Body.String(), "sha256$") {
+		t.Fatalf("admin workspace JSON must never expose plaintext or hash: %s", wsRec.Body.String())
+	}
+	var wsResp db.Workspace
+	_ = json.Unmarshal(wsRec.Body.Bytes(), &wsResp)
+	if !wsResp.KioskPasswordSet {
+		t.Fatal("expected workspace kiosk_password_set=true")
+	}
+	wsHash := fetchManifestHash()
+	if !wscrypto.VerifyKioskPassword("all-pass-1", wsHash) {
+		t.Fatalf("expected manifest to carry workspace password hash, got %q", wsHash)
+	}
+
+	// 4. Create group, assign device to group (without wiping template_id), and verify group overrides workspace
+	grpRec := doJSON(t, h, http.MethodPost, "/api/v1/groups", adminToken, map[string]any{
+		"name":                  "Vetrine",
+		"description":           "Piano terra",
+		"kiosk_unlock_password": "group-pass-2",
+	})
+	if grpRec.Code != http.StatusCreated {
+		t.Fatalf("create group failed: %d %s", grpRec.Code, grpRec.Body.String())
+	}
+	var grp db.DeviceGroup
+	_ = json.Unmarshal(grpRec.Body.Bytes(), &grp)
+	if !grp.KioskPasswordSet {
+		t.Fatal("expected group kiosk_password_set=true")
+	}
+
+	patchDev := doJSON(t, h, http.MethodPatch, "/api/v1/devices/"+devID, adminToken, map[string]any{
+		"group_id": grp.ID,
+	})
+	if patchDev.Code != http.StatusOK {
+		t.Fatalf("patch device group failed: %d %s", patchDev.Code, patchDev.Body.String())
+	}
+	var patchedDev db.Device
+	_ = json.Unmarshal(patchDev.Body.Bytes(), &patchedDev)
+	if patchedDev.TemplateID != tpl.ID || patchedDev.GroupID != grp.ID {
+		t.Fatalf("expected template_id=%q and group_id=%q preserved, got %+v", tpl.ID, grp.ID, patchedDev)
+	}
+
+	grpHash := fetchManifestHash()
+	if !wscrypto.VerifyKioskPassword("group-pass-2", grpHash) || wscrypto.VerifyKioskPassword("all-pass-1", grpHash) {
+		t.Fatalf("expected group password to override workspace password, got %q", grpHash)
+	}
+
+	// 5. Single display override takes precedence over group and workspace
+	devCfgRec := doJSON(t, h, http.MethodPatch, "/api/v1/devices/"+devID+"/config", adminToken, map[string]any{
+		"rotation_degrees":      0,
+		"master_volume":         100,
+		"bandwidth_kbps":        0,
+		"kiosk_mode":            true,
+		"kiosk_unlock_password": "dev-pass-3",
+	})
+	if devCfgRec.Code != http.StatusOK {
+		t.Fatalf("patch device config failed: %d %s", devCfgRec.Code, devCfgRec.Body.String())
+	}
+	if strings.Contains(devCfgRec.Body.String(), "dev-pass-3") || strings.Contains(devCfgRec.Body.String(), "sha256$") {
+		t.Fatalf("admin device config JSON must never expose plaintext or hash: %s", devCfgRec.Body.String())
+	}
+	var devCfgResp db.DeviceConfig
+	_ = json.Unmarshal(devCfgRec.Body.Bytes(), &devCfgResp)
+	if !devCfgResp.KioskPasswordSet {
+		t.Fatal("expected device config kiosk_password_set=true")
+	}
+	devHash := fetchManifestHash()
+	if !wscrypto.VerifyKioskPassword("dev-pass-3", devHash) {
+		t.Fatalf("expected single display password to override group, got %q", devHash)
+	}
+
+	// 6. Clear single display -> falls back to group; clear group -> falls back to workspace; clear workspace -> empty
+	_ = doJSON(t, h, http.MethodPatch, "/api/v1/devices/"+devID+"/config", adminToken, map[string]any{
+		"rotation_degrees":      0,
+		"master_volume":         100,
+		"bandwidth_kbps":        0,
+		"kiosk_unlock_password": "",
+	})
+	if !wscrypto.VerifyKioskPassword("group-pass-2", fetchManifestHash()) {
+		t.Fatal("expected fallback to group password after clearing device override")
+	}
+
+	_ = doJSON(t, h, http.MethodPatch, "/api/v1/groups/"+grp.ID, adminToken, map[string]any{
+		"kiosk_unlock_password": "",
+	})
+	if !wscrypto.VerifyKioskPassword("all-pass-1", fetchManifestHash()) {
+		t.Fatal("expected fallback to workspace password after clearing group password")
+	}
+
+	_ = doJSON(t, h, http.MethodPatch, "/api/v1/workspace", adminToken, map[string]any{
+		"kiosk_unlock_password": "",
+	})
+	if got := fetchManifestHash(); got != "" {
+		t.Fatalf("expected empty kiosk password hash after clearing workspace password, got %q", got)
+	}
+}

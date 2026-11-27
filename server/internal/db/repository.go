@@ -16,18 +16,20 @@ import (
 var ErrNotFound = errors.New("record not found")
 
 type Workspace struct {
-	ID                 string `json:"id"`
-	Name               string `json:"name"`
-	ServerID           string `json:"server_id"`
-	UIMode             string `json:"ui_mode"`
-	DefaultLocale      string `json:"default_locale"`
-	ServerPubEd25519   string `json:"server_pub_ed25519"`
-	ServerPrivEd25519  string `json:"-"`
-	ServerPubX25519    string `json:"server_pub_x25519"`
-	ServerPrivX25519   string `json:"-"`
-	PairingWindowUntil string `json:"pairing_window_until,omitempty"`
-	MaxPendingDevices  int    `json:"max_pending_devices"`
-	CreatedAt          string `json:"created_at"`
+	ID                      string `json:"id"`
+	Name                    string `json:"name"`
+	ServerID                string `json:"server_id"`
+	UIMode                  string `json:"ui_mode"`
+	DefaultLocale           string `json:"default_locale"`
+	ServerPubEd25519        string `json:"server_pub_ed25519"`
+	ServerPrivEd25519       string `json:"-"`
+	ServerPubX25519         string `json:"server_pub_x25519"`
+	ServerPrivX25519        string `json:"-"`
+	PairingWindowUntil      string `json:"pairing_window_until,omitempty"`
+	MaxPendingDevices       int    `json:"max_pending_devices"`
+	KioskUnlockPasswordHash string `json:"-"`
+	KioskPasswordSet        bool   `json:"kiosk_password_set"`
+	CreatedAt               string `json:"created_at"`
 }
 
 type User struct {
@@ -43,11 +45,13 @@ type User struct {
 }
 
 type DeviceGroup struct {
-	ID          string `json:"id"`
-	WorkspaceID string `json:"workspace_id"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	CreatedAt   string `json:"created_at"`
+	ID                      string `json:"id"`
+	WorkspaceID             string `json:"workspace_id"`
+	Name                    string `json:"name"`
+	Description             string `json:"description"`
+	KioskUnlockPasswordHash string `json:"-"`
+	KioskPasswordSet        bool   `json:"kiosk_password_set"`
+	CreatedAt               string `json:"created_at"`
 }
 
 type Device struct {
@@ -212,17 +216,19 @@ func (r *Repository) GetDefaultWorkspace(ctx context.Context) (*Workspace, error
 	row := r.db.QueryRow(ctx, `
 		SELECT id, name, server_id, ui_mode, default_locale,
 		       server_pub_ed25519, server_priv_ed25519, server_pub_x25519, server_priv_x25519,
-		       COALESCE(pairing_window_until, ''), max_pending_devices, created_at
+		       COALESCE(pairing_window_until, ''), max_pending_devices,
+		       COALESCE(kiosk_unlock_password_hash, ''), created_at
 		FROM workspaces ORDER BY created_at ASC LIMIT 1`)
 	var ws Workspace
 	err := row.Scan(
 		&ws.ID, &ws.Name, &ws.ServerID, &ws.UIMode, &ws.DefaultLocale,
 		&ws.ServerPubEd25519, &ws.ServerPrivEd25519, &ws.ServerPubX25519, &ws.ServerPrivX25519,
-		&ws.PairingWindowUntil, &ws.MaxPendingDevices, &ws.CreatedAt,
+		&ws.PairingWindowUntil, &ws.MaxPendingDevices, &ws.KioskUnlockPasswordHash, &ws.CreatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
+	ws.KioskPasswordSet = ws.KioskUnlockPasswordHash != ""
 	return &ws, err
 }
 
@@ -230,6 +236,14 @@ func (r *Repository) UpdateWorkspace(ctx context.Context, id, name, uiMode, loca
 	_, err := r.db.Exec(ctx, `
 		UPDATE workspaces SET name = ?, ui_mode = ?, default_locale = ?, max_pending_devices = ? WHERE id = ?`,
 		name, uiMode, locale, maxPending, id,
+	)
+	return err
+}
+
+func (r *Repository) SetWorkspaceKioskPasswordHash(ctx context.Context, id, hash string) error {
+	_, err := r.db.Exec(ctx, `
+		UPDATE workspaces SET kiosk_unlock_password_hash = ? WHERE id = ?`,
+		hash, id,
 	)
 	return err
 }
@@ -431,7 +445,9 @@ func (r *Repository) DeleteDevice(ctx context.Context, id string) error {
 }
 
 func (r *Repository) ListGroups(ctx context.Context, workspaceID string) ([]DeviceGroup, error) {
-	rows, err := r.db.Query(ctx, `SELECT id, workspace_id, name, description, created_at FROM device_groups WHERE workspace_id = ? ORDER BY name ASC`, workspaceID)
+	rows, err := r.db.Query(ctx, `
+		SELECT id, workspace_id, name, description, COALESCE(kiosk_unlock_password_hash, ''), created_at
+		FROM device_groups WHERE workspace_id = ? ORDER BY name ASC`, workspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -439,12 +455,29 @@ func (r *Repository) ListGroups(ctx context.Context, workspaceID string) ([]Devi
 	var out []DeviceGroup
 	for rows.Next() {
 		var g DeviceGroup
-		if err := rows.Scan(&g.ID, &g.WorkspaceID, &g.Name, &g.Description, &g.CreatedAt); err != nil {
+		if err := rows.Scan(&g.ID, &g.WorkspaceID, &g.Name, &g.Description, &g.KioskUnlockPasswordHash, &g.CreatedAt); err != nil {
 			return nil, err
 		}
+		g.KioskPasswordSet = g.KioskUnlockPasswordHash != ""
 		out = append(out, g)
 	}
 	return out, rows.Err()
+}
+
+func (r *Repository) GetGroup(ctx context.Context, id string) (*DeviceGroup, error) {
+	row := r.db.QueryRow(ctx, `
+		SELECT id, workspace_id, name, description, COALESCE(kiosk_unlock_password_hash, ''), created_at
+		FROM device_groups WHERE id = ?`, id)
+	var g DeviceGroup
+	err := row.Scan(&g.ID, &g.WorkspaceID, &g.Name, &g.Description, &g.KioskUnlockPasswordHash, &g.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	g.KioskPasswordSet = g.KioskUnlockPasswordHash != ""
+	return &g, nil
 }
 
 func (r *Repository) CreateGroup(ctx context.Context, g *DeviceGroup) error {
@@ -454,8 +487,17 @@ func (r *Repository) CreateGroup(ctx context.Context, g *DeviceGroup) error {
 	if g.CreatedAt == "" {
 		g.CreatedAt = nowRFC3339()
 	}
-	_, err := r.db.Exec(ctx, `INSERT INTO device_groups (id, workspace_id, name, description, created_at) VALUES (?, ?, ?, ?, ?)`,
-		g.ID, g.WorkspaceID, g.Name, g.Description, g.CreatedAt)
+	g.KioskPasswordSet = g.KioskUnlockPasswordHash != ""
+	_, err := r.db.Exec(ctx, `INSERT INTO device_groups (id, workspace_id, name, description, kiosk_unlock_password_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		g.ID, g.WorkspaceID, g.Name, g.Description, g.KioskUnlockPasswordHash, g.CreatedAt)
+	return err
+}
+
+func (r *Repository) UpdateGroup(ctx context.Context, id, name, description, kioskPasswordHash string) error {
+	_, err := r.db.Exec(ctx, `
+		UPDATE device_groups SET name = ?, description = ?, kiosk_unlock_password_hash = ? WHERE id = ?`,
+		name, description, kioskPasswordHash, id,
+	)
 	return err
 }
 

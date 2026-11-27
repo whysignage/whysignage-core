@@ -65,6 +65,11 @@ vi.mock('../api', async () => {
       updatePlaylist: vi.fn().mockResolvedValue({ id: 'pl-edit' }),
       createPlaylist: vi.fn().mockResolvedValue({ id: 'pl-new' }),
       updateMedia: vi.fn().mockResolvedValue({ id: 'med-1' }),
+      updateWorkspace: vi.fn().mockResolvedValue({ id: 'ws-1', kiosk_password_set: true }),
+      createGroup: vi.fn().mockResolvedValue({ id: 'grp-new', name: 'Vetrine', kiosk_password_set: false }),
+      updateGroup: vi.fn().mockResolvedValue({ id: 'grp-1', name: 'Lobby', kiosk_password_set: true }),
+      deleteGroup: vi.fn().mockResolvedValue(undefined),
+      patchDevice: vi.fn().mockResolvedValue({ id: 'dev-1', group_id: 'grp-1' }),
       sendDeviceCommand: vi.fn().mockResolvedValue({
         device_id: 'dev-1',
         action: 'check_ota',
@@ -957,5 +962,132 @@ describe('UX live fixes verification', () => {
         })
       )
     );
+  });
+
+  it('configures remote kiosk unlock passwords at workspace, group, and single display levels and exposes new transitions', async () => {
+    const onRefresh = vi.fn().mockResolvedValue(undefined);
+    const onNotify = vi.fn();
+
+    render(
+      <DevicesView
+        workspace={{
+          id: 'ws-1',
+          name: 'HQ',
+          server_id: 'srv-test',
+          ui_mode: 'easy',
+          default_locale: 'it',
+          server_pub_ed25519: '',
+          server_pub_x25519: '',
+          max_pending_devices: 20,
+          kiosk_password_set: false,
+          created_at: '2026-11-27T12:00:00Z',
+        }}
+        devices={[
+          {
+            id: 'dev-1',
+            workspace_id: 'ws-1',
+            name: 'Hall Player',
+            hostname: 'hall-mac',
+            os_type: 'darwin',
+            resolution: '1920x1080',
+            app_version: '1.6.0',
+            pairing_status: 'approved',
+            pub_ed25519: '',
+            group_id: '',
+            status: 'online',
+            telemetry_json: '{}',
+            created_at: '2026-11-27T12:00:00Z',
+          },
+        ]}
+        groups={[
+          {
+            id: 'grp-1',
+            workspace_id: 'ws-1',
+            name: 'Lobby',
+            description: '',
+            kiosk_password_set: false,
+            created_at: '2026-11-27T12:00:00Z',
+          },
+        ]}
+        templates={[]}
+        tokens={[]}
+        onRefresh={onRefresh}
+        onNotify={onNotify}
+      />
+    );
+
+    // 1. Workspace-wide password
+    fireEvent.change(screen.getByLabelText('Password Kiosk Globale'), {
+      target: { value: 'global-1234' },
+    });
+    fireEvent.click(screen.getByText('Imposta per Tutti'));
+    await waitFor(() =>
+      expect(api.updateWorkspace).toHaveBeenCalledWith({
+        kiosk_unlock_password: 'global-1234',
+      })
+    );
+
+    // 2. Group password & group assignment
+    fireEvent.change(screen.getByLabelText('Password Kiosk Gruppo Lobby'), {
+      target: { value: 'group-5678' },
+    });
+    fireEvent.click(screen.getByText('Salva Password'));
+    await waitFor(() =>
+      expect(api.updateGroup).toHaveBeenCalledWith('grp-1', {
+        kiosk_unlock_password: 'group-5678',
+      })
+    );
+
+    fireEvent.change(screen.getByLabelText('Gruppo per Hall Player'), {
+      target: { value: 'grp-1' },
+    });
+    await waitFor(() =>
+      expect(api.patchDevice).toHaveBeenCalledWith('dev-1', { group_id: 'grp-1' })
+    );
+
+    // 3. Single display password override
+    fireEvent.click(screen.getByText('Config Remota'));
+    await waitFor(() =>
+      expect(screen.getByLabelText('Password Sblocco Kiosk Display')).toBeInTheDocument()
+    );
+    fireEvent.change(screen.getByLabelText('Password Sblocco Kiosk Display'), {
+      target: { value: 'device-9999' },
+    });
+    fireEvent.click(screen.getByText('Salva Config'));
+    await waitFor(() =>
+      expect(api.updateDeviceConfig).toHaveBeenCalledWith(
+        'dev-1',
+        expect.objectContaining({
+          kiosk_unlock_password: 'device-9999',
+        })
+      )
+    );
+
+    // 4. Verify new transitions are available in PlaylistsView
+    render(
+      <PlaylistsView
+        playlists={[
+          {
+            id: 'pl-1',
+            workspace_id: 'ws-1',
+            name: 'Promo',
+            sync_enabled: true,
+            epoch_anchor_ms: 1700000000000,
+            default_transition: 'cube',
+            default_transition_direction: 'left',
+            items: [],
+            created_at: '2026-11-27T12:00:00Z',
+            updated_at: '2026-11-27T12:00:00Z',
+          },
+        ]}
+        media={[]}
+        onRefresh={vi.fn().mockResolvedValue(undefined)}
+        onNotify={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByText('Modifica'));
+    expect(screen.getByText('Cubo 3D')).toBeInTheDocument();
+    expect(screen.getByText('Iride (Cerchio)')).toBeInTheDocument();
+    expect(screen.getByText('Dissolvenza Sfocata (Blur)')).toBeInTheDocument();
   });
 });

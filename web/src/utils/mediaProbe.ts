@@ -17,6 +17,9 @@ export const TRANSITION_OPTIONS: Array<{
   { value: 'wipe', label: 'Wipe (Tendina)', directional: true },
   { value: 'zoom', label: 'Zoom' },
   { value: 'flip', label: 'Flip 3D', directional: true },
+  { value: 'cube', label: 'Cubo 3D', directional: true },
+  { value: 'iris', label: 'Iride (Cerchio)' },
+  { value: 'blur', label: 'Dissolvenza Sfocata (Blur)' },
   { value: 'none', label: 'None (Taglio Netto)' },
 ];
 
@@ -28,7 +31,7 @@ export const DIRECTION_OPTIONS: Array<{ value: TransitionDirection; label: strin
 ];
 
 export function isDirectionalTransition(tr?: string): boolean {
-  return tr === 'slide' || tr === 'cover' || tr === 'wipe' || tr === 'flip';
+  return tr === 'slide' || tr === 'cover' || tr === 'wipe' || tr === 'flip' || tr === 'cube';
 }
 
 export function transitionLabel(tr?: string): string {

@@ -107,6 +107,7 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/v1/groups", s.requirePermission(rbac.PermDevicesRead, s.handleListGroups))
 	mux.HandleFunc("POST /api/v1/groups", s.requirePermission(rbac.PermDevicesWrite, s.handleCreateGroup))
+	mux.HandleFunc("PATCH /api/v1/groups/{id}", s.requirePermission(rbac.PermDevicesWrite, s.handleUpdateGroup))
 	mux.HandleFunc("DELETE /api/v1/groups/{id}", s.requirePermission(rbac.PermDevicesWrite, s.handleDeleteGroup))
 
 	mux.HandleFunc("GET /api/v1/enrollment-tokens", s.requirePermission(rbac.PermDevicesApprove, s.handleListEnrollmentTokens))
@@ -362,10 +363,11 @@ func (s *Server) handleUpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Name              string `json:"name"`
-		UIMode            string `json:"ui_mode"`
-		DefaultLocale     string `json:"default_locale"`
-		MaxPendingDevices int    `json:"max_pending_devices"`
+		Name                string  `json:"name"`
+		UIMode              string  `json:"ui_mode"`
+		DefaultLocale       string  `json:"default_locale"`
+		MaxPendingDevices   int     `json:"max_pending_devices"`
+		KioskUnlockPassword *string `json:"kiosk_unlock_password"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -382,6 +384,44 @@ func (s *Server) handleUpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.MaxPendingDevices <= 0 {
 		req.MaxPendingDevices = wsModel.MaxPendingDevices
+	}
+	if req.KioskUnlockPassword != nil {
+		rawPw := *req.KioskUnlockPassword
+		nextHash := ""
+		if strings.TrimSpace(rawPw) != "" {
+			if len(rawPw) < 4 {
+				writeError(w, http.StatusBadRequest, "kiosk_unlock_password must be at least 4 characters")
+				return
+			}
+			hashed, hashErr := wscrypto.HashKioskPassword(rawPw)
+			if hashErr != nil {
+				writeError(w, http.StatusInternalServerError, hashErr.Error())
+				return
+			}
+			nextHash = hashed
+		}
+		if err := s.repo.SetWorkspaceKioskPasswordHash(r.Context(), wsModel.ID, nextHash); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if devs, listErr := s.repo.ListDevices(r.Context(), wsModel.ID); listErr == nil {
+			for _, d := range devs {
+				if d.PairingStatus == "approved" {
+					s.hub.SendToDevice(d.ID, "manifest_update", map[string]any{"reason": "kiosk_password_updated"})
+				}
+			}
+		}
+		if claims, ok := r.Context().Value(ctxUserClaims).(*UserClaims); ok && claims != nil {
+			_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+				WorkspaceID: wsModel.ID,
+				ActorID:     claims.UserID,
+				Action:      "WORKSPACE_KIOSK_PASSWORD_UPDATED",
+				TargetType:  "workspace",
+				TargetID:    wsModel.ID,
+				Severity:    "info",
+				DetailsJSON: fmt.Sprintf(`{"kiosk_password_set":%v}`, nextHash != ""),
+			})
+		}
 	}
 	if err := s.repo.UpdateWorkspace(r.Context(), wsModel.ID, req.Name, req.UIMode, req.DefaultLocale, req.MaxPendingDevices); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -485,20 +525,41 @@ func (s *Server) handleRevokeDevice(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handlePatchDevice(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	existing, err := s.repo.GetDevice(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "device not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	var req struct {
-		Name       string `json:"name"`
-		GroupID    string `json:"group_id"`
-		TemplateID string `json:"template_id"`
+		Name       *string `json:"name"`
+		GroupID    *string `json:"group_id"`
+		TemplateID *string `json:"template_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	if err := s.repo.UpdateDeviceAssignment(r.Context(), id, req.Name, req.GroupID, req.TemplateID); err != nil {
+	name := existing.Name
+	groupID := existing.GroupID
+	templateID := existing.TemplateID
+	if req.Name != nil {
+		name = *req.Name
+	}
+	if req.GroupID != nil {
+		groupID = *req.GroupID
+	}
+	if req.TemplateID != nil {
+		templateID = *req.TemplateID
+	}
+	if err := s.repo.UpdateDeviceAssignment(r.Context(), id, name, groupID, templateID); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.hub.SendToDevice(id, "manifest_update", map[string]string{"template_id": req.TemplateID})
+	s.hub.SendToDevice(id, "manifest_update", map[string]string{"template_id": templateID, "group_id": groupID})
 	dev, _ := s.repo.GetDevice(r.Context(), id)
 	writeJSON(w, http.StatusOK, dev)
 }
@@ -529,17 +590,32 @@ func (s *Server) handleListGroups(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	var req struct {
-		Name        string `json:"name"`
-		Description string `json:"description"`
+		Name                string `json:"name"`
+		Description         string `json:"description"`
+		KioskUnlockPassword string `json:"kiosk_unlock_password"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" {
 		writeError(w, http.StatusBadRequest, "group name required")
 		return
 	}
+	kioskHash := ""
+	if strings.TrimSpace(req.KioskUnlockPassword) != "" {
+		if len(req.KioskUnlockPassword) < 4 {
+			writeError(w, http.StatusBadRequest, "kiosk_unlock_password must be at least 4 characters")
+			return
+		}
+		hashed, hashErr := wscrypto.HashKioskPassword(req.KioskUnlockPassword)
+		if hashErr != nil {
+			writeError(w, http.StatusInternalServerError, hashErr.Error())
+			return
+		}
+		kioskHash = hashed
+	}
 	g := &db.DeviceGroup{
-		WorkspaceID: claims.WorkspaceID,
-		Name:        strings.TrimSpace(req.Name),
-		Description: req.Description,
+		WorkspaceID:             claims.WorkspaceID,
+		Name:                    strings.TrimSpace(req.Name),
+		Description:             req.Description,
+		KioskUnlockPasswordHash: kioskHash,
 	}
 	if err := s.repo.CreateGroup(r.Context(), g); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -548,10 +624,86 @@ func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, g)
 }
 
-func (s *Server) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
-	if err := s.repo.DeleteGroup(r.Context(), r.PathValue("id")); err != nil {
+func (s *Server) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	existing, err := s.repo.GetGroup(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "group not found")
+			return
+		}
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	var req struct {
+		Name                *string `json:"name"`
+		Description         *string `json:"description"`
+		KioskUnlockPassword *string `json:"kiosk_unlock_password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	name := existing.Name
+	desc := existing.Description
+	kioskHash := existing.KioskUnlockPasswordHash
+	if req.Name != nil && strings.TrimSpace(*req.Name) != "" {
+		name = strings.TrimSpace(*req.Name)
+	}
+	if req.Description != nil {
+		desc = *req.Description
+	}
+	if req.KioskUnlockPassword != nil {
+		rawPw := *req.KioskUnlockPassword
+		if strings.TrimSpace(rawPw) == "" {
+			kioskHash = ""
+		} else if len(rawPw) < 4 {
+			writeError(w, http.StatusBadRequest, "kiosk_unlock_password must be at least 4 characters")
+			return
+		} else {
+			hashed, hashErr := wscrypto.HashKioskPassword(rawPw)
+			if hashErr != nil {
+				writeError(w, http.StatusInternalServerError, hashErr.Error())
+				return
+			}
+			kioskHash = hashed
+		}
+	}
+	if err := s.repo.UpdateGroup(r.Context(), id, name, desc, kioskHash); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if req.KioskUnlockPassword != nil {
+		if devs, listErr := s.repo.ListDevices(r.Context(), claims.WorkspaceID); listErr == nil {
+			for _, d := range devs {
+				if d.PairingStatus == "approved" && d.GroupID == id {
+					s.hub.SendToDevice(d.ID, "manifest_update", map[string]any{"reason": "kiosk_password_updated"})
+				}
+			}
+		}
+	}
+	updated, _ := s.repo.GetGroup(r.Context(), id)
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	var affectedIDs []string
+	if devs, listErr := s.repo.ListDevices(r.Context(), claims.WorkspaceID); listErr == nil {
+		for _, d := range devs {
+			if d.PairingStatus == "approved" && d.GroupID == id {
+				affectedIDs = append(affectedIDs, d.ID)
+			}
+		}
+	}
+	if err := s.repo.DeleteGroup(r.Context(), id); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	for _, devID := range affectedIDs {
+		s.hub.SendToDevice(devID, "manifest_update", map[string]any{"reason": "kiosk_password_updated"})
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -1382,6 +1534,15 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 
 	var devCfgSpec *protocol.DeviceConfigSpec
 	if devCfg, cfgErr := s.repo.GetDeviceConfig(r.Context(), dev.ID); cfgErr == nil {
+		effectiveKioskHash := devCfg.KioskUnlockPasswordHash
+		if effectiveKioskHash == "" && dev.GroupID != "" {
+			if grp, grpErr := s.repo.GetGroup(r.Context(), dev.GroupID); grpErr == nil {
+				effectiveKioskHash = grp.KioskUnlockPasswordHash
+			}
+		}
+		if effectiveKioskHash == "" {
+			effectiveKioskHash = wsModel.KioskUnlockPasswordHash
+		}
 		devCfgSpec = &protocol.DeviceConfigSpec{
 			RotationDegrees:         devCfg.RotationDegrees,
 			MasterVolume:            devCfg.MasterVolume,
@@ -1395,6 +1556,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 			ForceTemplateResolution: devCfg.ForceTemplateResolution,
 			DisplayFit:              devCfg.DisplayFit,
 			LetterboxColor:          devCfg.LetterboxColor,
+			KioskUnlockPasswordHash: effectiveKioskHash,
 		}
 	}
 

@@ -86,7 +86,7 @@ export const api = {
     }),
 
   getWorkspace: () => request<Workspace>('/api/v1/workspace'),
-  updateWorkspace: (payload: Partial<Workspace>) =>
+  updateWorkspace: (payload: Partial<Workspace> & { kiosk_unlock_password?: string }) =>
     request<Workspace>('/api/v1/workspace', {
       method: 'PATCH',
       body: JSON.stringify(payload),
@@ -116,8 +116,16 @@ export const api = {
   deleteDevice: (id: string) => request<void>(`/api/v1/devices/${id}`, { method: 'DELETE' }),
 
   listGroups: () => request<DeviceGroup[]>('/api/v1/groups'),
-  createGroup: (payload: { name: string; description: string }) =>
+  createGroup: (payload: { name: string; description: string; kiosk_unlock_password?: string }) =>
     request<DeviceGroup>('/api/v1/groups', { method: 'POST', body: JSON.stringify(payload) }),
+  updateGroup: (
+    id: string,
+    payload: { name?: string; description?: string; kiosk_unlock_password?: string }
+  ) =>
+    request<DeviceGroup>(`/api/v1/groups/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
   deleteGroup: (id: string) => request<void>(`/api/v1/groups/${id}`, { method: 'DELETE' }),
 
   listEnrollmentTokens: () => request<EnrollmentTokenInfo[]>('/api/v1/enrollment-tokens'),
@@ -390,7 +398,10 @@ export const api = {
   // v1.2.0: Device Remote Config, Plugin Assets/Registry, Reseller Quotas & Billing
   getDeviceConfig: (id: string) =>
     request<import('./types').DeviceConfig>(`/api/v1/devices/${id}/config`),
-  updateDeviceConfig: (id: string, cfg: Partial<import('./types').DeviceConfig>) =>
+  updateDeviceConfig: (
+    id: string,
+    cfg: Partial<import('./types').DeviceConfig> & { kiosk_unlock_password?: string }
+  ) =>
     request<import('./types').DeviceConfig>(`/api/v1/devices/${id}/config`, {
       method: 'PATCH',
       body: JSON.stringify(cfg),

@@ -90,6 +90,7 @@ func (s *Server) handleUpdateDeviceConfig(w http.ResponseWriter, r *http.Request
 		ForceTemplateResolution *bool   `json:"force_template_resolution"`
 		DisplayFit              *string `json:"display_fit"`
 		LetterboxColor          *string `json:"letterbox_color"`
+		KioskUnlockPassword     *string `json:"kiosk_unlock_password"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -118,6 +119,7 @@ func (s *Server) handleUpdateDeviceConfig(w http.ResponseWriter, r *http.Request
 	forceTplRes := false
 	displayFit := "contain"
 	letterboxColor := "#000000"
+	kioskPasswordHash := ""
 	if existing, err := s.repo.GetDeviceConfig(r.Context(), id); err == nil {
 		intervalSec = existing.ScreenshotIntervalSec
 		resolution = existing.Resolution
@@ -134,6 +136,7 @@ func (s *Server) handleUpdateDeviceConfig(w http.ResponseWriter, r *http.Request
 		if existing.LetterboxColor != "" {
 			letterboxColor = existing.LetterboxColor
 		}
+		kioskPasswordHash = existing.KioskUnlockPasswordHash
 	}
 	if req.ScreenshotIntervalSec != nil {
 		iv := *req.ScreenshotIntervalSec
@@ -183,6 +186,22 @@ func (s *Server) handleUpdateDeviceConfig(w http.ResponseWriter, r *http.Request
 		}
 		letterboxColor = normColor
 	}
+	if req.KioskUnlockPassword != nil {
+		rawPw := *req.KioskUnlockPassword
+		if strings.TrimSpace(rawPw) == "" {
+			kioskPasswordHash = ""
+		} else if len(rawPw) < 4 {
+			writeError(w, http.StatusBadRequest, "kiosk_unlock_password must be at least 4 characters")
+			return
+		} else {
+			hashed, hashErr := wscrypto.HashKioskPassword(rawPw)
+			if hashErr != nil {
+				writeError(w, http.StatusInternalServerError, hashErr.Error())
+				return
+			}
+			kioskPasswordHash = hashed
+		}
+	}
 	cfg := &db.DeviceConfig{
 		DeviceID:                id,
 		RotationDegrees:         req.RotationDegrees,
@@ -197,6 +216,7 @@ func (s *Server) handleUpdateDeviceConfig(w http.ResponseWriter, r *http.Request
 		ForceTemplateResolution: forceTplRes,
 		DisplayFit:              displayFit,
 		LetterboxColor:          letterboxColor,
+		KioskUnlockPasswordHash: kioskPasswordHash,
 	}
 	if err := s.repo.UpsertDeviceConfig(r.Context(), cfg); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

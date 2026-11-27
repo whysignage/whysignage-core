@@ -67,6 +67,11 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
   });
   const [previewsByDevice, setPreviewsByDevice] = useState<Record<string, { image_b64: string; captured_at: string }>>({});
   const [streamingDevice, setStreamingDevice] = useState<{ id: string; name: string } | null>(null);
+  const [workspaceKioskPassword, setWorkspaceKioskPassword] = useState('');
+  const [newGroupName, setNewGroupName] = useState('');
+  const [groupPasswordDrafts, setGroupPasswordDrafts] = useState<Record<string, string>>({});
+  const [deviceKioskPasswordDraft, setDeviceKioskPasswordDraft] = useState('');
+  const [clearDeviceKioskPassword, setClearDeviceKioskPassword] = useState(false);
 
   useEffect(() => {
     const t = setInterval(() => setNowMs(Date.now()), 1000);
@@ -223,6 +228,191 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
         </div>
       )}
 
+      {/* Kiosk Unlock Password Security (All Displays & Groups) */}
+      {workspace && (
+        <div className="rounded-2xl border border-slate-800 bg-[#131821] p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-white">
+                Sicurezza Sblocco Kiosk (Password Remota)
+              </h3>
+              <p className="text-xs text-slate-400 mt-1">
+                Richiedi una password dopo 10 pressioni di ESC sul player. Priorità: singolo display &gt; gruppo &gt; tutti i display. La riattivazione Kiosk (10 × K) non richiede password.
+              </p>
+            </div>
+            <span
+              className={`self-start rounded-full px-3 py-1 text-xs font-semibold ${
+                workspace.kiosk_password_set
+                  ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35'
+                  : 'bg-[#0c0f15] text-slate-300 border border-slate-700'
+              }`}
+            >
+              {workspace.kiosk_password_set ? 'Password Globale Attiva' : 'Nessuna Password Globale'}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-[#0c0f15] p-3.5">
+            <span className="text-xs font-semibold text-slate-200 min-w-[140px]">
+              Tutti i display
+            </span>
+            <input
+              aria-label="Password Kiosk Globale"
+              type="password"
+              value={workspaceKioskPassword}
+              onChange={(e) => setWorkspaceKioskPassword(e.target.value)}
+              placeholder="Nuova password globale (min. 4 caratteri)"
+              className="flex-1 min-w-[200px] rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+            />
+            <button
+              type="button"
+              onClick={async () => {
+                if (workspaceKioskPassword.length < 4) {
+                  onNotify('La password Kiosk deve avere almeno 4 caratteri');
+                  return;
+                }
+                await api.updateWorkspace({ kiosk_unlock_password: workspaceKioskPassword });
+                setWorkspaceKioskPassword('');
+                await onRefresh();
+                onNotify('Password Kiosk globale impostata per tutti i display');
+              }}
+              className="rounded-lg bg-[#2563eb] hover:bg-[#1d4ed8] px-3 py-1.5 text-xs font-semibold text-white transition-colors"
+            >
+              Imposta per Tutti
+            </button>
+            {workspace.kiosk_password_set && (
+              <button
+                type="button"
+                onClick={async () => {
+                  await api.updateWorkspace({ kiosk_unlock_password: '' });
+                  setWorkspaceKioskPassword('');
+                  await onRefresh();
+                  onNotify('Password Kiosk globale rimossa');
+                }}
+                className="rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 px-3 py-1.5 text-xs font-semibold text-rose-300 transition-colors"
+              >
+                Rimuovi Globale
+              </button>
+            )}
+          </div>
+
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-300">
+                Gruppi Display ({groups.length})
+              </span>
+              <div className="flex items-center gap-2">
+                <input
+                  aria-label="Nome Nuovo Gruppo"
+                  type="text"
+                  value={newGroupName}
+                  onChange={(e) => setNewGroupName(e.target.value)}
+                  placeholder="Nome nuovo gruppo (es. Vetrine)"
+                  className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const clean = newGroupName.trim();
+                    if (!clean) {
+                      onNotify('Inserisci un nome per il gruppo');
+                      return;
+                    }
+                    await api.createGroup({ name: clean, description: '' });
+                    setNewGroupName('');
+                    await onRefresh();
+                    onNotify(`Gruppo "${clean}" creato`);
+                  }}
+                  className="rounded-lg border border-slate-700 bg-[#0c0f15] hover:border-blue-500 px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors"
+                >
+                  Crea Gruppo
+                </button>
+              </div>
+            </div>
+
+            {groups.length > 0 && (
+              <div className="space-y-2">
+                {groups.map((g) => {
+                  const memberCount = activeDevices.filter((d) => d.group_id === g.id).length;
+                  const draft = groupPasswordDrafts[g.id] ?? '';
+                  return (
+                    <div
+                      key={g.id}
+                      className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-[#0c0f15] p-3 text-xs"
+                    >
+                      <span className="font-semibold text-white min-w-[120px]">{g.name}</span>
+                      <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300 ws-kpi-num">
+                        {memberCount} display
+                      </span>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                          g.kiosk_password_set
+                            ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35'
+                            : 'bg-slate-800 text-slate-400 border border-slate-700'
+                        }`}
+                      >
+                        {g.kiosk_password_set ? 'Password Gruppo Attiva' : 'Eredita Globale'}
+                      </span>
+                      <input
+                        aria-label={`Password Kiosk Gruppo ${g.name}`}
+                        type="password"
+                        value={draft}
+                        onChange={(e) =>
+                          setGroupPasswordDrafts((prev) => ({ ...prev, [g.id]: e.target.value }))
+                        }
+                        placeholder="Password gruppo (min. 4 caratteri)"
+                        className="flex-1 min-w-[170px] rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (draft.length < 4) {
+                            onNotify('La password Kiosk del gruppo deve avere almeno 4 caratteri');
+                            return;
+                          }
+                          await api.updateGroup(g.id, { kiosk_unlock_password: draft });
+                          setGroupPasswordDrafts((prev) => ({ ...prev, [g.id]: '' }));
+                          await onRefresh();
+                          onNotify(`Password Kiosk salvata per il gruppo ${g.name}`);
+                        }}
+                        className="rounded-lg bg-sky-600 hover:bg-sky-500 px-2.5 py-1.5 font-semibold text-white transition-colors"
+                      >
+                        Salva Password
+                      </button>
+                      {g.kiosk_password_set && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await api.updateGroup(g.id, { kiosk_unlock_password: '' });
+                            setGroupPasswordDrafts((prev) => ({ ...prev, [g.id]: '' }));
+                            await onRefresh();
+                            onNotify(`Password Kiosk rimossa dal gruppo ${g.name}`);
+                          }}
+                          className="rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-1.5 font-semibold text-rose-300 transition-colors"
+                        >
+                          Rimuovi Password
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        aria-label={`Elimina gruppo ${g.name}`}
+                        onClick={async () => {
+                          await api.deleteGroup(g.id);
+                          await onRefresh();
+                          onNotify(`Gruppo ${g.name} eliminato`);
+                        }}
+                        className="rounded-lg bg-slate-800 hover:bg-rose-600/30 p-1.5 text-slate-400 hover:text-rose-300"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Pending Quarantine Queue */}
       <div className="rounded-2xl border border-slate-800 bg-[#131821] p-5">
         <h3 className="text-sm font-semibold text-white mb-3">
@@ -313,6 +503,25 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
 
                   <div className="flex flex-wrap items-center gap-2">
                     <select
+                      aria-label={`Gruppo per ${d.name || d.id}`}
+                      value={d.group_id || ''}
+                      disabled={d.pairing_status === 'revoked'}
+                      onChange={async (e) => {
+                        await api.patchDevice(d.id, { group_id: e.target.value });
+                        await onRefresh();
+                        onNotify('Gruppo display aggiornato');
+                      }}
+                      className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                    >
+                      <option value="">-- Nessun Gruppo --</option>
+                      {groups.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.name}
+                        </option>
+                      ))}
+                    </select>
+
+                    <select
                       aria-label={`Template per ${d.name || d.id}`}
                       value={d.template_id || ''}
                       disabled={d.pairing_status === 'revoked'}
@@ -389,6 +598,8 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                             ]);
                             setCfgDraft(loaded);
                             setPowerDraft(pwr);
+                            setDeviceKioskPasswordDraft('');
+                            setClearDeviceKioskPassword(false);
                             setEditingCfgDeviceId(d.id);
                           }}
                           className="inline-flex items-center gap-1 rounded-lg border border-sky-500/30 bg-sky-500/10 hover:bg-sky-500/20 px-2.5 py-1.5 text-xs font-semibold text-sky-300"
@@ -617,8 +828,52 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                     </label>
                   </div>
                   <p className="text-[11px] text-slate-400">
-                    La Modalità Kiosk forza schermo intero, finestra sempre sopra tutto e nasconde Dock/barra di sistema. Su <span className="font-mono text-slate-300">localhost</span> o <span className="font-mono text-slate-300">127.0.0.1</span> premi <strong className="text-slate-200">ESC 10 volte di seguito entro 10 secondi</strong> per uscire, oppure premi <strong className="text-slate-200">K 10 volte di seguito entro 10 secondi</strong> sul player per riattivare Kiosk.
+                    La Modalità Kiosk forza schermo intero, finestra sempre sopra tutto e nasconde Dock/barra di sistema. Premi <strong className="text-slate-200">ESC 10 volte di seguito entro 10 secondi</strong> per sbloccare (chiede la password Kiosk se configurata; su <span className="font-mono text-slate-300">localhost</span> / <span className="font-mono text-slate-300">127.0.0.1</span> esce subito se nessuna password è attiva), oppure premi <strong className="text-slate-200">K 10 volte di seguito entro 10 secondi</strong> per riattivare Kiosk senza password.
                   </p>
+
+                  <div className="pt-2 flex flex-wrap items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/50 p-2.5">
+                    <span className="text-slate-300 font-semibold">Password Kiosk Singolo Display:</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                        cfgDraft.kiosk_password_set && !clearDeviceKioskPassword
+                          ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35'
+                          : 'bg-slate-800 text-slate-400 border border-slate-700'
+                      }`}
+                    >
+                      {cfgDraft.kiosk_password_set && !clearDeviceKioskPassword
+                        ? 'Password Display Attiva'
+                        : 'Eredita da Gruppo / Tutti'}
+                    </span>
+                    <input
+                      aria-label="Password Sblocco Kiosk Display"
+                      type="password"
+                      value={deviceKioskPasswordDraft}
+                      onChange={(e) => {
+                        setDeviceKioskPasswordDraft(e.target.value);
+                        if (e.target.value.length > 0) {
+                          setClearDeviceKioskPassword(false);
+                        }
+                      }}
+                      placeholder="Nuova password display (min. 4 caratteri)"
+                      className="flex-1 min-w-[200px] rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+                    />
+                    {cfgDraft.kiosk_password_set && (
+                      <label className="flex items-center gap-1.5 text-rose-300 cursor-pointer">
+                        <input
+                          aria-label="Rimuovi password display"
+                          type="checkbox"
+                          checked={clearDeviceKioskPassword}
+                          onChange={(e) => {
+                            setClearDeviceKioskPassword(e.target.checked);
+                            if (e.target.checked) {
+                              setDeviceKioskPasswordDraft('');
+                            }
+                          }}
+                        />
+                        <span>Rimuovi password display</span>
+                      </label>
+                    )}
+                  </div>
 
                   <div className="pt-3 border-t border-slate-800 space-y-2.5">
                     <div className="text-[11px] font-semibold text-sky-400">
@@ -759,6 +1014,10 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                   </label>
                   <button
                     onClick={async () => {
+                      if (!clearDeviceKioskPassword && deviceKioskPasswordDraft.length > 0 && deviceKioskPasswordDraft.length < 4) {
+                        onNotify('La password Kiosk del display deve avere almeno 4 caratteri');
+                        return;
+                      }
                       await api.updateDeviceConfig(editingCfgDeviceId, {
                         rotation_degrees: cfgDraft.rotation_degrees,
                         master_volume: cfgDraft.master_volume,
@@ -772,8 +1031,15 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                         ...(typeof cfgDraft.force_template_resolution === 'boolean' ? { force_template_resolution: cfgDraft.force_template_resolution } : {}),
                         ...(cfgDraft.display_fit ? { display_fit: cfgDraft.display_fit } : {}),
                         ...(cfgDraft.letterbox_color ? { letterbox_color: cfgDraft.letterbox_color } : {}),
+                        ...(clearDeviceKioskPassword
+                          ? { kiosk_unlock_password: '' }
+                          : deviceKioskPasswordDraft.length > 0
+                            ? { kiosk_unlock_password: deviceKioskPasswordDraft }
+                            : {}),
                       });
                       await api.updateDevicePowerSchedule(editingCfgDeviceId, powerDraft);
+                      setDeviceKioskPasswordDraft('');
+                      setClearDeviceKioskPassword(false);
                       setEditingCfgDeviceId(null);
                       await onRefresh();
                       onNotify('Configurazione remota e orari accensione salvati');

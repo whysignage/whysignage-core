@@ -21,6 +21,8 @@ type DeviceConfig struct {
 	ForceTemplateResolution bool   `json:"force_template_resolution"`
 	DisplayFit              string `json:"display_fit"`
 	LetterboxColor          string `json:"letterbox_color"`
+	KioskUnlockPasswordHash string `json:"-"`
+	KioskPasswordSet        bool   `json:"kiosk_password_set"`
 	UpdatedAt               string `json:"updated_at"`
 }
 
@@ -48,11 +50,11 @@ type PluginAsset struct {
 
 func (r *Repository) GetDeviceConfig(ctx context.Context, deviceID string) (*DeviceConfig, error) {
 	row := r.db.QueryRow(ctx, `
-		SELECT device_id, rotation_degrees, master_volume, bandwidth_kbps, screenshot_interval_sec, resolution, ntp_server, fullscreen, always_on_top, kiosk_mode, force_template_resolution, display_fit, letterbox_color, updated_at
+		SELECT device_id, rotation_degrees, master_volume, bandwidth_kbps, screenshot_interval_sec, resolution, ntp_server, fullscreen, always_on_top, kiosk_mode, force_template_resolution, display_fit, letterbox_color, COALESCE(kiosk_unlock_password_hash, ''), updated_at
 		FROM device_configs WHERE device_id = ?`, deviceID)
 	var cfg DeviceConfig
 	var fsInt, aotInt, kioskInt, forceTplInt int
-	err := row.Scan(&cfg.DeviceID, &cfg.RotationDegrees, &cfg.MasterVolume, &cfg.BandwidthKbps, &cfg.ScreenshotIntervalSec, &cfg.Resolution, &cfg.NTPServer, &fsInt, &aotInt, &kioskInt, &forceTplInt, &cfg.DisplayFit, &cfg.LetterboxColor, &cfg.UpdatedAt)
+	err := row.Scan(&cfg.DeviceID, &cfg.RotationDegrees, &cfg.MasterVolume, &cfg.BandwidthKbps, &cfg.ScreenshotIntervalSec, &cfg.Resolution, &cfg.NTPServer, &fsInt, &aotInt, &kioskInt, &forceTplInt, &cfg.DisplayFit, &cfg.LetterboxColor, &cfg.KioskUnlockPasswordHash, &cfg.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return &DeviceConfig{
 			DeviceID:              deviceID,
@@ -81,6 +83,7 @@ func (r *Repository) GetDeviceConfig(ctx context.Context, deviceID string) (*Dev
 	cfg.AlwaysOnTop = aotInt != 0
 	cfg.KioskMode = kioskInt != 0
 	cfg.ForceTemplateResolution = forceTplInt != 0
+	cfg.KioskPasswordSet = cfg.KioskUnlockPasswordHash != ""
 	return &cfg, nil
 }
 
@@ -95,6 +98,7 @@ func (r *Repository) UpsertDeviceConfig(ctx context.Context, cfg *DeviceConfig) 
 	if cfg.LetterboxColor == "" {
 		cfg.LetterboxColor = "#000000"
 	}
+	cfg.KioskPasswordSet = cfg.KioskUnlockPasswordHash != ""
 	fsInt, aotInt, kioskInt, forceTplInt := 0, 0, 0, 0
 	if cfg.Fullscreen {
 		fsInt = 1
@@ -109,8 +113,8 @@ func (r *Repository) UpsertDeviceConfig(ctx context.Context, cfg *DeviceConfig) 
 		forceTplInt = 1
 	}
 	_, err := r.db.Exec(ctx, `
-		INSERT INTO device_configs (device_id, rotation_degrees, master_volume, bandwidth_kbps, screenshot_interval_sec, resolution, ntp_server, fullscreen, always_on_top, kiosk_mode, force_template_resolution, display_fit, letterbox_color, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO device_configs (device_id, rotation_degrees, master_volume, bandwidth_kbps, screenshot_interval_sec, resolution, ntp_server, fullscreen, always_on_top, kiosk_mode, force_template_resolution, display_fit, letterbox_color, kiosk_unlock_password_hash, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(device_id) DO UPDATE SET
 			rotation_degrees = excluded.rotation_degrees,
 			master_volume = excluded.master_volume,
@@ -124,8 +128,9 @@ func (r *Repository) UpsertDeviceConfig(ctx context.Context, cfg *DeviceConfig) 
 			force_template_resolution = excluded.force_template_resolution,
 			display_fit = excluded.display_fit,
 			letterbox_color = excluded.letterbox_color,
+			kiosk_unlock_password_hash = excluded.kiosk_unlock_password_hash,
 			updated_at = excluded.updated_at`,
-		cfg.DeviceID, cfg.RotationDegrees, cfg.MasterVolume, cfg.BandwidthKbps, cfg.ScreenshotIntervalSec, cfg.Resolution, cfg.NTPServer, fsInt, aotInt, kioskInt, forceTplInt, cfg.DisplayFit, cfg.LetterboxColor, cfg.UpdatedAt,
+		cfg.DeviceID, cfg.RotationDegrees, cfg.MasterVolume, cfg.BandwidthKbps, cfg.ScreenshotIntervalSec, cfg.Resolution, cfg.NTPServer, fsInt, aotInt, kioskInt, forceTplInt, cfg.DisplayFit, cfg.LetterboxColor, cfg.KioskUnlockPasswordHash, cfg.UpdatedAt,
 	)
 	return err
 }
