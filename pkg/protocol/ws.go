@@ -28,7 +28,8 @@ type TelemetryPayload struct {
 	SoCTempC     float64 `json:"soc_temp_c,omitempty"`
 	NetLatencyMs int64   `json:"net_latency_ms,omitempty"`
 	NTPOffsetMs  int64   `json:"ntp_offset_ms"`
-	UptimeSec    int64   `json:"uptime_sec"`
-	AppVersion   string  `json:"app_version"`
-	TemplateID   string  `json:"template_id,omitempty"`
+	UptimeSec        int64   `json:"uptime_sec"`
+	AppVersion       string  `json:"app_version"`
+	TemplateID       string  `json:"template_id,omitempty"`
+	ScreenResolution string  `json:"screen_resolution,omitempty"`
 }

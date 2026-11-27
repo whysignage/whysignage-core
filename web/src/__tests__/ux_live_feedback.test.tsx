@@ -904,4 +904,58 @@ describe('UX live fixes verification', () => {
     );
     expect(onNotify).toHaveBeenCalled();
   });
+
+  it('configures force_template_resolution, display_fit, and transparent letterbox bands in DevicesView', async () => {
+    render(
+      <DevicesView
+        workspace={null}
+        devices={[
+          {
+            id: 'dev-1',
+            workspace_id: 'ws-1',
+            name: 'Hall Player',
+            hostname: 'hall-mac',
+            os_type: 'darwin',
+            resolution: '3456x2234',
+            app_version: '1.6.0',
+            pairing_status: 'approved',
+            pub_ed25519: '',
+            status: 'online',
+            telemetry_json: '{}',
+            created_at: '2026-11-27T12:00:00Z',
+          },
+        ]}
+        groups={[]}
+        templates={[]}
+        tokens={[]}
+        onRefresh={vi.fn().mockResolvedValue(undefined)}
+        onNotify={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByText('Config Remota'));
+    await waitFor(() =>
+      expect(screen.getByLabelText('Forza Risoluzione Template')).toBeInTheDocument()
+    );
+
+    fireEvent.click(screen.getByLabelText('Forza Risoluzione Template'));
+    fireEvent.change(screen.getByLabelText('Adattamento Contenuti Schermo'), {
+      target: { value: 'contain' },
+    });
+    fireEvent.change(screen.getByLabelText('Sfondo Bande'), {
+      target: { value: 'transparent' },
+    });
+    fireEvent.click(screen.getByText('Salva Config'));
+
+    await waitFor(() =>
+      expect(api.updateDeviceConfig).toHaveBeenCalledWith(
+        'dev-1',
+        expect.objectContaining({
+          force_template_resolution: true,
+          display_fit: 'contain',
+          letterbox_color: 'transparent',
+        })
+      )
+    );
+  });
 });

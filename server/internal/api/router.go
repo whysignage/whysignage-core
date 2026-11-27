@@ -1383,15 +1383,18 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 	var devCfgSpec *protocol.DeviceConfigSpec
 	if devCfg, cfgErr := s.repo.GetDeviceConfig(r.Context(), dev.ID); cfgErr == nil {
 		devCfgSpec = &protocol.DeviceConfigSpec{
-			RotationDegrees:       devCfg.RotationDegrees,
-			MasterVolume:          devCfg.MasterVolume,
-			BandwidthKbps:         devCfg.BandwidthKbps,
-			ScreenshotIntervalSec: devCfg.ScreenshotIntervalSec,
-			Resolution:            devCfg.Resolution,
-			NTPServer:             devCfg.NTPServer,
-			Fullscreen:            devCfg.Fullscreen,
-			AlwaysOnTop:           devCfg.AlwaysOnTop,
-			KioskMode:             devCfg.KioskMode,
+			RotationDegrees:         devCfg.RotationDegrees,
+			MasterVolume:            devCfg.MasterVolume,
+			BandwidthKbps:           devCfg.BandwidthKbps,
+			ScreenshotIntervalSec:   devCfg.ScreenshotIntervalSec,
+			Resolution:              devCfg.Resolution,
+			NTPServer:               devCfg.NTPServer,
+			Fullscreen:              devCfg.Fullscreen,
+			AlwaysOnTop:             devCfg.AlwaysOnTop,
+			KioskMode:               devCfg.KioskMode,
+			ForceTemplateResolution: devCfg.ForceTemplateResolution,
+			DisplayFit:              devCfg.DisplayFit,
+			LetterboxColor:          devCfg.LetterboxColor,
 		}
 	}
 

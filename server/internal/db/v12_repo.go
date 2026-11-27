@@ -8,17 +8,20 @@ import (
 
 // DeviceConfig stores per-screen remote configuration enforced via signed manifests.
 type DeviceConfig struct {
-	DeviceID              string `json:"device_id"`
-	RotationDegrees       int    `json:"rotation_degrees"`
-	MasterVolume          int    `json:"master_volume"`
-	BandwidthKbps         int    `json:"bandwidth_kbps"`
-	ScreenshotIntervalSec int    `json:"screenshot_interval_sec"`
-	Resolution            string `json:"resolution"`
-	NTPServer             string `json:"ntp_server"`
-	Fullscreen            bool   `json:"fullscreen"`
-	AlwaysOnTop           bool   `json:"always_on_top"`
-	KioskMode             bool   `json:"kiosk_mode"`
-	UpdatedAt             string `json:"updated_at"`
+	DeviceID                string `json:"device_id"`
+	RotationDegrees         int    `json:"rotation_degrees"`
+	MasterVolume            int    `json:"master_volume"`
+	BandwidthKbps           int    `json:"bandwidth_kbps"`
+	ScreenshotIntervalSec   int    `json:"screenshot_interval_sec"`
+	Resolution              string `json:"resolution"`
+	NTPServer               string `json:"ntp_server"`
+	Fullscreen              bool   `json:"fullscreen"`
+	AlwaysOnTop             bool   `json:"always_on_top"`
+	KioskMode               bool   `json:"kiosk_mode"`
+	ForceTemplateResolution bool   `json:"force_template_resolution"`
+	DisplayFit              string `json:"display_fit"`
+	LetterboxColor          string `json:"letterbox_color"`
+	UpdatedAt               string `json:"updated_at"`
 }
 
 // TenantQuota defines commercial plan limits and reseller billing metadata per workspace.
@@ -45,11 +48,11 @@ type PluginAsset struct {
 
 func (r *Repository) GetDeviceConfig(ctx context.Context, deviceID string) (*DeviceConfig, error) {
 	row := r.db.QueryRow(ctx, `
-		SELECT device_id, rotation_degrees, master_volume, bandwidth_kbps, screenshot_interval_sec, resolution, ntp_server, fullscreen, always_on_top, kiosk_mode, updated_at
+		SELECT device_id, rotation_degrees, master_volume, bandwidth_kbps, screenshot_interval_sec, resolution, ntp_server, fullscreen, always_on_top, kiosk_mode, force_template_resolution, display_fit, letterbox_color, updated_at
 		FROM device_configs WHERE device_id = ?`, deviceID)
 	var cfg DeviceConfig
-	var fsInt, aotInt, kioskInt int
-	err := row.Scan(&cfg.DeviceID, &cfg.RotationDegrees, &cfg.MasterVolume, &cfg.BandwidthKbps, &cfg.ScreenshotIntervalSec, &cfg.Resolution, &cfg.NTPServer, &fsInt, &aotInt, &kioskInt, &cfg.UpdatedAt)
+	var fsInt, aotInt, kioskInt, forceTplInt int
+	err := row.Scan(&cfg.DeviceID, &cfg.RotationDegrees, &cfg.MasterVolume, &cfg.BandwidthKbps, &cfg.ScreenshotIntervalSec, &cfg.Resolution, &cfg.NTPServer, &fsInt, &aotInt, &kioskInt, &forceTplInt, &cfg.DisplayFit, &cfg.LetterboxColor, &cfg.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return &DeviceConfig{
 			DeviceID:              deviceID,
@@ -58,6 +61,8 @@ func (r *Repository) GetDeviceConfig(ctx context.Context, deviceID string) (*Dev
 			BandwidthKbps:         0,
 			ScreenshotIntervalSec: 300,
 			NTPServer:             "pool.ntp.org",
+			DisplayFit:            "contain",
+			LetterboxColor:        "#000000",
 		}, nil
 	}
 	if err != nil {
@@ -66,9 +71,16 @@ func (r *Repository) GetDeviceConfig(ctx context.Context, deviceID string) (*Dev
 	if cfg.NTPServer == "" {
 		cfg.NTPServer = "pool.ntp.org"
 	}
+	if cfg.DisplayFit == "" {
+		cfg.DisplayFit = "contain"
+	}
+	if cfg.LetterboxColor == "" {
+		cfg.LetterboxColor = "#000000"
+	}
 	cfg.Fullscreen = fsInt != 0
 	cfg.AlwaysOnTop = aotInt != 0
 	cfg.KioskMode = kioskInt != 0
+	cfg.ForceTemplateResolution = forceTplInt != 0
 	return &cfg, nil
 }
 
@@ -77,7 +89,13 @@ func (r *Repository) UpsertDeviceConfig(ctx context.Context, cfg *DeviceConfig) 
 	if cfg.NTPServer == "" {
 		cfg.NTPServer = "pool.ntp.org"
 	}
-	fsInt, aotInt, kioskInt := 0, 0, 0
+	if cfg.DisplayFit == "" {
+		cfg.DisplayFit = "contain"
+	}
+	if cfg.LetterboxColor == "" {
+		cfg.LetterboxColor = "#000000"
+	}
+	fsInt, aotInt, kioskInt, forceTplInt := 0, 0, 0, 0
 	if cfg.Fullscreen {
 		fsInt = 1
 	}
@@ -87,9 +105,12 @@ func (r *Repository) UpsertDeviceConfig(ctx context.Context, cfg *DeviceConfig) 
 	if cfg.KioskMode {
 		kioskInt = 1
 	}
+	if cfg.ForceTemplateResolution {
+		forceTplInt = 1
+	}
 	_, err := r.db.Exec(ctx, `
-		INSERT INTO device_configs (device_id, rotation_degrees, master_volume, bandwidth_kbps, screenshot_interval_sec, resolution, ntp_server, fullscreen, always_on_top, kiosk_mode, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO device_configs (device_id, rotation_degrees, master_volume, bandwidth_kbps, screenshot_interval_sec, resolution, ntp_server, fullscreen, always_on_top, kiosk_mode, force_template_resolution, display_fit, letterbox_color, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(device_id) DO UPDATE SET
 			rotation_degrees = excluded.rotation_degrees,
 			master_volume = excluded.master_volume,
@@ -100,8 +121,11 @@ func (r *Repository) UpsertDeviceConfig(ctx context.Context, cfg *DeviceConfig) 
 			fullscreen = excluded.fullscreen,
 			always_on_top = excluded.always_on_top,
 			kiosk_mode = excluded.kiosk_mode,
+			force_template_resolution = excluded.force_template_resolution,
+			display_fit = excluded.display_fit,
+			letterbox_color = excluded.letterbox_color,
 			updated_at = excluded.updated_at`,
-		cfg.DeviceID, cfg.RotationDegrees, cfg.MasterVolume, cfg.BandwidthKbps, cfg.ScreenshotIntervalSec, cfg.Resolution, cfg.NTPServer, fsInt, aotInt, kioskInt, cfg.UpdatedAt,
+		cfg.DeviceID, cfg.RotationDegrees, cfg.MasterVolume, cfg.BandwidthKbps, cfg.ScreenshotIntervalSec, cfg.Resolution, cfg.NTPServer, fsInt, aotInt, kioskInt, forceTplInt, cfg.DisplayFit, cfg.LetterboxColor, cfg.UpdatedAt,
 	)
 	return err
 }

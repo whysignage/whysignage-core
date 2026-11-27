@@ -66,15 +66,18 @@ type TemplateScheduleSpec struct {
 
 // DeviceConfigSpec describes remote hardware and network configuration pushed to a device.
 type DeviceConfigSpec struct {
-	RotationDegrees       int    `json:"rotation_degrees"`
-	MasterVolume          int    `json:"master_volume"`
-	BandwidthKbps         int    `json:"bandwidth_kbps"`
-	ScreenshotIntervalSec int    `json:"screenshot_interval_sec"`
-	Resolution            string `json:"resolution,omitempty"`
-	NTPServer             string `json:"ntp_server,omitempty"`
-	Fullscreen            bool   `json:"fullscreen,omitempty"`
-	AlwaysOnTop           bool   `json:"always_on_top,omitempty"`
-	KioskMode             bool   `json:"kiosk_mode,omitempty"`
+	RotationDegrees         int    `json:"rotation_degrees"`
+	MasterVolume            int    `json:"master_volume"`
+	BandwidthKbps           int    `json:"bandwidth_kbps"`
+	ScreenshotIntervalSec   int    `json:"screenshot_interval_sec"`
+	Resolution              string `json:"resolution,omitempty"`
+	NTPServer               string `json:"ntp_server,omitempty"`
+	Fullscreen              bool   `json:"fullscreen,omitempty"`
+	AlwaysOnTop             bool   `json:"always_on_top,omitempty"`
+	KioskMode               bool   `json:"kiosk_mode,omitempty"`
+	ForceTemplateResolution bool   `json:"force_template_resolution,omitempty"`
+	DisplayFit              string `json:"display_fit,omitempty"`
+	LetterboxColor          string `json:"letterbox_color,omitempty"`
 }
 
 // ZoneOverrideSpec represents a Priority 1 (Emergency), 2 (Trigger), or 3 (Timed Slot) zone interruption.

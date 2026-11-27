@@ -420,6 +420,11 @@ func (r *Repository) UpdateDeviceStatus(ctx context.Context, id, status, telemet
 	return err
 }
 
+func (r *Repository) UpdateDeviceResolution(ctx context.Context, id, resolution string) error {
+	_, err := r.db.Exec(ctx, `UPDATE devices SET resolution = ? WHERE id = ?`, resolution, id)
+	return err
+}
+
 func (r *Repository) DeleteDevice(ctx context.Context, id string) error {
 	_, err := r.db.Exec(ctx, `DELETE FROM devices WHERE id = ?`, id)
 	return err

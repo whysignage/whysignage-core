@@ -574,6 +574,9 @@ export interface DeviceConfig {
   fullscreen?: boolean;
   always_on_top?: boolean;
   kiosk_mode?: boolean;
+  force_template_resolution?: boolean;
+  display_fit?: 'contain' | 'cover' | 'fill';
+  letterbox_color?: string;
   updated_at?: string;
 }
 

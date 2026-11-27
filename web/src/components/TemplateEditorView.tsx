@@ -608,9 +608,9 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                       }
                       className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-white"
                     >
-                      <option value="cover">Cover (Riempi)</option>
-                      <option value="contain">Contain (Loghi/Intero)</option>
-                      <option value="fill">Fill (Stira)</option>
+                      <option value="cover">Cover (Riempi e taglia sbordi)</option>
+                      <option value="contain">Contain (Mantieni proporzioni con bande)</option>
+                      <option value="fill">Fill (Stira al 100%)</option>
                     </select>
                   </div>
                   <div>

@@ -717,3 +717,89 @@ func TestDeviceAutoGeolocationPrecisionAndOnDemandOnly(t *testing.T) {
 		t.Fatalf("expected updated DB coordinates (41.9028, 12.4964), got %+v err=%v", savedDev, err)
 	}
 }
+
+func TestDeviceResolutionTelemetryAndDisplayFitConfig(t *testing.T) {
+	h, repo, wsModel := newTestServer(t)
+	adminToken := setupAdminToken(t, h)
+	devID, devPriv := pairTestDevice(t, h, adminToken, wsModel.ServerID, "4K Display")
+
+	encodeBody := func(v any) []byte {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatalf("marshal body: %v", err)
+		}
+		return b
+	}
+
+	// 1. Telemetry reports actual screen_resolution -> DB devices.resolution is updated automatically
+	telRec := doDeviceSigned(t, h, http.MethodPost, "/api/v1/device/telemetry", devID, devPriv, encodeBody(map[string]any{
+		"cpu_percent":       12.5,
+		"memory_free_mb":    2048,
+		"disk_free_mb":      10240,
+		"screen_resolution": "3456x2234",
+		"app_version":       "1.6.0",
+	}))
+	if telRec.Code != http.StatusAccepted {
+		t.Fatalf("telemetry failed: %d %s", telRec.Code, telRec.Body.String())
+	}
+	dev, err := repo.GetDevice(t.Context(), devID)
+	if err != nil || dev.Resolution != "3456x2234" {
+		t.Fatalf("expected updated device resolution 3456x2234, got %+v err=%v", dev, err)
+	}
+
+	// Invalid resolution string does not overwrite real resolution
+	_ = doDeviceSigned(t, h, http.MethodPost, "/api/v1/device/telemetry", devID, devPriv, encodeBody(map[string]any{
+		"screen_resolution": "invalid-res",
+	}))
+	devAfter, _ := repo.GetDevice(t.Context(), devID)
+	if devAfter.Resolution != "3456x2234" {
+		t.Fatalf("expected invalid screen_resolution to be ignored, got %q", devAfter.Resolution)
+	}
+
+	// 2. Reject invalid display_fit / letterbox_color
+	badFit := doJSON(t, h, http.MethodPatch, "/api/v1/devices/"+devID+"/config", adminToken, map[string]any{
+		"rotation_degrees": 0,
+		"master_volume":    100,
+		"bandwidth_kbps":   0,
+		"display_fit":      "diagonal",
+	})
+	if badFit.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid display_fit, got %d", badFit.Code)
+	}
+
+	badColor := doJSON(t, h, http.MethodPatch, "/api/v1/devices/"+devID+"/config", adminToken, map[string]any{
+		"rotation_degrees": 0,
+		"master_volume":    100,
+		"bandwidth_kbps":   0,
+		"letterbox_color":  "not-a-color",
+	})
+	if badColor.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid letterbox_color, got %d", badColor.Code)
+	}
+
+	// 3. Persist force_template_resolution, display_fit, letterbox_color & expose in signed manifest
+	patchRec := doJSON(t, h, http.MethodPatch, "/api/v1/devices/"+devID+"/config", adminToken, map[string]any{
+		"rotation_degrees":          0,
+		"master_volume":             100,
+		"bandwidth_kbps":            0,
+		"force_template_resolution": true,
+		"display_fit":               "contain",
+		"letterbox_color":           "transparent",
+	})
+	if patchRec.Code != http.StatusOK {
+		t.Fatalf("patch display fit config failed: %d %s", patchRec.Code, patchRec.Body.String())
+	}
+
+	manRec := doDeviceSigned(t, h, http.MethodGet, "/api/v1/device/manifest", devID, devPriv, nil)
+	var env protocol.SignedManifestEnvelope
+	_ = json.Unmarshal(manRec.Body.Bytes(), &env)
+	rawMan, _ := base64.StdEncoding.DecodeString(env.ManifestBytesB64)
+	var man protocol.Manifest
+	_ = json.Unmarshal(rawMan, &man)
+	if man.DeviceConfig == nil ||
+		!man.DeviceConfig.ForceTemplateResolution ||
+		man.DeviceConfig.DisplayFit != "contain" ||
+		man.DeviceConfig.LetterboxColor != "transparent" {
+		t.Fatalf("expected resolution/fit config in signed manifest, got %+v", man.DeviceConfig)
+	}
+}

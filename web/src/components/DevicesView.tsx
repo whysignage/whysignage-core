@@ -376,6 +376,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                 fullscreen: false,
                                 always_on_top: false,
                                 kiosk_mode: false,
+                                force_template_resolution: false,
+                                display_fit: 'contain' as const,
+                                letterbox_color: '#000000',
                               })),
                               api.getDevicePowerSchedule(d.id).catch(() => ({
                                 on_hhmm: '08:00',
@@ -614,8 +617,96 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                     </label>
                   </div>
                   <p className="text-[11px] text-slate-400">
-                    La Modalità Kiosk forza schermo intero, finestra sempre sopra tutto e nasconde Dock/barra di sistema. Se il player è connesso a <span className="font-mono text-slate-300">localhost</span> o <span className="font-mono text-slate-300">127.0.0.1</span>, premendo <strong className="text-slate-200">ESC 10 volte di seguito entro 10 secondi</strong> sul player si esce subito dalla modalità Kiosk/Fullscreen.
+                    La Modalità Kiosk forza schermo intero, finestra sempre sopra tutto e nasconde Dock/barra di sistema. Su <span className="font-mono text-slate-300">localhost</span> o <span className="font-mono text-slate-300">127.0.0.1</span> premi <strong className="text-slate-200">ESC 10 volte di seguito entro 10 secondi</strong> per uscire, oppure premi <strong className="text-slate-200">K 10 volte di seguito entro 10 secondi</strong> sul player per riattivare Kiosk.
                   </p>
+
+                  <div className="pt-3 border-t border-slate-800 space-y-2.5">
+                    <div className="text-[11px] font-semibold text-sky-400">
+                      Risoluzione &amp; Proporzioni Contenuti
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                      <label className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2 text-slate-200 cursor-pointer">
+                        <input
+                          aria-label="Forza Risoluzione Template"
+                          type="checkbox"
+                          checked={Boolean(cfgDraft.force_template_resolution)}
+                          onChange={(e) =>
+                            setCfgDraft({
+                              ...cfgDraft,
+                              force_template_resolution: e.target.checked,
+                            })
+                          }
+                        />
+                        <span>Forza risoluzione del template</span>
+                      </label>
+
+                      <label className="block">
+                        <span className="text-slate-400">Adattamento Contenuti</span>
+                        <select
+                          aria-label="Adattamento Contenuti Schermo"
+                          value={cfgDraft.display_fit || 'contain'}
+                          onChange={(e) =>
+                            setCfgDraft({
+                              ...cfgDraft,
+                              display_fit: e.target.value as DeviceConfig['display_fit'],
+                            })
+                          }
+                          className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+                        >
+                          <option value="contain">Mantieni proporzioni (aggiungi bande)</option>
+                          <option value="cover">Riempi tutto lo spazio (taglia sbordi)</option>
+                          <option value="fill">Stira al 100% (deforma senza bande)</option>
+                        </select>
+                      </label>
+
+                      <div className="flex items-end gap-2">
+                        <label className="block flex-1">
+                          <span className="text-slate-400">Sfondo Bande</span>
+                          <select
+                            aria-label="Sfondo Bande"
+                            value={
+                              cfgDraft.letterbox_color === 'transparent'
+                                ? 'transparent'
+                                : 'solid'
+                            }
+                            onChange={(e) =>
+                              setCfgDraft({
+                                ...cfgDraft,
+                                letterbox_color:
+                                  e.target.value === 'transparent'
+                                    ? 'transparent'
+                                    : cfgDraft.letterbox_color &&
+                                        cfgDraft.letterbox_color !== 'transparent'
+                                      ? cfgDraft.letterbox_color
+                                      : '#000000',
+                              })
+                            }
+                            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+                          >
+                            <option value="solid">Colore solido</option>
+                            <option value="transparent">Trasparente</option>
+                          </select>
+                        </label>
+                        {cfgDraft.letterbox_color !== 'transparent' && (
+                          <label className="block">
+                            <span className="text-slate-400">Colore</span>
+                            <input
+                              aria-label="Colore Bande"
+                              type="color"
+                              value={cfgDraft.letterbox_color || '#000000'}
+                              onChange={(e) =>
+                                setCfgDraft({
+                                  ...cfgDraft,
+                                  letterbox_color: e.target.value,
+                                })
+                              }
+                              className="mt-1 block h-8 w-11 rounded border border-slate-700 bg-slate-900"
+                            />
+                          </label>
+                        )}
+                      </div>
+                    </div>
+                  </div>
                   <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] text-slate-500">
                       Geolocalizzazione automatica (se OS preciso ≤ 150m): prima volta automatica, poi solo su richiesta.
@@ -678,6 +769,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                         ...(typeof cfgDraft.fullscreen === 'boolean' ? { fullscreen: cfgDraft.fullscreen } : {}),
                         ...(typeof cfgDraft.always_on_top === 'boolean' ? { always_on_top: cfgDraft.always_on_top } : {}),
                         ...(typeof cfgDraft.kiosk_mode === 'boolean' ? { kiosk_mode: cfgDraft.kiosk_mode } : {}),
+                        ...(typeof cfgDraft.force_template_resolution === 'boolean' ? { force_template_resolution: cfgDraft.force_template_resolution } : {}),
+                        ...(cfgDraft.display_fit ? { display_fit: cfgDraft.display_fit } : {}),
+                        ...(cfgDraft.letterbox_color ? { letterbox_color: cfgDraft.letterbox_color } : {}),
                       });
                       await api.updateDevicePowerSchedule(editingCfgDeviceId, powerDraft);
                       setEditingCfgDeviceId(null);

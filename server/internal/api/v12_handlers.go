@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -40,18 +41,55 @@ func (s *Server) handleGetDeviceConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, cfg)
 }
 
+func isValidResolutionString(res string) bool {
+	parts := strings.Split(strings.ToLower(strings.TrimSpace(res)), "x")
+	if len(parts) != 2 {
+		return false
+	}
+	w, errW := strconv.Atoi(strings.TrimSpace(parts[0]))
+	h, errH := strconv.Atoi(strings.TrimSpace(parts[1]))
+	if errW != nil || errH != nil {
+		return false
+	}
+	return w >= 100 && w <= 15360 && h >= 100 && h <= 15360
+}
+
+func isValidLetterboxColor(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if strings.EqualFold(trimmed, "transparent") {
+		return "transparent", true
+	}
+	if !strings.HasPrefix(trimmed, "#") {
+		return "", false
+	}
+	hex := trimmed[1:]
+	if len(hex) != 3 && len(hex) != 6 && len(hex) != 8 {
+		return "", false
+	}
+	for i := 0; i < len(hex); i++ {
+		c := hex[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return "", false
+		}
+	}
+	return "#" + strings.ToLower(hex), true
+}
+
 func (s *Server) handleUpdateDeviceConfig(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var req struct {
-		RotationDegrees       int     `json:"rotation_degrees"`
-		MasterVolume          int     `json:"master_volume"`
-		BandwidthKbps         int     `json:"bandwidth_kbps"`
-		ScreenshotIntervalSec *int    `json:"screenshot_interval_sec"`
-		Resolution            *string `json:"resolution"`
-		NTPServer             *string `json:"ntp_server"`
-		Fullscreen            *bool   `json:"fullscreen"`
-		AlwaysOnTop           *bool   `json:"always_on_top"`
-		KioskMode             *bool   `json:"kiosk_mode"`
+		RotationDegrees         int     `json:"rotation_degrees"`
+		MasterVolume            int     `json:"master_volume"`
+		BandwidthKbps           int     `json:"bandwidth_kbps"`
+		ScreenshotIntervalSec   *int    `json:"screenshot_interval_sec"`
+		Resolution              *string `json:"resolution"`
+		NTPServer               *string `json:"ntp_server"`
+		Fullscreen              *bool   `json:"fullscreen"`
+		AlwaysOnTop             *bool   `json:"always_on_top"`
+		KioskMode               *bool   `json:"kiosk_mode"`
+		ForceTemplateResolution *bool   `json:"force_template_resolution"`
+		DisplayFit              *string `json:"display_fit"`
+		LetterboxColor          *string `json:"letterbox_color"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -77,6 +115,9 @@ func (s *Server) handleUpdateDeviceConfig(w http.ResponseWriter, r *http.Request
 	fullscreen := false
 	alwaysOnTop := false
 	kioskMode := false
+	forceTplRes := false
+	displayFit := "contain"
+	letterboxColor := "#000000"
 	if existing, err := s.repo.GetDeviceConfig(r.Context(), id); err == nil {
 		intervalSec = existing.ScreenshotIntervalSec
 		resolution = existing.Resolution
@@ -86,6 +127,13 @@ func (s *Server) handleUpdateDeviceConfig(w http.ResponseWriter, r *http.Request
 		fullscreen = existing.Fullscreen
 		alwaysOnTop = existing.AlwaysOnTop
 		kioskMode = existing.KioskMode
+		forceTplRes = existing.ForceTemplateResolution
+		if existing.DisplayFit != "" {
+			displayFit = existing.DisplayFit
+		}
+		if existing.LetterboxColor != "" {
+			letterboxColor = existing.LetterboxColor
+		}
 	}
 	if req.ScreenshotIntervalSec != nil {
 		iv := *req.ScreenshotIntervalSec
@@ -114,17 +162,41 @@ func (s *Server) handleUpdateDeviceConfig(w http.ResponseWriter, r *http.Request
 		fullscreen = true
 		alwaysOnTop = true
 	}
+	if req.ForceTemplateResolution != nil {
+		forceTplRes = *req.ForceTemplateResolution
+	}
+	if req.DisplayFit != nil {
+		fit := strings.ToLower(strings.TrimSpace(*req.DisplayFit))
+		switch fit {
+		case "contain", "cover", "fill":
+			displayFit = fit
+		default:
+			writeError(w, http.StatusBadRequest, "display_fit must be contain, cover, or fill")
+			return
+		}
+	}
+	if req.LetterboxColor != nil {
+		normColor, ok := isValidLetterboxColor(*req.LetterboxColor)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "letterbox_color must be 'transparent' or a hex color (#RRGGBB)")
+			return
+		}
+		letterboxColor = normColor
+	}
 	cfg := &db.DeviceConfig{
-		DeviceID:              id,
-		RotationDegrees:       req.RotationDegrees,
-		MasterVolume:          req.MasterVolume,
-		BandwidthKbps:         req.BandwidthKbps,
-		ScreenshotIntervalSec: intervalSec,
-		Resolution:            resolution,
-		NTPServer:             ntpServer,
-		Fullscreen:            fullscreen,
-		AlwaysOnTop:           alwaysOnTop,
-		KioskMode:             kioskMode,
+		DeviceID:                id,
+		RotationDegrees:         req.RotationDegrees,
+		MasterVolume:            req.MasterVolume,
+		BandwidthKbps:           req.BandwidthKbps,
+		ScreenshotIntervalSec:   intervalSec,
+		Resolution:              resolution,
+		NTPServer:               ntpServer,
+		Fullscreen:              fullscreen,
+		AlwaysOnTop:             alwaysOnTop,
+		KioskMode:               kioskMode,
+		ForceTemplateResolution: forceTplRes,
+		DisplayFit:              displayFit,
+		LetterboxColor:          letterboxColor,
 	}
 	if err := s.repo.UpsertDeviceConfig(r.Context(), cfg); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -149,6 +221,10 @@ func (s *Server) handleDeviceTelemetry(w http.ResponseWriter, r *http.Request) {
 	if err := s.repo.UpdateDeviceStatus(r.Context(), dev.ID, status, string(rawBody)); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	cleanRes := strings.TrimSpace(tel.ScreenResolution)
+	if cleanRes != "" && cleanRes != dev.Resolution && isValidResolutionString(cleanRes) {
+		_ = s.repo.UpdateDeviceResolution(r.Context(), dev.ID, cleanRes)
 	}
 	s.hub.BroadcastDashboard("device_telemetry", map[string]any{
 		"device_id": dev.ID,
