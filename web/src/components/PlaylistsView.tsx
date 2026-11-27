@@ -12,6 +12,7 @@ import {
   GripVertical,
   Hand,
   Image as ImageIcon,
+  Infinity as InfinityIcon,
   ListVideo,
   Music,
   Pencil,
@@ -482,6 +483,50 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
     reorderItem(idx, idx + delta);
   };
 
+  const duplicateItem = (idx: number) => {
+    const src = items[idx];
+    if (!src) return;
+    const newId = `it-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const clone: PlaylistItemSpec = {
+      ...src,
+      id: newId,
+      schedule_rule: src.schedule_rule ? { ...src.schedule_rule } : undefined,
+    };
+    const next = [...items];
+    next.splice(idx + 1, 0, clone);
+    setItems(next.map((it, i) => ({ ...it, order: i })));
+    const draft = durationDrafts[src.id] ?? formatSecondsDraft(src.duration_ms);
+    setDurationDrafts((prev) => ({ ...prev, [newId]: draft }));
+  };
+
+  const toggleItemInfinite = (id: string) => {
+    const cur = items.find((it) => it.id === id);
+    if (!cur) return;
+    const turningOn = !cur.infinite;
+    const asset = findAsset(cur.media_id);
+    const restoredMs =
+      cur.duration_ms > 0
+        ? cur.duration_ms
+        : asset && asset.duration_ms > 0
+        ? asset.duration_ms
+        : 10000;
+    setItems((prev) =>
+      prev.map((it) =>
+        it.id === id
+          ? {
+              ...it,
+              infinite: turningOn || undefined,
+              duration_ms: turningOn ? 0 : restoredMs,
+            }
+          : it
+      )
+    );
+    if (!turningOn) {
+      setDurationDrafts((prev) => ({ ...prev, [id]: formatSecondsDraft(restoredMs) }));
+    }
+    setDurationError('');
+  };
+
   const handleDurationDraftChange = (id: string, raw: string) => {
     if (raw !== '' && !/^\d*([.,]\d*)?$/.test(raw.trim())) {
       return;
@@ -511,6 +556,19 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
     const validatedItems: PlaylistItemSpec[] = [];
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
+      if (it.infinite) {
+        validatedItems.push({
+          ...it,
+          duration_ms: 0,
+          infinite: true,
+          order: i,
+          transition: it.transition_override ? it.transition || defaultTransition : defaultTransition,
+          transition_direction: it.transition_override
+            ? it.transition_direction || defaultDirection
+            : defaultDirection,
+        });
+        continue;
+      }
       const draft = durationDrafts[it.id] ?? formatSecondsDraft(it.duration_ms);
       const parsedMs = parseDurationDraftMs(draft);
       if (parsedMs === null) {
@@ -522,6 +580,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
       validatedItems.push({
         ...it,
         duration_ms: parsedMs,
+        infinite: undefined,
         order: i,
         transition: it.transition_override ? it.transition || defaultTransition : defaultTransition,
         transition_direction: it.transition_override
@@ -605,8 +664,11 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                 <div className="min-w-0">
                   <div className="font-semibold text-sm text-white truncate">{pl.name}</div>
                   <div className="text-xs text-slate-400">
-                    {pl.items.length} elementi ({formatDuration(cycleMs)}) •{' '}
-                    {pl.sync_enabled ? 'Sync NTP/Epoch Attivo' : 'Loop Sequenziale'} •{' '}
+                    {pl.items.length} elementi (
+                    {pl.items.some((it) => it.infinite)
+                      ? 'Illimitata (∞)'
+                      : formatDuration(cycleMs)}
+                    ) • {pl.sync_enabled ? 'Sync NTP/Epoch Attivo' : 'Loop Sequenziale'} •{' '}
                     Transizione: {transitionLabel(defTr)}
                     {customCount > 0 ? ` (+${customCount} personalizzate)` : ''}
                   </div>
@@ -681,7 +743,10 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
             <div className="flex items-center gap-2">
               {items.length > 0 && (
                 <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] text-slate-300">
-                  {items.length} slot • Ciclo {formatDuration(totalPlaylistMs)}
+                  {items.length} slot • Ciclo{' '}
+                  {items.some((it) => it.infinite)
+                    ? 'Illimitato (∞)'
+                    : formatDuration(totalPlaylistMs)}
                 </span>
               )}
               {(editingId || playlists.length > 0) && (
@@ -811,7 +876,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                   ? '#1 (ricomincia)'
                   : 'loop';
               const draftVal = durationDrafts[it.id] ?? formatSecondsDraft(it.duration_ms);
-              const draftInvalid = parseDurationDraftMs(draftVal) === null;
+              const draftInvalid = !it.infinite && parseDurationDraftMs(draftVal) === null;
               const isDraggedRow = draggingId === it.id;
 
               return (
@@ -898,7 +963,9 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                           #{idx + 1} [{it.type}] {resolveItemLabel(it)}
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
-                          <span>{formatDuration(it.duration_ms)}</span>
+                          <span>
+                            {it.infinite ? 'Illimitata (∞)' : formatDuration(it.duration_ms)}
+                          </span>
                           {asset && asset.duration_ms > 0 && isVideoOrAudio && (
                             <>
                               <span>(durata video: {formatDuration(asset.duration_ms)})</span>
@@ -950,26 +1017,59 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                         </button>
                       )}
 
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        aria-label={`Durata secondi elemento ${idx + 1}`}
-                        value={draftVal}
-                        onMouseDown={(e) => e.stopPropagation()}
-                        onMouseEnter={() => setDisableRowDrag(true)}
-                        onMouseLeave={() => setDisableRowDrag(false)}
-                        onFocus={(e) => {
-                          setDisableRowDrag(true);
-                          e.target.select();
-                        }}
-                        onBlur={() => setDisableRowDrag(false)}
-                        onChange={(e) => handleDurationDraftChange(it.id, e.target.value)}
-                        className={`w-16 rounded border bg-slate-900 px-1.5 py-0.5 text-right text-white font-mono ${
-                          draftInvalid ? 'border-rose-500 focus:outline-none' : 'border-slate-700'
+                      <button
+                        type="button"
+                        aria-label={`Durata illimitata elemento ${idx + 1}`}
+                        aria-pressed={Boolean(it.infinite)}
+                        title="Durata illimitata (resta sempre su questo contenuto)"
+                        onClick={() => toggleItemInfinite(it.id)}
+                        className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold border ${
+                          it.infinite
+                            ? 'border-blue-500/60 bg-blue-600/25 text-blue-300'
+                            : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-white'
                         }`}
-                      />
-                      <span className="text-slate-400">s</span>
+                      >
+                        <InfinityIcon className="w-3.5 h-3.5" />
+                        ∞
+                      </button>
 
+                      {it.infinite ? (
+                        <span className="w-16 rounded border border-blue-500/40 bg-blue-600/15 px-1.5 py-0.5 text-center text-[11px] font-mono text-blue-300">
+                          ∞
+                        </span>
+                      ) : (
+                        <>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            aria-label={`Durata secondi elemento ${idx + 1}`}
+                            value={draftVal}
+                            onMouseDown={(e) => e.stopPropagation()}
+                            onMouseEnter={() => setDisableRowDrag(true)}
+                            onMouseLeave={() => setDisableRowDrag(false)}
+                            onFocus={(e) => {
+                              setDisableRowDrag(true);
+                              e.target.select();
+                            }}
+                            onBlur={() => setDisableRowDrag(false)}
+                            onChange={(e) => handleDurationDraftChange(it.id, e.target.value)}
+                            className={`w-16 rounded border bg-slate-900 px-1.5 py-0.5 text-right text-white font-mono ${
+                              draftInvalid ? 'border-rose-500 focus:outline-none' : 'border-slate-700'
+                            }`}
+                          />
+                          <span className="text-slate-400">s</span>
+                        </>
+                      )}
+
+                      <button
+                        type="button"
+                        aria-label={`Duplica elemento ${idx + 1}`}
+                        title="Duplica contenuto"
+                        onClick={() => duplicateItem(idx)}
+                        className="rounded p-1 text-slate-400 hover:text-blue-300"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
                       <button
                         type="button"
                         aria-label={`Sposta su elemento ${idx + 1}`}
@@ -1010,25 +1110,33 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
 
                   {/* Per-slot transition, interactivity, widget layout & dayparting */}
                   <div className="flex flex-wrap items-center gap-2 pl-6 pt-1 border-t border-slate-900 text-[11px]">
-                    <span className="text-slate-500">
-                      Transizione #{idx + 1} → {nextLabel}:
-                    </span>
-                    <select
-                      aria-label={`Transizione elemento ${idx + 1}`}
-                      value={it.transition_override ? effectiveTr : '__inherit__'}
-                      onMouseDown={(e) => e.stopPropagation()}
-                      onChange={(e) => updateItemTransition(it.id, e.target.value)}
-                      className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-200"
-                    >
-                      <option value="__inherit__">
-                        Predefinita playlist ({transitionLabel(defaultTransition)})
-                      </option>
-                      {TRANSITION_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          Specifica: {opt.label}
-                        </option>
-                      ))}
-                    </select>
+                    {it.infinite ? (
+                      <span className="text-blue-300 font-medium">
+                        Contenuto fisso (durata illimitata — non passa al successivo)
+                      </span>
+                    ) : (
+                      <>
+                        <span className="text-slate-500">
+                          Transizione #{idx + 1} → {nextLabel}:
+                        </span>
+                        <select
+                          aria-label={`Transizione elemento ${idx + 1}`}
+                          value={it.transition_override ? effectiveTr : '__inherit__'}
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onChange={(e) => updateItemTransition(it.id, e.target.value)}
+                          className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-200"
+                        >
+                          <option value="__inherit__">
+                            Predefinita playlist ({transitionLabel(defaultTransition)})
+                          </option>
+                          {TRANSITION_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              Specifica: {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </>
+                    )}
 
                     {it.transition_override && isDirectionalTransition(effectiveTr) && (
                       <select
@@ -1333,10 +1441,11 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                       </div>
                       <button
                         type="button"
+                        aria-label={`Aggiungi media ${m.filename}`}
                         onClick={() => addMediaItem(m)}
                         className="rounded-md bg-indigo-600/20 hover:bg-indigo-600 border border-indigo-500/40 px-2.5 py-1 text-[11px] font-semibold text-indigo-200 hover:text-white shrink-0"
                       >
-                        + {m.filename}
+                        + Media
                       </button>
                     </div>
                   );

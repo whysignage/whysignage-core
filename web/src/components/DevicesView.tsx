@@ -1058,7 +1058,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
 
       {/* Explicit Confirmation Code Modal */}
       {approvingDevice && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center ws-backdrop p-4">
           <form
             onSubmit={handleApproveSubmit}
             className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-6 space-y-4 shadow-2xl"

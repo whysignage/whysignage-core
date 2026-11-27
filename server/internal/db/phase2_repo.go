@@ -474,6 +474,10 @@ func (r *Repository) InsertProofOfPlayBatch(ctx context.Context, workspaceID str
 }
 
 func (r *Repository) ListProofOfPlay(ctx context.Context, workspaceID, deviceID string, limit int) ([]protocol.ProofOfPlayRecord, error) {
+	return r.ListProofOfPlayFiltered(ctx, workspaceID, deviceID, "", "", "", limit)
+}
+
+func (r *Repository) ListProofOfPlayFiltered(ctx context.Context, workspaceID, deviceID, mediaID, fromUTC, toUTC string, limit int) ([]protocol.ProofOfPlayRecord, error) {
 	if limit <= 0 || limit > 1000 {
 		limit = 250
 	}
@@ -482,6 +486,18 @@ func (r *Repository) ListProofOfPlay(ctx context.Context, workspaceID, deviceID 
 	if deviceID != "" {
 		query += ` AND device_id = ?`
 		args = append(args, deviceID)
+	}
+	if mediaID != "" {
+		query += ` AND media_id = ?`
+		args = append(args, mediaID)
+	}
+	if fromUTC != "" {
+		query += ` AND started_at_utc >= ?`
+		args = append(args, fromUTC)
+	}
+	if toUTC != "" {
+		query += ` AND started_at_utc <= ?`
+		args = append(args, toUTC)
 	}
 	query += ` ORDER BY started_at_utc DESC LIMIT ?`
 	args = append(args, limit)

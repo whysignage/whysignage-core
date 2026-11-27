@@ -65,8 +65,8 @@ export const LiveScreenModal: React.FC<LiveScreenModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-4">
-      <div className="w-full max-w-3xl rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-4 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center ws-backdrop p-4">
+      <div className="w-full max-w-3xl rounded-2xl border border-slate-800 bg-[var(--ws-panel)] p-5 space-y-4 shadow-2xl">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <Video className="w-5 h-5 text-emerald-400" />

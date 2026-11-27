@@ -161,6 +161,9 @@ type ZoneSpec struct {
 	Background           string   `json:"background,omitempty"`
 	Fit                  string   `json:"fit,omitempty"`     // "cover", "contain", "fill"
 	Opacity              *float64 `json:"opacity,omitempty"` // 0.0 .. 1.0 (default 1.0)
+	BorderColor          string   `json:"border_color,omitempty"`
+	BorderWidth          float64  `json:"border_width,omitempty"`
+	BorderRadius         float64  `json:"border_radius,omitempty"`
 	AllowedActions       []string `json:"allowed_actions,omitempty"`
 	OwnerRoleID          string   `json:"owner_role_id,omitempty"`
 	ApprovalPolicy       string   `json:"approval_policy,omitempty"` // none, single, quorum, unanimous
@@ -196,6 +199,7 @@ type PlaylistItemSpec struct {
 	MediaID             string            `json:"media_id,omitempty"`
 	Type                string            `json:"type"`
 	DurationMs          int64             `json:"duration_ms"`
+	Infinite            bool              `json:"infinite,omitempty"`
 	Order               int               `json:"order"`
 	InteractiveOverride *bool             `json:"interactive_override,omitempty"`
 	URL                 string            `json:"url,omitempty"`

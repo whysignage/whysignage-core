@@ -101,6 +101,28 @@ export const LiveTemplatePreviewModal: React.FC<LiveTemplatePreviewModalProps> =
     if (activeItems.length === 0) {
       return { item: null, index: 0, total: 0, progress: 0 };
     }
+    const firstInfiniteIdx = activeItems.findIndex((it) => Boolean(it.infinite));
+    if (firstInfiniteIdx >= 0) {
+      let cursor = 0;
+      for (let i = 0; i < firstInfiniteIdx; i++) {
+        const dur = Math.max(1000, activeItems[i].duration_ms || 10000);
+        if (elapsedMs < cursor + dur) {
+          return {
+            item: activeItems[i],
+            index: i,
+            total: activeItems.length,
+            progress: (elapsedMs - cursor) / dur,
+          };
+        }
+        cursor += dur;
+      }
+      return {
+        item: activeItems[firstInfiniteIdx],
+        index: firstInfiniteIdx,
+        total: activeItems.length,
+        progress: 1,
+      };
+    }
     const totalCycle = activeItems.reduce((acc, it) => acc + Math.max(1000, it.duration_ms || 10000), 0);
     const pos = ((elapsedMs % totalCycle) + totalCycle) % totalCycle;
     let cursor = 0;
@@ -174,7 +196,7 @@ export const LiveTemplatePreviewModal: React.FC<LiveTemplatePreviewModalProps> =
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center ws-backdrop p-4"
       role="dialog"
       aria-modal="true"
       aria-label={`Simulazione Live Player ${name}`}
@@ -247,13 +269,13 @@ export const LiveTemplatePreviewModal: React.FC<LiveTemplatePreviewModalProps> =
               aria-label="Orario simulato"
               value={simHhmm}
               onChange={(e) => setSimHhmm(e.target.value)}
-              className="rounded-lg border border-slate-700 bg-[var(--ws-panel)] px-2 py-1 text-xs font-mono text-white"
+              className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs font-mono text-white"
             />
             <select
               aria-label="Giorno simulato"
               value={simDay}
               onChange={(e) => setSimDay(Number(e.target.value))}
-              className="rounded-lg border border-slate-700 bg-[var(--ws-panel)] px-2 py-1 text-xs text-white"
+              className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-white"
             >
               {WEEKDAY_LABELS.map((lbl, idx) => (
                 <option key={lbl} value={idx}>
@@ -296,18 +318,18 @@ export const LiveTemplatePreviewModal: React.FC<LiveTemplatePreviewModalProps> =
                   height: `${z.h * 100}%`,
                   zIndex: z.z_index,
                   opacity: z.opacity ?? 1,
+                  transform: z.rotation ? `rotate(${z.rotation}deg)` : undefined,
+                  borderRadius: z.border_radius ? `${z.border_radius}px` : undefined,
+                  borderWidth: z.border_width ? `${z.border_width}px` : undefined,
+                  borderStyle: z.border_width ? 'solid' : undefined,
+                  borderColor: z.border_width ? z.border_color || '#ffffff' : undefined,
                   backgroundColor:
-                    z.background && z.background !== 'transparent' ? z.background : '#0a0c10',
+                    z.background && z.background !== 'transparent' ? z.background : 'transparent',
                 }}
                 className="absolute overflow-hidden border border-white/20"
               >
                 {!item ? (
-                  <div className="w-full h-full flex flex-col items-center justify-center p-2 text-center bg-slate-950/90 text-white ws-keep-white">
-                    <div className="text-xs font-semibold">{z.name}</div>
-                    <div className="text-[10px] text-slate-300">
-                      {z.playlist_id ? 'Nessun contenuto attivo in questa fascia oraria' : 'Nessuna playlist assegnata'}
-                    </div>
-                  </div>
+                  <div className="w-full h-full" />
                 ) : item.type === 'image' && asset ? (
                   <img
                     src={getMediaContentUrl(asset.id)}

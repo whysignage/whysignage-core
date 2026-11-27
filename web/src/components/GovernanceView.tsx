@@ -31,6 +31,13 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
 
   const [hookName, setHookName] = useState('');
   const [hookUrl, setHookUrl] = useState('');
+  const [newRoleName, setNewRoleName] = useState('');
+  const [newRolePerms, setNewRolePerms] = useState<string[]>([
+    'devices.read',
+    'media.read',
+    'playlists.read',
+    'templates.read',
+  ]);
   const [comments, setComments] = useState<Record<string, string>>({});
   const [expandedPreview, setExpandedPreview] = useState<Record<string, boolean>>({});
 
@@ -288,9 +295,30 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
                   <span className="ml-2 text-slate-400">{u.email}</span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="rounded bg-indigo-500/20 px-2 py-0.5 text-indigo-300">
-                    {u.role}
-                  </span>
+                  {u.role !== 'super_admin' && roles.length > 0 ? (
+                    <select
+                      aria-label={`Ruolo utente ${u.email}`}
+                      value={u.role_id || roles.find((r) => r.slug === u.role)?.id || ''}
+                      onChange={async (e) => {
+                        const chosen = roles.find((r) => r.id === e.target.value);
+                        if (!chosen) return;
+                        await api.updateUser(u.id, { role: chosen.slug, role_id: chosen.id });
+                        await onRefresh();
+                        onNotify(`Ruolo aggiornato a ${chosen.name}`);
+                      }}
+                      className="rounded border border-slate-700 bg-slate-950 px-2 py-0.5 text-[11px] text-white"
+                    >
+                      {roles.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span className="rounded bg-indigo-500/20 px-2 py-0.5 text-indigo-300">
+                      {u.role}
+                    </span>
+                  )}
                   {u.role !== 'super_admin' && (
                     <button
                       type="button"
@@ -331,45 +359,118 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
                   : p === 'devices.stream'
                   ? 'Streaming Live (devices.stream)'
                   : p;
-              return roles.map((r) => {
-                const isSuper = r.slug === 'super_admin' || r.permissions.includes('*');
-                return (
-                  <div key={r.id} className="rounded-lg bg-slate-950/70 p-2.5 text-xs space-y-2">
-                    <div className="font-semibold text-white">{r.name}</div>
-                    {isSuper ? (
-                      <div className="text-slate-400 font-mono text-[11px]">* (accesso completo)</div>
-                    ) : (
-                      <div className="flex flex-wrap gap-1.5">
-                        {permCatalog.map((perm) => {
-                          const enabled = r.permissions.includes(perm);
-                          return (
+              return (
+                <div className="space-y-3">
+                  {roles.map((r) => {
+                    const isSuper = r.slug === 'super_admin' || r.permissions.includes('*');
+                    return (
+                      <div key={r.id} className="rounded-lg bg-slate-950/70 p-2.5 text-xs space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="font-semibold text-white">{r.name}</div>
+                          {!r.is_system && !isSuper && (
                             <button
-                              key={perm}
                               type="button"
-                              aria-label={`${r.slug}:${perm}`}
+                              aria-label={`Elimina ruolo ${r.name}`}
                               onClick={async () => {
-                                const next = enabled
-                                  ? r.permissions.filter((x) => x !== perm)
-                                  : [...r.permissions, perm];
-                                await api.updateRole(r.id, { name: r.name, permissions: next });
+                                await api.deleteRole(r.id);
                                 await onRefresh();
-                                onNotify(`Permesso ${perm} ${enabled ? 'rimosso' : 'assegnato'} a ${r.name}`);
+                                onNotify(`Ruolo "${r.name}" eliminato`);
                               }}
-                              className={`rounded-full px-2 py-0.5 text-[10px] font-medium border ${
-                                enabled
-                                  ? 'bg-indigo-500/20 text-indigo-200 border-indigo-500/40'
-                                  : 'bg-slate-900 text-slate-500 border-slate-800'
-                              }`}
+                              className="text-slate-400 hover:text-rose-400"
                             >
-                              {permLabel(perm)}
+                              <Trash2 className="w-3.5 h-3.5" />
                             </button>
-                          );
-                        })}
+                          )}
+                        </div>
+                        {isSuper ? (
+                          <div className="text-slate-400 font-mono text-[11px]">* (accesso completo)</div>
+                        ) : (
+                          <div className="flex flex-wrap gap-1.5">
+                            {permCatalog.map((perm) => {
+                              const enabled = r.permissions.includes(perm);
+                              return (
+                                <button
+                                  key={perm}
+                                  type="button"
+                                  aria-label={`${r.slug}:${perm}`}
+                                  onClick={async () => {
+                                    const next = enabled
+                                      ? r.permissions.filter((x) => x !== perm)
+                                      : [...r.permissions, perm];
+                                    await api.updateRole(r.id, { name: r.name, permissions: next });
+                                    await onRefresh();
+                                    onNotify(`Permesso ${perm} ${enabled ? 'rimosso' : 'assegnato'} a ${r.name}`);
+                                  }}
+                                  className={`rounded-full px-2 py-0.5 text-[10px] font-medium border ${
+                                    enabled
+                                      ? 'bg-indigo-500/20 text-indigo-200 border-indigo-500/40'
+                                      : 'bg-slate-900 text-slate-500 border-slate-800'
+                                  }`}
+                                >
+                                  {permLabel(perm)}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
-                    )}
+                    );
+                  })}
+
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/50 p-3 space-y-2 text-xs">
+                    <div className="font-semibold text-white">Nuovo Ruolo Personalizzato</div>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        aria-label="Nome nuovo ruolo"
+                        placeholder="Es. Direttore Filiale"
+                        value={newRoleName}
+                        onChange={(e) => setNewRoleName(e.target.value)}
+                        className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+                      />
+                      <button
+                        type="button"
+                        disabled={!newRoleName.trim()}
+                        onClick={async () => {
+                          await api.createRole({
+                            name: newRoleName.trim(),
+                            permissions: newRolePerms,
+                          });
+                          setNewRoleName('');
+                          await onRefresh();
+                          onNotify('Ruolo personalizzato creato');
+                        }}
+                        className="rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 px-3 py-1.5 font-semibold text-white shrink-0"
+                      >
+                        Crea Ruolo
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {permCatalog.map((perm) => {
+                        const checked = newRolePerms.includes(perm);
+                        return (
+                          <button
+                            key={perm}
+                            type="button"
+                            onClick={() =>
+                              setNewRolePerms((prev) =>
+                                checked ? prev.filter((x) => x !== perm) : [...prev, perm]
+                              )
+                            }
+                            className={`rounded-full px-2 py-0.5 text-[10px] border ${
+                              checked
+                                ? 'bg-blue-600/20 text-blue-300 border-blue-500/40'
+                                : 'bg-slate-900 text-slate-400 border-slate-800'
+                            }`}
+                          >
+                            {permLabel(perm)}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                );
-              });
+                </div>
+              );
             })()}
           </div>
 

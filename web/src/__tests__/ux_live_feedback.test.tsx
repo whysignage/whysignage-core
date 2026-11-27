@@ -659,15 +659,15 @@ describe('UX live fixes verification', () => {
     fireEvent.change(screen.getByLabelText('Cerca libreria media'), {
       target: { value: 'vetrina' },
     });
-    expect(screen.getByText('+ video_uno.mp4')).toBeInTheDocument();
-    expect(screen.queryByText('+ slide_due.png')).toBeNull();
-    fireEvent.click(screen.getByText('+ video_uno.mp4'));
+    expect(screen.getByLabelText('Aggiungi media video_uno.mp4')).toHaveTextContent('+ Media');
+    expect(screen.queryByLabelText('Aggiungi media slide_due.png')).toBeNull();
+    fireEvent.click(screen.getByLabelText('Aggiungi media video_uno.mp4'));
 
     // Clear search and add second item
     fireEvent.change(screen.getByLabelText('Cerca libreria media'), {
       target: { value: '' },
     });
-    fireEvent.click(screen.getByText('+ slide_due.png'));
+    fireEvent.click(screen.getByLabelText('Aggiungi media slide_due.png'));
 
     // Drag first item onto second item to reorder
     const row0 = screen.getByTestId('playlist-item-row-0');

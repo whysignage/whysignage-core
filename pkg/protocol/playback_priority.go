@@ -69,7 +69,54 @@ func ResolveZonePlayback(nowUTC time.Time, zoneID string, overrides []ZoneOverri
 			}
 		}
 		if len(activeItems) > 0 {
+			sort.SliceStable(activeItems, func(i, j int) bool {
+				return activeItems[i].Order < activeItems[j].Order
+			})
 			if basePlaylist.SyncEnabled {
+				firstInfIdx := -1
+				for i, it := range activeItems {
+					if it.Infinite {
+						firstInfIdx = i
+						break
+					}
+				}
+				if firstInfIdx >= 0 {
+					var prefixMs int64
+					for i := 0; i < firstInfIdx; i++ {
+						dur := activeItems[i].DurationMs
+						if dur <= 0 {
+							dur = 10000
+						}
+						prefixMs += dur
+					}
+					elapsed := nowUTC.UnixMilli() - basePlaylist.EpochAnchorMs
+					if firstInfIdx == 0 || elapsed < 0 || elapsed >= prefixMs {
+						it := activeItems[firstInfIdx]
+						return PlaybackDecision{
+							Priority:     PriorityBase,
+							Source:       "playlist",
+							PlaylistItem: &it,
+							SeekOffsetMs: 0,
+						}
+					}
+					var cursor int64
+					for i := 0; i < firstInfIdx; i++ {
+						dur := activeItems[i].DurationMs
+						if dur <= 0 {
+							dur = 10000
+						}
+						if elapsed < cursor+dur {
+							it := activeItems[i]
+							return PlaybackDecision{
+								Priority:     PriorityBase,
+								Source:       "playlist",
+								PlaylistItem: &it,
+								SeekOffsetMs: elapsed - cursor,
+							}
+						}
+						cursor += dur
+					}
+				}
 				syncItems := make([]SyncItem, len(activeItems))
 				for i, it := range activeItems {
 					dur := it.DurationMs

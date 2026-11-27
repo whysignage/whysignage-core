@@ -157,7 +157,9 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
   const [future, setFuture] = useState<ZoneSpec[][]>([]);
   const [previewOpen, setPreviewOpen] = useState(false);
 
-  // Playlist dock filter & Targeted publish modal state
+  // Drag & drop Z-index layer reordering + Playlist dock filter + Targeted publish modal
+  const [draggingLayerId, setDraggingLayerId] = useState<string | null>(null);
+  const [dragOverLayerId, setDragOverLayerId] = useState<string | null>(null);
   const [playlistQuery, setPlaylistQuery] = useState('');
   const [publishModalOpen, setPublishModalOpen] = useState(false);
   const [targetDeviceIds, setTargetDeviceIds] = useState<string[]>([]);
@@ -395,6 +397,21 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
     commitZones(zones.map((z) => ({ ...z, z_index: zById.get(z.id) ?? z.z_index })));
   };
 
+  const reorderZoneLayer = (fromZoneId: string, toZoneId: string) => {
+    if (!fromZoneId || !toZoneId || fromZoneId === toZoneId) return;
+    const fromIdx = layersTopDown.findIndex((z) => z.id === fromZoneId);
+    const toIdx = layersTopDown.findIndex((z) => z.id === toZoneId);
+    if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+    const reorderedTopDown = [...layersTopDown];
+    const [picked] = reorderedTopDown.splice(fromIdx, 1);
+    reorderedTopDown.splice(toIdx, 0, picked);
+    const zById = new Map<string, number>();
+    reorderedTopDown.forEach((z, i) => {
+      zById.set(z.id, reorderedTopDown.length - i);
+    });
+    commitZones(zones.map((z) => ({ ...z, z_index: zById.get(z.id) ?? z.z_index })));
+  };
+
   return (
     <div className="space-y-6">
       {/* Toolbar */}
@@ -594,7 +611,8 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                             {pl.name}
                           </div>
                           <div className="text-[10px] text-slate-400 ws-kpi-num">
-                            {pl.items.length} contenuti • {totalSec}s
+                            {pl.items.length} contenuti •{' '}
+                            {pl.items.some((it) => it.infinite) ? '∞ Illimitata' : `${totalSec}s`}
                           </div>
                         </div>
                       </div>
@@ -630,21 +648,58 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                 <Layers className="w-3.5 h-3.5 text-indigo-400" />
                 Livelli & Sovrapposizione (Z-Index)
               </h3>
-              <span className="text-[10px] text-slate-400">Dall’alto verso il basso</span>
+              <span className="text-[10px] text-slate-400">Trascina o usa ↑↓</span>
             </div>
             <div className="space-y-1">
               {layersTopDown.map((z, idx) => (
                 <div
                   key={z.id}
+                  data-testid={`layer-row-${z.id}`}
+                  draggable
+                  onDragStart={(e) => {
+                    setDraggingLayerId(z.id);
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('application/x-whysignage-layer', z.id);
+                    e.dataTransfer.setData('text/plain', z.id);
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    if (dragOverLayerId !== z.id) setDragOverLayerId(z.id);
+                  }}
+                  onDragLeave={() => {
+                    if (dragOverLayerId === z.id) setDragOverLayerId(null);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const sourceId =
+                      draggingLayerId ||
+                      e.dataTransfer.getData('application/x-whysignage-layer') ||
+                      e.dataTransfer.getData('text/plain');
+                    setDragOverLayerId(null);
+                    setDraggingLayerId(null);
+                    if (sourceId) {
+                      reorderZoneLayer(sourceId, z.id);
+                    }
+                  }}
+                  onDragEnd={() => {
+                    setDraggingLayerId(null);
+                    setDragOverLayerId(null);
+                  }}
                   onClick={() => setSelectedZoneId(z.id)}
-                  className={`flex items-center justify-between gap-2 rounded-md px-2 py-1 text-[11px] cursor-pointer ${
-                    selectedZoneId === z.id
+                  className={`flex items-center justify-between gap-2 rounded-md px-2 py-1 text-[11px] cursor-grab active:cursor-grabbing ${
+                    dragOverLayerId === z.id && draggingLayerId !== z.id
+                      ? 'border border-emerald-400 bg-emerald-500/15 text-white'
+                      : selectedZoneId === z.id
                       ? 'bg-indigo-600/30 border border-indigo-500/40 text-white'
                       : 'bg-slate-900/70 text-slate-300 hover:bg-slate-800'
-                  }`}
+                  } ${draggingLayerId === z.id ? 'opacity-45' : ''}`}
                 >
-                  <span className="truncate">
-                    Z:{z.z_index} — {z.name}
+                  <span className="flex items-center gap-1.5 min-w-0 truncate">
+                    <GripVertical className="w-3 h-3 text-slate-500 shrink-0" />
+                    <span className="truncate">
+                      Z:{z.z_index} — {z.name}
+                    </span>
                   </span>
                   <div className="flex items-center gap-1 shrink-0">
                     <button
@@ -842,6 +897,58 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                     className="w-full"
                   />
                 </div>
+
+                <div className="grid grid-cols-3 gap-2 pt-1 border-t border-slate-800/70">
+                  <div>
+                    <label className="block text-slate-400 mb-1">Rotazione (°)</label>
+                    <input
+                      type="number"
+                      aria-label="Rotazione Zona"
+                      min={-180}
+                      max={180}
+                      step={1}
+                      value={selectedZone.rotation ?? 0}
+                      onChange={(e) => updateSelected({ rotation: Number(e.target.value) })}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 mb-1">Bordo (px)</label>
+                    <input
+                      type="number"
+                      aria-label="Spessore Bordo Zona"
+                      min={0}
+                      max={24}
+                      value={selectedZone.border_width ?? 0}
+                      onChange={(e) => updateSelected({ border_width: Number(e.target.value) })}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 mb-1">Raggio (px)</label>
+                    <input
+                      type="number"
+                      aria-label="Raggio Bordo Zona"
+                      min={0}
+                      max={64}
+                      value={selectedZone.border_radius ?? 0}
+                      onChange={(e) => updateSelected({ border_radius: Number(e.target.value) })}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-white"
+                    />
+                  </div>
+                </div>
+                {(selectedZone.border_width ?? 0) > 0 && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-400">Colore Bordo</span>
+                    <input
+                      type="color"
+                      aria-label="Colore Bordo Zona"
+                      value={selectedZone.border_color || '#ffffff'}
+                      onChange={(e) => updateSelected({ border_color: e.target.value })}
+                      className="h-7 w-12 rounded border border-slate-700 bg-slate-950"
+                    />
+                  </div>
+                )}
               </div>
 
               <div className="rounded-lg border border-slate-800 bg-slate-950/80 p-3 space-y-2">
@@ -954,6 +1061,23 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                 </div>
 
                 <div>
+                  <label className="block text-slate-400 mb-1">Template di Ritorno (Inattività)</label>
+                  <select
+                    aria-label="Template di ritorno inattività"
+                    value={selectedZone.return_template_id || ''}
+                    onChange={(e) => updateSelected({ return_template_id: e.target.value || undefined })}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+                  >
+                    <option value="">Template Base Predefinito</option>
+                    {templates.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
                   <label className="block text-slate-400 mb-1">Allowlist Deeplink whysignage://</label>
                   <div className="flex flex-wrap gap-1.5">
                     {['playlist.switch', 'template.load', 'zone.audio', 'locale.set', 'events.emit'].map(
@@ -1050,7 +1174,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
       {/* Targeted Screen & Group Publish Modal */}
       {publishModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center ws-backdrop p-4"
           role="dialog"
           aria-modal="true"
           aria-label="Assegna e Pubblica su Schermi"

@@ -1,13 +1,21 @@
-import React, { useState } from 'react';
-import { BarChart3, Download, Rocket, Trash2, Upload } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { BarChart3, Download, Filter, Rocket, Trash2, Upload } from 'lucide-react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
-import type { InteractionAnalytics, OTARelease, ProofOfPlayRecord } from '../types';
+import type {
+  Device,
+  InteractionAnalytics,
+  MediaAsset,
+  OTARelease,
+  ProofOfPlayRecord,
+} from '../types';
 
 interface AnalyticsOtaViewProps {
   popRecords: ProofOfPlayRecord[];
   interactions: InteractionAnalytics | null;
   otaReleases: OTARelease[];
+  devices?: Device[];
+  media?: MediaAsset[];
   onRefresh: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
@@ -16,6 +24,8 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
   popRecords,
   interactions,
   otaReleases,
+  devices = [],
+  media = [],
   onRefresh,
   onNotify,
 }) => {
@@ -24,6 +34,69 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
   const [version, setVersion] = useState('0.2.0');
   const [osType, setOsType] = useState('linux');
   const [arch, setArch] = useState('amd64');
+  const [filterDeviceId, setFilterDeviceId] = useState('');
+  const [filterMediaId, setFilterMediaId] = useState('');
+  const [filterFrom, setFilterFrom] = useState('');
+  const [filterTo, setFilterTo] = useState('');
+  const [filteredPop, setFilteredPop] = useState<ProofOfPlayRecord[] | null>(null);
+  const [exporting, setExporting] = useState(false);
+
+  const displayedPop = filteredPop ?? popRecords;
+
+  const mediaSummary = useMemo(() => {
+    const agg = new Map<
+      string,
+      { label: string; count: number; totalMs: number; devices: Set<string> }
+    >();
+    for (const r of displayedPop) {
+      const key = r.media_id || r.filename || 'unknown';
+      const cur = agg.get(key) || {
+        label: r.filename || r.media_id,
+        count: 0,
+        totalMs: 0,
+        devices: new Set<string>(),
+      };
+      cur.count += 1;
+      cur.totalMs += r.played_ms || 0;
+      if (r.device_id) cur.devices.add(r.device_id);
+      agg.set(key, cur);
+    }
+    return Array.from(agg.values()).sort((a, b) => b.totalMs - a.totalMs);
+  }, [displayedPop]);
+
+  const handleApplyFilters = async () => {
+    const rows = await api.listProofOfPlayFiltered({
+      device_id: filterDeviceId || undefined,
+      media_id: filterMediaId || undefined,
+      from: filterFrom || undefined,
+      to: filterTo || undefined,
+    });
+    setFilteredPop(rows);
+    onNotify(`Trovati ${rows.length} passaggi Proof-of-Play`);
+  };
+
+  const handleExport = async (format: 'csv' | 'json' | 'pdf') => {
+    setExporting(true);
+    try {
+      const blob = await api.exportProofOfPlay(format, {
+        device_id: filterDeviceId || undefined,
+        media_id: filterMediaId || undefined,
+        from: filterFrom || undefined,
+        to: filterTo || undefined,
+      });
+      const url = typeof URL.createObjectURL === 'function' ? URL.createObjectURL(blob) : '';
+      if (url) {
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `whysignage-proof-of-play.${format}`;
+        a.click();
+        URL.revokeObjectURL(url);
+      }
+      onNotify(`Report Proof-of-Play (${format.toUpperCase()}) scaricato`);
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const handleUploadOTA = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -111,29 +184,113 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
 
       {/* Proof-of-Play */}
       <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-white flex items-center gap-2">
             <BarChart3 className="w-4 h-4 text-indigo-400" />
             {t('analytics.pop')}
           </h3>
-          <div className="flex items-center gap-2">
-            <a
-              href="/api/v1/analytics/proof-of-play?format=csv"
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={() => void handleExport('csv')}
               className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs font-semibold text-white"
             >
               <Download className="w-3.5 h-3.5" />
               {t('analytics.exportCsv')}
-            </a>
-            <a
-              href="/api/v1/analytics/proof-of-play?format=pdf"
+            </button>
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={() => void handleExport('json')}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs font-semibold text-white"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Esporta JSON
+            </button>
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={() => void handleExport('pdf')}
               className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white"
             >
               <Download className="w-3.5 h-3.5" />
               Esporta PDF
-            </a>
+            </button>
           </div>
         </div>
-        {popRecords.length === 0 ? (
+
+        <div className="grid grid-cols-1 sm:grid-cols-5 gap-2 text-xs">
+          <select
+            aria-label="Filtra PoP per dispositivo"
+            value={filterDeviceId}
+            onChange={(e) => setFilterDeviceId(e.target.value)}
+            className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+          >
+            <option value="">Tutti i display</option>
+            {devices.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name || d.hostname || d.id}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Filtra PoP per media"
+            value={filterMediaId}
+            onChange={(e) => setFilterMediaId(e.target.value)}
+            className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+          >
+            <option value="">Tutti i media</option>
+            {media.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.filename}
+              </option>
+            ))}
+          </select>
+          <input
+            type="date"
+            aria-label="PoP data inizio"
+            value={filterFrom}
+            onChange={(e) => setFilterFrom(e.target.value)}
+            className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+          />
+          <input
+            type="date"
+            aria-label="PoP data fine"
+            value={filterTo}
+            onChange={(e) => setFilterTo(e.target.value)}
+            className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+          />
+          <button
+            type="button"
+            onClick={() => void handleApplyFilters()}
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 px-3 py-1.5 font-semibold text-white"
+          >
+            <Filter className="w-3.5 h-3.5" />
+            Applica Filtri
+          </button>
+        </div>
+
+        {mediaSummary.length > 0 && (
+          <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 space-y-1.5 text-xs">
+            <div className="font-semibold text-slate-300">Riepilogo per Contenuto</div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {mediaSummary.slice(0, 6).map((s) => (
+                <div
+                  key={s.label}
+                  className="rounded border border-slate-800 bg-[var(--ws-panel)] px-2.5 py-1.5 flex items-center justify-between gap-2"
+                >
+                  <span className="truncate font-medium text-white">{s.label}</span>
+                  <span className="font-mono text-[11px] text-emerald-300 shrink-0 ws-kpi-num">
+                    {s.count}× • {(s.totalMs / 1000).toFixed(0)}s • {s.devices.size} schermi
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {displayedPop.length === 0 ? (
           <p className="text-xs text-slate-400">Nessun passaggio Proof-of-Play registrato.</p>
         ) : (
           <div className="overflow-x-auto">
@@ -148,7 +305,7 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60">
-                {popRecords.slice(0, 20).map((r) => (
+                {displayedPop.slice(0, 20).map((r) => (
                   <tr key={r.id}>
                     <td className="py-2 pr-3 font-mono text-slate-300">{r.device_id}</td>
                     <td className="py-2 pr-3 text-slate-300">{r.zone_id}</td>

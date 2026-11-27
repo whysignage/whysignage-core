@@ -598,7 +598,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
 
       {/* Chroma Key (Greenscreen) Config Modal */}
       {chromaTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center ws-backdrop p-4">
           <div className="w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-900 p-5 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-white flex items-center gap-2">

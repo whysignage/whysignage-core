@@ -117,11 +117,15 @@ export interface ZoneSpec {
   background?: string;
   fit?: 'cover' | 'contain' | 'fill';
   opacity?: number;
+  border_color?: string;
+  border_width?: number;
+  border_radius?: number;
   allowed_actions?: string[];
   owner_role_id?: string;
   approval_policy?: 'none' | 'single' | 'quorum' | 'unanimous';
   approval_quorum?: number;
   inactivity_timeout_sec?: number;
+  return_template_id?: string;
 }
 
 export interface ZoneOverride {
@@ -285,6 +289,7 @@ export interface PlaylistItemSpec {
   media_id?: string;
   type: 'video' | 'image' | 'pdf' | 'web' | 'audio' | 'stream' | 'databound' | 'wayfinder';
   duration_ms: number;
+  infinite?: boolean;
   order: number;
   transition?: TransitionType;
   transition_direction?: TransitionDirection;

@@ -611,7 +611,16 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
                   height: `${z.h * 100}%`,
                   zIndex: z.z_index,
                   opacity: z.opacity ?? 1,
-                  borderColor: isDropTarget ? '#34d399' : isSelected ? '#ffffff' : accent,
+                  transform: z.rotation ? `rotate(${z.rotation}deg)` : undefined,
+                  borderRadius: z.border_radius ? `${z.border_radius}px` : undefined,
+                  borderColor: isDropTarget
+                    ? '#34d399'
+                    : z.border_width && z.border_color
+                    ? z.border_color
+                    : isSelected
+                    ? '#ffffff'
+                    : accent,
+                  borderWidth: z.border_width ? `${Math.max(2, z.border_width)}px` : undefined,
                   backgroundColor:
                     z.background && z.background !== 'transparent' ? z.background : 'transparent',
                 }}
@@ -623,7 +632,12 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
                     : ''
                 }`}
               >
-                <div className="w-full h-full overflow-hidden relative">
+                <div
+                  style={{
+                    borderRadius: z.border_radius ? `${z.border_radius}px` : undefined,
+                  }}
+                  className="w-full h-full overflow-hidden relative"
+                >
                   {renderZoneContentPreview(z, idx)}
 
                   {/* Drop Target Overlay Cue */}

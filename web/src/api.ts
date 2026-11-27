@@ -233,9 +233,12 @@ export const api = {
   listRoles: () => request<Role[]>('/api/v1/roles'),
   createRole: (payload: { name: string; permissions: string[] }) =>
     request<Role>('/api/v1/roles', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteRole: (id: string) => request<void>(`/api/v1/roles/${id}`, { method: 'DELETE' }),
   listUsers: () => request<User[]>('/api/v1/users'),
   createUser: (payload: { email: string; name: string; password: string; role: string }) =>
     request<User>('/api/v1/users', { method: 'POST', body: JSON.stringify(payload) }),
+  updateUser: (id: string, payload: { name?: string; role?: string; role_id?: string }) =>
+    request<User>(`/api/v1/users/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
   deleteUser: (id: string) => request<void>(`/api/v1/users/${id}`, { method: 'DELETE' }),
 
   listApprovals: () => request<ApprovalRequest[]>('/api/v1/approvals'),
@@ -298,6 +301,41 @@ export const api = {
     request<ProofOfPlayRecord[]>(
       `/api/v1/analytics/proof-of-play${deviceId ? `?device_id=${encodeURIComponent(deviceId)}` : ''}`
     ),
+  listProofOfPlayFiltered: (params: {
+    device_id?: string;
+    media_id?: string;
+    from?: string;
+    to?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params.device_id) qs.set('device_id', params.device_id);
+    if (params.media_id) qs.set('media_id', params.media_id);
+    if (params.from) qs.set('from', params.from);
+    if (params.to) qs.set('to', params.to);
+    const tail = qs.toString();
+    return request<ProofOfPlayRecord[]>(
+      `/api/v1/analytics/proof-of-play${tail ? `?${tail}` : ''}`
+    );
+  },
+  exportProofOfPlay: async (
+    format: 'csv' | 'json' | 'pdf',
+    params: { device_id?: string; media_id?: string; from?: string; to?: string } = {}
+  ): Promise<Blob> => {
+    const qs = new URLSearchParams();
+    qs.set('format', format);
+    if (params.device_id) qs.set('device_id', params.device_id);
+    if (params.media_id) qs.set('media_id', params.media_id);
+    if (params.from) qs.set('from', params.from);
+    if (params.to) qs.set('to', params.to);
+    const token = getStoredToken();
+    const res = await fetch(`/api/v1/analytics/proof-of-play?${qs.toString()}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    return res.blob();
+  },
   getInteractionAnalytics: () => request<InteractionAnalytics>('/api/v1/analytics/interactions'),
 
   searchPluginStore: (q = '', category = '') =>

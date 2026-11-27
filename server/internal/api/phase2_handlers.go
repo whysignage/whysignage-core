@@ -125,6 +125,14 @@ func (s *Server) handleCreateRole(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: claims.WorkspaceID,
+		ActorID:     claims.UserID,
+		Action:      "ROLE_CREATED",
+		TargetType:  "role",
+		TargetID:    role.ID,
+		DetailsJSON: fmt.Sprintf(`{"name":%q,"slug":%q}`, role.Name, role.Slug),
+	})
 	writeJSON(w, http.StatusCreated, role)
 }
 
@@ -157,10 +165,24 @@ func (s *Server) handleUpdateRole(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteRole(w http.ResponseWriter, r *http.Request) {
-	if err := s.repo.DeleteRole(r.Context(), r.PathValue("id")); err != nil {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	role, err := s.repo.GetRole(r.Context(), id)
+	if err == nil && role.IsSystem {
+		writeError(w, http.StatusBadRequest, "cannot delete system role")
+		return
+	}
+	if err := s.repo.DeleteRole(r.Context(), id); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: claims.WorkspaceID,
+		ActorID:     claims.UserID,
+		Action:      "ROLE_DELETED",
+		TargetType:  "role",
+		TargetID:    id,
+	})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -253,6 +275,14 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: claims.WorkspaceID,
+		ActorID:     claims.UserID,
+		Action:      "USER_ROLE_UPDATED",
+		TargetType:  "user",
+		TargetID:    id,
+		DetailsJSON: fmt.Sprintf(`{"role":%q}`, roleSlug),
+	})
 	u, _ := s.repo.GetUserByID(r.Context(), id)
 	writeJSON(w, http.StatusOK, u)
 }
@@ -1035,9 +1065,18 @@ func (s *Server) handleDeviceProofOfPlay(w http.ResponseWriter, r *http.Request)
 
 func (s *Server) handleListProofOfPlay(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
-	deviceID := r.URL.Query().Get("device_id")
-	format := r.URL.Query().Get("format")
-	items, err := s.repo.ListProofOfPlay(r.Context(), claims.WorkspaceID, deviceID, 500)
+	deviceID := strings.TrimSpace(r.URL.Query().Get("device_id"))
+	mediaID := strings.TrimSpace(r.URL.Query().Get("media_id"))
+	fromDate := strings.TrimSpace(r.URL.Query().Get("from"))
+	toDate := strings.TrimSpace(r.URL.Query().Get("to"))
+	if len(fromDate) == 10 {
+		fromDate += "T00:00:00Z"
+	}
+	if len(toDate) == 10 {
+		toDate += "T23:59:59Z"
+	}
+	format := strings.TrimSpace(r.URL.Query().Get("format"))
+	items, err := s.repo.ListProofOfPlayFiltered(r.Context(), claims.WorkspaceID, deviceID, mediaID, fromDate, toDate, 1000)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1063,6 +1102,28 @@ func (s *Server) handleListProofOfPlay(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 		cw.Flush()
+		return
+	}
+	if strings.EqualFold(format, "json") {
+		var totalPlayedMs int64
+		for _, rec := range items {
+			totalPlayedMs += rec.PlayedMs
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename="whysignage-proof-of-play.json"`)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"workspace_id":     claims.WorkspaceID,
+			"generated_at_utc": time.Now().UTC().Format(time.RFC3339),
+			"filters": map[string]string{
+				"device_id": deviceID,
+				"media_id":  mediaID,
+				"from":      fromDate,
+				"to":        toDate,
+			},
+			"total_plays":     len(items),
+			"total_played_ms": totalPlayedMs,
+			"records":         items,
+		})
 		return
 	}
 	writeJSON(w, http.StatusOK, items)

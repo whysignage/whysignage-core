@@ -180,7 +180,7 @@ html[data-theme="light"] {
   }
 }
 
-/* Keep .text-white crisp on light cards/headings while preserving #ffffff on solid accent/black buttons */
+/* Keep .text-white crisp on light cards/headings while preserving #ffffff on explicit solid accent/black elements */
 html[data-theme="light"] .text-white {
   color: var(--ws-ink);
 }
@@ -189,33 +189,53 @@ html[data-theme="light"] .hover\:text-white:hover {
   color: var(--ws-ink);
 }
 
+html[data-theme="light"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+html[data-theme="light"] select,
+html[data-theme="light"] textarea {
+  color: var(--ws-ink);
+  color-scheme: light;
+}
+
+html[data-theme="dark"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+html[data-theme="dark"] select,
+html[data-theme="dark"] textarea {
+  color: var(--ws-ink);
+  color-scheme: dark;
+}
+
 html[data-theme="light"] :is(
-  [class*="bg-[var(--ws-accent)]"],
-  [class*="bg-[#2563eb]"],
-  [class*="bg-blue-600"],
-  [class*="bg-indigo-600"],
-  [class*="bg-emerald-600"],
-  [class*="bg-sky-600"],
-  [class*="bg-rose-600"],
-  [class*="bg-amber-600"],
-  [class*="bg-cyan-600"],
-  [class*="bg-black"],
+  .bg-\[var\(--ws-accent\)\],
+  .bg-\[\#2563eb\],
+  .bg-blue-600,
+  .bg-indigo-600,
+  .bg-emerald-600,
+  .bg-sky-600,
+  .bg-rose-600,
+  .bg-amber-600,
+  .bg-cyan-600,
+  .bg-black,
+  .bg-black\/75,
+  .bg-black\/80,
   .ws-keep-white
 ).text-white,
 html[data-theme="light"] :is(
-  [class*="bg-[var(--ws-accent)]"],
-  [class*="bg-[#2563eb]"],
-  [class*="bg-blue-600"],
-  [class*="bg-indigo-600"],
-  [class*="bg-emerald-600"],
-  [class*="bg-sky-600"],
-  [class*="bg-rose-600"],
-  [class*="bg-amber-600"],
-  [class*="bg-cyan-600"],
-  [class*="bg-black"],
+  .bg-\[var\(--ws-accent\)\],
+  .bg-\[\#2563eb\],
+  .bg-blue-600,
+  .bg-indigo-600,
+  .bg-emerald-600,
+  .bg-sky-600,
+  .bg-rose-600,
+  .bg-amber-600,
+  .bg-cyan-600,
+  .bg-black,
   .ws-keep-white
 ) .text-white {
   color: #ffffff;
+}
+
+.ws-backdrop {
+  background-color: rgba(2, 6, 23, 0.78);
 }
 
 .ws-chrome {

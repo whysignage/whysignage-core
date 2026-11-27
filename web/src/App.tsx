@@ -638,6 +638,8 @@ const AppInner: React.FC = () => {
               popRecords={popRecords}
               interactions={interactions}
               otaReleases={otaReleases}
+              devices={devices}
+              media={media}
               onRefresh={refreshAll}
               onNotify={notify}
             />
