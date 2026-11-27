@@ -53,8 +53,15 @@ export function applyResolvedThemeToDom(resolved: ResolvedTheme): void {
     fav.setAttribute(
       'href',
       resolved === 'light'
-        ? '/brand/whysignage-icon-light.svg'
-        : '/brand/whysignage-icon-dark.svg'
+        ? '/brand/whysignage-icon-light.svg?v=ws2'
+        : '/brand/whysignage-icon-dark.svg?v=ws2'
+    );
+  }
+  const favPng = document.querySelector('link[data-ws-favicon-png="true"]');
+  if (favPng) {
+    favPng.setAttribute(
+      'href',
+      resolved === 'light' ? '/favicon-light-32x32.png?v=ws2' : '/favicon-dark-32x32.png?v=ws2'
     );
   }
 }

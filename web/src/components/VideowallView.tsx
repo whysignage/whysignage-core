@@ -1,23 +1,43 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Eye, Grid, Lock, Plus, Save, Trash2 } from 'lucide-react';
+import { Eye, Grid, Lock, Play, Plus, Save, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { api } from '../api';
-import type { Device, MediaAsset, Playlist, TileViewport, WallLayout, WallTilePlacement } from '../types';
+import type {
+  DataBoundSourceRecord,
+  Device,
+  MediaAsset,
+  Playlist,
+  Template,
+  TileViewport,
+  WallLayout,
+  WallTilePlacement,
+} from '../types';
 import { AssignmentConfirmModal } from './AssignmentConfirmModal';
-import { LiveVideowallPreviewModal } from './LiveVideowallPreviewModal';
+import { LiveVideowallPreviewModal, LiveVideowallPreviewStage } from './LiveVideowallPreviewModal';
 import { VideowallCanvas, buildGridTiles, type ScreenOrientation } from './VideowallCanvas';
 
 export const VideowallView: React.FC<{
   devices?: Device[];
   playlists?: Playlist[];
   media?: MediaAsset[];
+  templates?: Template[];
+  dataSources?: DataBoundSourceRecord[];
   onNotify: (msg: string) => void;
   onRefresh?: () => Promise<void>;
-}> = ({ devices = [], playlists = [], media = [], onNotify, onRefresh }) => {
+}> = ({
+  devices = [],
+  playlists = [],
+  media = [],
+  templates = [],
+  dataSources = [],
+  onNotify,
+  onRefresh,
+}) => {
   const [walls, setWalls] = useState<WallLayout[]>([]);
   const [selectedWallId, setSelectedWallId] = useState<string>('');
   const [tiles, setTiles] = useState<TileViewport[]>([]);
   const [wallPlaylistId, setWallPlaylistId] = useState<string>('');
   const [wallTilesDraft, setWallTilesDraft] = useState<WallTilePlacement[]>([]);
+  const [viewMode, setViewMode] = useState<'editor' | 'live'>('editor');
 
   const [wallName, setWallName] = useState('Lobby 2x2 Wall');
   const [rows, setRows] = useState(2);
@@ -380,6 +400,52 @@ export const VideowallView: React.FC<{
 
         {selectedWall && (
           <div className="space-y-4 pt-2 border-t border-slate-800">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div
+                role="tablist"
+                aria-label="Modalità vista videowall"
+                className="inline-flex items-center rounded-lg border border-slate-700 bg-slate-950 p-0.5 gap-1 text-xs"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={viewMode === 'editor'}
+                  onClick={() => setViewMode('editor')}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-semibold transition-colors ${
+                    viewMode === 'editor'
+                      ? 'bg-[#2563eb] text-white'
+                      : 'text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  Editor Disposizione
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={viewMode === 'live'}
+                  onClick={() => setViewMode('live')}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-semibold transition-colors ${
+                    viewMode === 'live'
+                      ? 'bg-[#2563eb] text-white'
+                      : 'text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  Anteprima Live a Video
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setPreviewOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm"
+              >
+                <Eye className="w-3.5 h-3.5" />
+                Anteprima Live Videowall
+              </button>
+            </div>
+
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
               <label className="block">
                 <span className="text-slate-400">Larghezza Bezel Orizzontale (mm tra schermi): <strong className="text-white">{editBezelH}mm</strong></span>
@@ -423,17 +489,40 @@ export const VideowallView: React.FC<{
               </label>
             </div>
 
-            <VideowallCanvas
-              tiles={wallTilesDraft}
-              devices={approvedDevices}
-              bezelHorizontalMM={editBezelH}
-              bezelVerticalMM={editBezelV}
-              baseWidthMM={selectedWall.screen_width_mm || 1200}
-              baseHeightMM={selectedWall.screen_height_mm || 680}
-              baseWidthPx={selectedWall.screen_width_px || 1920}
-              baseHeightPx={selectedWall.screen_height_px || 1080}
-              onChange={setWallTilesDraft}
-            />
+            {viewMode === 'editor' ? (
+              <VideowallCanvas
+                tiles={wallTilesDraft}
+                devices={approvedDevices}
+                bezelHorizontalMM={editBezelH}
+                bezelVerticalMM={editBezelV}
+                baseWidthMM={selectedWall.screen_width_mm || 1200}
+                baseHeightMM={selectedWall.screen_height_mm || 680}
+                baseWidthPx={selectedWall.screen_width_px || 1920}
+                baseHeightPx={selectedWall.screen_height_px || 1080}
+                onChange={setWallTilesDraft}
+              />
+            ) : (
+              <LiveVideowallPreviewStage
+                wall={{
+                  ...selectedWall,
+                  bezel_left_mm: editBezelH / 2,
+                  bezel_right_mm: editBezelH / 2,
+                  bezel_top_mm: editBezelV / 2,
+                  bezel_bottom_mm: editBezelV / 2,
+                  playlist_id: wallPlaylistId,
+                }}
+                tiles={computedPreviewTiles}
+                playlists={playlists}
+                media={media}
+                devices={approvedDevices}
+                templates={templates}
+                dataSources={dataSources}
+                onAssignPlaylist={(id) => {
+                  setWallPlaylistId(id);
+                  onNotify('Playlist selezionata sul videowall. Premi "Salva & Applica Videowall" per inviare agli schermi.');
+                }}
+              />
+            )}
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
               <div className="text-xs text-slate-400 flex items-center gap-1.5">
@@ -445,14 +534,6 @@ export const VideowallView: React.FC<{
                 )}
               </div>
               <div className="flex items-center gap-2 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setPreviewOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 px-3 py-2 font-semibold text-sky-200"
-                >
-                  <Eye className="w-3.5 h-3.5" />
-                  Anteprima Live Videowall
-                </button>
                 <button
                   type="button"
                   disabled={saving}
@@ -481,6 +562,13 @@ export const VideowallView: React.FC<{
           tiles={computedPreviewTiles}
           playlists={playlists}
           media={media}
+          devices={approvedDevices}
+          templates={templates}
+          dataSources={dataSources}
+          onAssignPlaylist={(id) => {
+            setWallPlaylistId(id);
+            onNotify('Playlist selezionata sul videowall. Premi "Salva & Applica Videowall" per inviare agli schermi.');
+          }}
           onClose={() => setPreviewOpen(false)}
         />
       )}

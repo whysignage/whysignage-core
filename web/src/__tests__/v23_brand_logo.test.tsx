@@ -26,8 +26,9 @@ vi.mock('../api', async () => {
 });
 
 describe('v2.3 Official WhySignage Brand Logos', () => {
-  it('ships all four dark/light SVG brand assets in web/public/brand', () => {
-    const brandDir = path.resolve(__dirname, '../../public/brand');
+  it('ships all four dark/light SVG brand assets and universal favicons in web/public', () => {
+    const publicDir = path.resolve(__dirname, '../../public');
+    const brandDir = path.join(publicDir, 'brand');
     for (const file of [
       'whysignage-icon-dark.svg',
       'whysignage-icon-light.svg',
@@ -35,6 +36,16 @@ describe('v2.3 Official WhySignage Brand Logos', () => {
       'whysignage-logo-light.svg',
     ]) {
       expect(fs.existsSync(path.join(brandDir, file))).toBe(true);
+    }
+    for (const fav of [
+      'favicon.ico',
+      'favicon-16x16.png',
+      'favicon-32x32.png',
+      'favicon-dark-32x32.png',
+      'favicon-light-32x32.png',
+      'apple-touch-icon.png',
+    ]) {
+      expect(fs.existsSync(path.join(publicDir, fav))).toBe(true);
     }
   });
 

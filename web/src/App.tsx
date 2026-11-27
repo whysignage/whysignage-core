@@ -662,6 +662,8 @@ const AppInner: React.FC = () => {
               devices={devices}
               playlists={playlists}
               media={media}
+              templates={templates}
+              dataSources={dataSources}
               onNotify={notify}
               onRefresh={refreshAll}
             />
