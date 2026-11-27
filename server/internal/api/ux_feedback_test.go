@@ -552,3 +552,168 @@ func TestRemoteWindowKioskConfigManifestAndPush(t *testing.T) {
 		t.Fatalf("expected omitted window flags to preserve fullscreen=true, got %+v", preservedCfg)
 	}
 }
+
+func TestDeviceAutoGeolocationPrecisionAndOnDemandOnly(t *testing.T) {
+	h, repo, wsModel := newTestServer(t)
+	adminToken := setupAdminToken(t, h)
+	devID, devPriv := pairTestDevice(t, h, adminToken, wsModel.ServerID, "Geo Screen")
+	encodeBody := func(v any) []byte {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatalf("marshal body: %v", err)
+		}
+		return b
+	}
+
+	// Connect device WS so we can assert on-demand locate_device push
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	wsBase := "ws" + strings.TrimPrefix(srv.URL, "http")
+	ts := time.Now().Unix()
+	devSig := wscrypto.SignDeviceRequest(devPriv, http.MethodGet, "/api/v1/ws/device", ts, nil)
+	devConn, _, err := websocket.DefaultDialer.Dial(wsBase+"/api/v1/ws/device", http.Header{
+		"X-Device-ID":        {devID},
+		"X-Device-Timestamp": {fmt.Sprintf("%d", ts)},
+		"X-Device-Signature": {devSig},
+	})
+	if err != nil {
+		t.Fatalf("device ws dial failed: %v", err)
+	}
+	defer devConn.Close()
+
+	// 1. New device manifest has has_location=false
+	manRec := doDeviceSigned(t, h, http.MethodGet, "/api/v1/device/manifest", devID, devPriv, nil)
+	var env protocol.SignedManifestEnvelope
+	_ = json.Unmarshal(manRec.Body.Bytes(), &env)
+	rawMan, _ := base64.StdEncoding.DecodeString(env.ManifestBytesB64)
+	var man protocol.Manifest
+	_ = json.Unmarshal(rawMan, &man)
+	if man.HasLocation {
+		t.Fatalf("expected new device manifest has_location=false")
+	}
+
+	// 2. Initial imprecise fix (>150m) is rejected cleanly without saving
+	impRec := doDeviceSigned(t, h, http.MethodPost, "/api/v1/device/location", devID, devPriv, encodeBody(map[string]any{
+		"status":          "ok",
+		"lat":             45.4642,
+		"lng":             9.1900,
+		"accuracy_meters": 800.0,
+		"source":          "macos_corelocation",
+		"force":           false,
+	}))
+	if impRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on imprecise location, got %d %s", impRec.Code, impRec.Body.String())
+	}
+	var impResp map[string]any
+	_ = json.Unmarshal(impRec.Body.Bytes(), &impResp)
+	if impResp["updated"] != false || impResp["reason"] != "imprecise" {
+		t.Fatalf("expected updated=false reason=imprecise, got %+v", impResp)
+	}
+
+	// 3. Initial precise fix (<=150m) is saved automatically & flips manifest has_location=true
+	okRec := doDeviceSigned(t, h, http.MethodPost, "/api/v1/device/location", devID, devPriv, encodeBody(map[string]any{
+		"status":          "ok",
+		"lat":             45.4642,
+		"lng":             9.1900,
+		"accuracy_meters": 28.0,
+		"source":          "macos_corelocation",
+		"force":           false,
+	}))
+	if okRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on initial precise location, got %d %s", okRec.Code, okRec.Body.String())
+	}
+	var okResp map[string]any
+	_ = json.Unmarshal(okRec.Body.Bytes(), &okResp)
+	if okResp["updated"] != true || okResp["reason"] != "initial_precise_fix" {
+		t.Fatalf("expected initial_precise_fix update, got %+v", okResp)
+	}
+
+	manRec2 := doDeviceSigned(t, h, http.MethodGet, "/api/v1/device/manifest", devID, devPriv, nil)
+	var env2 protocol.SignedManifestEnvelope
+	_ = json.Unmarshal(manRec2.Body.Bytes(), &env2)
+	rawMan2, _ := base64.StdEncoding.DecodeString(env2.ManifestBytesB64)
+	var man2 protocol.Manifest
+	_ = json.Unmarshal(rawMan2, &man2)
+	if !man2.HasLocation {
+		t.Fatalf("expected manifest has_location=true after initial precise fix")
+	}
+
+	// 4. Subsequent automatic report (force=false) or unsolicited force=true must NOT overwrite coords
+	dupRec := doDeviceSigned(t, h, http.MethodPost, "/api/v1/device/location", devID, devPriv, encodeBody(map[string]any{
+		"status":          "ok",
+		"lat":             41.9028,
+		"lng":             12.4964,
+		"accuracy_meters": 12.0,
+		"force":           false,
+	}))
+	var dupResp map[string]any
+	_ = json.Unmarshal(dupRec.Body.Bytes(), &dupResp)
+	if dupResp["updated"] != false || dupResp["reason"] != "already_located" {
+		t.Fatalf("expected already_located skip, got %+v", dupResp)
+	}
+
+	unsolRec := doDeviceSigned(t, h, http.MethodPost, "/api/v1/device/location", devID, devPriv, encodeBody(map[string]any{
+		"status":          "ok",
+		"lat":             41.9028,
+		"lng":             12.4964,
+		"accuracy_meters": 12.0,
+		"force":           true,
+	}))
+	var unsolResp map[string]any
+	_ = json.Unmarshal(unsolRec.Body.Bytes(), &unsolResp)
+	if unsolResp["updated"] != false || unsolResp["reason"] != "server_request_required" {
+		t.Fatalf("expected server_request_required, got %+v", unsolResp)
+	}
+
+	// 5. Server UI triggers locate_device -> WS pushes command -> imprecise on-demand keeps old coords, precise updates
+	cmdRec := doJSON(t, h, http.MethodPost, "/api/v1/devices/"+devID+"/command", adminToken, map[string]string{
+		"action": "locate_device",
+	})
+	if cmdRec.Code != http.StatusAccepted {
+		t.Fatalf("locate_device command failed: %d %s", cmdRec.Code, cmdRec.Body.String())
+	}
+	_ = devConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var wsEv struct {
+		Type    string            `json:"type"`
+		Payload map[string]string `json:"payload"`
+	}
+	if err := devConn.ReadJSON(&wsEv); err != nil || wsEv.Type != "command" || wsEv.Payload["action"] != "locate_device" {
+		t.Fatalf("expected locate_device command over WS, got %+v err=%v", wsEv, err)
+	}
+
+	onDemandImp := doDeviceSigned(t, h, http.MethodPost, "/api/v1/device/location", devID, devPriv, encodeBody(map[string]any{
+		"status":          "ok",
+		"lat":             41.9028,
+		"lng":             12.4964,
+		"accuracy_meters": 500.0,
+		"force":           true,
+	}))
+	var onDemandImpResp map[string]any
+	_ = json.Unmarshal(onDemandImp.Body.Bytes(), &onDemandImpResp)
+	if onDemandImpResp["updated"] != false || onDemandImpResp["reason"] != "imprecise" {
+		t.Fatalf("expected imprecise on-demand rejection, got %+v", onDemandImpResp)
+	}
+
+	// Request again and reply with precise coordinates
+	_ = doJSON(t, h, http.MethodPost, "/api/v1/devices/"+devID+"/command", adminToken, map[string]string{
+		"action": "locate_device",
+	})
+	onDemandOk := doDeviceSigned(t, h, http.MethodPost, "/api/v1/device/location", devID, devPriv, encodeBody(map[string]any{
+		"status":          "ok",
+		"lat":             41.9028,
+		"lng":             12.4964,
+		"accuracy_meters": 18.0,
+		"source":          "macos_corelocation",
+		"force":           true,
+	}))
+	var onDemandOkResp map[string]any
+	_ = json.Unmarshal(onDemandOk.Body.Bytes(), &onDemandOkResp)
+	if onDemandOkResp["updated"] != true || onDemandOkResp["reason"] != "on_demand_precise_fix" {
+		t.Fatalf("expected on_demand_precise_fix update, got %+v", onDemandOkResp)
+	}
+
+	savedDev, err := repo.GetDevice(t.Context(), devID)
+	if err != nil || savedDev.Lat == nil || *savedDev.Lat != 41.9028 || savedDev.Lng == nil || *savedDev.Lng != 12.4964 {
+		t.Fatalf("expected updated DB coordinates (41.9028, 12.4964), got %+v err=%v", savedDev, err)
+	}
+}

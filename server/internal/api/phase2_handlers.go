@@ -6,6 +6,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -85,6 +86,7 @@ func (s *Server) registerPhase2Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/device/proof-of-play", s.requireDevice(false, s.handleDeviceProofOfPlay))
 	mux.HandleFunc("POST /api/v1/device/interactions", s.requireDevice(false, s.handleDeviceInteractions))
 	mux.HandleFunc("POST /api/v1/device/screenshot", s.requireDevice(false, s.handleDeviceScreenshotUpload))
+	mux.HandleFunc("POST /api/v1/device/location", s.requireDevice(false, s.handleDeviceReportLocation))
 	mux.HandleFunc("GET /api/v1/device/ota/latest", s.requireDevice(false, s.handleDeviceLatestOTA))
 }
 
@@ -673,6 +675,47 @@ func normalizeOTAOS(osType string) string {
 	return norm
 }
 
+const MaxPreciseLocationAccuracyMeters = 150.0
+
+func (s *Server) markLocationRequest(deviceID string) {
+	s.pendingLocMu.Lock()
+	defer s.pendingLocMu.Unlock()
+	if s.pendingLocReq == nil {
+		s.pendingLocReq = make(map[string]time.Time)
+	}
+	s.pendingLocReq[deviceID] = time.Now().UTC()
+}
+
+func (s *Server) consumeLocationRequest(deviceID string) bool {
+	s.pendingLocMu.Lock()
+	defer s.pendingLocMu.Unlock()
+	if s.pendingLocReq == nil {
+		return false
+	}
+	ts, ok := s.pendingLocReq[deviceID]
+	if ok {
+		delete(s.pendingLocReq, deviceID)
+	}
+	return ok && time.Since(ts) <= 2*time.Minute
+}
+
+func isPreciseLocation(lat, lng *float64, accuracyMeters float64) bool {
+	if lat == nil || lng == nil {
+		return false
+	}
+	la, lo := *lat, *lng
+	if math.IsNaN(la) || math.IsInf(la, 0) || math.IsNaN(lo) || math.IsInf(lo, 0) || math.IsNaN(accuracyMeters) || math.IsInf(accuracyMeters, 0) {
+		return false
+	}
+	if la < -90 || la > 90 || lo < -180 || lo > 180 {
+		return false
+	}
+	if la == 0 && lo == 0 {
+		return false
+	}
+	return accuracyMeters > 0 && accuracyMeters <= MaxPreciseLocationAccuracyMeters
+}
+
 func (s *Server) handleDeviceCommand(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var req struct {
@@ -681,6 +724,9 @@ func (s *Server) handleDeviceCommand(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Action == "" {
 		writeError(w, http.StatusBadRequest, "action required")
 		return
+	}
+	if req.Action == "locate_device" {
+		s.markLocationRequest(id)
 	}
 	sent := s.hub.SendToDevice(id, "command", map[string]string{"action": req.Action})
 	resp := map[string]any{
@@ -719,6 +765,12 @@ func (s *Server) handleDeviceCommand(w http.ResponseWriter, r *http.Request) {
 				resp["message"] = msg
 			}
 		}
+	case "locate_device":
+		if !sent {
+			resp["message"] = "Dispositivo offline: impossibile rilevare la posizione in questo momento."
+		} else {
+			resp["message"] = "Richiesta geolocalizzazione inviata al display (aggiornamento solo se il rilevamento OS è preciso ≤ 150m)."
+		}
 	case "display_on":
 		if !sent {
 			resp["message"] = "Dispositivo offline: comando non recapitato."
@@ -734,6 +786,150 @@ func (s *Server) handleDeviceCommand(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusAccepted, resp)
+}
+
+func (s *Server) handleDeviceReportLocation(w http.ResponseWriter, r *http.Request) {
+	dev := r.Context().Value(ctxDevice).(*db.Device)
+	rawBody, _ := r.Context().Value(ctxRawBody).([]byte)
+	var req struct {
+		Lat            *float64 `json:"lat"`
+		Lng            *float64 `json:"lng"`
+		AccuracyMeters float64  `json:"accuracy_meters"`
+		Source         string   `json:"source"`
+		Status         string   `json:"status"`
+		LocationLabel  string   `json:"location_label"`
+		Force          bool     `json:"force"`
+	}
+	if err := json.Unmarshal(rawBody, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid location json")
+		return
+	}
+
+	hasExisting := dev.Lat != nil && dev.Lng != nil
+	wasRequested := s.consumeLocationRequest(dev.ID)
+	displayName := strings.TrimSpace(dev.Name)
+	if displayName == "" {
+		displayName = strings.TrimSpace(dev.Hostname)
+	}
+	if displayName == "" {
+		displayName = dev.ID
+	}
+
+	// Policy: automatic fix only on first-time setup (when no coords exist yet);
+	// subsequent updates happen only when explicitly requested from the server UI.
+	if req.Force {
+		if !wasRequested && hasExisting {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"updated": false,
+				"reason":  "server_request_required",
+			})
+			return
+		}
+	} else if hasExisting {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"updated": false,
+			"reason":  "already_located",
+		})
+		return
+	}
+
+	status := strings.ToLower(strings.TrimSpace(req.Status))
+	if status != "" && status != "ok" {
+		if req.Force && wasRequested {
+			var msg string
+			switch status {
+			case "denied":
+				msg = fmt.Sprintf("Permesso geolocalizzazione negato dal sistema operativo su %s", displayName)
+			case "disabled":
+				msg = fmt.Sprintf("Servizi di localizzazione disattivati su %s", displayName)
+			case "timeout":
+				msg = fmt.Sprintf("Timeout rilevamento posizione OS su %s", displayName)
+			default:
+				msg = fmt.Sprintf("Geolocalizzazione automatica non disponibile su %s", displayName)
+			}
+			s.hub.BroadcastDashboard("device_location_result", map[string]any{
+				"device_id": dev.ID,
+				"status":    status,
+				"message":   msg,
+			})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"updated": false,
+			"reason":  status,
+		})
+		return
+	}
+
+	if !isPreciseLocation(req.Lat, req.Lng, req.AccuracyMeters) {
+		if req.Force && wasRequested {
+			msg := fmt.Sprintf("Precisione GPS/OS non disponibile su %s: coordinate non aggiornate", displayName)
+			if req.AccuracyMeters > 0 {
+				msg = fmt.Sprintf("Posizione su %s non abbastanza precisa (±%.0fm, soglia %.0fm): coordinate non aggiornate", displayName, req.AccuracyMeters, MaxPreciseLocationAccuracyMeters)
+			}
+			s.hub.BroadcastDashboard("device_location_result", map[string]any{
+				"device_id":       dev.ID,
+				"status":          "imprecise",
+				"accuracy_meters": req.AccuracyMeters,
+				"message":         msg,
+			})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"updated":             false,
+			"reason":              "imprecise",
+			"max_accuracy_meters": MaxPreciseLocationAccuracyMeters,
+		})
+		return
+	}
+
+	label := strings.TrimSpace(dev.LocationLabel)
+	if label == "" {
+		label = strings.TrimSpace(req.LocationLabel)
+	}
+	if label == "" {
+		label = fmt.Sprintf("Auto OS (±%.0fm)", req.AccuracyMeters)
+	}
+	if err := s.repo.UpdateDeviceLocation(r.Context(), dev.ID, req.Lat, req.Lng, label, ""); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	mode := "initial_precise_fix"
+	if req.Force && wasRequested {
+		mode = "on_demand_precise_fix"
+	}
+	detailsBytes, _ := json.Marshal(map[string]any{
+		"lat":             *req.Lat,
+		"lng":             *req.Lng,
+		"accuracy_meters": req.AccuracyMeters,
+		"source":          req.Source,
+		"mode":            mode,
+	})
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: dev.WorkspaceID,
+		ActorID:     "device:" + dev.ID,
+		Action:      "DEVICE_LOCATION_AUTO_UPDATED",
+		TargetType:  "device",
+		TargetID:    dev.ID,
+		Severity:    "info",
+		DetailsJSON: string(detailsBytes),
+	})
+	s.hub.BroadcastDashboard("device_location_updated", map[string]any{
+		"device_id":       dev.ID,
+		"lat":             *req.Lat,
+		"lng":             *req.Lng,
+		"accuracy_meters": req.AccuracyMeters,
+		"location_label":  label,
+		"mode":            mode,
+		"message":         fmt.Sprintf("Posizione di %s aggiornata automaticamente (±%.0fm)", displayName, req.AccuracyMeters),
+	})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"updated":         true,
+		"reason":          mode,
+		"lat":             *req.Lat,
+		"lng":             *req.Lng,
+		"accuracy_meters": req.AccuracyMeters,
+		"location_label":  label,
+	})
 }
 
 func (s *Server) handleDeviceScreenshotUpload(w http.ResponseWriter, r *http.Request) {

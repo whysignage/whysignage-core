@@ -863,4 +863,45 @@ describe('UX live fixes verification', () => {
       )
     );
   });
+
+  it('triggers on-demand OS geolocation from FleetMapView locate button', async () => {
+    const onNotify = vi.fn();
+    render(
+      <I18nProvider>
+        <FleetMapView
+          features={[
+            {
+              type: 'Feature',
+              geometry: { type: 'Point', coordinates: [9.19, 45.4642] },
+              properties: {
+                device_id: 'dev-1',
+                name: 'Hall Display',
+                os_type: 'darwin',
+                status: 'online',
+                health_color: 'green',
+                warnings: [],
+                location_label: 'Milano',
+                has_gps: true,
+                ota_channel: 'stable',
+                template_id: 'tpl-1',
+                last_heartbeat: '',
+                last_screenshot_at: '',
+                telemetry: {},
+              },
+            },
+          ]}
+          canPreview={false}
+          canStream={false}
+          onRefresh={vi.fn().mockResolvedValue(undefined)}
+          onNotify={onNotify}
+        />
+      </I18nProvider>
+    );
+
+    fireEvent.click(screen.getByText('Rileva posizione dal display'));
+    await waitFor(() =>
+      expect(api.sendDeviceCommand).toHaveBeenCalledWith('dev-1', 'locate_device')
+    );
+    expect(onNotify).toHaveBeenCalled();
+  });
 });

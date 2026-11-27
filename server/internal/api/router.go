@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -36,6 +37,8 @@ type Server struct {
 	jwtSecret      []byte
 	loginLimiter   *ipRateLimiter
 	geocodeBaseURL string
+	pendingLocMu   sync.Mutex
+	pendingLocReq  map[string]time.Time
 	logger         *slog.Logger
 	upgrader       websocket.Upgrader
 }
@@ -58,6 +61,7 @@ func NewServer(repo *db.Repository, cas storage.CASStore, jwtSecret []byte, logg
 		jwtSecret:      jwtSecret,
 		loginLimiter:   newIPRateLimiter(15, time.Minute),
 		geocodeBaseURL: strings.TrimRight(geoBase, "/"),
+		pendingLocReq:  make(map[string]time.Time),
 		logger:         logger,
 		upgrader: websocket.Upgrader{
 			CheckOrigin: func(r *http.Request) bool { return true },
@@ -1479,6 +1483,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 			Label: wsModel.Name,
 		},
 		PurgedAssetHashes: purgedAssetHashes,
+		HasLocation:       dev.Lat != nil && dev.Lng != nil,
 	}
 
 	privBytes, err := wscrypto.DecodeBase64(wsModel.ServerPrivEd25519)

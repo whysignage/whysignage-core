@@ -468,6 +468,7 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
   const [addrQuery, setAddrQuery] = useState('');
   const [listFilter, setListFilter] = useState('');
   const [deviceEvents, setDeviceEvents] = useState<AuditLog[]>([]);
+  const [locating, setLocating] = useState(false);
 
   const selected = features.find((f) => f.properties.device_id === selectedId) || features[0] || null;
   const normalizedFilter = listFilter.trim().toLowerCase();
@@ -528,6 +529,16 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
     setLatInput(String(selected.geometry.coordinates[1]));
     setLocLabel(selected.properties.location_label || '');
     setOtaChannel(selected.properties.ota_channel || 'stable');
+  }, [
+    selected?.properties.device_id,
+    selected?.geometry.coordinates[0],
+    selected?.geometry.coordinates[1],
+    selected?.properties.location_label,
+    selected?.properties.ota_channel,
+  ]);
+
+  useEffect(() => {
+    if (!selected) return;
     (api.listDeviceEvents ? api.listDeviceEvents(selected.properties.device_id) : Promise.resolve([]))
       .then((evs) => setDeviceEvents(evs))
       .catch(() => setDeviceEvents([]));
@@ -1038,6 +1049,34 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
               {/* Column 3: GPS & OTA Channel */}
               <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 space-y-2.5 text-xs">
                 <div className="font-semibold text-slate-300">Posizione GPS &amp; Canale OTA</div>
+                <div className="space-y-1">
+                  <button
+                    type="button"
+                    disabled={locating}
+                    onClick={async () => {
+                      setLocating(true);
+                      try {
+                        const res = await api.sendDeviceCommand(
+                          selected.properties.device_id,
+                          'locate_device'
+                        );
+                        onNotify(
+                          res?.message ||
+                            'Richiesta geolocalizzazione inviata al display'
+                        );
+                      } finally {
+                        setLocating(false);
+                      }
+                    }}
+                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 disabled:opacity-50 py-1.5 px-2.5 text-xs font-semibold text-sky-300 transition-colors"
+                  >
+                    <Crosshair className="w-3.5 h-3.5" />
+                    {locating ? 'Rilevamento in corso...' : 'Rileva posizione dal display'}
+                  </button>
+                  <p className="text-[11px] text-slate-500 leading-snug">
+                    Aggiornamento automatico solo al primo avvio (se preciso ≤ 150m) e poi solo su richiesta da qui.
+                  </p>
+                </div>
                 <div className="flex gap-1.5">
                   <input
                     aria-label="Cerca Indirizzo Geocoding"

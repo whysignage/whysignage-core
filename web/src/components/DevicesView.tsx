@@ -616,6 +616,21 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                   <p className="text-[11px] text-slate-400">
                     La Modalità Kiosk forza schermo intero, finestra sempre sopra tutto e nasconde Dock/barra di sistema. Se il player è connesso a <span className="font-mono text-slate-300">localhost</span> o <span className="font-mono text-slate-300">127.0.0.1</span>, premendo <strong className="text-slate-200">ESC 10 volte di seguito entro 10 secondi</strong> sul player si esce subito dalla modalità Kiosk/Fullscreen.
                   </p>
+                  <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] text-slate-500">
+                      Geolocalizzazione automatica (se OS preciso ≤ 150m): prima volta automatica, poi solo su richiesta.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await api.sendDeviceCommand(editingCfgDeviceId, 'locate_device');
+                        onNotify(res?.message || 'Richiesta geolocalizzazione inviata al display');
+                      }}
+                      className="rounded-lg border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 px-2.5 py-1.5 text-xs font-semibold text-sky-300 transition-colors"
+                    >
+                      Rileva Posizione OS
+                    </button>
+                  </div>
                 </div>
 
                 <div className="pt-2 border-t border-slate-800 space-y-2">

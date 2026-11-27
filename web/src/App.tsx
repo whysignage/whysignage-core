@@ -251,7 +251,13 @@ const AppInner: React.FC = () => {
           }));
           return;
         }
-        if (msg.type === 'tamper_alert') {
+        if (msg.type === 'device_location_result') {
+          notify(String(msg.payload?.message || 'Rilevamento posizione non aggiornato'));
+          return;
+        }
+        if (msg.type === 'device_location_updated') {
+          notify(String(msg.payload?.message || 'Posizione display aggiornata automaticamente'));
+        } else if (msg.type === 'tamper_alert') {
           notify('ALLARME INTEGRITÀ: Rilevata manomissione file su un dispositivo!');
         } else if (msg.type === 'device_pending') {
           notify('Nuovo dispositivo in attesa di approvazione');

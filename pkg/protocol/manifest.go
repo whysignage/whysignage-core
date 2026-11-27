@@ -29,6 +29,7 @@ type Manifest struct {
 	Fallback          FallbackSpec           `json:"fallback,omitempty"`
 	AllowedActions    []string               `json:"allowed_actions,omitempty"`
 	PurgedAssetHashes []string               `json:"purged_asset_hashes,omitempty"`
+	HasLocation       bool                   `json:"has_location,omitempty"`
 }
 
 // BandwidthPolicySpec defines scheduled download throttling windows delivered in the signed manifest.
