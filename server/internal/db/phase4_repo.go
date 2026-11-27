@@ -455,16 +455,20 @@ func (r *Repository) SaveVideowall(ctx context.Context, wall *videowall.WallLayo
 		wall.EpochAnchorMs = 1767225600000
 	}
 	assignRaw, _ := json.Marshal(wall.Assignments)
+	tilesRaw, _ := json.Marshal(wall.Tiles)
+	if string(tilesRaw) == "null" || string(tilesRaw) == "" {
+		tilesRaw = []byte("[]")
+	}
 	_, err := r.db.Exec(ctx, `
-		INSERT INTO videowalls (id, workspace_id, name, rows, cols, screen_width_px, screen_height_px, screen_width_mm, screen_height_mm, bezel_top_mm, bezel_bottom_mm, bezel_left_mm, bezel_right_mm, playlist_id, epoch_anchor_ms, assignments_json, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		wall.ID, wall.WorkspaceID, wall.Name, wall.Rows, wall.Cols, wall.ScreenWidthPx, wall.ScreenHeightPx, wall.ScreenWidthMM, wall.ScreenHeightMM, wall.BezelTopMM, wall.BezelBottomMM, wall.BezelLeftMM, wall.BezelRightMM, wall.PlaylistID, wall.EpochAnchorMs, string(assignRaw), nowRFC3339())
+		INSERT INTO videowalls (id, workspace_id, name, rows, cols, screen_width_px, screen_height_px, screen_width_mm, screen_height_mm, bezel_top_mm, bezel_bottom_mm, bezel_left_mm, bezel_right_mm, playlist_id, epoch_anchor_ms, assignments_json, tiles_json, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		wall.ID, wall.WorkspaceID, wall.Name, wall.Rows, wall.Cols, wall.ScreenWidthPx, wall.ScreenHeightPx, wall.ScreenWidthMM, wall.ScreenHeightMM, wall.BezelTopMM, wall.BezelBottomMM, wall.BezelLeftMM, wall.BezelRightMM, wall.PlaylistID, wall.EpochAnchorMs, string(assignRaw), string(tilesRaw), nowRFC3339())
 	return err
 }
 
 func (r *Repository) ListVideowalls(ctx context.Context, workspaceID string) ([]videowall.WallLayout, error) {
 	rows, err := r.db.Query(ctx, `
-		SELECT id, workspace_id, name, rows, cols, screen_width_px, screen_height_px, screen_width_mm, screen_height_mm, bezel_top_mm, bezel_bottom_mm, bezel_left_mm, bezel_right_mm, playlist_id, epoch_anchor_ms, assignments_json
+		SELECT id, workspace_id, name, rows, cols, screen_width_px, screen_height_px, screen_width_mm, screen_height_mm, bezel_top_mm, bezel_bottom_mm, bezel_left_mm, bezel_right_mm, playlist_id, epoch_anchor_ms, assignments_json, COALESCE(tiles_json, '[]')
 		FROM videowalls WHERE workspace_id = ? ORDER BY created_at DESC`, workspaceID)
 	if err != nil {
 		return nil, err
@@ -473,11 +477,12 @@ func (r *Repository) ListVideowalls(ctx context.Context, workspaceID string) ([]
 	var out []videowall.WallLayout
 	for rows.Next() {
 		var w videowall.WallLayout
-		var aRaw string
-		if err := rows.Scan(&w.ID, &w.WorkspaceID, &w.Name, &w.Rows, &w.Cols, &w.ScreenWidthPx, &w.ScreenHeightPx, &w.ScreenWidthMM, &w.ScreenHeightMM, &w.BezelTopMM, &w.BezelBottomMM, &w.BezelLeftMM, &w.BezelRightMM, &w.PlaylistID, &w.EpochAnchorMs, &aRaw); err != nil {
+		var aRaw, tRaw string
+		if err := rows.Scan(&w.ID, &w.WorkspaceID, &w.Name, &w.Rows, &w.Cols, &w.ScreenWidthPx, &w.ScreenHeightPx, &w.ScreenWidthMM, &w.ScreenHeightMM, &w.BezelTopMM, &w.BezelBottomMM, &w.BezelLeftMM, &w.BezelRightMM, &w.PlaylistID, &w.EpochAnchorMs, &aRaw, &tRaw); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(aRaw), &w.Assignments)
+		_ = json.Unmarshal([]byte(tRaw), &w.Tiles)
 		out = append(out, w)
 	}
 	return out, rows.Err()
@@ -485,11 +490,11 @@ func (r *Repository) ListVideowalls(ctx context.Context, workspaceID string) ([]
 
 func (r *Repository) GetVideowall(ctx context.Context, id string) (*videowall.WallLayout, error) {
 	var w videowall.WallLayout
-	var aRaw string
+	var aRaw, tRaw string
 	err := r.db.QueryRow(ctx, `
-		SELECT id, workspace_id, name, rows, cols, screen_width_px, screen_height_px, screen_width_mm, screen_height_mm, bezel_top_mm, bezel_bottom_mm, bezel_left_mm, bezel_right_mm, playlist_id, epoch_anchor_ms, assignments_json
+		SELECT id, workspace_id, name, rows, cols, screen_width_px, screen_height_px, screen_width_mm, screen_height_mm, bezel_top_mm, bezel_bottom_mm, bezel_left_mm, bezel_right_mm, playlist_id, epoch_anchor_ms, assignments_json, COALESCE(tiles_json, '[]')
 		FROM videowalls WHERE id = ?`, id).
-		Scan(&w.ID, &w.WorkspaceID, &w.Name, &w.Rows, &w.Cols, &w.ScreenWidthPx, &w.ScreenHeightPx, &w.ScreenWidthMM, &w.ScreenHeightMM, &w.BezelTopMM, &w.BezelBottomMM, &w.BezelLeftMM, &w.BezelRightMM, &w.PlaylistID, &w.EpochAnchorMs, &aRaw)
+		Scan(&w.ID, &w.WorkspaceID, &w.Name, &w.Rows, &w.Cols, &w.ScreenWidthPx, &w.ScreenHeightPx, &w.ScreenWidthMM, &w.ScreenHeightMM, &w.BezelTopMM, &w.BezelBottomMM, &w.BezelLeftMM, &w.BezelRightMM, &w.PlaylistID, &w.EpochAnchorMs, &aRaw, &tRaw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -497,6 +502,7 @@ func (r *Repository) GetVideowall(ctx context.Context, id string) (*videowall.Wa
 		return nil, err
 	}
 	_ = json.Unmarshal([]byte(aRaw), &w.Assignments)
+	_ = json.Unmarshal([]byte(tRaw), &w.Tiles)
 	return &w, nil
 }
 
@@ -511,11 +517,15 @@ func (r *Repository) UpdateVideowall(ctx context.Context, wall *videowall.WallLa
 		wall.EpochAnchorMs = 1767225600000
 	}
 	assignRaw, _ := json.Marshal(wall.Assignments)
+	tilesRaw, _ := json.Marshal(wall.Tiles)
+	if string(tilesRaw) == "null" || string(tilesRaw) == "" {
+		tilesRaw = []byte("[]")
+	}
 	_, err := r.db.Exec(ctx, `
 		UPDATE videowalls
-		SET name = ?, rows = ?, cols = ?, screen_width_px = ?, screen_height_px = ?, screen_width_mm = ?, screen_height_mm = ?, bezel_top_mm = ?, bezel_bottom_mm = ?, bezel_left_mm = ?, bezel_right_mm = ?, playlist_id = ?, epoch_anchor_ms = ?, assignments_json = ?
+		SET name = ?, rows = ?, cols = ?, screen_width_px = ?, screen_height_px = ?, screen_width_mm = ?, screen_height_mm = ?, bezel_top_mm = ?, bezel_bottom_mm = ?, bezel_left_mm = ?, bezel_right_mm = ?, playlist_id = ?, epoch_anchor_ms = ?, assignments_json = ?, tiles_json = ?
 		WHERE id = ?`,
-		wall.Name, wall.Rows, wall.Cols, wall.ScreenWidthPx, wall.ScreenHeightPx, wall.ScreenWidthMM, wall.ScreenHeightMM, wall.BezelTopMM, wall.BezelBottomMM, wall.BezelLeftMM, wall.BezelRightMM, wall.PlaylistID, wall.EpochAnchorMs, string(assignRaw), wall.ID)
+		wall.Name, wall.Rows, wall.Cols, wall.ScreenWidthPx, wall.ScreenHeightPx, wall.ScreenWidthMM, wall.ScreenHeightMM, wall.BezelTopMM, wall.BezelBottomMM, wall.BezelLeftMM, wall.BezelRightMM, wall.PlaylistID, wall.EpochAnchorMs, string(assignRaw), string(tilesRaw), wall.ID)
 	return err
 }
 

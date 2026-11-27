@@ -6,6 +6,7 @@ import {
   AlignEndVertical,
   AlignStartHorizontal,
   AlignStartVertical,
+  Clock,
   Compass,
   Database,
   FileText,
@@ -23,9 +24,11 @@ import type {
   DataBoundSourceRecord,
   MediaAsset,
   Playlist,
+  PlaylistItemSpec,
   WayfinderBuildingRecord,
   ZoneSpec,
 } from '../types';
+import { ClockWidgetPreview } from './ClockWidgetPreview';
 
 export type ResizeHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 
@@ -274,6 +277,89 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
 
   const renderZoneContentPreview = (z: ZoneSpec, idx: number) => {
     const pl = playlists.find((p) => p.id === z.playlist_id);
+    const objectFit =
+      z.fit === 'contain' ? 'object-contain' : z.fit === 'fill' ? 'object-fill' : 'object-cover';
+
+    const renderItemVisual = (item: PlaylistItemSpec, labelSuffix: string) => {
+      const asset = item.media_id ? media.find((m) => m.id === item.media_id) : undefined;
+      if (item.type === 'clock') {
+        return <ClockWidgetPreview config={item.clock_config} compact />;
+      }
+      if (item.type === 'image' && asset) {
+        return (
+          <img
+            src={getMediaContentUrl(asset.id)}
+            alt={asset.filename}
+            draggable={false}
+            className={`w-full h-full pointer-events-none ${objectFit}`}
+          />
+        );
+      }
+      if ((item.type === 'video' || item.type === 'stream') && asset) {
+        return (
+          <video
+            src={getMediaContentUrl(asset.id)}
+            muted
+            playsInline
+            preload="metadata"
+            className={`w-full h-full pointer-events-none ${objectFit}`}
+          />
+        );
+      }
+      if (item.type === 'databound') {
+        const ds = dataSources.find((d) => d.id === item.data_source_id);
+        let rowCount = 0;
+        try {
+          const parsed = JSON.parse(ds?.cached_rows_json || '[]');
+          rowCount = Array.isArray(parsed) ? parsed.length : 0;
+        } catch {
+          rowCount = 0;
+        }
+        return (
+          <div className="w-full h-full flex flex-col items-center justify-center p-2 bg-slate-950/85 text-white ws-keep-white text-center">
+            <Database className="w-5 h-5 text-emerald-400 mb-1" />
+            <div className="text-[11px] font-semibold truncate max-w-full">
+              {item.widget_title || ds?.name || labelSuffix}
+            </div>
+            <div className="text-[10px] text-slate-300">
+              Widget {item.widget_layout || 'table'} • {rowCount} righe
+            </div>
+          </div>
+        );
+      }
+      if (item.type === 'wayfinder') {
+        const bldg = wayfinderBuildings.find((b) => b.id === item.wayfinder_building_id);
+        return (
+          <div className="w-full h-full flex flex-col items-center justify-center p-2 bg-slate-950/85 text-white ws-keep-white text-center">
+            <Compass className="w-5 h-5 text-sky-400 mb-1" />
+            <div className="text-[11px] font-semibold truncate max-w-full">
+              {bldg?.name || 'Mappa Wayfinder'}
+            </div>
+            <div className="text-[10px] text-slate-300">Navigazione A* Multi-Piano</div>
+          </div>
+        );
+      }
+      return (
+        <div className="w-full h-full flex flex-col items-center justify-center p-2 bg-slate-950/85 text-white ws-keep-white text-center">
+          {item.type === 'pdf' ? (
+            <FileText className="w-5 h-5 text-amber-400 mb-1" />
+          ) : item.type === 'audio' ? (
+            <Music className="w-5 h-5 text-sky-400 mb-1" />
+          ) : (
+            <Globe className="w-5 h-5 text-blue-400 mb-1" />
+          )}
+          <div className="text-[11px] font-semibold truncate max-w-full">
+            {asset?.filename || item.url || labelSuffix}
+          </div>
+          <div className="text-[10px] text-slate-300">{labelSuffix}</div>
+        </div>
+      );
+    };
+
+    if (!pl && z.fixed_item) {
+      return renderItemVisual(z.fixed_item, 'Contenuto Fisso');
+    }
+
     if (!pl) {
       return (
         <div
@@ -287,7 +373,7 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
         >
           <span className="text-xs font-semibold text-white">{z.name}</span>
           <span className="text-[10px] text-slate-300 mt-0.5">
-            Trascina qui una playlist o selezionala
+            Trascina qui una playlist o scegli contenuto fisso
           </span>
         </div>
       );
@@ -295,8 +381,6 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
 
     const sortedItems = [...pl.items].sort((a, b) => a.order - b.order);
     const first = sortedItems[0];
-    const objectFit =
-      z.fit === 'contain' ? 'object-contain' : z.fit === 'fill' ? 'object-fill' : 'object-cover';
 
     if (!first) {
       return (
@@ -307,79 +391,7 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
       );
     }
 
-    const asset = first.media_id ? media.find((m) => m.id === first.media_id) : undefined;
-    if (first.type === 'image' && asset) {
-      return (
-        <img
-          src={getMediaContentUrl(asset.id)}
-          alt={asset.filename}
-          draggable={false}
-          className={`w-full h-full pointer-events-none ${objectFit}`}
-        />
-      );
-    }
-    if ((first.type === 'video' || first.type === 'stream') && asset) {
-      return (
-        <video
-          src={getMediaContentUrl(asset.id)}
-          muted
-          playsInline
-          preload="metadata"
-          className={`w-full h-full pointer-events-none ${objectFit}`}
-        />
-      );
-    }
-    if (first.type === 'databound') {
-      const ds = dataSources.find((d) => d.id === first.data_source_id);
-      let rowCount = 0;
-      try {
-        const parsed = JSON.parse(ds?.cached_rows_json || '[]');
-        rowCount = Array.isArray(parsed) ? parsed.length : 0;
-      } catch {
-        rowCount = 0;
-      }
-      return (
-        <div className="w-full h-full flex flex-col items-center justify-center p-2 bg-slate-950/85 text-white ws-keep-white text-center">
-          <Database className="w-5 h-5 text-emerald-400 mb-1" />
-          <div className="text-[11px] font-semibold truncate max-w-full">
-            {first.widget_title || ds?.name || pl.name}
-          </div>
-          <div className="text-[10px] text-slate-300">
-            Widget {first.widget_layout || 'table'} • {rowCount} righe
-          </div>
-        </div>
-      );
-    }
-    if (first.type === 'wayfinder') {
-      const bldg = wayfinderBuildings.find((b) => b.id === first.wayfinder_building_id);
-      return (
-        <div className="w-full h-full flex flex-col items-center justify-center p-2 bg-slate-950/85 text-white ws-keep-white text-center">
-          <Compass className="w-5 h-5 text-sky-400 mb-1" />
-          <div className="text-[11px] font-semibold truncate max-w-full">
-            {bldg?.name || 'Mappa Wayfinder'}
-          </div>
-          <div className="text-[10px] text-slate-300">Navigazione A* Multi-Piano</div>
-        </div>
-      );
-    }
-
-    return (
-      <div className="w-full h-full flex flex-col items-center justify-center p-2 bg-slate-950/85 text-white ws-keep-white text-center">
-        {first.type === 'pdf' ? (
-          <FileText className="w-5 h-5 text-amber-400 mb-1" />
-        ) : first.type === 'audio' ? (
-          <Music className="w-5 h-5 text-sky-400 mb-1" />
-        ) : (
-          <Globe className="w-5 h-5 text-blue-400 mb-1" />
-        )}
-        <div className="text-[11px] font-semibold truncate max-w-full">
-          {asset?.filename || first.url || pl.name}
-        </div>
-        <div className="text-[10px] text-slate-300">
-          {pl.name} ({pl.items.length} slot)
-        </div>
-      </div>
-    );
+    return renderItemVisual(first, `${pl.name} (${pl.items.length} slot)`);
   };
 
   const HANDLES: Array<{ id: ResizeHandle; cls: string; cursor: string }> = [

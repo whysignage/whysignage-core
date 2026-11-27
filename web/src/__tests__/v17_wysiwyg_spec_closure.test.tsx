@@ -150,10 +150,11 @@ describe('v1.7.0 WYSIWYG, Videowall, Wayfinder & Operator Profile Spec Closure',
       );
     });
 
-    // Open Targeted Screen/Group Publisher modal and publish
+    // Open Targeted Screen/Group Publisher modal and confirm assignment
     fireEvent.click(screen.getByText('Pubblica'));
     fireEvent.click(screen.getByText('Piano Terra'));
     fireEvent.click(screen.getByText('Pubblica su 1 Schermi'));
+    fireEvent.click(screen.getByText('Conferma & Pubblica'));
     await waitFor(() => {
       expect(api.updateTemplate).toHaveBeenCalled();
       expect(api.publish).toHaveBeenCalledWith({

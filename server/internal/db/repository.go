@@ -79,6 +79,7 @@ type Device struct {
 	OTAChannel       string   `json:"ota_channel"`
 	LastScreenshotAt string   `json:"last_screenshot_at,omitempty"`
 	CreatedAt        string   `json:"created_at"`
+	AssignmentLocked bool     `json:"assignment_locked"`
 }
 
 type MediaAsset struct {
@@ -350,11 +351,12 @@ func (r *Repository) UpsertPendingDevice(ctx context.Context, d *Device) error {
 func scanDevice(scanner interface{ Scan(dest ...any) error }) (*Device, error) {
 	var d Device
 	var lat, lng sql.NullFloat64
+	var lockInt int
 	err := scanner.Scan(
 		&d.ID, &d.WorkspaceID, &d.Name, &d.Hostname, &d.OSType, &d.Resolution, &d.AppVersion,
 		&d.PairingStatus, &d.PubEd25519, &d.PubX25519, &d.CodeCommitment, &d.CodeExpiresAt,
 		&d.SAS, &d.GroupID, &d.TemplateID, &d.Status, &d.LastHeartbeat, &d.TelemetryJSON,
-		&lat, &lng, &d.LocationLabel, &d.OTAChannel, &d.LastScreenshotAt, &d.CreatedAt,
+		&lat, &lng, &d.LocationLabel, &d.OTAChannel, &d.LastScreenshotAt, &d.CreatedAt, &lockInt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -367,6 +369,7 @@ func scanDevice(scanner interface{ Scan(dest ...any) error }) (*Device, error) {
 		v := lng.Float64
 		d.Lng = &v
 	}
+	d.AssignmentLocked = lockInt != 0
 	return &d, err
 }
 
@@ -374,7 +377,7 @@ const deviceSelectCols = `
 	id, workspace_id, name, hostname, os_type, resolution, app_version,
 	pairing_status, pub_ed25519, pub_x25519, code_commitment, COALESCE(code_expires_at, ''),
 	sas, COALESCE(group_id, ''), COALESCE(template_id, ''), status, COALESCE(last_heartbeat, ''), telemetry_json,
-	lat, lng, COALESCE(location_label, ''), COALESCE(NULLIF(ota_channel, ''), 'stable'), COALESCE(last_screenshot_at, ''), created_at`
+	lat, lng, COALESCE(location_label, ''), COALESCE(NULLIF(ota_channel, ''), 'stable'), COALESCE(last_screenshot_at, ''), created_at, COALESCE(assignment_locked, 0)`
 
 func (r *Repository) GetDevice(ctx context.Context, id string) (*Device, error) {
 	row := r.db.QueryRow(ctx, `SELECT `+deviceSelectCols+` FROM devices WHERE id = ?`, id)
@@ -432,6 +435,15 @@ func (r *Repository) UpdateDeviceAssignment(ctx context.Context, id, name, group
 		WHERE id = ?`,
 		name, groupID, templateID, id,
 	)
+	return err
+}
+
+func (r *Repository) SetDeviceAssignmentLock(ctx context.Context, id string, locked bool) error {
+	val := 0
+	if locked {
+		val = 1
+	}
+	_, err := r.db.Exec(ctx, `UPDATE devices SET assignment_locked = ? WHERE id = ?`, val, id)
 	return err
 }
 

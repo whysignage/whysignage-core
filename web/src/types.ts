@@ -63,6 +63,7 @@ export interface Device {
   ota_channel?: string;
   last_screenshot_at?: string;
   created_at: string;
+  assignment_locked?: boolean;
 }
 
 export type TransitionType =
@@ -126,6 +127,7 @@ export interface ZoneSpec {
   approval_quorum?: number;
   inactivity_timeout_sec?: number;
   return_template_id?: string;
+  fixed_item?: PlaylistItemSpec;
 }
 
 export interface ZoneOverride {
@@ -284,10 +286,24 @@ export interface ItemScheduleRule {
 
 export type WidgetLayout = 'table' | 'menu' | 'cards' | 'ticker';
 
+export interface ClockConfigSpec {
+  mode?: 'analog' | 'digital' | 'hybrid';
+  style?: 'minimal' | 'classic' | 'modern' | 'neon';
+  format_24h?: boolean;
+  show_seconds?: boolean;
+  show_date?: boolean;
+  date_format?: 'short' | 'long' | 'weekday_date';
+  timezone?: string;
+  bg_color?: string;
+  text_color?: string;
+  accent_color?: string;
+  title?: string;
+}
+
 export interface PlaylistItemSpec {
   id: string;
   media_id?: string;
-  type: 'video' | 'image' | 'pdf' | 'web' | 'audio' | 'stream' | 'databound' | 'wayfinder';
+  type: 'video' | 'image' | 'pdf' | 'web' | 'audio' | 'stream' | 'databound' | 'wayfinder' | 'clock';
   duration_ms: number;
   infinite?: boolean;
   order: number;
@@ -302,6 +318,7 @@ export interface PlaylistItemSpec {
   widget_title?: string;
   wayfinder_building_id?: string;
   schedule_rule?: ItemScheduleRule;
+  clock_config?: ClockConfigSpec;
 }
 
 export interface Playlist {
@@ -550,6 +567,21 @@ export interface DataBoundSourceRecord {
   last_error: string;
 }
 
+export interface WallTilePlacement {
+  id: string;
+  device_id?: string;
+  row: number;
+  col: number;
+  orientation?: 'landscape' | 'portrait';
+  x_mm: number;
+  y_mm: number;
+  width_mm: number;
+  height_mm: number;
+  width_px?: number;
+  height_px?: number;
+  rotation?: number;
+}
+
 export interface WallLayout {
   id: string;
   name: string;
@@ -565,12 +597,17 @@ export interface WallLayout {
   bezel_right_mm: number;
   playlist_id?: string;
   assignments?: Record<string, string>;
+  tiles?: WallTilePlacement[];
 }
 
 export interface TileViewport {
   row: number;
   col: number;
   device_id?: string;
+  orientation?: 'landscape' | 'portrait';
+  rotation?: number;
+  width_px?: number;
+  height_px?: number;
   crop_x: number;
   crop_y: number;
   crop_w: number;

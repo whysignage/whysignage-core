@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Camera, Copy, Lock, LockOpen, QrCode, Radio, ShieldCheck, SlidersHorizontal, Trash2, UserX } from 'lucide-react';
+import { Camera, Copy, Lock, LockOpen, QrCode, Radio, ShieldCheck, SlidersHorizontal, Trash2, UserX, X } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { api } from '../api';
 import type {
@@ -13,6 +13,7 @@ import type {
   Template,
   Workspace,
 } from '../types';
+import { AssignmentConfirmModal, extractCityFromLocation } from './AssignmentConfirmModal';
 import { LiveScreenModal } from './LiveScreenModal';
 
 interface DevicesViewProps {
@@ -72,6 +73,11 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
   const [groupPasswordDrafts, setGroupPasswordDrafts] = useState<Record<string, string>>({});
   const [deviceKioskPasswordDraft, setDeviceKioskPasswordDraft] = useState('');
   const [clearDeviceKioskPassword, setClearDeviceKioskPassword] = useState(false);
+  const [pendingTemplateAssign, setPendingTemplateAssign] = useState<{
+    device: Device;
+    templateId: string;
+  } | null>(null);
+  const [assigningTemplate, setAssigningTemplate] = useState(false);
 
   useEffect(() => {
     const t = setInterval(() => setNowMs(Date.now()), 1000);
@@ -485,60 +491,96 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                   ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35'
                   : 'bg-amber-500/15 text-amber-300 border border-amber-500/35';
               return (
-                <div
-                  key={d.id}
-                  className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 rounded-xl border border-slate-800 bg-[var(--ws-recessed)] p-4"
-                >
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-semibold text-white text-sm">{d.name || d.hostname}</span>
-                      <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${badgeColor}`}>
-                        {d.pairing_status === 'revoked' ? 'REVOCATO' : d.status.toUpperCase()}
-                      </span>
+                <div key={d.id} data-testid={`device-row-block-${d.id}`} className="space-y-2">
+                  <div
+                    className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 rounded-xl border border-slate-800 bg-[var(--ws-recessed)] p-4"
+                  >
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-semibold text-white text-sm">{d.name || d.hostname}</span>
+                        <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${badgeColor}`}>
+                          {d.pairing_status === 'revoked' ? 'REVOCATO' : d.status.toUpperCase()}
+                        </span>
+                        {d.assignment_locked && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/35 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                            <Lock className="w-3 h-3" /> Bloccato
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs text-slate-400 mt-1 ws-kpi-num">
+                        {d.os_type} • {d.resolution} • {extractCityFromLocation(d.location_label, d.lat, d.lng)} • ID: <span className="font-mono text-slate-300">{d.id}</span>
+                      </div>
                     </div>
-                    <div className="text-xs text-slate-400 mt-1 ws-kpi-num">
-                      {d.os_type} • {d.resolution} • ID: <span className="font-mono text-slate-300">{d.id}</span>
-                    </div>
-                  </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    <select
-                      aria-label={`Gruppo per ${d.name || d.id}`}
-                      value={d.group_id || ''}
-                      disabled={d.pairing_status === 'revoked'}
-                      onChange={async (e) => {
-                        await api.patchDevice(d.id, { group_id: e.target.value });
-                        await onRefresh();
-                        onNotify('Gruppo display aggiornato');
-                      }}
-                      className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
-                    >
-                      <option value="">-- Nessun Gruppo --</option>
-                      {groups.map((g) => (
-                        <option key={g.id} value={g.id}>
-                          {g.name}
-                        </option>
-                      ))}
-                    </select>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        aria-label={`Gruppo per ${d.name || d.id}`}
+                        value={d.group_id || ''}
+                        disabled={d.pairing_status === 'revoked'}
+                        onChange={async (e) => {
+                          await api.patchDevice(d.id, { group_id: e.target.value });
+                          await onRefresh();
+                          onNotify('Gruppo display aggiornato');
+                        }}
+                        className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                      >
+                        <option value="">-- Nessun Gruppo --</option>
+                        {groups.map((g) => (
+                          <option key={g.id} value={g.id}>
+                            {g.name}
+                          </option>
+                        ))}
+                      </select>
 
-                    <select
-                      aria-label={`Template per ${d.name || d.id}`}
-                      value={d.template_id || ''}
-                      disabled={d.pairing_status === 'revoked'}
-                      onChange={async (e) => {
-                        await api.patchDevice(d.id, { template_id: e.target.value });
-                        await onRefresh();
-                        onNotify('Template assegnato e notificato al player');
-                      }}
-                      className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
-                    >
-                      <option value="">-- Nessun Template --</option>
-                      {templates.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name}
-                        </option>
-                      ))}
-                    </select>
+                      <select
+                        aria-label={`Template per ${d.name || d.id}`}
+                        value={d.template_id || ''}
+                        disabled={d.pairing_status === 'revoked' || Boolean(d.assignment_locked)}
+                        onChange={(e) => {
+                          setPendingTemplateAssign({ device: d, templateId: e.target.value });
+                        }}
+                        className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white disabled:opacity-50"
+                      >
+                        <option value="">-- Nessun Template --</option>
+                        {templates.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}
+                          </option>
+                        ))}
+                      </select>
+
+                      {d.pairing_status !== 'revoked' && (
+                        <button
+                          type="button"
+                          aria-label={`Blocca assegnazione ${d.name || d.id}`}
+                          aria-pressed={Boolean(d.assignment_locked)}
+                          title={
+                            d.assignment_locked
+                              ? 'Sblocca assegnazione template/videowall'
+                              : 'Blocca assegnazione template/videowall con lucchetto'
+                          }
+                          onClick={async () => {
+                            await api.patchDevice(d.id, { assignment_locked: !d.assignment_locked });
+                            await onRefresh();
+                            onNotify(
+                              d.assignment_locked
+                                ? `Assegnazione sbloccata su ${d.name || d.id}`
+                                : `Assegnazione bloccata con lucchetto su ${d.name || d.id}`
+                            );
+                          }}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-semibold ${
+                            d.assignment_locked
+                              ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
+                              : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-amber-500/40'
+                          }`}
+                        >
+                          {d.assignment_locked ? (
+                            <Lock className="w-3.5 h-3.5" />
+                          ) : (
+                            <LockOpen className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      )}
 
                     {d.pairing_status !== 'revoked' && (
                       <>
@@ -651,6 +693,387 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                       </>
                     )}
                   </div>
+                  </div>
+                  {editingCfgDeviceId === d.id && (
+                    <div
+                      data-testid={`device-remote-config-${d.id}`}
+                      className="rounded-2xl border border-sky-500/35 bg-[var(--ws-panel)] p-4 space-y-3 text-xs shadow-lg"
+                    >
+                      <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
+                        <div className="font-semibold text-white flex items-center gap-2">
+                          <SlidersHorizontal className="w-4 h-4 text-sky-400" />
+                          Configurazione Remota — {d.name || d.hostname || d.id}
+                        </div>
+                        <button
+                          type="button"
+                          aria-label={`Chiudi configurazione ${d.name || d.id}`}
+                          onClick={() => setEditingCfgDeviceId(null)}
+                          className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+                        <label className="block">
+                          <span className="text-slate-400">Rotazione Schermo</span>
+                          <select
+                            aria-label="Rotazione Schermo"
+                            value={cfgDraft.rotation_degrees}
+                            onChange={(e) =>
+                              setCfgDraft({
+                                ...cfgDraft,
+                                rotation_degrees: Number(e.target.value) as DeviceConfig['rotation_degrees'],
+                              })
+                            }
+                            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+                          >
+                            <option value={0}>0°</option>
+                            <option value={90}>90°</option>
+                            <option value={180}>180°</option>
+                            <option value={270}>270°</option>
+                          </select>
+                        </label>
+                        <label className="block">
+                          <span className="text-slate-400">Volume Master (%)</span>
+                          <input
+                            aria-label="Volume Master"
+                            type="number"
+                            min={0}
+                            max={100}
+                            value={cfgDraft.master_volume}
+                            onChange={(e) => setCfgDraft({ ...cfgDraft, master_volume: Number(e.target.value) })}
+                            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="text-slate-400">Limite Banda (kbps)</span>
+                          <input
+                            aria-label="Limite Banda"
+                            type="number"
+                            min={0}
+                            value={cfgDraft.bandwidth_kbps}
+                            onChange={(e) => setCfgDraft({ ...cfgDraft, bandwidth_kbps: Number(e.target.value) })}
+                            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="text-slate-400">Frequenza Anteprima</span>
+                          <select
+                            aria-label="Frequenza Anteprima"
+                            value={cfgDraft.screenshot_interval_sec ?? 300}
+                            onChange={(e) =>
+                              setCfgDraft({
+                                ...cfgDraft,
+                                screenshot_interval_sec: Number(e.target.value),
+                              })
+                            }
+                            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+                          >
+                            <option value={0}>Solo su richiesta</option>
+                            <option value={60}>Ogni 1 minuto (60s)</option>
+                            <option value={300}>Ogni 5 minuti (Default 300s)</option>
+                            <option value={900}>Ogni 15 minuti (900s)</option>
+                            <option value={3600}>Ogni 60 minuti (3600s)</option>
+                          </select>
+                        </label>
+                        <label className="block">
+                          <span className="text-slate-400">Risoluzione Target</span>
+                          <input
+                            aria-label="Risoluzione Target"
+                            placeholder="1920x1080"
+                            value={cfgDraft.resolution ?? ''}
+                            onChange={(e) => setCfgDraft({ ...cfgDraft, resolution: e.target.value })}
+                            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white font-mono"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="text-slate-400">Server NTP Custom</span>
+                          <input
+                            aria-label="Server NTP"
+                            placeholder="pool.ntp.org"
+                            value={cfgDraft.ntp_server ?? ''}
+                            onChange={(e) => setCfgDraft({ ...cfgDraft, ntp_server: e.target.value })}
+                            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white font-mono"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="pt-3 border-t border-slate-800 space-y-2">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-sky-400">
+                          Finestra &amp; Modalità Kiosk Remota
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          <label className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2 text-slate-200 cursor-pointer">
+                            <input
+                              aria-label="Schermo Intero"
+                              type="checkbox"
+                              checked={Boolean(cfgDraft.fullscreen || cfgDraft.kiosk_mode)}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                setCfgDraft({
+                                  ...cfgDraft,
+                                  fullscreen: checked,
+                                  ...(checked ? {} : { kiosk_mode: false }),
+                                });
+                              }}
+                            />
+                            <span>Schermo Intero (Fullscreen)</span>
+                          </label>
+                          <label className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2 text-slate-200 cursor-pointer">
+                            <input
+                              aria-label="Sempre in Primo Piano"
+                              type="checkbox"
+                              checked={Boolean(cfgDraft.always_on_top || cfgDraft.kiosk_mode)}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                setCfgDraft({
+                                  ...cfgDraft,
+                                  always_on_top: checked,
+                                  ...(checked ? {} : { kiosk_mode: false }),
+                                });
+                              }}
+                            />
+                            <span>Sempre in Primo Piano</span>
+                          </label>
+                          <label className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-amber-200 cursor-pointer">
+                            <input
+                              aria-label="Modalità Kiosk"
+                              type="checkbox"
+                              checked={Boolean(cfgDraft.kiosk_mode)}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                setCfgDraft({
+                                  ...cfgDraft,
+                                  kiosk_mode: checked,
+                                  ...(checked ? { fullscreen: true, always_on_top: true } : {}),
+                                });
+                              }}
+                            />
+                            <span>Modalità Kiosk (Blocca finestra)</span>
+                          </label>
+                        </div>
+                        <p className="text-[11px] text-slate-400">
+                          La Modalità Kiosk forza schermo intero, finestra sempre sopra tutto e nasconde Dock/barra di sistema. Premi <strong className="text-slate-200">ESC 10 volte di seguito entro 10 secondi</strong> per sbloccare (chiede la password Kiosk se configurata), oppure premi <strong className="text-slate-200">K 10 volte di seguito entro 10 secondi</strong> per riattivare Kiosk senza password.
+                        </p>
+
+                        <div className="pt-2 flex flex-wrap items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/50 p-2.5">
+                          <span className="text-slate-300 font-semibold">Password Kiosk Singolo Display:</span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                              cfgDraft.kiosk_password_set && !clearDeviceKioskPassword
+                                ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35'
+                                : 'bg-slate-800 text-slate-400 border border-slate-700'
+                            }`}
+                          >
+                            {cfgDraft.kiosk_password_set && !clearDeviceKioskPassword
+                              ? 'Password Display Attiva'
+                              : 'Eredita da Gruppo / Tutti'}
+                          </span>
+                          <input
+                            aria-label="Password Sblocco Kiosk Display"
+                            type="password"
+                            value={deviceKioskPasswordDraft}
+                            onChange={(e) => {
+                              setDeviceKioskPasswordDraft(e.target.value);
+                              if (e.target.value.length > 0) {
+                                setClearDeviceKioskPassword(false);
+                              }
+                            }}
+                            placeholder="Nuova password display (min. 4 caratteri)"
+                            className="flex-1 min-w-[200px] rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+                          />
+                          {cfgDraft.kiosk_password_set && (
+                            <label className="flex items-center gap-1.5 text-rose-300 cursor-pointer">
+                              <input
+                                aria-label="Rimuovi password display"
+                                type="checkbox"
+                                checked={clearDeviceKioskPassword}
+                                onChange={(e) => {
+                                  setClearDeviceKioskPassword(e.target.checked);
+                                  if (e.target.checked) {
+                                    setDeviceKioskPasswordDraft('');
+                                  }
+                                }}
+                              />
+                              <span>Rimuovi password display</span>
+                            </label>
+                          )}
+                        </div>
+
+                        <div className="pt-3 border-t border-slate-800 space-y-2.5">
+                          <div className="text-[11px] font-semibold text-sky-400">
+                            Risoluzione &amp; Proporzioni Contenuti
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                            <label className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2 text-slate-200 cursor-pointer">
+                              <input
+                                aria-label="Forza Risoluzione Template"
+                                type="checkbox"
+                                checked={Boolean(cfgDraft.force_template_resolution)}
+                                onChange={(e) =>
+                                  setCfgDraft({
+                                    ...cfgDraft,
+                                    force_template_resolution: e.target.checked,
+                                  })
+                                }
+                              />
+                              <span>Forza risoluzione del template</span>
+                            </label>
+
+                            <label className="block">
+                              <span className="text-slate-400">Adattamento Contenuti</span>
+                              <select
+                                aria-label="Adattamento Contenuti Schermo"
+                                value={cfgDraft.display_fit || 'contain'}
+                                onChange={(e) =>
+                                  setCfgDraft({
+                                    ...cfgDraft,
+                                    display_fit: e.target.value as DeviceConfig['display_fit'],
+                                  })
+                                }
+                                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+                              >
+                                <option value="contain">Mantieni proporzioni (aggiungi bande)</option>
+                                <option value="cover">Riempi tutto lo spazio (taglia sbordi)</option>
+                                <option value="fill">Stira al 100% (deforma senza bande)</option>
+                              </select>
+                            </label>
+
+                            <div className="flex items-end gap-2">
+                              <label className="block flex-1">
+                                <span className="text-slate-400">Sfondo Bande</span>
+                                <select
+                                  aria-label="Sfondo Bande"
+                                  value={cfgDraft.letterbox_color === 'transparent' ? 'transparent' : 'solid'}
+                                  onChange={(e) =>
+                                    setCfgDraft({
+                                      ...cfgDraft,
+                                      letterbox_color:
+                                        e.target.value === 'transparent'
+                                          ? 'transparent'
+                                          : cfgDraft.letterbox_color && cfgDraft.letterbox_color !== 'transparent'
+                                            ? cfgDraft.letterbox_color
+                                            : '#000000',
+                                    })
+                                  }
+                                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+                                >
+                                  <option value="solid">Colore solido</option>
+                                  <option value="transparent">Trasparente</option>
+                                </select>
+                              </label>
+                              {cfgDraft.letterbox_color !== 'transparent' && (
+                                <label className="block">
+                                  <span className="text-slate-400">Colore</span>
+                                  <input
+                                    aria-label="Colore Bande"
+                                    type="color"
+                                    value={cfgDraft.letterbox_color || '#000000'}
+                                    onChange={(e) =>
+                                      setCfgDraft({
+                                        ...cfgDraft,
+                                        letterbox_color: e.target.value,
+                                      })
+                                    }
+                                    className="mt-1 block h-8 w-11 rounded border border-slate-700 bg-slate-900"
+                                  />
+                                </label>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] text-slate-500">
+                            Geolocalizzazione automatica (se OS preciso ≤ 150m): prima volta automatica, poi solo su richiesta.
+                          </span>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const res = await api.sendDeviceCommand(d.id, 'locate_device');
+                              onNotify(res?.message || 'Richiesta geolocalizzazione inviata al display');
+                            }}
+                            className="rounded-lg border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 px-2.5 py-1.5 text-xs font-semibold text-sky-300 transition-colors"
+                          >
+                            Rileva Posizione OS
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="pt-2 border-t border-slate-800 space-y-2">
+                        <p className="text-[11px] text-slate-400">
+                          Controllo del solo schermo (il player resta attivo in background): usa comandi hardware HDMI-CEC / DDC-CI dove supportato; sugli altri display/PC imposta automaticamente il player in Standby nero con audio muto.
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+                          <label className="block">
+                            <span className="text-slate-400">Accensione HDMI-CEC / DDC</span>
+                            <input
+                              aria-label="Accensione Schermo"
+                              type="time"
+                              value={powerDraft.on_hhmm}
+                              onChange={(e) => setPowerDraft({ ...powerDraft, on_hhmm: e.target.value })}
+                              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="text-slate-400">Spegnimento HDMI-CEC / DDC</span>
+                            <input
+                              aria-label="Spegnimento Schermo"
+                              type="time"
+                              value={powerDraft.off_hhmm}
+                              onChange={(e) => setPowerDraft({ ...powerDraft, off_hhmm: e.target.value })}
+                              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+                            />
+                          </label>
+                          <label className="flex items-center gap-2 text-slate-300 pb-1.5">
+                            <input
+                              type="checkbox"
+                              checked={powerDraft.enabled}
+                              onChange={(e) => setPowerDraft({ ...powerDraft, enabled: e.target.checked })}
+                            />
+                            Power Schedule Attivo
+                          </label>
+                          <button
+                            onClick={async () => {
+                              if (!clearDeviceKioskPassword && deviceKioskPasswordDraft.length > 0 && deviceKioskPasswordDraft.length < 4) {
+                                onNotify('La password Kiosk del display deve avere almeno 4 caratteri');
+                                return;
+                              }
+                              await api.updateDeviceConfig(d.id, {
+                                rotation_degrees: cfgDraft.rotation_degrees,
+                                master_volume: cfgDraft.master_volume,
+                                bandwidth_kbps: cfgDraft.bandwidth_kbps,
+                                screenshot_interval_sec: cfgDraft.screenshot_interval_sec,
+                                ...(cfgDraft.resolution ? { resolution: cfgDraft.resolution } : {}),
+                                ...(cfgDraft.ntp_server ? { ntp_server: cfgDraft.ntp_server } : {}),
+                                ...(typeof cfgDraft.fullscreen === 'boolean' ? { fullscreen: cfgDraft.fullscreen } : {}),
+                                ...(typeof cfgDraft.always_on_top === 'boolean' ? { always_on_top: cfgDraft.always_on_top } : {}),
+                                ...(typeof cfgDraft.kiosk_mode === 'boolean' ? { kiosk_mode: cfgDraft.kiosk_mode } : {}),
+                                ...(typeof cfgDraft.force_template_resolution === 'boolean'
+                                  ? { force_template_resolution: cfgDraft.force_template_resolution }
+                                  : {}),
+                                ...(cfgDraft.display_fit ? { display_fit: cfgDraft.display_fit } : {}),
+                                ...(cfgDraft.letterbox_color ? { letterbox_color: cfgDraft.letterbox_color } : {}),
+                                ...(clearDeviceKioskPassword
+                                  ? { kiosk_unlock_password: '' }
+                                  : deviceKioskPasswordDraft.length > 0
+                                    ? { kiosk_unlock_password: deviceKioskPasswordDraft }
+                                    : {}),
+                              });
+                              await api.updateDevicePowerSchedule(d.id, powerDraft);
+                              setDeviceKioskPasswordDraft('');
+                              setClearDeviceKioskPassword(false);
+                              setEditingCfgDeviceId(null);
+                              await onRefresh();
+                              onNotify('Configurazione remota e orari accensione salvati');
+                            }}
+                            className="rounded-lg bg-sky-600 hover:bg-sky-500 px-3 py-2 font-semibold text-white"
+                          >
+                            Salva Config
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -686,375 +1109,42 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                   })}
                 </div>
               )}
-            {editingCfgDeviceId && (
-              <div className="rounded-2xl border border-sky-500/35 bg-[var(--ws-panel)] p-4 space-y-3 text-xs shadow-lg">
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
-                  <label className="block">
-                    <span className="text-slate-400">Rotazione Schermo</span>
-                    <select
-                      aria-label="Rotazione Schermo"
-                      value={cfgDraft.rotation_degrees}
-                      onChange={(e) =>
-                        setCfgDraft({
-                          ...cfgDraft,
-                          rotation_degrees: Number(e.target.value) as DeviceConfig['rotation_degrees'],
-                        })
-                      }
-                      className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
-                    >
-                      <option value={0}>0°</option>
-                      <option value={90}>90°</option>
-                      <option value={180}>180°</option>
-                      <option value={270}>270°</option>
-                    </select>
-                  </label>
-                  <label className="block">
-                    <span className="text-slate-400">Volume Master (%)</span>
-                    <input
-                      aria-label="Volume Master"
-                      type="number"
-                      min={0}
-                      max={100}
-                      value={cfgDraft.master_volume}
-                      onChange={(e) => setCfgDraft({ ...cfgDraft, master_volume: Number(e.target.value) })}
-                      className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="text-slate-400">Limite Banda (kbps)</span>
-                    <input
-                      aria-label="Limite Banda"
-                      type="number"
-                      min={0}
-                      value={cfgDraft.bandwidth_kbps}
-                      onChange={(e) => setCfgDraft({ ...cfgDraft, bandwidth_kbps: Number(e.target.value) })}
-                      className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="text-slate-400">Frequenza Anteprima</span>
-                    <select
-                      aria-label="Frequenza Anteprima"
-                      value={cfgDraft.screenshot_interval_sec ?? 300}
-                      onChange={(e) =>
-                        setCfgDraft({
-                          ...cfgDraft,
-                          screenshot_interval_sec: Number(e.target.value),
-                        })
-                      }
-                      className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
-                    >
-                      <option value={0}>Solo su richiesta</option>
-                      <option value={60}>Ogni 1 minuto (60s)</option>
-                      <option value={300}>Ogni 5 minuti (Default 300s)</option>
-                      <option value={900}>Ogni 15 minuti (900s)</option>
-                      <option value={3600}>Ogni 60 minuti (3600s)</option>
-                    </select>
-                  </label>
-                  <label className="block">
-                    <span className="text-slate-400">Risoluzione Target</span>
-                    <input
-                      aria-label="Risoluzione Target"
-                      placeholder="1920x1080"
-                      value={cfgDraft.resolution ?? ''}
-                      onChange={(e) => setCfgDraft({ ...cfgDraft, resolution: e.target.value })}
-                      className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white font-mono"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="text-slate-400">Server NTP Custom</span>
-                    <input
-                      aria-label="Server NTP"
-                      placeholder="pool.ntp.org"
-                      value={cfgDraft.ntp_server ?? ''}
-                      onChange={(e) => setCfgDraft({ ...cfgDraft, ntp_server: e.target.value })}
-                      className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white font-mono"
-                    />
-                  </label>
-                </div>
-
-                <div className="pt-3 border-t border-slate-800 space-y-2">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-sky-400">
-                    Finestra &amp; Modalità Kiosk Remota
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <label className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2 text-slate-200 cursor-pointer">
-                      <input
-                        aria-label="Schermo Intero"
-                        type="checkbox"
-                        checked={Boolean(cfgDraft.fullscreen || cfgDraft.kiosk_mode)}
-                        onChange={(e) => {
-                          const checked = e.target.checked;
-                          setCfgDraft({
-                            ...cfgDraft,
-                            fullscreen: checked,
-                            ...(checked ? {} : { kiosk_mode: false }),
-                          });
-                        }}
-                      />
-                      <span>Schermo Intero (Fullscreen)</span>
-                    </label>
-                    <label className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2 text-slate-200 cursor-pointer">
-                      <input
-                        aria-label="Sempre in Primo Piano"
-                        type="checkbox"
-                        checked={Boolean(cfgDraft.always_on_top || cfgDraft.kiosk_mode)}
-                        onChange={(e) => {
-                          const checked = e.target.checked;
-                          setCfgDraft({
-                            ...cfgDraft,
-                            always_on_top: checked,
-                            ...(checked ? {} : { kiosk_mode: false }),
-                          });
-                        }}
-                      />
-                      <span>Sempre in Primo Piano</span>
-                    </label>
-                    <label className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-amber-200 cursor-pointer">
-                      <input
-                        aria-label="Modalità Kiosk"
-                        type="checkbox"
-                        checked={Boolean(cfgDraft.kiosk_mode)}
-                        onChange={(e) => {
-                          const checked = e.target.checked;
-                          setCfgDraft({
-                            ...cfgDraft,
-                            kiosk_mode: checked,
-                            ...(checked ? { fullscreen: true, always_on_top: true } : {}),
-                          });
-                        }}
-                      />
-                      <span>Modalità Kiosk (Blocca finestra)</span>
-                    </label>
-                  </div>
-                  <p className="text-[11px] text-slate-400">
-                    La Modalità Kiosk forza schermo intero, finestra sempre sopra tutto e nasconde Dock/barra di sistema. Premi <strong className="text-slate-200">ESC 10 volte di seguito entro 10 secondi</strong> per sbloccare (chiede la password Kiosk se configurata; su <span className="font-mono text-slate-300">localhost</span> / <span className="font-mono text-slate-300">127.0.0.1</span> esce subito se nessuna password è attiva), oppure premi <strong className="text-slate-200">K 10 volte di seguito entro 10 secondi</strong> per riattivare Kiosk senza password.
-                  </p>
-
-                  <div className="pt-2 flex flex-wrap items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/50 p-2.5">
-                    <span className="text-slate-300 font-semibold">Password Kiosk Singolo Display:</span>
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                        cfgDraft.kiosk_password_set && !clearDeviceKioskPassword
-                          ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35'
-                          : 'bg-slate-800 text-slate-400 border border-slate-700'
-                      }`}
-                    >
-                      {cfgDraft.kiosk_password_set && !clearDeviceKioskPassword
-                        ? 'Password Display Attiva'
-                        : 'Eredita da Gruppo / Tutti'}
-                    </span>
-                    <input
-                      aria-label="Password Sblocco Kiosk Display"
-                      type="password"
-                      value={deviceKioskPasswordDraft}
-                      onChange={(e) => {
-                        setDeviceKioskPasswordDraft(e.target.value);
-                        if (e.target.value.length > 0) {
-                          setClearDeviceKioskPassword(false);
-                        }
-                      }}
-                      placeholder="Nuova password display (min. 4 caratteri)"
-                      className="flex-1 min-w-[200px] rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
-                    />
-                    {cfgDraft.kiosk_password_set && (
-                      <label className="flex items-center gap-1.5 text-rose-300 cursor-pointer">
-                        <input
-                          aria-label="Rimuovi password display"
-                          type="checkbox"
-                          checked={clearDeviceKioskPassword}
-                          onChange={(e) => {
-                            setClearDeviceKioskPassword(e.target.checked);
-                            if (e.target.checked) {
-                              setDeviceKioskPasswordDraft('');
-                            }
-                          }}
-                        />
-                        <span>Rimuovi password display</span>
-                      </label>
-                    )}
-                  </div>
-
-                  <div className="pt-3 border-t border-slate-800 space-y-2.5">
-                    <div className="text-[11px] font-semibold text-sky-400">
-                      Risoluzione &amp; Proporzioni Contenuti
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-                      <label className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2 text-slate-200 cursor-pointer">
-                        <input
-                          aria-label="Forza Risoluzione Template"
-                          type="checkbox"
-                          checked={Boolean(cfgDraft.force_template_resolution)}
-                          onChange={(e) =>
-                            setCfgDraft({
-                              ...cfgDraft,
-                              force_template_resolution: e.target.checked,
-                            })
-                          }
-                        />
-                        <span>Forza risoluzione del template</span>
-                      </label>
-
-                      <label className="block">
-                        <span className="text-slate-400">Adattamento Contenuti</span>
-                        <select
-                          aria-label="Adattamento Contenuti Schermo"
-                          value={cfgDraft.display_fit || 'contain'}
-                          onChange={(e) =>
-                            setCfgDraft({
-                              ...cfgDraft,
-                              display_fit: e.target.value as DeviceConfig['display_fit'],
-                            })
-                          }
-                          className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
-                        >
-                          <option value="contain">Mantieni proporzioni (aggiungi bande)</option>
-                          <option value="cover">Riempi tutto lo spazio (taglia sbordi)</option>
-                          <option value="fill">Stira al 100% (deforma senza bande)</option>
-                        </select>
-                      </label>
-
-                      <div className="flex items-end gap-2">
-                        <label className="block flex-1">
-                          <span className="text-slate-400">Sfondo Bande</span>
-                          <select
-                            aria-label="Sfondo Bande"
-                            value={
-                              cfgDraft.letterbox_color === 'transparent'
-                                ? 'transparent'
-                                : 'solid'
-                            }
-                            onChange={(e) =>
-                              setCfgDraft({
-                                ...cfgDraft,
-                                letterbox_color:
-                                  e.target.value === 'transparent'
-                                    ? 'transparent'
-                                    : cfgDraft.letterbox_color &&
-                                        cfgDraft.letterbox_color !== 'transparent'
-                                      ? cfgDraft.letterbox_color
-                                      : '#000000',
-                              })
-                            }
-                            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
-                          >
-                            <option value="solid">Colore solido</option>
-                            <option value="transparent">Trasparente</option>
-                          </select>
-                        </label>
-                        {cfgDraft.letterbox_color !== 'transparent' && (
-                          <label className="block">
-                            <span className="text-slate-400">Colore</span>
-                            <input
-                              aria-label="Colore Bande"
-                              type="color"
-                              value={cfgDraft.letterbox_color || '#000000'}
-                              onChange={(e) =>
-                                setCfgDraft({
-                                  ...cfgDraft,
-                                  letterbox_color: e.target.value,
-                                })
-                              }
-                              className="mt-1 block h-8 w-11 rounded border border-slate-700 bg-slate-900"
-                            />
-                          </label>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[11px] text-slate-500">
-                      Geolocalizzazione automatica (se OS preciso ≤ 150m): prima volta automatica, poi solo su richiesta.
-                    </span>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const res = await api.sendDeviceCommand(editingCfgDeviceId, 'locate_device');
-                        onNotify(res?.message || 'Richiesta geolocalizzazione inviata al display');
-                      }}
-                      className="rounded-lg border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 px-2.5 py-1.5 text-xs font-semibold text-sky-300 transition-colors"
-                    >
-                      Rileva Posizione OS
-                    </button>
-                  </div>
-                </div>
-
-                <div className="pt-2 border-t border-slate-800 space-y-2">
-                  <p className="text-[11px] text-slate-400">
-                    Controllo del solo schermo (il player resta attivo in background): usa comandi hardware HDMI-CEC / DDC-CI dove supportato; sugli altri display/PC imposta automaticamente il player in Standby nero con audio muto.
-                  </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
-                  <label className="block">
-                    <span className="text-slate-400">Accensione HDMI-CEC / DDC</span>
-                    <input
-                      aria-label="Accensione Schermo"
-                      type="time"
-                      value={powerDraft.on_hhmm}
-                      onChange={(e) => setPowerDraft({ ...powerDraft, on_hhmm: e.target.value })}
-                      className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="text-slate-400">Spegnimento HDMI-CEC / DDC</span>
-                    <input
-                      aria-label="Spegnimento Schermo"
-                      type="time"
-                      value={powerDraft.off_hhmm}
-                      onChange={(e) => setPowerDraft({ ...powerDraft, off_hhmm: e.target.value })}
-                      className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
-                    />
-                  </label>
-                  <label className="flex items-center gap-2 text-slate-300 pb-1.5">
-                    <input
-                      type="checkbox"
-                      checked={powerDraft.enabled}
-                      onChange={(e) => setPowerDraft({ ...powerDraft, enabled: e.target.checked })}
-                    />
-                    Power Schedule Attivo
-                  </label>
-                  <button
-                    onClick={async () => {
-                      if (!clearDeviceKioskPassword && deviceKioskPasswordDraft.length > 0 && deviceKioskPasswordDraft.length < 4) {
-                        onNotify('La password Kiosk del display deve avere almeno 4 caratteri');
-                        return;
-                      }
-                      await api.updateDeviceConfig(editingCfgDeviceId, {
-                        rotation_degrees: cfgDraft.rotation_degrees,
-                        master_volume: cfgDraft.master_volume,
-                        bandwidth_kbps: cfgDraft.bandwidth_kbps,
-                        screenshot_interval_sec: cfgDraft.screenshot_interval_sec,
-                        ...(cfgDraft.resolution ? { resolution: cfgDraft.resolution } : {}),
-                        ...(cfgDraft.ntp_server ? { ntp_server: cfgDraft.ntp_server } : {}),
-                        ...(typeof cfgDraft.fullscreen === 'boolean' ? { fullscreen: cfgDraft.fullscreen } : {}),
-                        ...(typeof cfgDraft.always_on_top === 'boolean' ? { always_on_top: cfgDraft.always_on_top } : {}),
-                        ...(typeof cfgDraft.kiosk_mode === 'boolean' ? { kiosk_mode: cfgDraft.kiosk_mode } : {}),
-                        ...(typeof cfgDraft.force_template_resolution === 'boolean' ? { force_template_resolution: cfgDraft.force_template_resolution } : {}),
-                        ...(cfgDraft.display_fit ? { display_fit: cfgDraft.display_fit } : {}),
-                        ...(cfgDraft.letterbox_color ? { letterbox_color: cfgDraft.letterbox_color } : {}),
-                        ...(clearDeviceKioskPassword
-                          ? { kiosk_unlock_password: '' }
-                          : deviceKioskPasswordDraft.length > 0
-                            ? { kiosk_unlock_password: deviceKioskPasswordDraft }
-                            : {}),
-                      });
-                      await api.updateDevicePowerSchedule(editingCfgDeviceId, powerDraft);
-                      setDeviceKioskPasswordDraft('');
-                      setClearDeviceKioskPassword(false);
-                      setEditingCfgDeviceId(null);
-                      await onRefresh();
-                      onNotify('Configurazione remota e orari accensione salvati');
-                    }}
-                    className="rounded-lg bg-sky-600 hover:bg-sky-500 px-3 py-2 font-semibold text-white"
-                  >
-                    Salva Config
-                  </button>
-                  </div>
-                </div>
-              </div>
-            )}
           </div>
         )}
       </div>
+
+      <AssignmentConfirmModal
+        open={Boolean(pendingTemplateAssign)}
+        title="Conferma Cambio Template"
+        targetSummary={
+          pendingTemplateAssign
+            ? `Template: ${
+                templates.find((t) => t.id === pendingTemplateAssign.templateId)?.name ||
+                '-- Nessun Template --'
+              }`
+            : ''
+        }
+        devices={pendingTemplateAssign ? [pendingTemplateAssign.device] : []}
+        confirming={assigningTemplate}
+        confirmLabel="Conferma & Assegna"
+        onConfirm={async () => {
+          if (!pendingTemplateAssign) return;
+          setAssigningTemplate(true);
+          try {
+            await api.patchDevice(pendingTemplateAssign.device.id, {
+              template_id: pendingTemplateAssign.templateId,
+            });
+            setPendingTemplateAssign(null);
+            await onRefresh();
+            onNotify('Template assegnato e notificato al player');
+          } catch (err) {
+            onNotify(err instanceof Error ? err.message : 'Assegnazione bloccata o non riuscita');
+          } finally {
+            setAssigningTemplate(false);
+          }
+        }}
+        onCancel={() => setPendingTemplateAssign(null)}
+      />
 
       {/* Explicit Confirmation Code Modal */}
       {approvingDevice && (

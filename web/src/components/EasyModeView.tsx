@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { Check, CheckCircle2, Globe, LayoutTemplate, Monitor, Send, Upload, Volume2, VolumeX } from 'lucide-react';
+import { Check, CheckCircle2, Globe, LayoutTemplate, Lock, Monitor, Send, Upload, Volume2, VolumeX } from 'lucide-react';
 import { api } from '../api';
 import type { Device, MediaAsset, PlaylistItemSpec, ZoneSpec } from '../types';
 import { probeLocalMedia } from '../utils/mediaProbe';
+import { AssignmentConfirmModal, extractCityFromLocation } from './AssignmentConfirmModal';
 
 interface EasyModeViewProps {
   devices: Device[];
@@ -75,6 +76,7 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
   const [zoneAudio, setZoneAudio] = useState<Record<string, boolean>>({ main: true, video: true });
   const [selectedDevices, setSelectedDevices] = useState<string[]>([]);
   const [publishing, setPublishing] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   const approvedDevices = devices.filter((d) => d.pairing_status === 'approved');
 
@@ -385,25 +387,35 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {approvedDevices.map((d) => {
-                  const selected = selectedDevices.includes(d.id);
+                  const locked = Boolean(d.assignment_locked);
+                  const selected = !locked && selectedDevices.includes(d.id);
+                  const city = extractCityFromLocation(d.location_label, d.lat, d.lng);
                   return (
                     <button
                       key={d.id}
                       type="button"
+                      disabled={locked}
                       onClick={() =>
                         setSelectedDevices((prev) =>
                           prev.includes(d.id) ? prev.filter((x) => x !== d.id) : [...prev, d.id]
                         )
                       }
                       className={`flex items-center justify-between rounded-xl border p-3 text-left ${
-                        selected
+                        locked
+                          ? 'border-amber-500/30 bg-amber-500/5 opacity-60 cursor-not-allowed'
+                          : selected
                           ? 'border-indigo-500 bg-indigo-500/15'
                           : 'border-slate-800 bg-slate-950/60'
                       }`}
                     >
                       <div>
-                        <div className="font-medium text-white text-sm">{d.name || d.hostname}</div>
-                        <div className="text-xs text-slate-400">{d.os_type} • {d.status}</div>
+                        <div className="font-medium text-white text-sm flex items-center gap-1.5">
+                          <span>{d.name || d.hostname}</span>
+                          {locked && <Lock className="w-3.5 h-3.5 text-amber-400" />}
+                        </div>
+                        <div className="text-xs text-slate-400">
+                          {d.os_type} • {d.status} • {city}
+                        </div>
                       </div>
                       {selected && <CheckCircle2 className="w-5 h-5 text-indigo-400" />}
                     </button>
@@ -420,7 +432,17 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
                 Indietro
               </button>
               <button
-                onClick={handlePublish}
+                onClick={() => {
+                  const targets =
+                    selectedDevices.length > 0
+                      ? approvedDevices.filter((d) => selectedDevices.includes(d.id) && !d.assignment_locked)
+                      : approvedDevices.filter((d) => !d.assignment_locked);
+                  if (targets.length > 0) {
+                    setConfirmOpen(true);
+                  } else {
+                    void handlePublish();
+                  }
+                }}
                 disabled={publishing}
                 className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-6 py-2.5 text-sm font-semibold text-white"
               >
@@ -431,6 +453,25 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
           </div>
         )}
       </div>
+
+      <AssignmentConfirmModal
+        open={confirmOpen}
+        title="Conferma Pubblicazione Layout"
+        targetSummary={`Preset: ${preset.label}`}
+        devices={
+          selectedDevices.length > 0
+            ? approvedDevices.filter((d) => selectedDevices.includes(d.id) && !d.assignment_locked)
+            : approvedDevices.filter((d) => !d.assignment_locked)
+        }
+        lockedDevices={approvedDevices.filter((d) => d.assignment_locked)}
+        confirming={publishing}
+        confirmLabel="Conferma & Pubblica"
+        onConfirm={() => {
+          setConfirmOpen(false);
+          void handlePublish();
+        }}
+        onCancel={() => setConfirmOpen(false)}
+      />
     </div>
   );
 };

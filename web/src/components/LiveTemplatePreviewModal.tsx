@@ -23,6 +23,7 @@ import type {
   PlaylistItemSpec,
   ZoneSpec,
 } from '../types';
+import { ClockWidgetPreview } from './ClockWidgetPreview';
 
 interface LiveTemplatePreviewModalProps {
   name: string;
@@ -92,6 +93,9 @@ export const LiveTemplatePreviewModal: React.FC<LiveTemplatePreviewModalProps> =
 
   const resolveZonePlayback = (zone: ZoneSpec): { item: PlaylistItemSpec | null; index: number; total: number; progress: number } => {
     const pl = playlists.find((p) => p.id === zone.playlist_id);
+    if (!pl && zone.fixed_item) {
+      return { item: zone.fixed_item, index: 0, total: 1, progress: 1 };
+    }
     if (!pl || pl.items.length === 0) {
       return { item: null, index: 0, total: 0, progress: 0 };
     }
@@ -330,6 +334,8 @@ export const LiveTemplatePreviewModal: React.FC<LiveTemplatePreviewModalProps> =
               >
                 {!item ? (
                   <div className="w-full h-full" />
+                ) : item.type === 'clock' ? (
+                  <ClockWidgetPreview config={item.clock_config} compact />
                 ) : item.type === 'image' && asset ? (
                   <img
                     src={getMediaContentUrl(asset.id)}

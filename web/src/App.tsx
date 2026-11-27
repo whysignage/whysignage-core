@@ -4,6 +4,7 @@ import {
   Building2,
   Clock,
   Compass,
+  Database,
   Film,
   Grid,
   LayoutDashboard,
@@ -22,6 +23,7 @@ import {
 import { api, getStoredToken, setStoredToken } from './api';
 import { AnalyticsOtaView } from './components/AnalyticsOtaView';
 import { AuthView } from './components/AuthView';
+import { DataBoundView } from './components/DataBoundView';
 import { DevicesView } from './components/DevicesView';
 import { EasyModeView } from './components/EasyModeView';
 import { EnterpriseView } from './components/EnterpriseView';
@@ -35,7 +37,7 @@ import { PluginStoreView } from './components/PluginStoreView';
 import { ProfileModal } from './components/ProfileModal';
 import { TemplateEditorView } from './components/TemplateEditorView';
 import { TriggersIntegrationsView } from './components/TriggersIntegrationsView';
-import { VideowallDataView } from './components/VideowallDataView';
+import { VideowallView } from './components/VideowallView';
 import { WayfinderEditorView } from './components/WayfinderEditorView';
 import { I18nProvider, LocaleCode, useI18n } from './i18n';
 import { ThemeProvider, ThemeSwitcher } from './theme';
@@ -82,6 +84,7 @@ type Tab =
   | 'wayfinder'
   | 'triggers'
   | 'videowall'
+  | 'databound'
   | 'enterprise';
 
 const AppInner: React.FC = () => {
@@ -360,6 +363,7 @@ const AppInner: React.FC = () => {
           items: [
             { id: 'wayfinder', label: t('nav.wayfinder'), icon: <Compass className="w-4 h-4" /> },
             { id: 'videowall', label: t('nav.videowall'), icon: <Grid className="w-4 h-4" /> },
+            { id: 'databound', label: t('nav.databound'), icon: <Database className="w-4 h-4" /> },
             { id: 'triggers', label: t('nav.triggers'), icon: <Zap className="w-4 h-4" /> },
             { id: 'plugins', label: t('nav.plugins'), icon: <Package className="w-4 h-4" /> },
           ],
@@ -610,6 +614,7 @@ const AppInner: React.FC = () => {
             <MediaView
               media={media}
               playlists={playlists}
+              templates={templates}
               onRefresh={refreshAll}
               onNotify={notify}
             />
@@ -647,13 +652,15 @@ const AppInner: React.FC = () => {
           {tab === 'wayfinder' && <WayfinderEditorView />}
           {tab === 'triggers' && <TriggersIntegrationsView />}
           {tab === 'videowall' && (
-            <VideowallDataView
+            <VideowallView
               devices={devices}
               playlists={playlists}
+              media={media}
               onNotify={notify}
               onRefresh={refreshAll}
             />
           )}
+          {tab === 'databound' && <DataBoundView onNotify={notify} onRefresh={refreshAll} />}
           {tab === 'enterprise' && <EnterpriseView onRefresh={refreshAll} onNotify={notify} />}
         </main>
       </div>

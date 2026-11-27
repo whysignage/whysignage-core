@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, getMediaContentUrl } from '../api';
-import type { ChromaKeySpec, MediaAsset, Playlist } from '../types';
+import type { ChromaKeySpec, MediaAsset, Playlist, Template } from '../types';
 import {
   applyChromaKeyToImageData,
   formatDuration,
@@ -24,6 +24,7 @@ import {
 interface MediaViewProps {
   media: MediaAsset[];
   playlists?: Playlist[];
+  templates?: Template[];
   onRefresh: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
@@ -47,6 +48,7 @@ const CHECKERBOARD_STYLE: React.CSSProperties = {
 export const MediaView: React.FC<MediaViewProps> = ({
   media,
   playlists = [],
+  templates = [],
   onRefresh,
   onNotify,
 }) => {
@@ -510,13 +512,26 @@ export const MediaView: React.FC<MediaViewProps> = ({
                         const usedIn = playlists.filter((pl) =>
                           pl.items.some((it) => it.media_id === m.id)
                         );
-                        if (usedIn.length === 0) return null;
+                        const usedInZones = templates.reduce(
+                          (acc, tpl) =>
+                            acc +
+                            tpl.zones.filter((z) => z.fixed_item?.media_id === m.id).length,
+                          0
+                        );
+                        if (usedIn.length === 0 && usedInZones === 0) return null;
                         return (
                           <span
-                            title={`Usato in: ${usedIn.map((p) => p.name).join(', ')}`}
+                            title={`Usato in: ${[
+                              ...usedIn.map((p) => p.name),
+                              ...(usedInZones > 0 ? [`${usedInZones} zone fisse`] : []),
+                            ].join(', ')}`}
                             className="rounded-full bg-blue-600/15 border border-blue-500/35 px-2 py-0.5 text-[10px] font-semibold text-blue-300 shrink-0"
                           >
-                            In uso in {usedIn.length} playlist
+                            {usedInZones === 0
+                              ? `In uso in ${usedIn.length} playlist`
+                              : usedIn.length === 0
+                              ? `In uso in ${usedInZones} zone fisse`
+                              : `In uso in ${usedIn.length} playlist + ${usedInZones} zone`}
                           </span>
                         );
                       })()}

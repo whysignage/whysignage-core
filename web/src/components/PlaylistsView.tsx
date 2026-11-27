@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { api, getMediaContentUrl } from '../api';
 import type {
+  ClockConfigSpec,
   DataBoundSourceRecord,
   ItemScheduleRule,
   MediaAsset,
@@ -37,6 +38,11 @@ import type {
   WayfinderBuildingRecord,
   WidgetLayout,
 } from '../types';
+import {
+  DEFAULT_CLOCK_CONFIG,
+  ClockConfigEditor,
+  ClockWidgetPreview,
+} from './ClockWidgetPreview';
 import {
   DIRECTION_OPTIONS,
   TRANSITION_OPTIONS,
@@ -105,6 +111,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   const [defaultTransition, setDefaultTransition] = useState<TransitionType>('fade');
   const [defaultDirection, setDefaultDirection] = useState<TransitionDirection>('left');
   const [expandedScheduleId, setExpandedScheduleId] = useState<string | null>(null);
+  const [expandedClockId, setExpandedClockId] = useState<string | null>(null);
   const [widgetLayoutDraft, setWidgetLayoutDraft] = useState<Record<string, WidgetLayout>>({});
 
   // Media picker search & tag filters
@@ -125,6 +132,10 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
     wayfinderBuildings.find((b) => b.id === bldgId);
 
   const resolveItemLabel = (it: PlaylistItemSpec) => {
+    if (it.type === 'clock') {
+      const m = it.clock_config?.mode === 'digital' ? 'Digitale' : it.clock_config?.mode === 'hybrid' ? 'Ibrido' : 'Analogico';
+      return it.clock_config?.title ? `Orologio ${m} — ${it.clock_config.title}` : `Orologio (${m})`;
+    }
     if (it.type === 'databound') {
       return it.widget_title || findDataSource(it.data_source_id)?.name || 'Widget Data-Bound';
     }
@@ -391,6 +402,31 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
     ]);
     setDurationDrafts((prev) => ({ ...prev, [newId]: '60' }));
     setDurationError('');
+  };
+
+  const addClockItem = () => {
+    const newId = `it-${Date.now()}-${items.length}`;
+    setItems((prev) => [
+      ...prev,
+      {
+        id: newId,
+        type: 'clock',
+        duration_ms: 15000,
+        order: prev.length,
+        transition: defaultTransition,
+        transition_direction: defaultDirection,
+        transition_override: false,
+        clock_config: { ...DEFAULT_CLOCK_CONFIG },
+        schedule_rule: buildScheduleRule(),
+      },
+    ]);
+    setDurationDrafts((prev) => ({ ...prev, [newId]: '15' }));
+    setExpandedClockId(newId);
+    setDurationError('');
+  };
+
+  const updateItemClockConfig = (id: string, clock_config: ClockConfigSpec) => {
+    setItems((prev) => prev.map((it) => (it.id === id ? { ...it, clock_config } : it)));
   };
 
   const updateItemInteractive = (id: string, mode: 'inherit' | 'on' | 'off') => {
@@ -957,6 +993,10 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                         <div className="w-8 h-8 rounded bg-sky-500/15 border border-sky-500/30 flex items-center justify-center shrink-0">
                           <Compass className="w-4 h-4 text-sky-400" />
                         </div>
+                      ) : it.type === 'clock' ? (
+                        <div className="w-8 h-8 rounded bg-amber-500/15 border border-amber-500/30 flex items-center justify-center shrink-0">
+                          <Clock className="w-4 h-4 text-amber-300" />
+                        </div>
                       ) : null}
                       <div className="min-w-0">
                         <div className="text-slate-200 font-medium truncate">
@@ -1216,7 +1256,35 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                         ? 'Programmato'
                         : 'Dayparting'}
                     </button>
+
+                    {it.type === 'clock' && (
+                      <button
+                        type="button"
+                        aria-label={`Personalizza Orologio elemento ${idx + 1}`}
+                        onClick={() =>
+                          setExpandedClockId((cur) => (cur === it.id ? null : it.id))
+                        }
+                        className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-200"
+                      >
+                        <Clock className="w-3 h-3" />
+                        Personalizza Orologio
+                      </button>
+                    )}
                   </div>
+
+                  {it.type === 'clock' && expandedClockId === it.id && (
+                    <div className="ml-6 grid grid-cols-1 md:grid-cols-3 gap-2.5 items-stretch">
+                      <div className="md:col-span-2">
+                        <ClockConfigEditor
+                          value={it.clock_config}
+                          onChange={(nextCfg) => updateItemClockConfig(it.id, nextCfg)}
+                        />
+                      </div>
+                      <div className="rounded-lg border border-slate-800 overflow-hidden min-h-[120px]">
+                        <ClockWidgetPreview config={it.clock_config} compact />
+                      </div>
+                    </div>
+                  )}
 
                   {expandedScheduleId === it.id && (
                     <div className="ml-6 rounded-lg border border-slate-800 bg-[var(--ws-recessed)] p-2.5 space-y-2 text-[11px]">
@@ -1468,6 +1536,26 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
               >
                 + Web
               </button>
+            </div>
+
+            <div className="pt-3 border-t border-slate-800 space-y-2">
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Clock className="w-4 h-4 text-amber-300 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="font-semibold text-white truncate">Orologio (Plugin Ufficiale)</div>
+                    <div className="text-[10px] text-slate-400">Analogico, digitale o ibrido sincronizzato NTP</div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Aggiungi Orologio alla playlist"
+                  onClick={addClockItem}
+                  className="rounded-md bg-amber-500/20 hover:bg-amber-500/35 border border-amber-500/40 px-2.5 py-1 text-[11px] font-semibold text-amber-200 shrink-0"
+                >
+                  + Orologio
+                </button>
+              </div>
             </div>
 
             {dataSources.length > 0 && (

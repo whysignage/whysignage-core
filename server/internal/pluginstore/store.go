@@ -437,6 +437,35 @@ func OfficialCatalog() []CatalogEntry {
 				},
 			},
 		},
+		{
+			ID:               "com.whysignage.clock",
+			Name:             "Orologio Analogico & Digitale",
+			Version:          "1.0.0",
+			Description:      "Widget orologio offline personalizzabile (analogico, digitale, ibrido) per zone e playlist.",
+			Author:           "WhySignage Team",
+			License:          "MIT",
+			Categories:       []string{"widgets", "clock"},
+			VerifiedOfficial: true,
+			Changelog:        "Quadranti analogico/digitale/ibrido, fuso orario, formato 12h/24h, secondi e data.",
+			Manifest: plugin.Manifest{
+				ID:             "com.whysignage.clock",
+				Name:           "Orologio Analogico & Digitale",
+				Version:        "1.0.0",
+				Description:    "Widget orologio ad alta precisione sincronizzato NTP/SNTP assegnabile sia come item di playlist sia come contenuto fisso di zona.",
+				Author:         "WhySignage Team",
+				License:        "MIT",
+				MinCoreVersion: "0.4.0",
+				Categories:     []string{"widgets", "clock"},
+				Permissions:    []string{"clock.render", "locale.set"},
+				Layers: plugin.Layers{
+					ClientWidget: &plugin.ClientWidgetLayer{
+						Entrypoint:    "widget/clock.html",
+						OfflineBundle: true,
+						SDKVersion:    "0.4.0",
+					},
+				},
+			},
+		},
 	}
 }
 

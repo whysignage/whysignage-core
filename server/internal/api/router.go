@@ -557,13 +557,31 @@ func (s *Server) handlePatchDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Name       *string `json:"name"`
-		GroupID    *string `json:"group_id"`
-		TemplateID *string `json:"template_id"`
+		Name             *string `json:"name"`
+		GroupID          *string `json:"group_id"`
+		TemplateID       *string `json:"template_id"`
+		AssignmentLocked *bool   `json:"assignment_locked"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
+	}
+	effectiveLocked := existing.AssignmentLocked
+	if req.AssignmentLocked != nil {
+		effectiveLocked = *req.AssignmentLocked
+	}
+	if existing.AssignmentLocked && effectiveLocked && req.TemplateID != nil && *req.TemplateID != existing.TemplateID {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error":     "device template/videowall assignment is locked",
+			"device_id": id,
+		})
+		return
+	}
+	if req.AssignmentLocked != nil {
+		if err := s.repo.SetDeviceAssignmentLock(r.Context(), id, *req.AssignmentLocked); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 	}
 	name := existing.Name
 	groupID := existing.GroupID
@@ -1347,11 +1365,25 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var updated []string
+	var skippedLocked []string
 	for devID := range targetSet {
+		if dev, err := s.repo.GetDevice(r.Context(), devID); err == nil && dev.AssignmentLocked {
+			if dev.TemplateID != req.TemplateID {
+				skippedLocked = append(skippedLocked, devID)
+				continue
+			}
+		}
 		if err := s.repo.UpdateDeviceAssignment(r.Context(), devID, "", "", req.TemplateID); err == nil {
 			s.hub.SendToDevice(devID, "manifest_update", map[string]string{"template_id": req.TemplateID})
 			updated = append(updated, devID)
 		}
+	}
+	if len(updated) == 0 && len(skippedLocked) > 0 {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error":             "selected display(s) assignment is locked",
+			"locked_device_ids": skippedLocked,
+		})
+		return
 	}
 
 	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
@@ -1367,8 +1399,9 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 		"device_ids":  updated,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{
-		"template_id": req.TemplateID,
-		"published":   updated,
+		"template_id":       req.TemplateID,
+		"published":         updated,
+		"locked_device_ids": skippedLocked,
 	})
 }
 
@@ -1453,65 +1486,68 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 	var dataSources []protocol.DataSourceSnapshotSpec
 	dsSeen := make(map[string]bool)
 
+	collectItemAssets := func(item protocol.PlaylistItemSpec) {
+		if item.DataSourceID != "" && !dsSeen[item.DataSourceID] {
+			dsSeen[item.DataSourceID] = true
+			if src, dsErr := s.repo.GetDataBoundSource(r.Context(), item.DataSourceID); dsErr == nil {
+				var parsedRows []map[string]any
+				if src.CachedRowsJSON != "" {
+					_ = json.Unmarshal([]byte(src.CachedRowsJSON), &parsedRows)
+				}
+				if parsedRows == nil {
+					parsedRows = []map[string]any{}
+				}
+				dataSources = append(dataSources, protocol.DataSourceSnapshotSpec{
+					ID:         src.ID,
+					Name:       src.Name,
+					Kind:       src.Kind,
+					CachedRows: parsedRows,
+					SyncedAt:   src.LastSyncAt,
+				})
+			}
+		}
+		if item.MediaID == "" {
+			return
+		}
+		if _, exists := assetMap[item.MediaID]; exists {
+			return
+		}
+		if asset, err := s.repo.GetMediaAsset(r.Context(), item.MediaID); err == nil {
+			assetMap[item.MediaID] = protocol.AssetSpec{
+				ID:           asset.ID,
+				Filename:     asset.Filename,
+				MimeType:     asset.MimeType,
+				SizeBytes:    asset.SizeBytes,
+				DurationMs:   asset.DurationMs,
+				SHA256Hash:   asset.SHA256Hash,
+				DownloadPath: "/api/v1/device/blobs/" + asset.SHA256Hash,
+				Tags:         asset.Tags,
+				HasAudio:     asset.HasAudio,
+				ChromaKey:    asset.ChromaKey,
+			}
+		}
+	}
+
 	collectTemplateAssets := func(zones []protocol.ZoneSpec) {
 		for _, z := range zones {
-			if z.PlaylistID == "" || plSeen[z.PlaylistID] {
-				continue
-			}
-			plSeen[z.PlaylistID] = true
-			pl, err := s.repo.GetPlaylist(r.Context(), z.PlaylistID)
-			if err != nil {
-				continue
-			}
-			playlists = append(playlists, protocol.PlaylistSpec{
-				ID:                         pl.ID,
-				Name:                       pl.Name,
-				SyncEnabled:                pl.SyncEnabled,
-				EpochAnchorMs:              pl.EpochAnchorMs,
-				DefaultTransition:          pl.DefaultTransition,
-				DefaultTransitionDirection: pl.DefaultTransitionDirection,
-				Items:                      pl.Items,
-			})
-			for _, item := range pl.Items {
-				if item.DataSourceID != "" && !dsSeen[item.DataSourceID] {
-					dsSeen[item.DataSourceID] = true
-					if src, dsErr := s.repo.GetDataBoundSource(r.Context(), item.DataSourceID); dsErr == nil {
-						var parsedRows []map[string]any
-						if src.CachedRowsJSON != "" {
-							_ = json.Unmarshal([]byte(src.CachedRowsJSON), &parsedRows)
-						}
-						if parsedRows == nil {
-							parsedRows = []map[string]any{}
-						}
-						dataSources = append(dataSources, protocol.DataSourceSnapshotSpec{
-							ID:         src.ID,
-							Name:       src.Name,
-							Kind:       src.Kind,
-							CachedRows: parsedRows,
-							SyncedAt:   src.LastSyncAt,
-						})
+			if z.PlaylistID != "" && !plSeen[z.PlaylistID] {
+				plSeen[z.PlaylistID] = true
+				if pl, err := s.repo.GetPlaylist(r.Context(), z.PlaylistID); err == nil {
+					playlists = append(playlists, protocol.PlaylistSpec{
+						ID:                         pl.ID,
+						Name:                       pl.Name,
+						SyncEnabled:                pl.SyncEnabled,
+						EpochAnchorMs:              pl.EpochAnchorMs,
+						DefaultTransition:          pl.DefaultTransition,
+						DefaultTransitionDirection: pl.DefaultTransitionDirection,
+						Items:                      pl.Items,
+					})
+					for _, item := range pl.Items {
+						collectItemAssets(item)
 					}
 				}
-				if item.MediaID == "" {
-					continue
-				}
-				if _, exists := assetMap[item.MediaID]; exists {
-					continue
-				}
-				if asset, err := s.repo.GetMediaAsset(r.Context(), item.MediaID); err == nil {
-					assetMap[item.MediaID] = protocol.AssetSpec{
-						ID:           asset.ID,
-						Filename:     asset.Filename,
-						MimeType:     asset.MimeType,
-						SizeBytes:    asset.SizeBytes,
-						DurationMs:   asset.DurationMs,
-						SHA256Hash:   asset.SHA256Hash,
-						DownloadPath: "/api/v1/device/blobs/" + asset.SHA256Hash,
-						Tags:         asset.Tags,
-						HasAudio:     asset.HasAudio,
-						ChromaKey:    asset.ChromaKey,
-					}
-				}
+			} else if z.PlaylistID == "" && z.FixedItem != nil {
+				collectItemAssets(*z.FixedItem)
 			}
 		}
 	}
@@ -1529,65 +1565,57 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Videowall tile orchestration: match device ID in workspace videowalls
+	// Videowall tile orchestration: match device ID in workspace videowalls (grid or mixed orientation canvas)
 	var videowallTileSpec *protocol.VideowallTileSpec
 	if walls, vwErr := s.repo.ListVideowalls(r.Context(), wsModel.ID); vwErr == nil {
 		for _, wall := range walls {
-			for key, assignedDevID := range wall.Assignments {
-				if assignedDevID != dev.ID {
-					continue
-				}
-				parts := strings.Split(key, ":")
-				if len(parts) != 2 {
-					continue
-				}
-				rIdx, errR := strconv.Atoi(strings.TrimSpace(parts[0]))
-				cIdx, errC := strconv.Atoi(strings.TrimSpace(parts[1]))
-				if errR != nil || errC != nil {
-					continue
-				}
-				if tile, tileErr := videowall.ComputeTileCrop(wall, rIdx, cIdx); tileErr == nil {
-					videowallTileSpec = &protocol.VideowallTileSpec{
-						WallID:   wall.ID,
-						WallName: wall.Name,
-						Row:      tile.Row,
-						Col:      tile.Col,
-						Rows:     wall.Rows,
-						Cols:     wall.Cols,
-						CropX:    tile.CropX,
-						CropY:    tile.CropY,
-						CropW:    tile.CropW,
-						CropH:    tile.CropH,
-					}
-					if len(tplSpec.Zones) == 0 && wall.PlaylistID != "" {
-						tplSpec = protocol.TemplateSpec{
-							ID:     "vw-tpl-" + wall.ID,
-							Name:   wall.Name,
-							Width:  wall.ScreenWidthPx,
-							Height: wall.ScreenHeightPx,
-							Zones: []protocol.ZoneSpec{
-								{
-									ID:           "vw-main",
-									Name:         wall.Name,
-									X:            0,
-									Y:            0,
-									W:            1,
-									H:            1,
-									ZIndex:       1,
-									AudioEnabled: rIdx == 0 && cIdx == 0,
-									Volume:       80,
-									PlaylistID:   wall.PlaylistID,
-								},
-							},
-						}
-						collectTemplateAssets(tplSpec.Zones)
-					}
-					break
-				}
+			tile, matched, tileErr := videowall.ComputeDeviceTileCrop(wall, dev.ID)
+			if tileErr != nil || !matched {
+				continue
 			}
-			if videowallTileSpec != nil {
-				break
+			videowallTileSpec = &protocol.VideowallTileSpec{
+				WallID:              wall.ID,
+				WallName:            wall.Name,
+				Row:                 tile.Row,
+				Col:                 tile.Col,
+				Rows:                wall.Rows,
+				Cols:                wall.Cols,
+				Orientation:         tile.Orientation,
+				Rotation:            tile.Rotation,
+				CropX:               tile.CropX,
+				CropY:               tile.CropY,
+				CropW:               tile.CropW,
+				CropH:               tile.CropH,
+				TotalCanvasWidthMM:  tile.TotalCanvasWidthMM,
+				TotalCanvasHeightMM: tile.TotalCanvasHeightMM,
 			}
+			if wall.PlaylistID != "" {
+				vwW, vwH := videowall.CanvasAspectPx(wall)
+				isPrimaryAudio := (tile.Row == 0 && tile.Col == 0) || (tile.OffsetXMM == 0 && tile.OffsetYMM == 0)
+				tplSpec = protocol.TemplateSpec{
+					ID:     "vw-tpl-" + wall.ID,
+					Name:   wall.Name,
+					Width:  vwW,
+					Height: vwH,
+					Zones: []protocol.ZoneSpec{
+						{
+							ID:           "vw-main",
+							Name:         wall.Name,
+							X:            0,
+							Y:            0,
+							W:            1,
+							H:            1,
+							ZIndex:       1,
+							Fit:          "cover",
+							AudioEnabled: isPrimaryAudio,
+							Volume:       80,
+							PlaylistID:   wall.PlaylistID,
+						},
+					},
+				}
+				collectTemplateAssets(tplSpec.Zones)
+			}
+			break
 		}
 	}
 

@@ -38,16 +38,20 @@ type Manifest struct {
 
 // VideowallTileSpec assigns a synchronized bezel-compensated tile crop to a device.
 type VideowallTileSpec struct {
-	WallID   string  `json:"wall_id"`
-	WallName string  `json:"wall_name,omitempty"`
-	Row      int     `json:"row"`
-	Col      int     `json:"col"`
-	Rows     int     `json:"rows"`
-	Cols     int     `json:"cols"`
-	CropX    float64 `json:"crop_x"`
-	CropY    float64 `json:"crop_y"`
-	CropW    float64 `json:"crop_w"`
-	CropH    float64 `json:"crop_h"`
+	WallID              string  `json:"wall_id"`
+	WallName            string  `json:"wall_name,omitempty"`
+	Row                 int     `json:"row"`
+	Col                 int     `json:"col"`
+	Rows                int     `json:"rows"`
+	Cols                int     `json:"cols"`
+	Orientation         string  `json:"orientation,omitempty"`
+	Rotation            int     `json:"rotation,omitempty"`
+	CropX               float64 `json:"crop_x"`
+	CropY               float64 `json:"crop_y"`
+	CropW               float64 `json:"crop_w"`
+	CropH               float64 `json:"crop_h"`
+	TotalCanvasWidthMM  float64 `json:"total_canvas_width_mm,omitempty"`
+	TotalCanvasHeightMM float64 `json:"total_canvas_height_mm,omitempty"`
 }
 
 // DataSourceSnapshotSpec embeds cached rows for offline-first Data-Bound dynamic widgets.
@@ -169,8 +173,9 @@ type ZoneSpec struct {
 	ApprovalPolicy       string   `json:"approval_policy,omitempty"` // none, single, quorum, unanimous
 	ApprovalQuorum       int      `json:"approval_quorum,omitempty"`
 	ApproverRoleIDs      []string `json:"approver_role_ids,omitempty"`
-	InactivityTimeoutSec int      `json:"inactivity_timeout_sec,omitempty"`
-	ReturnTemplateID     string   `json:"return_template_id,omitempty"`
+	InactivityTimeoutSec int               `json:"inactivity_timeout_sec,omitempty"`
+	ReturnTemplateID     string            `json:"return_template_id,omitempty"`
+	FixedItem            *PlaylistItemSpec `json:"fixed_item,omitempty"`
 }
 
 // PlaylistSpec defines an ordered media/web playlist with optional NTP/Epoch deterministic sync.
@@ -193,6 +198,21 @@ type ItemScheduleRule struct {
 	EndHHMM    string `json:"end_hhmm,omitempty"`
 }
 
+// ClockConfigSpec configures customizable analog/digital/hybrid clock widgets.
+type ClockConfigSpec struct {
+	Mode        string `json:"mode,omitempty"`        // "analog", "digital", "hybrid"
+	Style       string `json:"style,omitempty"`       // "minimal", "classic", "modern", "neon"
+	Format24h   bool   `json:"format_24h"`
+	ShowSeconds bool   `json:"show_seconds"`
+	ShowDate    bool   `json:"show_date"`
+	DateFormat  string `json:"date_format,omitempty"` // "short", "long", "weekday_date"
+	Timezone    string `json:"timezone,omitempty"`    // "local", "UTC", "Europe/Rome", etc.
+	BgColor     string `json:"bg_color,omitempty"`
+	TextColor   string `json:"text_color,omitempty"`
+	AccentColor string `json:"accent_color,omitempty"`
+	Title       string `json:"title,omitempty"`
+}
+
 // PlaylistItemSpec defines a single item inside a playlist.
 type PlaylistItemSpec struct {
 	ID                  string            `json:"id"`
@@ -212,6 +232,7 @@ type PlaylistItemSpec struct {
 	WidgetTitle         string            `json:"widget_title,omitempty"`
 	WayfinderBuildingID string            `json:"wayfinder_building_id,omitempty"` // optional Wayfinder interactive building map
 	ScheduleRule        *ItemScheduleRule `json:"schedule_rule,omitempty"`
+	ClockConfig         *ClockConfigSpec  `json:"clock_config,omitempty"`
 }
 
 // ChromaKeySpec defines GPU/software greenscreen chroma-key removal parameters for an image or video asset.

@@ -706,6 +706,21 @@ func (s *Server) notifyDataBoundDevices(ctx context.Context, workspaceID, source
 		}
 	}
 	if len(plSet) == 0 {
+		// Also check templates whose zones use fixed_item referencing sourceID directly.
+		templates, err := s.repo.ListTemplates(ctx, workspaceID)
+		if err != nil {
+			return
+		}
+		affected := make(map[string]struct{})
+		for _, tpl := range templates {
+			for _, z := range tpl.Zones {
+				if z.FixedItem != nil && z.FixedItem.DataSourceID == sourceID {
+					affected[tpl.ID] = struct{}{}
+					break
+				}
+			}
+		}
+		s.notifyTemplateDevices(ctx, workspaceID, affected, map[string]string{"databound_source_id": sourceID})
 		return
 	}
 	templates, err := s.repo.ListTemplates(ctx, workspaceID)
@@ -716,6 +731,10 @@ func (s *Server) notifyDataBoundDevices(ctx context.Context, workspaceID, source
 	for _, tpl := range templates {
 		for _, z := range tpl.Zones {
 			if _, ok := plSet[z.PlaylistID]; ok {
+				affected[tpl.ID] = struct{}{}
+				break
+			}
+			if z.FixedItem != nil && z.FixedItem.DataSourceID == sourceID {
 				affected[tpl.ID] = struct{}{}
 				break
 			}
@@ -790,6 +809,44 @@ func (s *Server) handleListVideowalls(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, list)
 }
 
+func videowallDeviceSet(wall videowall.WallLayout) map[string]struct{} {
+	set := make(map[string]struct{})
+	for _, devID := range wall.Assignments {
+		if devID != "" {
+			set[devID] = struct{}{}
+		}
+	}
+	for _, t := range wall.Tiles {
+		if t.DeviceID != "" {
+			set[t.DeviceID] = struct{}{}
+		}
+	}
+	return set
+}
+
+func (s *Server) checkVideowallLockConflicts(ctx context.Context, prevSet, nextSet map[string]struct{}) []string {
+	var locked []string
+	check := make(map[string]struct{})
+	for devID := range nextSet {
+		if prevSet == nil {
+			check[devID] = struct{}{}
+		} else if _, existed := prevSet[devID]; !existed {
+			check[devID] = struct{}{}
+		}
+	}
+	for devID := range prevSet {
+		if _, stillPresent := nextSet[devID]; !stillPresent {
+			check[devID] = struct{}{}
+		}
+	}
+	for devID := range check {
+		if dev, err := s.repo.GetDevice(ctx, devID); err == nil && dev.AssignmentLocked {
+			locked = append(locked, devID)
+		}
+	}
+	return locked
+}
+
 func (s *Server) handleCreateVideowall(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	var wall videowall.WallLayout
@@ -801,11 +858,23 @@ func (s *Server) handleCreateVideowall(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	nextSet := videowallDeviceSet(wall)
+	if locked := s.checkVideowallLockConflicts(r.Context(), nil, nextSet); len(locked) > 0 {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error":             "selected display(s) assignment is locked",
+			"locked_device_ids": locked,
+		})
+		return
+	}
 	wall.WorkspaceID = claims.WorkspaceID
 	if err := s.repo.SaveVideowall(r.Context(), &wall); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	for devID := range nextSet {
+		s.hub.SendToDevice(devID, "manifest_update", map[string]string{"videowall_id": wall.ID})
+	}
+	s.hub.BroadcastDashboard("videowall_updated", wall)
 	writeJSON(w, http.StatusCreated, wall)
 }
 
@@ -849,11 +918,13 @@ func (s *Server) handleUpdateVideowall(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(wall.Name) == "" {
 		wall.Name = prev.Name
 	}
-	if wall.Rows <= 0 {
-		wall.Rows = prev.Rows
-	}
-	if wall.Cols <= 0 {
-		wall.Cols = prev.Cols
+	if len(wall.Tiles) == 0 {
+		if wall.Rows <= 0 {
+			wall.Rows = prev.Rows
+		}
+		if wall.Cols <= 0 {
+			wall.Cols = prev.Cols
+		}
 	}
 	if wall.ScreenWidthMM <= 0 {
 		wall.ScreenWidthMM = prev.ScreenWidthMM
@@ -866,20 +937,25 @@ func (s *Server) handleUpdateVideowall(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	prevSet := videowallDeviceSet(*prev)
+	nextSet := videowallDeviceSet(wall)
+	if locked := s.checkVideowallLockConflicts(r.Context(), prevSet, nextSet); len(locked) > 0 {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error":             "selected display(s) assignment is locked",
+			"locked_device_ids": locked,
+		})
+		return
+	}
 	if err := s.repo.UpdateVideowall(r.Context(), &wall); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	affected := make(map[string]struct{})
-	for _, devID := range prev.Assignments {
-		if devID != "" {
-			affected[devID] = struct{}{}
-		}
+	for devID := range prevSet {
+		affected[devID] = struct{}{}
 	}
-	for _, devID := range wall.Assignments {
-		if devID != "" {
-			affected[devID] = struct{}{}
-		}
+	for devID := range nextSet {
+		affected[devID] = struct{}{}
 	}
 	for devID := range affected {
 		s.hub.SendToDevice(devID, "manifest_update", map[string]string{"videowall_id": wall.ID})

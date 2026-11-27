@@ -108,7 +108,10 @@ export const api = {
     }),
   revokeDevice: (id: string) =>
     request<{ status: string }>(`/api/v1/devices/${id}/revoke`, { method: 'POST' }),
-  patchDevice: (id: string, payload: { name?: string; group_id?: string; template_id?: string }) =>
+  patchDevice: (
+    id: string,
+    payload: { name?: string; group_id?: string; template_id?: string; assignment_locked?: boolean }
+  ) =>
     request<Device>(`/api/v1/devices/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),

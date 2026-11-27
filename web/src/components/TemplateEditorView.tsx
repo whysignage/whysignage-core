@@ -4,11 +4,13 @@ import {
   ArrowUp,
   Check,
   CheckCircle2,
+  Clock,
   Copy,
   Eye,
   GripVertical,
   Layers,
   ListVideo,
+  Lock,
   Monitor,
   Plus,
   Redo2,
@@ -24,16 +26,21 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import type {
+  ClockConfigSpec,
   DataBoundSourceRecord,
   Device,
   DeviceGroup,
   MediaAsset,
   Playlist,
+  PlaylistItemSpec,
   Role,
   Template,
   WayfinderBuildingRecord,
+  WidgetLayout,
   ZoneSpec,
 } from '../types';
+import { AssignmentConfirmModal, extractCityFromLocation } from './AssignmentConfirmModal';
+import { DEFAULT_CLOCK_CONFIG, ClockConfigEditor, ClockWidgetPreview } from './ClockWidgetPreview';
 import { LiveTemplatePreviewModal } from './LiveTemplatePreviewModal';
 import { WysiwygZoneCanvas } from './WysiwygZoneCanvas';
 
@@ -162,6 +169,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
   const [dragOverLayerId, setDragOverLayerId] = useState<string | null>(null);
   const [playlistQuery, setPlaylistQuery] = useState('');
   const [publishModalOpen, setPublishModalOpen] = useState(false);
+  const [publishConfirmOpen, setPublishConfirmOpen] = useState(false);
   const [targetDeviceIds, setTargetDeviceIds] = useState<string[]>([]);
   const [targetGroupIds, setTargetGroupIds] = useState<string[]>([]);
   const [publishing, setPublishing] = useState(false);
@@ -296,13 +304,26 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
   };
 
   const openPublishModal = () => {
+    const unlocked = approvedDevices.filter((d) => !d.assignment_locked);
     const preselected = editingId
-      ? approvedDevices.filter((d) => d.template_id === editingId).map((d) => d.id)
+      ? unlocked.filter((d) => d.template_id === editingId).map((d) => d.id)
       : [];
-    setTargetDeviceIds(preselected.length > 0 ? preselected : approvedDevices.map((d) => d.id));
+    setTargetDeviceIds(preselected.length > 0 ? preselected : unlocked.map((d) => d.id));
     setTargetGroupIds([]);
+    setPublishConfirmOpen(false);
     setPublishModalOpen(true);
   };
+
+  const targetSummary = useMemo(() => {
+    const groupSet = new Set(targetGroupIds);
+    const matched = approvedDevices.filter(
+      (d) => targetDeviceIds.includes(d.id) || (d.group_id && groupSet.has(d.group_id))
+    );
+    return {
+      unlocked: matched.filter((d) => !d.assignment_locked),
+      locked: matched.filter((d) => Boolean(d.assignment_locked)),
+    };
+  }, [approvedDevices, targetDeviceIds, targetGroupIds]);
 
   const handleConfirmPublish = async () => {
     setPublishing(true);
@@ -313,12 +334,36 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
         device_ids: targetDeviceIds,
         group_ids: targetGroupIds,
       });
+      setPublishConfirmOpen(false);
       setPublishModalOpen(false);
       await onRefresh();
       onNotify(`Template pubblicato su ${res.published.length} schermi`);
     } finally {
       setPublishing(false);
     }
+  };
+
+  const convertFixedZoneToPlaylist = async (zone: ZoneSpec) => {
+    if (!zone.fixed_item) return;
+    const item: PlaylistItemSpec = {
+      ...zone.fixed_item,
+      id: zone.fixed_item.id || `it-${Date.now()}`,
+      infinite: true,
+      order: 0,
+    };
+    const created = await api.createPlaylist({
+      name: `${zone.name || 'Zona'} — Contenuto`,
+      sync_enabled: false,
+      epoch_anchor_ms: 1767225600000,
+      items: [item],
+    });
+    commitZones(
+      zones.map((z) =>
+        z.id === zone.id ? { ...z, playlist_id: created.id, fixed_item: undefined } : z
+      )
+    );
+    await onRefresh();
+    onNotify(`Contenuto convertito nella playlist "${created.name}"`);
   };
 
   const handleRequestApproval = async () => {
@@ -992,21 +1037,229 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                 Zona Interattiva (Touch / Click Abilitato)
               </label>
 
-              <div>
-                <label className="block text-slate-400 mb-1">Playlist Assegnata</label>
-                <select
-                  aria-label="Playlist Assegnata Zona"
-                  value={selectedZone.playlist_id}
-                  onChange={(e) => updateSelected({ playlist_id: e.target.value })}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
-                >
-                  <option value="">-- Seleziona Playlist --</option>
-                  {playlists.map((pl) => (
-                    <option key={pl.id} value={pl.id}>
-                      {pl.name}
-                    </option>
-                  ))}
-                </select>
+              <div className="space-y-2.5 rounded-lg border border-slate-800 bg-slate-950/70 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-200">Contenuto Zona</span>
+                  <div
+                    role="group"
+                    aria-label="Modalità contenuto zona"
+                    className="inline-flex rounded-lg border border-slate-700 bg-slate-900 p-0.5 text-[11px]"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => updateSelected({ fixed_item: undefined })}
+                      className={`rounded-md px-2 py-0.5 font-semibold ${
+                        !selectedZone.fixed_item
+                          ? 'bg-blue-600 text-white'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      Playlist
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateSelected({
+                          playlist_id: '',
+                          fixed_item: selectedZone.fixed_item || {
+                            id: `fix-${selectedZone.id}`,
+                            type: 'clock',
+                            duration_ms: 15000,
+                            infinite: true,
+                            order: 0,
+                            clock_config: { ...DEFAULT_CLOCK_CONFIG },
+                          },
+                        })
+                      }
+                      className={`rounded-md px-2 py-0.5 font-semibold ${
+                        selectedZone.fixed_item
+                          ? 'bg-amber-500/25 text-amber-200 border border-amber-500/40'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      Contenuto Fisso
+                    </button>
+                  </div>
+                </div>
+
+                {!selectedZone.fixed_item ? (
+                  <div>
+                    <label className="block text-slate-400 mb-1">Playlist Assegnata</label>
+                    <select
+                      aria-label="Playlist Assegnata Zona"
+                      value={selectedZone.playlist_id}
+                      onChange={(e) =>
+                        updateSelected({ playlist_id: e.target.value, fixed_item: undefined })
+                      }
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+                    >
+                      <option value="">-- Seleziona Playlist --</option>
+                      {playlists.map((pl) => (
+                        <option key={pl.id} value={pl.id}>
+                          {pl.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    <div>
+                      <label className="block text-slate-400 mb-1">Tipo Contenuto Fisso</label>
+                      <select
+                        aria-label="Tipo Contenuto Fisso Zona"
+                        value={selectedZone.fixed_item.type}
+                        onChange={(e) => {
+                          const nextType = e.target.value as PlaylistItemSpec['type'];
+                          updateSelected({
+                            playlist_id: '',
+                            fixed_item: {
+                              id: selectedZone.fixed_item?.id || `fix-${selectedZone.id}`,
+                              type: nextType,
+                              duration_ms: 15000,
+                              infinite: true,
+                              order: 0,
+                              ...(nextType === 'clock'
+                                ? {
+                                    clock_config:
+                                      selectedZone.fixed_item?.clock_config || {
+                                        ...DEFAULT_CLOCK_CONFIG,
+                                      },
+                                  }
+                                : {}),
+                            },
+                          });
+                        }}
+                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+                      >
+                        <option value="clock">Orologio Analogico / Digitale</option>
+                        <option value="image">Immagine</option>
+                        <option value="video">Video</option>
+                        <option value="pdf">PDF</option>
+                        <option value="web">Pagina Web (URL)</option>
+                        <option value="databound">Widget Dati Collegati</option>
+                      </select>
+                    </div>
+
+                    {(selectedZone.fixed_item.type === 'image' ||
+                      selectedZone.fixed_item.type === 'video' ||
+                      selectedZone.fixed_item.type === 'pdf') && (
+                      <select
+                        aria-label="Media Fisso Zona"
+                        value={selectedZone.fixed_item.media_id || ''}
+                        onChange={(e) =>
+                          updateSelected({
+                            fixed_item: {
+                              ...selectedZone.fixed_item!,
+                              media_id: e.target.value,
+                            },
+                          })
+                        }
+                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+                      >
+                        <option value="">-- Seleziona Media --</option>
+                        {media.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.filename}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+
+                    {selectedZone.fixed_item.type === 'web' && (
+                      <input
+                        type="url"
+                        aria-label="URL Contenuto Fisso Zona"
+                        value={selectedZone.fixed_item.url || ''}
+                        onChange={(e) =>
+                          updateSelected({
+                            fixed_item: { ...selectedZone.fixed_item!, url: e.target.value },
+                          })
+                        }
+                        placeholder="https://..."
+                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+                      />
+                    )}
+
+                    {selectedZone.fixed_item.type === 'databound' && (
+                      <div className="grid grid-cols-2 gap-2">
+                        <select
+                          aria-label="Fonte Dati Zona Fissa"
+                          value={selectedZone.fixed_item.data_source_id || ''}
+                          onChange={(e) =>
+                            updateSelected({
+                              fixed_item: {
+                                ...selectedZone.fixed_item!,
+                                data_source_id: e.target.value,
+                              },
+                            })
+                          }
+                          className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-white"
+                        >
+                          <option value="">-- Fonte --</option>
+                          {dataSources.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.name}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          aria-label="Layout Dati Zona Fissa"
+                          value={selectedZone.fixed_item.widget_layout || 'table'}
+                          onChange={(e) =>
+                            updateSelected({
+                              fixed_item: {
+                                ...selectedZone.fixed_item!,
+                                widget_layout: e.target.value as WidgetLayout,
+                              },
+                            })
+                          }
+                          className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-white"
+                        >
+                          <option value="table">Tabella</option>
+                          <option value="menu">Menù</option>
+                          <option value="cards">Card</option>
+                          <option value="ticker">Ticker</option>
+                        </select>
+                      </div>
+                    )}
+
+                    {selectedZone.fixed_item.type === 'clock' && (
+                      <div className="space-y-2">
+                        <ClockConfigEditor
+                          value={selectedZone.fixed_item.clock_config}
+                          onChange={(nextCfg: ClockConfigSpec) =>
+                            updateSelected({
+                              fixed_item: {
+                                ...selectedZone.fixed_item!,
+                                clock_config: nextCfg,
+                              },
+                            })
+                          }
+                        />
+                        <div className="rounded-lg border border-slate-800 overflow-hidden h-28">
+                          <ClockWidgetPreview
+                            config={selectedZone.fixed_item.clock_config}
+                            compact
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <span className="text-[10px] text-slate-400">
+                        Rapido per widget singoli. Vuoi più slot o rotazioni?
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void convertFixedZoneToPlaylist(selectedZone)}
+                        className="inline-flex items-center gap-1 rounded-md border border-blue-500/40 bg-blue-500/15 hover:bg-blue-500/25 px-2 py-1 text-[11px] font-semibold text-blue-200 shrink-0"
+                      >
+                        <Clock className="w-3 h-3" />
+                        Converti in Playlist
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Governance & Interactivity Controls */}
@@ -1256,11 +1509,14 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
               ) : (
                 <div className="max-h-52 overflow-y-auto space-y-1.5">
                   {approvedDevices.map((d) => {
-                    const checked = targetDeviceIds.includes(d.id);
+                    const locked = Boolean(d.assignment_locked);
+                    const checked = !locked && targetDeviceIds.includes(d.id);
+                    const city = extractCityFromLocation(d.location_label, d.lat, d.lng);
                     return (
                       <button
                         key={d.id}
                         type="button"
+                        disabled={locked}
                         aria-label={`Seleziona schermo ${d.name}`}
                         onClick={() =>
                           setTargetDeviceIds((prev) =>
@@ -1268,15 +1524,20 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                           )
                         }
                         className={`w-full flex items-center justify-between rounded-xl border p-2.5 text-left ${
-                          checked
+                          locked
+                            ? 'border-amber-500/30 bg-amber-500/5 opacity-60 cursor-not-allowed'
+                            : checked
                             ? 'border-emerald-500/50 bg-emerald-500/10'
                             : 'border-slate-800 bg-[var(--ws-recessed)]'
                         }`}
                       >
                         <div className="min-w-0">
-                          <div className="font-semibold text-white truncate">{d.name}</div>
+                          <div className="font-semibold text-white truncate flex items-center gap-1.5">
+                            <span>{d.name}</span>
+                            {locked && <Lock className="w-3 h-3 text-amber-400" />}
+                          </div>
                           <div className="text-[10px] text-slate-400 font-mono">
-                            {d.resolution || '—'} • {d.status}
+                            {d.resolution || '—'} • {d.status} • {city}
                           </div>
                         </div>
                         {checked && <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />}
@@ -1297,17 +1558,29 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
               </button>
               <button
                 type="button"
-                disabled={publishing || (targetDeviceIds.length === 0 && targetGroupIds.length === 0)}
-                onClick={() => void handleConfirmPublish()}
+                disabled={publishing || targetSummary.unlocked.length === 0}
+                onClick={() => setPublishConfirmOpen(true)}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 px-4 py-1.5 font-semibold text-white"
               >
                 <Send className="w-3.5 h-3.5" />
-                Pubblica su {targetDeviceIds.length} Schermi
+                Pubblica su {targetSummary.unlocked.length} Schermi
               </button>
             </div>
           </div>
         </div>
       )}
+
+      <AssignmentConfirmModal
+        open={publishConfirmOpen}
+        title="Conferma Assegnazione & Pubblicazione Template"
+        targetSummary={`Template: ${name} (${zones.length} zone)`}
+        devices={targetSummary.unlocked}
+        lockedDevices={targetSummary.locked}
+        confirming={publishing}
+        confirmLabel="Conferma & Pubblica"
+        onConfirm={() => void handleConfirmPublish()}
+        onCancel={() => setPublishConfirmOpen(false)}
+      />
     </div>
   );
 };
