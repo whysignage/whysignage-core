@@ -39,6 +39,7 @@ import { TemplateEditorView } from './components/TemplateEditorView';
 import { TriggersIntegrationsView } from './components/TriggersIntegrationsView';
 import { VideowallView } from './components/VideowallView';
 import { WayfinderEditorView } from './components/WayfinderEditorView';
+import { WhySignageLogo } from './components/WhySignageLogo';
 import { I18nProvider, LocaleCode, useI18n } from './i18n';
 import { ThemeProvider, ThemeSwitcher } from './theme';
 import type {
@@ -301,8 +302,12 @@ const AppInner: React.FC = () => {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-950 text-slate-300 text-sm">
-        Caricamento WhySignage...
+      <div className="min-h-screen flex flex-col items-center justify-center gap-3 bg-slate-950 text-slate-300 text-sm">
+        <WhySignageLogo
+          variant="full"
+          className="h-24 w-auto rounded-xl border border-slate-800/80 shadow-sm"
+        />
+        <span>Caricamento WhySignage...</span>
       </div>
     );
   }
@@ -396,12 +401,13 @@ const AppInner: React.FC = () => {
       <header className="sticky top-0 z-30 border-b ws-chrome backdrop-blur-md px-4 lg:px-6 py-2.5">
         <div className="w-full flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div
-              className="h-9 w-9 rounded-lg bg-blue-600/15 border border-blue-500/35 flex items-center justify-center text-blue-400 shrink-0"
-              style={customPrimaryColor ? { borderColor: customPrimaryColor, color: customPrimaryColor } : undefined}
-            >
-              <Monitor className="w-4.5 h-4.5" />
-            </div>
+            <WhySignageLogo
+              variant="icon"
+              customLogoUrl={branding?.logo_url}
+              alt={branding?.brand_name || 'WhySignage'}
+              className="h-9 w-9 rounded-lg border border-slate-700/80 shrink-0"
+              style={customPrimaryColor ? { borderColor: customPrimaryColor } : undefined}
+            />
             <div className="min-w-0">
               <div className="font-semibold text-sm sm:text-base text-white leading-tight truncate">
                 {branding?.brand_name && branding.brand_name !== 'WhySignage' ? branding.brand_name : workspace?.name || 'WhySignage'}

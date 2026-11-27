@@ -48,6 +48,15 @@ export function applyResolvedThemeToDom(resolved: ResolvedTheme): void {
   if (meta) {
     meta.setAttribute('content', resolved === 'light' ? '#f1f5f9' : '#0a0c10');
   }
+  const fav = document.querySelector('link[data-ws-favicon="true"]');
+  if (fav) {
+    fav.setAttribute(
+      'href',
+      resolved === 'light'
+        ? '/brand/whysignage-icon-light.svg'
+        : '/brand/whysignage-icon-dark.svg'
+    );
+  }
 }
 
 interface ThemeContextValue {

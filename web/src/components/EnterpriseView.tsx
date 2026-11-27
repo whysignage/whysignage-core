@@ -9,6 +9,7 @@ import type {
   TenantBranding,
   TenantSummary,
 } from '../types';
+import { WhySignageLogo } from './WhySignageLogo';
 
 interface EnterpriseViewProps {
   onRefresh: () => Promise<void>;
@@ -158,9 +159,17 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({ onRefresh, onNot
 
         {/* White-Label Branding */}
         <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-4">
-          <h3 className="font-semibold text-white flex items-center gap-2">
-            <Palette className="w-4 h-4 text-emerald-400" /> White-Label Branding
-          </h3>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-semibold text-white flex items-center gap-2">
+              <Palette className="w-4 h-4 text-emerald-400" /> White-Label Branding
+            </h3>
+            <WhySignageLogo
+              variant="icon"
+              customLogoUrl={branding.logo_url}
+              alt={branding.brand_name || 'WhySignage'}
+              className="h-10 w-10 rounded-lg border border-slate-700/80"
+            />
+          </div>
           <form onSubmit={handleSaveBranding} className="space-y-3 text-sm">
             <div className="grid grid-cols-2 gap-3">
               <label className="block">
@@ -185,6 +194,15 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({ onRefresh, onNot
               <input
                 value={branding.subtitle}
                 onChange={(e) => setBranding({ ...branding, subtitle: e.target.value })}
+                className="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white"
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs text-slate-400">Logo URL (opzionale — vuoto = logo ufficiale WhySignage)</span>
+              <input
+                value={branding.logo_url}
+                placeholder="/brand/whysignage-icon-dark.svg"
+                onChange={(e) => setBranding({ ...branding, logo_url: e.target.value })}
                 className="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white"
               />
             </label>

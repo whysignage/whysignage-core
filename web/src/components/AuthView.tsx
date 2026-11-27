@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { KeyRound, Monitor, ShieldCheck } from 'lucide-react';
+import { KeyRound, ShieldCheck } from 'lucide-react';
 import { api, setStoredToken } from '../api';
 import { ThemeSwitcher } from '../theme';
 import type { PublicSSOProvider, TenantBranding } from '../types';
+import { WhySignageLogo } from './WhySignageLogo';
 
 interface AuthViewProps {
   needsSetup: boolean;
@@ -53,26 +54,39 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
         <ThemeSwitcher />
       </div>
       <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-[var(--ws-panel)] p-6 sm:p-8 shadow-[var(--ws-card-shadow)]">
-        <div className="flex items-center gap-3.5 pb-6 mb-6 border-b border-slate-800/80">
-          <div
-            className="h-11 w-11 rounded-xl bg-blue-600/15 border border-blue-500/35 flex items-center justify-center text-blue-400 shrink-0"
-            style={
-              customPrimaryColor
-                ? { borderColor: customPrimaryColor, color: customPrimaryColor }
-                : undefined
-            }
-          >
-            <Monitor className="w-5 h-5" />
+        {branding?.brand_name && branding.brand_name !== 'WhySignage' ? (
+          <div className="flex items-center gap-3.5 pb-6 mb-6 border-b border-slate-800/80">
+            <WhySignageLogo
+              variant="icon"
+              customLogoUrl={branding.logo_url}
+              alt={branding.brand_name}
+              className="h-11 w-11 rounded-xl border border-slate-700/80 shrink-0"
+              style={customPrimaryColor ? { borderColor: customPrimaryColor } : undefined}
+            />
+            <div className="min-w-0">
+              <h1 className="text-lg font-bold tracking-tight text-white truncate">
+                {branding.brand_name}
+              </h1>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                {branding.subtitle || 'Open-Source Multi-Zone Digital Signage'}
+              </p>
+            </div>
           </div>
-          <div className="min-w-0">
-            <h1 className="text-lg font-bold tracking-tight text-white truncate">
-              {branding?.brand_name || 'WhySignage'}
-            </h1>
+        ) : (
+          <div className="flex flex-col items-center text-center gap-2.5 pb-6 mb-6 border-b border-slate-800/80">
+            <WhySignageLogo
+              variant="full"
+              customLogoUrl={branding?.logo_url}
+              alt={branding?.brand_name || 'WhySignage'}
+              className="h-24 w-auto rounded-xl border border-slate-800/80 shadow-sm"
+              style={customPrimaryColor ? { borderColor: customPrimaryColor } : undefined}
+            />
+            <h1 className="sr-only">{branding?.brand_name || 'WhySignage'}</h1>
             <p className="text-xs text-slate-400 leading-relaxed">
               {branding?.subtitle || 'Open-Source Multi-Zone Digital Signage'}
             </p>
           </div>
-        </div>
+        )}
 
         <h2 className="text-base font-semibold text-white mb-1.5">
           {needsSetup ? 'Configurazione Iniziale Server' : 'Accedi alla Dashboard'}
