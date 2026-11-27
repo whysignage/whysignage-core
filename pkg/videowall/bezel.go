@@ -3,15 +3,17 @@ package videowall
 import (
 	"errors"
 	"math"
+	"strconv"
+	"strings"
 )
 
-// WallTilePlacement defines an individual screen placement in either a grid or mixed horizontal/vertical canvas.
+// WallTilePlacement defines an individual screen placement in either a grid or mixed horizontal/vertical/square canvas.
 type WallTilePlacement struct {
 	ID          string  `json:"id"`
 	DeviceID    string  `json:"device_id,omitempty"`
 	Row         int     `json:"row"`
 	Col         int     `json:"col"`
-	Orientation string  `json:"orientation,omitempty"` // "landscape" (default) | "portrait"
+	Orientation string  `json:"orientation,omitempty"` // "landscape" (default) | "portrait" | "square"
 	XMM         float64 `json:"x_mm"`
 	YMM         float64 `json:"y_mm"`
 	WidthMM     float64 `json:"width_mm"`
@@ -59,48 +61,140 @@ type TileViewport struct {
 	TotalCanvasHeightMM float64 `json:"total_canvas_height_mm"`
 	OffsetXMM           float64 `json:"offset_x_mm"`
 	OffsetYMM           float64 `json:"offset_y_mm"`
+	TileWidthMM         float64 `json:"tile_width_mm,omitempty"`
+	TileHeightMM        float64 `json:"tile_height_mm,omitempty"`
+	PixelDensityX       float64 `json:"pixel_density_x,omitempty"`
+	PixelDensityY       float64 `json:"pixel_density_y,omitempty"`
 }
 
 func round6(v float64) float64 {
 	return math.Round(v*1e6) / 1e6
 }
 
+// ParseResolutionPx parses resolution strings such as "3840x2160", "1080×1080", or "1280X720".
+func ParseResolutionPx(res string) (int, int) {
+	cleaned := strings.TrimSpace(res)
+	if cleaned == "" {
+		return 0, 0
+	}
+	cleaned = strings.ReplaceAll(cleaned, "×", "x")
+	cleaned = strings.ReplaceAll(cleaned, "X", "x")
+	parts := strings.Split(cleaned, "x")
+	if len(parts) != 2 {
+		return 0, 0
+	}
+	w, errW := strconv.Atoi(strings.TrimSpace(parts[0]))
+	h, errH := strconv.Atoi(strings.TrimSpace(parts[1]))
+	if errW != nil || errH != nil || w <= 0 || h <= 0 {
+		return 0, 0
+	}
+	return w, h
+}
+
+func inferOrientation(wPx, hPx int, wMM, hMM float64) string {
+	if wPx > 0 && hPx > 0 {
+		if wPx == hPx {
+			return "square"
+		}
+		if hPx > wPx {
+			return "portrait"
+		}
+		return "landscape"
+	}
+	if wMM > 0 && hMM > 0 {
+		if math.Abs(wMM-hMM) <= 1.0 {
+			return "square"
+		}
+		if hMM > wMM {
+			return "portrait"
+		}
+		return "landscape"
+	}
+	return "landscape"
+}
+
 func normalizeTile(layout WallLayout, t WallTilePlacement, idx int) (WallTilePlacement, error) {
 	if t.Orientation == "" {
-		t.Orientation = "landscape"
+		t.Orientation = inferOrientation(t.WidthPx, t.HeightPx, t.WidthMM, t.HeightMM)
 	}
 	if t.ID == "" {
 		t.ID = "tile-" + itoa(idx+1)
 	}
-	if t.WidthMM <= 0 || t.HeightMM <= 0 {
+
+	baseW := layout.ScreenWidthPx
+	baseH := layout.ScreenHeightPx
+	if baseW <= 0 {
+		baseW = 1920
+	}
+	if baseH <= 0 {
+		baseH = 1080
+	}
+	minPx, maxPx := baseW, baseH
+	if minPx > maxPx {
+		minPx, maxPx = maxPx, minPx
+	}
+
+	if t.WidthPx <= 0 && t.HeightPx <= 0 {
+		switch t.Orientation {
+		case "square":
+			t.WidthPx = minPx
+			t.HeightPx = minPx
+		case "portrait":
+			t.WidthPx = minPx
+			t.HeightPx = maxPx
+		default:
+			t.WidthPx = maxPx
+			t.HeightPx = minPx
+		}
+	} else if t.Orientation == "square" {
+		if t.WidthPx <= 0 && t.HeightPx > 0 {
+			t.WidthPx = t.HeightPx
+		} else if t.HeightPx <= 0 && t.WidthPx > 0 {
+			t.HeightPx = t.WidthPx
+		}
+	}
+
+	if t.WidthMM <= 0 && t.HeightMM <= 0 {
 		if layout.ScreenWidthMM <= 0 || layout.ScreenHeightMM <= 0 {
 			return t, errors.New("screen physical dimensions in mm must be > 0")
 		}
-		if t.Orientation == "portrait" {
-			t.WidthMM = layout.ScreenHeightMM
-			t.HeightMM = layout.ScreenWidthMM
-		} else {
-			t.WidthMM = layout.ScreenWidthMM
-			t.HeightMM = layout.ScreenHeightMM
+		minMM := math.Min(layout.ScreenWidthMM, layout.ScreenHeightMM)
+		maxMM := math.Max(layout.ScreenWidthMM, layout.ScreenHeightMM)
+		switch t.Orientation {
+		case "square":
+			t.WidthMM = minMM
+			t.HeightMM = minMM
+		case "portrait":
+			t.WidthMM = minMM
+			t.HeightMM = maxMM
+		default:
+			t.WidthMM = maxMM
+			t.HeightMM = minMM
+		}
+		if t.WidthPx > 0 && t.HeightPx > 0 {
+			pxAspect := float64(t.WidthPx) / float64(t.HeightPx)
+			mmAspect := t.WidthMM / t.HeightMM
+			if math.Abs(pxAspect-mmAspect)/mmAspect > 0.02 {
+				t.WidthMM = round6(t.HeightMM * pxAspect)
+			}
+		}
+	} else if t.WidthMM > 0 && t.HeightMM <= 0 {
+		if t.WidthPx > 0 && t.HeightPx > 0 {
+			t.HeightMM = round6(t.WidthMM * float64(t.HeightPx) / float64(t.WidthPx))
+		} else if t.Orientation == "square" {
+			t.HeightMM = t.WidthMM
+		}
+	} else if t.HeightMM > 0 && t.WidthMM <= 0 {
+		if t.WidthPx > 0 && t.HeightPx > 0 {
+			t.WidthMM = round6(t.HeightMM * float64(t.WidthPx) / float64(t.HeightPx))
+		} else if t.Orientation == "square" {
+			t.WidthMM = t.HeightMM
 		}
 	}
-	if t.WidthPx <= 0 || t.HeightPx <= 0 {
-		baseW := layout.ScreenWidthPx
-		baseH := layout.ScreenHeightPx
-		if baseW <= 0 {
-			baseW = 1920
-		}
-		if baseH <= 0 {
-			baseH = 1080
-		}
-		if t.Orientation == "portrait" {
-			t.WidthPx = baseH
-			t.HeightPx = baseW
-		} else {
-			t.WidthPx = baseW
-			t.HeightPx = baseH
-		}
+	if t.WidthMM <= 0 || t.HeightMM <= 0 {
+		return t, errors.New("screen physical dimensions in mm must be > 0")
 	}
+
 	if t.DeviceID == "" && layout.Assignments != nil {
 		key := itoa(t.Row) + ":" + itoa(t.Col)
 		t.DeviceID = layout.Assignments[key]
@@ -160,6 +254,10 @@ func ComputeAllTiles(layout WallLayout) ([]TileViewport, error) {
 				TotalCanvasHeightMM: round6(totalH),
 				OffsetXMM:           round6(offsetX),
 				OffsetYMM:           round6(offsetY),
+				TileWidthMM:         round6(t.WidthMM),
+				TileHeightMM:        round6(t.HeightMM),
+				PixelDensityX:       round6(float64(t.WidthPx) / t.WidthMM),
+				PixelDensityY:       round6(float64(t.HeightPx) / t.HeightMM),
 			})
 		}
 		return out, nil
@@ -186,6 +284,7 @@ func ComputeAllTiles(layout WallLayout) ([]TileViewport, error) {
 	if hPx <= 0 {
 		hPx = 1080
 	}
+	gridOrientation := inferOrientation(wPx, hPx, layout.ScreenWidthMM, layout.ScreenHeightMM)
 
 	out := make([]TileViewport, 0, layout.Rows*layout.Cols)
 	for r := 0; r < layout.Rows; r++ {
@@ -201,7 +300,7 @@ func ComputeAllTiles(layout WallLayout) ([]TileViewport, error) {
 				Row:                 r,
 				Col:                 c,
 				DeviceID:            devID,
-				Orientation:         "landscape",
+				Orientation:         gridOrientation,
 				WidthPx:             wPx,
 				HeightPx:            hPx,
 				CropX:               round6(offsetX / totalW),
@@ -212,6 +311,10 @@ func ComputeAllTiles(layout WallLayout) ([]TileViewport, error) {
 				TotalCanvasHeightMM: round6(totalH),
 				OffsetXMM:           round6(offsetX),
 				OffsetYMM:           round6(offsetY),
+				TileWidthMM:         round6(layout.ScreenWidthMM),
+				TileHeightMM:        round6(layout.ScreenHeightMM),
+				PixelDensityX:       round6(float64(wPx) / layout.ScreenWidthMM),
+				PixelDensityY:       round6(float64(hPx) / layout.ScreenHeightMM),
 			})
 		}
 	}

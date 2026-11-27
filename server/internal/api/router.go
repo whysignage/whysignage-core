@@ -1569,7 +1569,25 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 	var videowallTileSpec *protocol.VideowallTileSpec
 	if walls, vwErr := s.repo.ListVideowalls(r.Context(), wsModel.ID); vwErr == nil {
 		for _, wall := range walls {
-			tile, matched, tileErr := videowall.ComputeDeviceTileCrop(wall, dev.ID)
+			wallForDevice := wall
+			if len(wall.Tiles) > 0 {
+				if devWPx, devHPx := videowall.ParseResolutionPx(dev.Resolution); devWPx > 0 && devHPx > 0 {
+					updatedTiles := make([]videowall.WallTilePlacement, len(wall.Tiles))
+					copy(updatedTiles, wall.Tiles)
+					changed := false
+					for i := range updatedTiles {
+						if updatedTiles[i].DeviceID == dev.ID && (updatedTiles[i].WidthPx <= 0 || updatedTiles[i].HeightPx <= 0) {
+							updatedTiles[i].WidthPx = devWPx
+							updatedTiles[i].HeightPx = devHPx
+							changed = true
+						}
+					}
+					if changed {
+						wallForDevice.Tiles = updatedTiles
+					}
+				}
+			}
+			tile, matched, tileErr := videowall.ComputeDeviceTileCrop(wallForDevice, dev.ID)
 			if tileErr != nil || !matched {
 				continue
 			}
@@ -1582,6 +1600,10 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 				Cols:                wall.Cols,
 				Orientation:         tile.Orientation,
 				Rotation:            tile.Rotation,
+				TileWidthPx:         tile.WidthPx,
+				TileHeightPx:        tile.HeightPx,
+				TileWidthMM:         tile.TileWidthMM,
+				TileHeightMM:        tile.TileHeightMM,
 				CropX:               tile.CropX,
 				CropY:               tile.CropY,
 				CropW:               tile.CropW,
@@ -1590,7 +1612,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 				TotalCanvasHeightMM: tile.TotalCanvasHeightMM,
 			}
 			if wall.PlaylistID != "" {
-				vwW, vwH := videowall.CanvasAspectPx(wall)
+				vwW, vwH := videowall.CanvasAspectPx(wallForDevice)
 				isPrimaryAudio := (tile.Row == 0 && tile.Col == 0) || (tile.OffsetXMM == 0 && tile.OffsetYMM == 0)
 				tplSpec = protocol.TemplateSpec{
 					ID:     "vw-tpl-" + wall.ID,

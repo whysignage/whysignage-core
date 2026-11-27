@@ -4,7 +4,7 @@ import { api } from '../api';
 import type { Device, MediaAsset, Playlist, TileViewport, WallLayout, WallTilePlacement } from '../types';
 import { AssignmentConfirmModal } from './AssignmentConfirmModal';
 import { LiveVideowallPreviewModal } from './LiveVideowallPreviewModal';
-import { VideowallCanvas, buildGridTiles } from './VideowallCanvas';
+import { VideowallCanvas, buildGridTiles, type ScreenOrientation } from './VideowallCanvas';
 
 export const VideowallView: React.FC<{
   devices?: Device[];
@@ -22,6 +22,7 @@ export const VideowallView: React.FC<{
   const [wallName, setWallName] = useState('Lobby 2x2 Wall');
   const [rows, setRows] = useState(2);
   const [cols, setCols] = useState(2);
+  const [createScreenShape, setCreateScreenShape] = useState<ScreenOrientation>('landscape');
   const [bezelHorizontalMM, setBezelHorizontalMM] = useState(10);
   const [bezelVerticalMM, setBezelVerticalMM] = useState(10);
 
@@ -88,22 +89,32 @@ export const VideowallView: React.FC<{
     e.preventDefault();
     const halfH = bezelHorizontalMM / 2;
     const halfV = bezelVerticalMM / 2;
-    const initialTiles = buildGridTiles(rows, cols, {
-      screenWidthMM: 1200,
-      screenHeightMM: 680,
-      screenWidthPx: 1920,
-      screenHeightPx: 1080,
-      bezelHorizontalMM,
-      bezelVerticalMM,
-    });
+    const baseWMM = createScreenShape === 'landscape' ? 1200 : 680;
+    const baseHMM = createScreenShape === 'portrait' ? 1200 : 680;
+    const baseWPx = createScreenShape === 'landscape' ? 1920 : 1080;
+    const baseHPx = createScreenShape === 'portrait' ? 1920 : 1080;
+    const initialTiles = buildGridTiles(
+      rows,
+      cols,
+      {
+        screenWidthMM: baseWMM,
+        screenHeightMM: baseHMM,
+        screenWidthPx: baseWPx,
+        screenHeightPx: baseHPx,
+        bezelHorizontalMM,
+        bezelVerticalMM,
+      },
+      {},
+      createScreenShape
+    );
     const created = await api.createVideowall({
       name: wallName,
       rows,
       cols,
-      screen_width_px: 1920,
-      screen_height_px: 1080,
-      screen_width_mm: 1200,
-      screen_height_mm: 680,
+      screen_width_px: baseWPx,
+      screen_height_px: baseHPx,
+      screen_width_mm: baseWMM,
+      screen_height_mm: baseHMM,
       bezel_top_mm: halfV,
       bezel_bottom_mm: halfV,
       bezel_left_mm: halfH,
@@ -177,6 +188,10 @@ export const VideowallView: React.FC<{
       device_id: t.device_id,
       orientation: t.orientation || 'landscape',
       rotation: t.rotation,
+      width_px: t.width_px,
+      height_px: t.height_px,
+      tile_width_mm: t.width_mm,
+      tile_height_mm: t.height_mm,
       crop_x: (t.x_mm - minX) / totalW,
       crop_y: (t.y_mm - minY) / totalH,
       crop_w: t.width_mm / totalW,
@@ -186,24 +201,43 @@ export const VideowallView: React.FC<{
     }));
   }, [wallTilesDraft, tiles]);
 
+  const computeAxisRanks = (coords: number[]): number[] => {
+    const sorted = [...coords].sort((a, b) => a - b);
+    const distinct: number[] = [];
+    for (const c of sorted) {
+      if (distinct.length === 0 || Math.abs(c - distinct[distinct.length - 1]) > 20) {
+        distinct.push(c);
+      }
+    }
+    return coords.map((c) => {
+      let best = 0;
+      let bestDist = Infinity;
+      distinct.forEach((anchor, rank) => {
+        const d = Math.abs(c - anchor);
+        if (d < bestDist) {
+          bestDist = d;
+          best = rank;
+        }
+      });
+      return best;
+    });
+  };
+
   const applyBezelRecalcToDraft = (nextH: number, nextV: number) => {
+    const deltaH = nextH - editBezelH;
+    const deltaV = nextV - editBezelV;
     setEditBezelH(nextH);
     setEditBezelV(nextV);
-    setWallTilesDraft((prev) =>
-      buildGridTiles(
-        selectedWall?.rows || rows,
-        selectedWall?.cols || cols,
-        {
-          screenWidthMM: selectedWall?.screen_width_mm || 1200,
-          screenHeightMM: selectedWall?.screen_height_mm || 680,
-          screenWidthPx: selectedWall?.screen_width_px || 1920,
-          screenHeightPx: selectedWall?.screen_height_px || 1080,
-          bezelHorizontalMM: nextH,
-          bezelVerticalMM: nextV,
-        },
-        Object.fromEntries(prev.map((t) => [`${t.row}:${t.col}`, t.device_id || '']))
-      )
-    );
+    setWallTilesDraft((prev) => {
+      if (prev.length === 0) return prev;
+      const colRanks = computeAxisRanks(prev.map((t) => t.x_mm));
+      const rowRanks = computeAxisRanks(prev.map((t) => t.y_mm));
+      return prev.map((t, idx) => ({
+        ...t,
+        x_mm: Math.max(0, Math.round(t.x_mm + colRanks[idx] * deltaH)),
+        y_mm: Math.max(0, Math.round(t.y_mm + rowRanks[idx] * deltaV)),
+      }));
+    });
   };
 
   return (
@@ -214,12 +248,12 @@ export const VideowallView: React.FC<{
           Videowall & Compensazione Cornici
         </h2>
         <p className="text-sm text-slate-400">
-          Progetta pareti multischermo con cornici orizzontali/verticali separate, schermi misti verticali e orizzontali con drag and drop e anteprima live.
+          Progetta pareti multischermo con cornici orizzontali/verticali separate, schermi misti orizzontali, verticali e quadrati (1:1) con risoluzioni differenti e allineamento fisico automatico.
         </p>
       </div>
 
       <section className="rounded-xl border border-slate-800 bg-[var(--ws-panel)] p-5 space-y-5">
-        <form onSubmit={handleCreateWall} className="grid grid-cols-2 md:grid-cols-6 gap-2.5 text-xs items-end">
+        <form onSubmit={handleCreateWall} className="grid grid-cols-2 md:grid-cols-7 gap-2.5 text-xs items-end">
           <label className="col-span-2 block">
             <span className="text-slate-400">Nome Videowall</span>
             <input
@@ -229,6 +263,37 @@ export const VideowallView: React.FC<{
               className="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white"
             />
           </label>
+          <div className="block">
+            <span className="text-slate-400 block">Formato Schermi</span>
+            <div
+              role="group"
+              aria-label="Formato schermi iniziale"
+              className="mt-1 grid grid-cols-3 gap-1 rounded-lg border border-slate-700 bg-slate-950 p-0.5"
+            >
+              {(
+                [
+                  { id: 'landscape', label: '16:9', title: 'Formato iniziale Orizzontale 16:9' },
+                  { id: 'portrait', label: '9:16', title: 'Formato iniziale Verticale 9:16' },
+                  { id: 'square', label: '1:1', title: 'Formato iniziale Quadrato 1:1' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-label={opt.title}
+                  aria-pressed={createScreenShape === opt.id}
+                  onClick={() => setCreateScreenShape(opt.id)}
+                  className={`rounded px-1.5 py-1 text-[11px] font-semibold transition-colors ${
+                    createScreenShape === opt.id
+                      ? 'bg-sky-600 text-white'
+                      : 'text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
           <label className="block">
             <span className="text-slate-400">Righe</span>
             <input

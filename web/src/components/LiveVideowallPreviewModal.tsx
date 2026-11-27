@@ -3,6 +3,7 @@ import { Eye, Grid, Play, Square, X } from 'lucide-react';
 import { getMediaContentUrl } from '../api';
 import type { MediaAsset, Playlist, TileViewport, WallLayout } from '../types';
 import { ClockWidgetPreview } from './ClockWidgetPreview';
+import { formatAspectLabel } from './VideowallCanvas';
 
 export const LiveVideowallPreviewModal: React.FC<{
   wall: WallLayout;
@@ -85,7 +86,7 @@ export const LiveVideowallPreviewModal: React.FC<{
             {/* Base wall content (visible in unmasked mode or through tile windows in physical bezel mode) */}
             {!showPhysicalBezels && (
               <div className="absolute inset-0">
-                <WallSampleContent item={currentItem} media={currentMedia} wall={wall} />
+                <WallSampleContent item={currentItem} media={currentMedia} wall={wall} aspectRatio={aspectRatio} />
               </div>
             )}
 
@@ -111,10 +112,11 @@ export const LiveVideowallPreviewModal: React.FC<{
                       transform: `translate(-${t.crop_x * 100}%, -${t.crop_y * 100}%)`,
                     }}
                   >
-                    <WallSampleContent item={currentItem} media={currentMedia} wall={wall} />
+                    <WallSampleContent item={currentItem} media={currentMedia} wall={wall} aspectRatio={aspectRatio} />
                   </div>
-                  <div className="pointer-events-none absolute top-1 left-1 rounded bg-slate-950/75 px-1.5 py-0.5 text-[10px] font-mono text-sky-300 border border-sky-500/30">
-                    #{idx + 1} {t.orientation === 'portrait' ? '9:16' : '16:9'}
+                  <div className="pointer-events-none absolute top-1 left-1 rounded bg-slate-950/80 px-1.5 py-0.5 text-[10px] font-mono text-sky-300 border border-sky-500/30">
+                    #{idx + 1} {formatAspectLabel(t.orientation, t.width_px, t.height_px)}
+                    {t.width_px && t.height_px ? ` • ${t.width_px}×${t.height_px}` : ''}
                   </div>
                 </div>
               ))}
@@ -147,7 +149,8 @@ const WallSampleContent: React.FC<{
   item: Playlist['items'][number] | null;
   media?: MediaAsset;
   wall: WallLayout;
-}> = ({ item, media, wall }) => {
+  aspectRatio: number;
+}> = ({ item, media, wall, aspectRatio }) => {
   if (item?.type === 'clock') {
     return <ClockWidgetPreview config={item.clock_config} />;
   }
@@ -172,13 +175,16 @@ const WallSampleContent: React.FC<{
       />
     );
   }
-  // Built-in bezel calibration & alignment test pattern
+  // Built-in bezel calibration & alignment test pattern preserving physical wall geometry
+  const svgW = 1000;
+  const svgH = Math.max(200, Math.round(1000 / Math.max(0.2, aspectRatio)));
+  const radius = Math.round(Math.min(svgW, svgH) * 0.36);
   return (
     <div className="w-full h-full relative bg-gradient-to-br from-slate-900 via-sky-950 to-emerald-950 flex flex-col items-center justify-center overflow-hidden">
-      <svg viewBox="0 0 1000 500" preserveAspectRatio="none" className="absolute inset-0 w-full h-full opacity-55">
-        <line x1="0" y1="0" x2="1000" y2="500" stroke="#38bdf8" strokeWidth="4" />
-        <line x1="1000" y1="0" x2="0" y2="500" stroke="#10b981" strokeWidth="4" />
-        <circle cx="500" cy="250" r="180" fill="none" stroke="#f8fafc" strokeWidth="4" strokeDasharray="12 8" />
+      <svg viewBox={`0 0 ${svgW} ${svgH}`} preserveAspectRatio="none" className="absolute inset-0 w-full h-full opacity-55">
+        <line x1="0" y1="0" x2={svgW} y2={svgH} stroke="#38bdf8" strokeWidth="4" />
+        <line x1={svgW} y1="0" x2="0" y2={svgH} stroke="#10b981" strokeWidth="4" />
+        <circle cx={svgW / 2} cy={svgH / 2} r={radius} fill="none" stroke="#f8fafc" strokeWidth="4" strokeDasharray="12 8" />
       </svg>
       <div className="relative z-10 text-center px-6 py-4 rounded-2xl bg-slate-950/75 border border-sky-400/40 backdrop-blur-sm">
         <div className="text-xl sm:text-2xl font-bold text-white tracking-wide">{wall.name}</div>

@@ -572,7 +572,7 @@ export interface WallTilePlacement {
   device_id?: string;
   row: number;
   col: number;
-  orientation?: 'landscape' | 'portrait';
+  orientation?: 'landscape' | 'portrait' | 'square';
   x_mm: number;
   y_mm: number;
   width_mm: number;
@@ -604,7 +604,7 @@ export interface TileViewport {
   row: number;
   col: number;
   device_id?: string;
-  orientation?: 'landscape' | 'portrait';
+  orientation?: 'landscape' | 'portrait' | 'square';
   rotation?: number;
   width_px?: number;
   height_px?: number;
@@ -614,6 +614,10 @@ export interface TileViewport {
   crop_h: number;
   total_canvas_width_mm: number;
   total_canvas_height_mm: number;
+  tile_width_mm?: number;
+  tile_height_mm?: number;
+  pixel_density_x?: number;
+  pixel_density_y?: number;
 }
 
 export type EmergencyArrowDirection =

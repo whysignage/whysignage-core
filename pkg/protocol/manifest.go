@@ -46,6 +46,10 @@ type VideowallTileSpec struct {
 	Cols                int     `json:"cols"`
 	Orientation         string  `json:"orientation,omitempty"`
 	Rotation            int     `json:"rotation,omitempty"`
+	TileWidthPx         int     `json:"tile_width_px,omitempty"`
+	TileHeightPx        int     `json:"tile_height_px,omitempty"`
+	TileWidthMM         float64 `json:"tile_width_mm,omitempty"`
+	TileHeightMM        float64 `json:"tile_height_mm,omitempty"`
 	CropX               float64 `json:"crop_x"`
 	CropY               float64 `json:"crop_y"`
 	CropW               float64 `json:"crop_w"`
