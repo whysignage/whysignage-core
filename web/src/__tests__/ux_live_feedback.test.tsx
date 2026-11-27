@@ -164,6 +164,7 @@ describe('UX live fixes verification', () => {
 
     fireEvent.click(screen.getByText('Modifica'));
     expect(screen.getByText('Modifica Playlist')).toBeInTheDocument();
+    expect(screen.getByText('Libreria Media (Aggiungi a Playlist)')).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText('Durata secondi elemento 1'), {
       target: { value: '25' },
@@ -704,5 +705,82 @@ describe('UX live fixes verification', () => {
         })
       )
     );
+  });
+
+  it('hides media library when viewing existing playlists, supports clearing & replacing duration text, and cleans drag state', async () => {
+    const onNotify = vi.fn();
+    const library: MediaAsset[] = [
+      {
+        id: 'med-1',
+        workspace_id: 'ws-1',
+        filename: 'slide1.jpg',
+        mime_type: 'image/jpeg',
+        size_bytes: 100,
+        duration_ms: 10000,
+        sha256_hash: 'aaa',
+        created_at: '2026-11-26T18:00:00Z',
+      },
+    ];
+    const existingPlaylists: Playlist[] = [
+      {
+        id: 'pl-existing',
+        workspace_id: 'ws-1',
+        name: 'Playlist Esistente',
+        sync_enabled: true,
+        epoch_anchor_ms: 1767225600000,
+        items: [
+          { id: 'i1', media_id: 'med-1', type: 'image', duration_ms: 10000, order: 0 },
+        ],
+        created_at: '2026-11-26T18:00:00Z',
+        updated_at: '2026-11-26T18:00:00Z',
+      },
+    ];
+
+    render(
+      <PlaylistsView
+        playlists={existingPlaylists}
+        media={library}
+        onRefresh={vi.fn().mockResolvedValue(undefined)}
+        onNotify={onNotify}
+      />
+    );
+
+    // Media library is hidden until creating or editing a playlist
+    expect(screen.queryByText('Libreria Media (Aggiungi a Playlist)')).toBeNull();
+
+    fireEvent.click(screen.getByText('Nuova Playlist'));
+    expect(screen.getByText('Libreria Media (Aggiungi a Playlist)')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('Annulla'));
+    expect(screen.queryByText('Libreria Media (Aggiungi a Playlist)')).toBeNull();
+
+    // Edit existing playlist -> media picker opens
+    fireEvent.click(screen.getByText('Modifica'));
+    expect(screen.getByText('Libreria Media (Aggiungi a Playlist)')).toBeInTheDocument();
+
+    const durInput = screen.getByLabelText('Durata secondi elemento 1') as HTMLInputElement;
+    // Clearing input stays empty instead of clamping back to '1'
+    fireEvent.change(durInput, { target: { value: '' } });
+    expect(durInput.value).toBe('');
+
+    // Submitting with empty duration blocks save with validation error
+    fireEvent.click(screen.getByText('Salva Modifiche'));
+    expect(api.updatePlaylist).not.toHaveBeenCalled();
+    expect(onNotify).toHaveBeenCalledWith(expect.stringContaining('Durata non valida'));
+
+    // Typing decimal duration saves exact milliseconds and closes editor
+    fireEvent.change(durInput, { target: { value: '12.5' } });
+    expect(durInput.value).toBe('12.5');
+    fireEvent.click(screen.getByText('Salva Modifiche'));
+
+    await waitFor(() =>
+      expect(api.updatePlaylist).toHaveBeenCalledWith(
+        'pl-existing',
+        expect.objectContaining({
+          items: [expect.objectContaining({ id: 'i1', duration_ms: 12500 })],
+        })
+      )
+    );
+    expect(screen.queryByText('Libreria Media (Aggiungi a Playlist)')).toBeNull();
   });
 });

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -42,16 +42,32 @@ interface PlaylistsViewProps {
   onNotify: (msg: string) => void;
 }
 
+function formatSecondsDraft(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return '10';
+  return (ms / 1000).toFixed(3).replace(/\.?0+$/, '');
+}
+
+function parseDurationDraftMs(raw: string): number | null {
+  const normalized = raw.trim().replace(',', '.');
+  if (!normalized || !/^\d+(\.\d+)?$/.test(normalized)) return null;
+  const sec = Number(normalized);
+  if (!Number.isFinite(sec) || sec < 0.5 || sec > 3600) return null;
+  return Math.round(sec * 1000);
+}
+
 export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   playlists,
   media,
   onRefresh,
   onNotify,
 }) => {
+  const [editorOpen, setEditorOpen] = useState<boolean>(playlists.length === 0);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [syncEnabled, setSyncEnabled] = useState(true);
   const [items, setItems] = useState<PlaylistItemSpec[]>([]);
+  const [durationDrafts, setDurationDrafts] = useState<Record<string, string>>({});
+  const [durationError, setDurationError] = useState('');
   const [webUrl, setWebUrl] = useState('');
   const [daypartStart, setDaypartStart] = useState('');
   const [daypartEnd, setDaypartEnd] = useState('');
@@ -65,9 +81,10 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   >('all');
   const [mediaTagFilter, setMediaTagFilter] = useState('');
 
-  // Drag & drop state
-  const [dragIndex, setDragIndex] = useState<number | null>(null);
-  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+  // Smooth drag & drop state
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [disableRowDrag, setDisableRowDrag] = useState(false);
+  const draggingIdRef = useRef<string | null>(null);
 
   const findAsset = (mediaId?: string) => media.find((m) => m.id === mediaId);
 
@@ -117,6 +134,30 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
     });
   }, [media, mediaQuery, mediaTypeFilter, mediaTagFilter]);
 
+  const resetFormFields = () => {
+    setEditingId(null);
+    setName('');
+    setSyncEnabled(true);
+    setDefaultTransition('fade');
+    setDefaultDirection('left');
+    setItems([]);
+    setDurationDrafts({});
+    setDurationError('');
+    setWebUrl('');
+    setDaypartStart('');
+    setDaypartEnd('');
+    setMediaQuery('');
+    setMediaTypeFilter('all');
+    setMediaTagFilter('');
+    setDraggingId(null);
+    draggingIdRef.current = null;
+  };
+
+  const openNewEditor = () => {
+    resetFormFields();
+    setEditorOpen(true);
+  };
+
   const startEdit = (pl: Playlist) => {
     const initialTr = (pl.default_transition ||
       pl.items.find((it) => it.transition)?.transition ||
@@ -124,30 +165,35 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
     const initialDir = (pl.default_transition_direction ||
       pl.items.find((it) => it.transition_direction)?.transition_direction ||
       'left') as TransitionDirection;
+    const sortedItems = [...pl.items]
+      .sort((a, b) => a.order - b.order)
+      .map((it, idx) => ({
+        ...it,
+        order: idx,
+        transition: it.transition || initialTr,
+        transition_direction: it.transition_direction || initialDir,
+      }));
+    const drafts: Record<string, string> = {};
+    for (const it of sortedItems) {
+      drafts[it.id] = formatSecondsDraft(it.duration_ms);
+    }
+
     setEditingId(pl.id);
     setName(pl.name);
     setSyncEnabled(pl.sync_enabled);
     setDefaultTransition(initialTr);
     setDefaultDirection(initialDir);
-    setItems(
-      [...pl.items]
-        .sort((a, b) => a.order - b.order)
-        .map((it, idx) => ({
-          ...it,
-          order: idx,
-          transition: it.transition || initialTr,
-          transition_direction: it.transition_direction || initialDir,
-        }))
-    );
+    setItems(sortedItems);
+    setDurationDrafts(drafts);
+    setDurationError('');
+    setDraggingId(null);
+    draggingIdRef.current = null;
+    setEditorOpen(true);
   };
 
   const cancelEdit = () => {
-    setEditingId(null);
-    setName('');
-    setSyncEnabled(true);
-    setDefaultTransition('fade');
-    setDefaultDirection('left');
-    setItems([]);
+    resetFormFields();
+    setEditorOpen(false);
   };
 
   const handleGlobalTransitionChange = (nextTr: TransitionType) => {
@@ -201,9 +247,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   const toggleItemAudio = (id: string) => {
     setItems((prev) =>
       prev.map((it) =>
-        it.id === id
-          ? { ...it, audio_enabled: !(it.audio_enabled ?? true) }
-          : it
+        it.id === id ? { ...it, audio_enabled: !(it.audio_enabled ?? true) } : it
       )
     );
   };
@@ -219,13 +263,15 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
       ? 'web'
       : 'image';
     const isVideoOrAudio = type === 'video' || type === 'audio';
+    const newId = `it-${Date.now()}-${items.length}`;
+    const durMs = asset.duration_ms > 0 ? asset.duration_ms : 10000;
     setItems((prev) => [
       ...prev,
       {
-        id: `it-${Date.now()}-${prev.length}`,
+        id: newId,
         media_id: asset.id,
         type,
-        duration_ms: asset.duration_ms > 0 ? asset.duration_ms : 10000,
+        duration_ms: durMs,
         order: prev.length,
         transition: defaultTransition,
         transition_direction: defaultDirection,
@@ -234,14 +280,17 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
         schedule_rule: buildScheduleRule(),
       },
     ]);
+    setDurationDrafts((prev) => ({ ...prev, [newId]: formatSecondsDraft(durMs) }));
+    setDurationError('');
   };
 
   const addWebItem = () => {
     if (!webUrl.trim()) return;
+    const newId = `it-${Date.now()}-${items.length}`;
     setItems((prev) => [
       ...prev,
       {
-        id: `it-${Date.now()}-${prev.length}`,
+        id: newId,
         type: 'web',
         url: webUrl.trim(),
         duration_ms: 15000,
@@ -252,7 +301,22 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
         schedule_rule: buildScheduleRule(),
       },
     ]);
+    setDurationDrafts((prev) => ({ ...prev, [newId]: '15' }));
+    setDurationError('');
     setWebUrl('');
+  };
+
+  const reorderById = (fromId: string, toId: string) => {
+    if (!fromId || !toId || fromId === toId) return;
+    setItems((prev) => {
+      const fromIdx = prev.findIndex((it) => it.id === fromId);
+      const toIdx = prev.findIndex((it) => it.id === toId);
+      if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return prev;
+      const copy = [...prev];
+      const [picked] = copy.splice(fromIdx, 1);
+      copy.splice(toIdx, 0, picked);
+      return copy.map((it, i) => ({ ...it, order: i }));
+    });
   };
 
   const reorderItem = (fromIdx: number, toIdx: number) => {
@@ -270,30 +334,53 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
     reorderItem(idx, idx + delta);
   };
 
-  const updateItemDurationSec = (id: string, sec: number) => {
-    const safeSec = Number.isFinite(sec) ? Math.max(1, Math.min(3600, Math.round(sec))) : 10;
-    setItems((prev) =>
-      prev.map((it) => (it.id === id ? { ...it, duration_ms: safeSec * 1000 } : it))
-    );
+  const handleDurationDraftChange = (id: string, raw: string) => {
+    if (raw !== '' && !/^\d*([.,]\d*)?$/.test(raw.trim())) {
+      return;
+    }
+    setDurationDrafts((prev) => ({ ...prev, [id]: raw }));
+    setDurationError('');
+    const parsedMs = parseDurationDraftMs(raw);
+    if (parsedMs !== null) {
+      setItems((prev) =>
+        prev.map((it) => (it.id === id ? { ...it, duration_ms: parsedMs } : it))
+      );
+    }
   };
 
   const resetItemToVideoDuration = (id: string, exactMs: number) => {
     setItems((prev) =>
       prev.map((it) => (it.id === id ? { ...it, duration_ms: exactMs } : it))
     );
+    setDurationDrafts((prev) => ({ ...prev, [id]: formatSecondsDraft(exactMs) }));
+    setDurationError('');
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
-    const normalizedItems = items.map((it, idx) => ({
-      ...it,
-      order: idx,
-      transition: it.transition_override ? it.transition || defaultTransition : defaultTransition,
-      transition_direction: it.transition_override
-        ? it.transition_direction || defaultDirection
-        : defaultDirection,
-    }));
+
+    const validatedItems: PlaylistItemSpec[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const draft = durationDrafts[it.id] ?? formatSecondsDraft(it.duration_ms);
+      const parsedMs = parseDurationDraftMs(draft);
+      if (parsedMs === null) {
+        const msg = `Durata non valida per l'elemento #${i + 1}: inserisci un valore tra 0.5 e 3600 secondi.`;
+        setDurationError(msg);
+        onNotify(msg);
+        return;
+      }
+      validatedItems.push({
+        ...it,
+        duration_ms: parsedMs,
+        order: i,
+        transition: it.transition_override ? it.transition || defaultTransition : defaultTransition,
+        transition_direction: it.transition_override
+          ? it.transition_direction || defaultDirection
+          : defaultDirection,
+      });
+    }
 
     const payload = {
       name: name.trim(),
@@ -301,7 +388,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
       epoch_anchor_ms: 1767225600000,
       default_transition: defaultTransition,
       default_transition_direction: defaultDirection,
-      items: normalizedItems,
+      items: validatedItems,
     };
 
     if (editingId) {
@@ -319,6 +406,101 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   };
 
   const totalPlaylistMs = items.reduce((acc, it) => acc + (it.duration_ms || 0), 0);
+
+  const existingPlaylistsCard = (
+    <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 sm:p-5 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+          <ListVideo className="w-4 h-4 text-indigo-400" />
+          Playlist Esistenti ({playlists.length})
+        </h3>
+        {!editorOpen && (
+          <button
+            type="button"
+            onClick={openNewEditor}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Nuova Playlist
+          </button>
+        )}
+      </div>
+
+      {playlists.length === 0 ? (
+        <div className="text-xs text-slate-400 py-3">
+          Nessuna playlist salvata. Compila il modulo per creare la prima playlist.
+        </div>
+      ) : (
+        <div className="space-y-2.5">
+          {playlists.map((pl) => {
+            const previewLabels = pl.items
+              .slice(0, 3)
+              .map((it) => resolveItemLabel(it))
+              .join(' → ');
+            const defTr =
+              pl.default_transition ||
+              pl.items.find((it) => it.transition)?.transition ||
+              'fade';
+            const customCount = pl.items.filter((it) => it.transition_override).length;
+            const cycleMs = pl.items.reduce((acc, it) => acc + (it.duration_ms || 0), 0);
+
+            return (
+              <div
+                key={pl.id}
+                className={`flex items-center justify-between gap-3 rounded-xl border p-3 ${
+                  editingId === pl.id
+                    ? 'border-amber-500/50 bg-amber-500/10'
+                    : 'border-slate-800 bg-slate-950/60'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="font-semibold text-sm text-white truncate">{pl.name}</div>
+                  <div className="text-xs text-slate-400">
+                    {pl.items.length} elementi ({formatDuration(cycleMs)}) •{' '}
+                    {pl.sync_enabled ? 'Sync NTP/Epoch Attivo' : 'Loop Sequenziale'} •{' '}
+                    Transizione: {transitionLabel(defTr)}
+                    {customCount > 0 ? ` (+${customCount} personalizzate)` : ''}
+                  </div>
+                  {previewLabels && (
+                    <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                      {previewLabels}
+                      {pl.items.length > 3 ? ` (+${pl.items.length - 3})` : ''}
+                    </div>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => startEdit(pl)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 hover:border-indigo-500 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-200"
+                  >
+                    <Pencil className="w-3.5 h-3.5 text-indigo-400" />
+                    Modifica
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Elimina playlist ${pl.name}`}
+                    onClick={async () => {
+                      if (editingId === pl.id) cancelEdit();
+                      await api.deletePlaylist(pl.id);
+                      await onRefresh();
+                    }}
+                    className="rounded p-1.5 text-slate-500 hover:text-rose-400"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+
+  if (!editorOpen) {
+    return <div className="space-y-6">{existingPlaylistsCard}</div>;
+  }
 
   return (
     <div className="space-y-6">
@@ -343,7 +525,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                   {items.length} slot • Ciclo {formatDuration(totalPlaylistMs)}
                 </span>
               )}
-              {editingId && (
+              {(editingId || playlists.length > 0) && (
                 <button
                   type="button"
                   onClick={cancelEdit}
@@ -469,46 +651,60 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                   : items.length > 1
                   ? '#1 (ricomincia)'
                   : 'loop';
+              const draftVal = durationDrafts[it.id] ?? formatSecondsDraft(it.duration_ms);
+              const draftInvalid = parseDurationDraftMs(draftVal) === null;
+              const isDraggedRow = draggingId === it.id;
 
               return (
                 <div
                   key={it.id}
                   data-testid={`playlist-item-row-${idx}`}
-                  draggable
+                  draggable={!disableRowDrag}
                   onDragStart={(e) => {
-                    setDragIndex(idx);
+                    draggingIdRef.current = it.id;
+                    setDraggingId(it.id);
                     e.dataTransfer.effectAllowed = 'move';
                     e.dataTransfer.setData('text/plain', String(idx));
                   }}
                   onDragOver={(e) => {
                     e.preventDefault();
-                    if (dragOverIndex !== idx) setDragOverIndex(idx);
-                  }}
-                  onDragLeave={() => {
-                    if (dragOverIndex === idx) setDragOverIndex(null);
+                    const activeDragId = draggingIdRef.current;
+                    if (!activeDragId || activeDragId === it.id) return;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    if (rect.height > 0 && e.clientY > 0) {
+                      const midY = rect.top + rect.height / 2;
+                      const fromIdx = items.findIndex((x) => x.id === activeDragId);
+                      if (
+                        fromIdx >= 0 &&
+                        ((fromIdx < idx && e.clientY > midY) ||
+                          (fromIdx > idx && e.clientY < midY))
+                      ) {
+                        reorderById(activeDragId, it.id);
+                      }
+                    }
                   }}
                   onDrop={(e) => {
                     e.preventDefault();
-                    const rawFrom = e.dataTransfer.getData('text/plain');
-                    const fromIdx =
-                      dragIndex !== null
-                        ? dragIndex
-                        : rawFrom !== ''
-                        ? Number(rawFrom)
-                        : -1;
-                    if (Number.isFinite(fromIdx) && fromIdx >= 0) {
-                      reorderItem(fromIdx, idx);
+                    const activeDragId = draggingIdRef.current;
+                    if (activeDragId && activeDragId !== it.id) {
+                      reorderById(activeDragId, it.id);
+                    } else if (!activeDragId) {
+                      const rawFrom = e.dataTransfer.getData('text/plain');
+                      const fromIdx = rawFrom !== '' ? Number(rawFrom) : -1;
+                      if (Number.isFinite(fromIdx) && fromIdx >= 0) {
+                        reorderItem(fromIdx, idx);
+                      }
                     }
-                    setDragIndex(null);
-                    setDragOverIndex(null);
+                    draggingIdRef.current = null;
+                    setDraggingId(null);
                   }}
                   onDragEnd={() => {
-                    setDragIndex(null);
-                    setDragOverIndex(null);
+                    draggingIdRef.current = null;
+                    setDraggingId(null);
                   }}
                   className={`rounded-xl border px-3 py-2.5 space-y-2 transition ${
-                    dragOverIndex === idx
-                      ? 'border-indigo-400 bg-indigo-500/15'
+                    isDraggedRow
+                      ? 'opacity-35 border-dashed border-indigo-400 bg-indigo-500/10'
                       : 'border-slate-800 bg-slate-950'
                   }`}
                 >
@@ -520,6 +716,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                       />
                       {asset && it.type === 'image' ? (
                         <img
+                          draggable={false}
                           src={getMediaContentUrl(asset.id)}
                           alt=""
                           className="w-8 h-8 rounded object-cover border border-slate-800 shrink-0"
@@ -587,13 +784,22 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                       )}
 
                       <input
-                        type="number"
-                        min={1}
-                        max={3600}
+                        type="text"
+                        inputMode="decimal"
                         aria-label={`Durata secondi elemento ${idx + 1}`}
-                        value={Math.max(1, Math.round(it.duration_ms / 1000))}
-                        onChange={(e) => updateItemDurationSec(it.id, Number(e.target.value))}
-                        className="w-14 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-right text-white font-mono"
+                        value={draftVal}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onMouseEnter={() => setDisableRowDrag(true)}
+                        onMouseLeave={() => setDisableRowDrag(false)}
+                        onFocus={(e) => {
+                          setDisableRowDrag(true);
+                          e.target.select();
+                        }}
+                        onBlur={() => setDisableRowDrag(false)}
+                        onChange={(e) => handleDurationDraftChange(it.id, e.target.value)}
+                        className={`w-16 rounded border bg-slate-900 px-1.5 py-0.5 text-right text-white font-mono ${
+                          draftInvalid ? 'border-rose-500 focus:outline-none' : 'border-slate-700'
+                        }`}
                       />
                       <span className="text-slate-400">s</span>
 
@@ -618,11 +824,16 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                       <button
                         type="button"
                         aria-label={`Rimuovi elemento ${idx + 1}`}
-                        onClick={() =>
+                        onClick={() => {
                           setItems((prev) =>
                             prev.filter((x) => x.id !== it.id).map((x, i) => ({ ...x, order: i }))
-                          )
-                        }
+                          );
+                          setDurationDrafts((prev) => {
+                            const copy = { ...prev };
+                            delete copy[it.id];
+                            return copy;
+                          });
+                        }}
                         className="rounded p-1 text-rose-400 hover:bg-rose-500/10"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -632,12 +843,11 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
 
                   {/* Per-slot transition override toward next item */}
                   <div className="flex flex-wrap items-center gap-2 pl-6 pt-1 border-t border-slate-900 text-[11px]">
-                    <span className="text-slate-500">
-                      Transizione verso {nextLabel}:
-                    </span>
+                    <span className="text-slate-500">Transizione verso {nextLabel}:</span>
                     <select
                       aria-label={`Transizione elemento ${idx + 1}`}
                       value={it.transition_override ? effectiveTr : '__inherit__'}
+                      onMouseDown={(e) => e.stopPropagation()}
                       onChange={(e) => updateItemTransition(it.id, e.target.value)}
                       className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-200"
                     >
@@ -655,6 +865,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                       <select
                         aria-label={`Direzione elemento ${idx + 1}`}
                         value={effectiveDir}
+                        onMouseDown={(e) => e.stopPropagation()}
                         onChange={(e) =>
                           updateItemDirection(it.id, e.target.value as TransitionDirection)
                         }
@@ -673,6 +884,12 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
             })}
           </div>
 
+          {durationError && (
+            <div className="rounded-lg border border-rose-500/50 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+              {durationError}
+            </div>
+          )}
+
           <button
             type="submit"
             className="w-full rounded-lg bg-indigo-600 hover:bg-indigo-500 py-2 text-sm font-semibold text-white"
@@ -681,7 +898,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
           </button>
         </form>
 
-        {/* Right Column: Searchable Media Picker + Web URL + Existing Playlists */}
+        {/* Right Column: Searchable Media Picker (only during editing/creation) + Existing Playlists */}
         <div className="xl:col-span-5 space-y-6">
           <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 sm:p-5 space-y-3">
             <h3 className="text-sm font-semibold text-white">Libreria Media (Aggiungi a Playlist)</h3>
@@ -823,74 +1040,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
             </div>
           </div>
 
-          {/* Existing Playlists */}
-          <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 sm:p-5 space-y-3">
-            <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-              <ListVideo className="w-4 h-4 text-indigo-400" />
-              Playlist Esistenti ({playlists.length})
-            </h3>
-            {playlists.map((pl) => {
-              const previewLabels = pl.items
-                .slice(0, 3)
-                .map((it) => resolveItemLabel(it))
-                .join(' → ');
-              const defTr =
-                pl.default_transition ||
-                pl.items.find((it) => it.transition)?.transition ||
-                'fade';
-              const customCount = pl.items.filter((it) => it.transition_override).length;
-              const cycleMs = pl.items.reduce((acc, it) => acc + (it.duration_ms || 0), 0);
-
-              return (
-                <div
-                  key={pl.id}
-                  className={`flex items-center justify-between gap-3 rounded-xl border p-3 ${
-                    editingId === pl.id
-                      ? 'border-amber-500/50 bg-amber-500/10'
-                      : 'border-slate-800 bg-slate-950/60'
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <div className="font-semibold text-sm text-white truncate">{pl.name}</div>
-                    <div className="text-xs text-slate-400">
-                      {pl.items.length} elementi ({formatDuration(cycleMs)}) •{' '}
-                      {pl.sync_enabled ? 'Sync NTP/Epoch Attivo' : 'Loop Sequenziale'} •{' '}
-                      Transizione: {transitionLabel(defTr)}
-                      {customCount > 0 ? ` (+${customCount} personalizzate)` : ''}
-                    </div>
-                    {previewLabels && (
-                      <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                        {previewLabels}
-                        {pl.items.length > 3 ? ` (+${pl.items.length - 3})` : ''}
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => startEdit(pl)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-700 hover:border-indigo-500 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-200"
-                    >
-                      <Pencil className="w-3.5 h-3.5 text-indigo-400" />
-                      Modifica
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Elimina playlist ${pl.name}`}
-                      onClick={async () => {
-                        if (editingId === pl.id) cancelEdit();
-                        await api.deletePlaylist(pl.id);
-                        await onRefresh();
-                      }}
-                      className="rounded p-1.5 text-slate-500 hover:text-rose-400"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+          {existingPlaylistsCard}
         </div>
       </div>
     </div>
