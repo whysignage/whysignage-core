@@ -1,7 +1,149 @@
 @import "tailwindcss";
 
+@theme {
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Obsidian Broadcast Control Room neutral ramp */
+  --color-slate-950: #0a0c10;
+  --color-slate-900: #131821;
+  --color-slate-800: #222938;
+  --color-slate-700: #313b50;
+  --color-slate-600: #475569;
+  --color-slate-500: #8794a8;
+  --color-slate-400: #a4b0c2;
+  --color-slate-300: #cbd5e1;
+
+  /* Precision Broadcast Blue replacing generic violet/indigo AI slop (WCAG AA >= 5.17:1) */
+  --color-indigo-950: #101b33;
+  --color-indigo-900: #172554;
+  --color-indigo-600: #2563eb;
+  --color-indigo-500: #1d4ed8;
+  --color-indigo-400: #60a5fa;
+  --color-indigo-300: #93c5fd;
+  --color-indigo-200: #bfdbfe;
+}
+
+:root {
+  color-scheme: dark;
+  --ws-canvas: #0a0c10;
+  --ws-chrome: #0f1218;
+  --ws-panel: #131821;
+  --ws-elevated: #1b2230;
+  --ws-recessed: #0c0f15;
+  --ws-border: #222938;
+  --ws-border-strong: #313b50;
+  --ws-accent: #2563eb;
+  --ws-accent-hover: #1d4ed8;
+}
+
 @layer base {
-  body {
-    font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
+  html {
+    background-color: var(--ws-canvas);
+    color: #f1f5f9;
   }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--ws-canvas);
+    color: #f1f5f9;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    text-wrap: balance;
+    letter-spacing: -0.015em;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  a {
+    text-underline-offset: 3px;
+  }
+
+  ::selection {
+    background-color: rgba(37, 99, 235, 0.34);
+    color: #ffffff;
+  }
+
+  input,
+  textarea,
+  select {
+    caret-color: #60a5fa;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  select:not(:disabled) {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid #60a5fa;
+    outline-offset: 2px;
+  }
+
+  * {
+    scrollbar-color: #2b3447 #0a0c10;
+    scrollbar-width: thin;
+  }
+
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: #0a0c10;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: #2b3447;
+    border-radius: 9999px;
+    border: 2px solid #0a0c10;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: #3d4a63;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+.ws-chrome {
+  background-color: rgba(15, 18, 24, 0.94);
+  border-color: var(--ws-border);
+}
+
+.ws-panel {
+  background-color: var(--ws-panel);
+  border-color: var(--ws-border);
+}
+
+.ws-studio-grid {
+  background-color: var(--ws-canvas);
+  background-image: radial-gradient(
+    ellipse 65% 45% at 50% 0%,
+    rgba(37, 99, 235, 0.08),
+    transparent 65%
+  );
+}
+
+.ws-kpi-num {
+  font-variant-numeric: tabular-nums;
 }

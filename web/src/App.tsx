@@ -302,58 +302,107 @@ const AppInner: React.FC = () => {
 
   const isEasy = workspace?.ui_mode === 'easy';
 
-  const navItems: Array<{ id: Tab; label: string; icon: React.ReactNode }> = isEasy
+  type NavItem = { id: Tab; label: string; icon: React.ReactNode };
+  const navGroups: Array<{ group: string; items: NavItem[] }> = isEasy
     ? [
-        { id: 'easy', label: t('nav.easy'), icon: <Sparkles className="w-4 h-4" /> },
-        { id: 'devices', label: t('nav.devices'), icon: <Monitor className="w-4 h-4" /> },
-        { id: 'playlists', label: t('nav.playlists'), icon: <ListVideo className="w-4 h-4" /> },
-        { id: 'media', label: t('nav.media'), icon: <Film className="w-4 h-4" /> },
+        {
+          group: 'Flusso Rapido',
+          items: [
+            { id: 'easy', label: t('nav.easy'), icon: <Sparkles className="w-4 h-4" /> },
+            { id: 'devices', label: t('nav.devices'), icon: <Monitor className="w-4 h-4" /> },
+            { id: 'playlists', label: t('nav.playlists'), icon: <ListVideo className="w-4 h-4" /> },
+            { id: 'media', label: t('nav.media'), icon: <Film className="w-4 h-4" /> },
+          ],
+        },
       ]
     : [
-        { id: 'overview', label: t('nav.overview'), icon: <LayoutDashboard className="w-4 h-4" /> },
-        { id: 'devices', label: t('nav.devices'), icon: <Monitor className="w-4 h-4" /> },
-        { id: 'map', label: t('nav.map'), icon: <MapPin className="w-4 h-4" /> },
-        { id: 'templates', label: t('nav.templates'), icon: <LayoutTemplate className="w-4 h-4" /> },
-        { id: 'playlists', label: t('nav.playlists'), icon: <ListVideo className="w-4 h-4" /> },
-        { id: 'overrides', label: t('nav.overrides'), icon: <Clock className="w-4 h-4" /> },
-        { id: 'media', label: t('nav.media'), icon: <Film className="w-4 h-4" /> },
-        { id: 'governance', label: t('nav.governance'), icon: <Shield className="w-4 h-4" /> },
-        { id: 'plugins', label: t('nav.plugins'), icon: <Package className="w-4 h-4" /> },
-        { id: 'wayfinder', label: t('nav.wayfinder'), icon: <Compass className="w-4 h-4" /> },
-        { id: 'triggers', label: t('nav.triggers'), icon: <Zap className="w-4 h-4" /> },
-        { id: 'videowall', label: t('nav.videowall'), icon: <Grid className="w-4 h-4" /> },
-        { id: 'enterprise', label: t('nav.enterprise'), icon: <Building2 className="w-4 h-4" /> },
-        { id: 'analytics', label: t('nav.analytics'), icon: <BarChart3 className="w-4 h-4" /> },
+        {
+          group: 'Operatività',
+          items: [
+            { id: 'overview', label: t('nav.overview'), icon: <LayoutDashboard className="w-4 h-4" /> },
+            { id: 'devices', label: t('nav.devices'), icon: <Monitor className="w-4 h-4" /> },
+            { id: 'map', label: t('nav.map'), icon: <MapPin className="w-4 h-4" /> },
+          ],
+        },
+        {
+          group: 'Contenuti',
+          items: [
+            { id: 'media', label: t('nav.media'), icon: <Film className="w-4 h-4" /> },
+            { id: 'playlists', label: t('nav.playlists'), icon: <ListVideo className="w-4 h-4" /> },
+            { id: 'templates', label: t('nav.templates'), icon: <LayoutTemplate className="w-4 h-4" /> },
+            { id: 'overrides', label: t('nav.overrides'), icon: <Clock className="w-4 h-4" /> },
+          ],
+        },
+        {
+          group: 'Moduli',
+          items: [
+            { id: 'wayfinder', label: t('nav.wayfinder'), icon: <Compass className="w-4 h-4" /> },
+            { id: 'videowall', label: t('nav.videowall'), icon: <Grid className="w-4 h-4" /> },
+            { id: 'triggers', label: t('nav.triggers'), icon: <Zap className="w-4 h-4" /> },
+            { id: 'plugins', label: t('nav.plugins'), icon: <Package className="w-4 h-4" /> },
+          ],
+        },
+        {
+          group: 'Sistema',
+          items: [
+            { id: 'analytics', label: t('nav.analytics'), icon: <BarChart3 className="w-4 h-4" /> },
+            { id: 'governance', label: t('nav.governance'), icon: <Shield className="w-4 h-4" /> },
+            { id: 'enterprise', label: t('nav.enterprise'), icon: <Building2 className="w-4 h-4" /> },
+          ],
+        },
       ];
+
+  const navItems = navGroups.flatMap((g) => g.items);
+  const activeNavItem = navItems.find((item) => item.id === tab);
+  const approvedDevicesCount = devices.filter((d) => d.pairing_status === 'approved').length;
+  const onlineDevicesCount = devices.filter(
+    (d) => d.pairing_status === 'approved' && d.status === 'online'
+  ).length;
+  const pendingDevicesCount = devices.filter((d) => d.pairing_status === 'pending').length;
+
+  const customPrimaryColor =
+    branding?.primary_color && branding.primary_color.toLowerCase() !== '#6366f1'
+      ? branding.primary_color
+      : undefined;
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
-      <header className="sticky top-0 z-30 border-b border-slate-800 bg-slate-950/90 backdrop-blur px-4 lg:px-6 py-3">
+      <header className="sticky top-0 z-30 border-b ws-chrome backdrop-blur-md px-4 lg:px-6 py-2.5">
         <div className="w-full flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <div
-              className="h-9 w-9 rounded-lg bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400"
-              style={branding?.primary_color ? { borderColor: branding.primary_color, color: branding.primary_color } : undefined}
+              className="h-9 w-9 rounded-lg bg-blue-600/15 border border-blue-500/35 flex items-center justify-center text-blue-400 shrink-0"
+              style={customPrimaryColor ? { borderColor: customPrimaryColor, color: customPrimaryColor } : undefined}
             >
-              <Monitor className="w-5 h-5" />
+              <Monitor className="w-4.5 h-4.5" />
             </div>
-            <div>
-              <div className="font-bold text-sm sm:text-base text-white leading-tight">
+            <div className="min-w-0">
+              <div className="font-semibold text-sm sm:text-base text-white leading-tight truncate">
                 {branding?.brand_name && branding.brand_name !== 'WhySignage' ? branding.brand_name : workspace?.name || 'WhySignage'}
               </div>
-              <div className="flex items-center gap-2 text-[11px] text-slate-400">
-                <span className={`h-2 w-2 rounded-full ${wsLive ? 'bg-emerald-400' : 'bg-amber-400'}`} />
-                <span className="font-mono">{workspace?.server_id}</span>
+              <div className="flex items-center gap-2 text-[11px] text-slate-400 mt-0.5">
+                <span className="inline-flex items-center gap-1.5 font-medium">
+                  <span className={`h-2 w-2 rounded-full ${wsLive ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                  <span className={wsLive ? 'text-emerald-300' : 'text-amber-300'}>
+                    {wsLive ? 'Live' : 'Offline'}
+                  </span>
+                </span>
+                {workspace?.server_id && (
+                  <>
+                    <span className="text-slate-600">•</span>
+                    <span className="font-mono text-slate-400 truncate">{workspace.server_id}</span>
+                  </>
+                )}
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <select
               aria-label="Language"
               value={locale}
               onChange={(e) => setLocale(e.target.value as LocaleCode)}
-              className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs font-semibold text-slate-200"
+              className="rounded-lg border border-slate-700 bg-[#0c0f15] px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-600 transition-colors"
             >
               <option value="it">IT</option>
               <option value="en">EN</option>
@@ -362,9 +411,9 @@ const AppInner: React.FC = () => {
 
             <button
               onClick={toggleUIMode}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:border-indigo-500 px-3 py-1.5 text-xs font-semibold text-slate-200"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[#131821] hover:border-blue-500/60 hover:bg-[#1b2230] px-3 py-1.5 text-xs font-semibold text-slate-100 transition-colors"
             >
-              {isEasy ? <Wrench className="w-3.5 h-3.5 text-indigo-400" /> : <Sparkles className="w-3.5 h-3.5 text-emerald-400" />}
+              {isEasy ? <Wrench className="w-3.5 h-3.5 text-blue-400" /> : <Sparkles className="w-3.5 h-3.5 text-emerald-400" />}
               {isEasy ? t('mode.toPro') : t('mode.toEasy')}
             </button>
 
@@ -374,8 +423,9 @@ const AppInner: React.FC = () => {
                 setStoredToken(null);
                 setAuthenticated(false);
               }}
-              className="rounded-lg border border-slate-800 hover:border-slate-700 p-2 text-slate-400 hover:text-white"
+              className="rounded-lg border border-slate-800 bg-[#0c0f15] hover:border-slate-700 hover:text-white p-2 text-slate-400 transition-colors"
               title={t('auth.signOut')}
+              aria-label={t('auth.signOut')}
             >
               <LogOut className="w-4 h-4" />
             </button>
@@ -383,25 +433,65 @@ const AppInner: React.FC = () => {
         </div>
       </header>
 
-      <div className="flex-1 w-full flex flex-col md:flex-row gap-6 px-4 lg:px-6 py-4 pb-24 md:pb-8">
-        <aside className="hidden md:flex flex-col w-56 shrink-0 gap-1">
-          {navItems.map((item) => (
-            <button
-              key={item.id}
-              onClick={() => setTab(item.id)}
-              className={`flex items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-sm font-medium transition ${
-                tab === item.id
-                  ? 'bg-indigo-600 text-white'
-                  : 'text-slate-400 hover:bg-slate-900 hover:text-white'
-              }`}
-            >
-              {item.icon}
-              {item.label}
-            </button>
+      <div className="flex-1 w-full flex flex-col md:flex-row gap-6 px-4 lg:px-6 py-5 pb-24 md:pb-8">
+        <aside className="hidden md:flex flex-col w-56 shrink-0 gap-4">
+          {navGroups.map((grp) => (
+            <div key={grp.group} className="space-y-1">
+              {!isEasy && (
+                <div className="px-3 pb-1 text-[11px] font-semibold text-slate-500">
+                  {grp.group}
+                </div>
+              )}
+              {grp.items.map((item) => {
+                const active = tab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => setTab(item.id)}
+                    aria-current={active ? 'page' : undefined}
+                    className={`w-full flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                      active
+                        ? 'bg-blue-600/15 text-white border border-blue-500/40'
+                        : 'text-slate-400 border border-transparent hover:bg-[#131821] hover:text-slate-100'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0 truncate">
+                      <span className={active ? 'text-blue-400' : 'text-slate-400'}>
+                        {item.icon}
+                      </span>
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {item.id === 'devices' && pendingDevicesCount > 0 && (
+                      <span className="rounded-full bg-amber-500/20 border border-amber-500/40 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 ws-kpi-num">
+                        {pendingDevicesCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
           ))}
         </aside>
 
-        <main className="flex-1 min-w-0">
+        <main className="flex-1 min-w-0 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-3 border-b border-slate-800/80">
+            <h1 className="text-lg sm:text-xl font-semibold text-white tracking-tight">
+              {activeNavItem?.label || 'WhySignage'}
+            </h1>
+            <div className="flex items-center gap-2 text-xs text-slate-400 ws-kpi-num">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-800 bg-[#131821] px-2.5 py-1">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                <span>
+                  {onlineDevicesCount}/{approvedDevicesCount} schermi online
+                </span>
+              </span>
+              {pendingDevicesCount > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-amber-300 font-medium">
+                  {pendingDevicesCount} in attesa
+                </span>
+              )}
+            </div>
+          </div>
           {tab === 'easy' && (
             <EasyModeView devices={devices} media={media} onRefresh={refreshAll} onNotify={notify} />
           )}
@@ -515,7 +605,11 @@ const AppInner: React.FC = () => {
       </nav>
 
       {toast && (
-        <div className="fixed bottom-16 md:bottom-6 right-4 z-50 rounded-xl border border-indigo-500/40 bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white shadow-2xl">
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-16 md:bottom-6 right-4 z-50 rounded-xl border border-blue-500/40 bg-[#131821] px-4 py-2.5 text-xs font-semibold text-white shadow-2xl"
+        >
           {toast}
         </div>
       )}

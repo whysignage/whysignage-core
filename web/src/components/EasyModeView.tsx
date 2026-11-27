@@ -185,8 +185,8 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 sm:p-6">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
+      <div className="rounded-2xl border border-slate-800 bg-[#131821] p-5 sm:p-6">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-5 mb-6 border-b border-slate-800/80">
           <div>
             <span className="inline-flex items-center rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-medium text-emerald-300 border border-emerald-500/30">
               Modalità Rapida (Easy Mode)
@@ -194,15 +194,15 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
             <h2 className="text-xl font-bold text-white mt-2">Pubblica in 3 Semplici Passi</h2>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center rounded-xl border border-slate-800 bg-[#0c0f15] p-1 gap-1">
             {[1, 2, 3].map((n) => (
               <button
                 key={n}
                 onClick={() => setStep(n as 1 | 2 | 3)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ws-kpi-num ${
                   step === n
-                    ? 'bg-indigo-600 text-white'
-                    : 'bg-slate-800 text-slate-400 hover:text-white'
+                    ? 'bg-[#2563eb] text-white'
+                    : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
                 }`}
               >
                 Passo {n}
@@ -222,10 +222,10 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
                 <button
                   key={p.id}
                   onClick={() => setPreset(p)}
-                  className={`text-left rounded-xl border p-4 transition ${
+                  className={`text-left rounded-xl border p-4 transition-colors ${
                     preset.id === p.id
-                      ? 'border-indigo-500 bg-indigo-500/10'
-                      : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                      ? 'border-blue-500 bg-blue-500/10'
+                      : 'border-slate-800 bg-[#0c0f15] hover:border-slate-700'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2 mb-2">

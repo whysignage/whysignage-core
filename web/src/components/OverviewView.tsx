@@ -1,5 +1,14 @@
-import React from 'react';
-import { AlertTriangle, CheckCircle2, Clock, MonitorOff, ShieldAlert } from 'lucide-react';
+import React, { useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  MonitorOff,
+  ShieldAlert,
+} from 'lucide-react';
 import type { AuditLog, Device, Workspace } from '../types';
 
 interface OverviewViewProps {
@@ -15,93 +24,190 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   auditLogs,
   onGoDevices,
 }) => {
-  const online = devices.filter((d) => d.pairing_status === 'approved' && d.status === 'online').length;
-  const offline = devices.filter((d) => d.pairing_status === 'approved' && d.status === 'offline').length;
+  const [copiedId, setCopiedId] = useState(false);
+
+  const approvedCount = devices.filter((d) => d.pairing_status === 'approved').length;
+  const online = devices.filter(
+    (d) => d.pairing_status === 'approved' && d.status === 'online'
+  ).length;
+  const offline = devices.filter(
+    (d) => d.pairing_status === 'approved' && d.status === 'offline'
+  ).length;
   const pending = devices.filter((d) => d.pairing_status === 'pending').length;
   const tamper = devices.filter((d) => d.status === 'tamper_alert').length;
 
+  const copyServerId = () => {
+    if (!workspace?.server_id) return;
+    navigator.clipboard?.writeText(workspace.server_id);
+    setCopiedId(true);
+    setTimeout(() => setCopiedId(false), 1800);
+  };
+
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-          <div className="flex items-center justify-between text-xs text-slate-400">
+      {/* Unified Operational Telemetry Strip */}
+      <section
+        aria-label="Stato flotta"
+        className="rounded-2xl border border-slate-800 bg-[#131821] overflow-hidden grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-800/80"
+      >
+        <div className="p-5 flex flex-col justify-between gap-3">
+          <div className="flex items-center justify-between text-xs font-medium text-slate-400">
             <span>Schermi Online</span>
             <CheckCircle2 className="w-4 h-4 text-emerald-400" />
           </div>
-          <div className="text-2xl font-bold text-white mt-2">{online}</div>
+          <div>
+            <div className="text-3xl font-bold tracking-tight text-white ws-kpi-num">
+              {online}
+            </div>
+            <div className="text-[11px] text-slate-500 mt-1 ws-kpi-num">
+              su {approvedCount} abbinati
+            </div>
+          </div>
         </div>
 
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-          <div className="flex items-center justify-between text-xs text-slate-400">
+        <div className="p-5 flex flex-col justify-between gap-3">
+          <div className="flex items-center justify-between text-xs font-medium text-slate-400">
             <span>Schermi Offline</span>
-            <MonitorOff className="w-4 h-4 text-slate-400" />
+            <MonitorOff className={`w-4 h-4 ${offline > 0 ? 'text-amber-400' : 'text-slate-500'}`} />
           </div>
-          <div className="text-2xl font-bold text-white mt-2">{offline}</div>
+          <div>
+            <div className="text-3xl font-bold tracking-tight text-white ws-kpi-num">
+              {offline}
+            </div>
+            <div className="text-[11px] text-slate-500 mt-1">
+              {offline === 0 ? 'Tutti raggiungibili' : 'Verifica connessione player'}
+            </div>
+          </div>
         </div>
 
         <button
+          type="button"
           onClick={onGoDevices}
-          className="text-left rounded-xl border border-slate-800 hover:border-amber-500/40 bg-slate-900/70 p-4 transition"
+          className="text-left p-5 flex flex-col justify-between gap-3 hover:bg-slate-800/35 transition-colors"
         >
-          <div className="flex items-center justify-between text-xs text-slate-400">
+          <div className="flex items-center justify-between text-xs font-medium text-slate-400">
             <span>In Attesa Approvazione</span>
-            <Clock className="w-4 h-4 text-amber-400" />
+            <Clock className={`w-4 h-4 ${pending > 0 ? 'text-amber-400' : 'text-slate-500'}`} />
           </div>
-          <div className="text-2xl font-bold text-amber-300 mt-2">{pending}</div>
+          <div>
+            <div
+              className={`text-3xl font-bold tracking-tight ws-kpi-num ${
+                pending > 0 ? 'text-amber-300' : 'text-white'
+              }`}
+            >
+              {pending}
+            </div>
+            <div className="text-[11px] text-blue-400 mt-1 inline-flex items-center gap-1">
+              <span>{pending > 0 ? 'Apri coda abbinamento' : 'Nessuna richiesta'}</span>
+              {pending > 0 && <ArrowRight className="w-3 h-3" />}
+            </div>
+          </div>
         </button>
 
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-          <div className="flex items-center justify-between text-xs text-slate-400">
+        <div
+          className={`p-5 flex flex-col justify-between gap-3 ${
+            tamper > 0 ? 'bg-rose-500/5' : ''
+          }`}
+        >
+          <div className="flex items-center justify-between text-xs font-medium text-slate-400">
             <span>Allarmi Integrità</span>
-            <ShieldAlert className={`w-4 h-4 ${tamper > 0 ? 'text-rose-400' : 'text-slate-500'}`} />
+            <ShieldAlert
+              className={`w-4 h-4 ${tamper > 0 ? 'text-rose-400' : 'text-slate-500'}`}
+            />
           </div>
-          <div className={`text-2xl font-bold mt-2 ${tamper > 0 ? 'text-rose-400' : 'text-white'}`}>
-            {tamper}
+          <div>
+            <div
+              className={`text-3xl font-bold tracking-tight ws-kpi-num ${
+                tamper > 0 ? 'text-rose-400' : 'text-white'
+              }`}
+            >
+              {tamper}
+            </div>
+            <div className="text-[11px] text-slate-500 mt-1">
+              {tamper > 0 ? 'Auto-ripristino attivo' : 'Firma e cache integre'}
+            </div>
           </div>
         </div>
-      </div>
+      </section>
 
       {workspace && (
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div>
-            <div className="text-xs text-slate-400">Server ID Univoco (Zero-Config Tunnel)</div>
-            <div className="font-mono text-base font-bold text-indigo-300">{workspace.server_id}</div>
+        <section className="rounded-2xl border border-slate-800 bg-[#131821] px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="space-y-1">
+            <div className="text-xs font-medium text-slate-400">
+              Server ID Univoco (Zero-Config Tunnel)
+            </div>
+            <div className="flex items-center gap-2.5">
+              <span className="font-mono text-base font-semibold text-white tracking-tight">
+                {workspace.server_id}
+              </span>
+              <button
+                type="button"
+                onClick={copyServerId}
+                className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-[#0c0f15] hover:border-slate-600 px-2 py-1 text-[11px] font-medium text-slate-300 transition-colors"
+                title="Copia Server ID"
+              >
+                {copiedId ? (
+                  <>
+                    <Check className="w-3 h-3 text-emerald-400" />
+                    <span>Copiato</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3 h-3" />
+                    <span>Copia</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
           <button
+            type="button"
             onClick={onGoDevices}
-            className="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-4 py-2 text-xs font-semibold text-white"
+            className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#2563eb] hover:bg-[#1d4ed8] px-4 py-2 text-xs font-semibold text-white transition-colors"
           >
-            Gestisci Abbinamento Zero-Trust
+            <span>Gestisci Abbinamento Zero-Trust</span>
+            <ArrowRight className="w-3.5 h-3.5" />
           </button>
-        </div>
+        </section>
       )}
 
-      <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-        <h3 className="text-sm font-semibold text-white mb-3">Audit Log di Sicurezza Recenti</h3>
+      <section className="rounded-2xl border border-slate-800 bg-[#131821] overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-slate-800/80 flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-white">Audit Log di Sicurezza Recenti</h3>
+          <span className="text-[11px] font-mono text-slate-500 ws-kpi-num">
+            {auditLogs.length} eventi
+          </span>
+        </div>
         {auditLogs.length === 0 ? (
-          <p className="text-xs text-slate-400">Nessun evento registrato.</p>
+          <p className="px-5 py-6 text-xs text-slate-400">Nessun evento registrato.</p>
         ) : (
-          <div className="space-y-2 max-h-80 overflow-y-auto">
+          <div className="divide-y divide-slate-800/70 max-h-80 overflow-y-auto">
             {auditLogs.map((log) => (
               <div
                 key={log.id}
-                className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 rounded-lg border border-slate-800/80 bg-slate-950/60 px-3 py-2 text-xs"
+                className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 px-5 py-2.5 text-xs hover:bg-slate-800/25 transition-colors"
               >
-                <div className="flex items-center gap-2">
-                  {log.severity === 'critical' && (
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {log.severity === 'critical' ? (
                     <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                  ) : (
+                    <span className="h-1.5 w-1.5 rounded-full bg-slate-600 shrink-0" />
                   )}
-                  <span className="font-mono font-semibold text-slate-200">{log.action}</span>
-                  <span className="text-slate-400">
+                  <span className="font-mono font-medium text-slate-200 truncate">
+                    {log.action}
+                  </span>
+                  <span className="text-slate-400 truncate">
                     ({log.target_type}: {log.target_id || '-'})
                   </span>
                 </div>
-                <span className="text-slate-500 font-mono">{log.created_at}</span>
+                <span className="text-slate-500 font-mono ws-kpi-num shrink-0">
+                  {log.created_at}
+                </span>
               </div>
             ))}
           </div>
         )}
-      </div>
+      </section>
     </div>
   );
 };

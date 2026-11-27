@@ -122,11 +122,11 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
       {/* Server ID & Pairing Lock Mode */}
       {workspace && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <div className="lg:col-span-2 rounded-xl border border-slate-800 bg-slate-900/70 p-4 sm:p-5 flex flex-col sm:flex-row gap-4 justify-between">
-            <div className="space-y-2">
-              <div className="text-xs font-semibold uppercase tracking-wider text-indigo-400">
+          <div className="lg:col-span-2 rounded-2xl border border-slate-800 bg-[#131821] p-5 flex flex-col sm:flex-row gap-4 justify-between">
+            <div className="space-y-2.5">
+              <h3 className="text-sm font-semibold text-white">
                 Onboarding Zero-Config
-              </div>
+              </h3>
               <div className="flex items-center gap-2">
                 <span className="font-mono text-xl font-bold text-white">{workspace.server_id}</span>
                 <button
@@ -134,23 +134,23 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                     navigator.clipboard?.writeText(workspace.server_id);
                     onNotify('Server ID copiato');
                   }}
-                  className="rounded-md bg-slate-800 hover:bg-slate-700 p-1.5 text-slate-300"
+                  className="rounded-md border border-slate-700 bg-[#0c0f15] hover:border-slate-600 p-1.5 text-slate-300 transition-colors"
                   title="Copia Server ID"
                 >
                   <Copy className="w-4 h-4" />
                 </button>
               </div>
-              <p className="text-xs text-slate-400 max-w-md">
+              <p className="text-xs text-slate-400 max-w-md leading-relaxed">
                 Inserisci questo Server ID nell&apos;app player (o inquadra il QR). Conoscere il Server ID
                 non espone alcun dato finché non confermi il codice visualizzato sullo schermo fisico.
               </p>
 
               <div className="pt-2 flex flex-wrap items-center gap-2">
                 <span
-                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ws-kpi-num ${
                     isWindowOpen
                       ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                      : 'bg-slate-800 text-slate-300 border border-slate-700'
+                      : 'bg-[#0c0f15] text-slate-300 border border-slate-700'
                   }`}
                 >
                   {isWindowOpen ? <LockOpen className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
@@ -161,20 +161,20 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
 
                 <button
                   onClick={() => handlePairingWindow(15)}
-                  className="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white"
+                  className="rounded-lg bg-[#2563eb] hover:bg-[#1d4ed8] px-3 py-1.5 text-xs font-semibold text-white transition-colors"
                 >
                   Apri 15 min
                 </button>
                 <button
                   onClick={() => handlePairingWindow(60)}
-                  className="rounded-lg bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-200"
+                  className="rounded-lg border border-slate-700 bg-[#0c0f15] hover:border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors"
                 >
                   Apri 60 min
                 </button>
                 {isWindowOpen && (
                   <button
                     onClick={() => handlePairingWindow(0)}
-                    className="rounded-lg bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 px-3 py-1.5 text-xs font-semibold text-rose-300"
+                    className="rounded-lg bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 px-3 py-1.5 text-xs font-semibold text-rose-300 transition-colors"
                   >
                     Blocca Ora
                   </button>
@@ -185,28 +185,28 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
               </p>
             </div>
 
-            <div className="flex items-center justify-center rounded-xl bg-white p-3 self-start">
+            <div className="flex items-center justify-center rounded-xl bg-white p-3 self-start shrink-0">
               <QRCodeSVG value={`whysignage://pair?server_id=${workspace.server_id}`} size={108} />
             </div>
           </div>
 
-          <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 sm:p-5 flex flex-col justify-between">
+          <div className="rounded-2xl border border-slate-800 bg-[#131821] p-5 flex flex-col justify-between">
             <div>
-              <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+              <h3 className="text-sm font-semibold text-white">
                 Deploy Massivo (Enrollment Token)
-              </div>
-              <p className="text-xs text-slate-400 mt-1">
+              </h3>
+              <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
                 Genera un QR crittografico (128-bit) valido 30 min per installazioni multiple.
               </p>
             </div>
 
             {createdToken && (
-              <div className="my-3 flex items-center gap-3 rounded-lg border border-indigo-500/30 bg-indigo-950/30 p-2.5">
+              <div className="my-3 flex items-center gap-3 rounded-xl border border-blue-500/30 bg-[#0c0f15] p-2.5">
                 <div className="bg-white p-1.5 rounded">
                   <QRCodeSVG value={createdToken.qr_payload} size={64} />
                 </div>
                 <div className="min-w-0">
-                  <div className="text-[11px] text-indigo-300 font-semibold">Token Generato</div>
+                  <div className="text-[11px] text-blue-300 font-semibold">Token Generato</div>
                   <div className="font-mono text-xs text-white truncate">{createdToken.token}</div>
                 </div>
               </div>
@@ -214,9 +214,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
 
             <button
               onClick={handleCreateToken}
-              className="mt-3 inline-flex items-center justify-center gap-2 rounded-lg border border-slate-700 hover:border-indigo-500 bg-slate-950 px-3 py-2 text-xs font-semibold text-white"
+              className="mt-3 inline-flex items-center justify-center gap-2 rounded-lg border border-slate-700 hover:border-blue-500 bg-[#0c0f15] px-3 py-2 text-xs font-semibold text-white transition-colors"
             >
-              <QrCode className="w-4 h-4 text-indigo-400" />
+              <QrCode className="w-4 h-4 text-blue-400" />
               Genera Enrollment QR ({tokens.length} attivi)
             </button>
           </div>
@@ -224,7 +224,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
       )}
 
       {/* Pending Quarantine Queue */}
-      <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 sm:p-5">
+      <div className="rounded-2xl border border-slate-800 bg-[#131821] p-5">
         <h3 className="text-sm font-semibold text-white mb-3">
           Dispositivi in Attesa di Approvazione ({pendingDevices.length})
         </h3>
@@ -279,35 +279,35 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
       </div>
 
       {/* Active & Revoked Fleet */}
-      <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 sm:p-5">
+      <div className="rounded-2xl border border-slate-800 bg-[#131821] p-5">
         <h3 className="text-sm font-semibold text-white mb-3">Flotta Dispositivi ({activeDevices.length})</h3>
         {activeDevices.length === 0 ? (
           <p className="text-xs text-slate-400">Nessun dispositivo abbinato.</p>
         ) : (
-          <div className="space-y-2.5">
+          <div className="space-y-3">
             {activeDevices.map((d) => {
               const badgeColor =
                 d.pairing_status === 'revoked'
-                  ? 'bg-slate-800 text-slate-400'
+                  ? 'bg-slate-800 text-slate-300 border border-slate-700'
                   : d.status === 'tamper_alert'
                   ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
                   : d.status === 'online'
-                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                  : 'bg-amber-500/20 text-amber-300 border border-amber-500/40';
+                  ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35'
+                  : 'bg-amber-500/15 text-amber-300 border border-amber-500/35';
               return (
                 <div
                   key={d.id}
-                  className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5"
+                  className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 rounded-xl border border-slate-800 bg-[#0c0f15] p-4"
                 >
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="font-semibold text-white text-sm">{d.name || d.hostname}</span>
-                      <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${badgeColor}`}>
+                      <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${badgeColor}`}>
                         {d.pairing_status === 'revoked' ? 'REVOCATO' : d.status.toUpperCase()}
                       </span>
                     </div>
-                    <div className="text-xs text-slate-400 mt-1">
-                      {d.os_type} • {d.resolution} • ID: <span className="font-mono">{d.id}</span>
+                    <div className="text-xs text-slate-400 mt-1 ws-kpi-num">
+                      {d.os_type} • {d.resolution} • ID: <span className="font-mono text-slate-300">{d.id}</span>
                     </div>
                   </div>
 
@@ -473,7 +473,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                 </div>
               )}
             {editingCfgDeviceId && (
-              <div className="rounded-xl border border-sky-500/30 bg-slate-950 p-3.5 space-y-3 text-xs">
+              <div className="rounded-2xl border border-sky-500/35 bg-[#131821] p-4 space-y-3 text-xs shadow-lg">
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
                   <label className="block">
                     <span className="text-slate-400">Rotazione Schermo</span>

@@ -35,22 +35,24 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Touch Interaction KPIs */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-          <div className="text-xs text-slate-400">Interazioni Touch Totali</div>
-          <div className="text-2xl font-bold text-white mt-1">
+      <div className="rounded-2xl border border-slate-800 bg-[#131821] overflow-hidden grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-800/80">
+        <div className="p-5">
+          <div className="text-xs font-medium text-slate-400">Interazioni Touch Totali</div>
+          <div className="text-3xl font-bold tracking-tight text-white mt-1.5 ws-kpi-num">
             {interactions?.total_events ?? 0}
           </div>
         </div>
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-          <div className="text-xs text-slate-400">Durata Media Sessione</div>
-          <div className="text-2xl font-bold text-indigo-300 mt-1">
+        <div className="p-5">
+          <div className="text-xs font-medium text-slate-400">Durata Media Sessione</div>
+          <div className="text-3xl font-bold tracking-tight text-white mt-1.5 ws-kpi-num">
             {((interactions?.avg_session_ms ?? 0) / 1000).toFixed(1)}s
           </div>
         </div>
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-          <div className="text-xs text-slate-400">Passaggi Proof-of-Play</div>
-          <div className="text-2xl font-bold text-emerald-300 mt-1">{popRecords.length}</div>
+        <div className="p-5">
+          <div className="text-xs font-medium text-slate-400">Passaggi Proof-of-Play</div>
+          <div className="text-3xl font-bold tracking-tight text-emerald-300 mt-1.5 ws-kpi-num">
+            {popRecords.length}
+          </div>
         </div>
       </div>
 
