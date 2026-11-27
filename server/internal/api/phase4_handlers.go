@@ -68,6 +68,7 @@ func (s *Server) registerPhase4Routes(mux *http.ServeMux) {
 	// Videowall & Bezel Compensation
 	mux.HandleFunc("GET /api/v1/videowalls", s.requirePermission(rbac.PermTemplatesRead, s.handleListVideowalls))
 	mux.HandleFunc("POST /api/v1/videowalls", s.requirePermission(rbac.PermTemplatesWrite, s.handleCreateVideowall))
+	mux.HandleFunc("PUT /api/v1/videowalls/{id}", s.requirePermission(rbac.PermTemplatesWrite, s.handleUpdateVideowall))
 	mux.HandleFunc("GET /api/v1/videowalls/{id}/tiles", s.requirePermission(rbac.PermTemplatesRead, s.handleGetVideowallTiles))
 	mux.HandleFunc("DELETE /api/v1/videowalls/{id}", s.requirePermission(rbac.PermTemplatesWrite, s.handleDeleteVideowall))
 }
@@ -826,10 +827,80 @@ func (s *Server) handleGetVideowallTiles(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]any{"wall": wall, "tiles": tiles})
 }
 
-func (s *Server) handleDeleteVideowall(w http.ResponseWriter, r *http.Request) {
-	if err := s.repo.DeleteVideowall(r.Context(), r.PathValue("id")); err != nil {
+func (s *Server) handleUpdateVideowall(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	prev, err := s.repo.GetVideowall(r.Context(), id)
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "videowall not found")
+		return
+	}
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	var wall videowall.WallLayout
+	if err := json.NewDecoder(r.Body).Decode(&wall); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	wall.ID = id
+	wall.WorkspaceID = claims.WorkspaceID
+	if strings.TrimSpace(wall.Name) == "" {
+		wall.Name = prev.Name
+	}
+	if wall.Rows <= 0 {
+		wall.Rows = prev.Rows
+	}
+	if wall.Cols <= 0 {
+		wall.Cols = prev.Cols
+	}
+	if wall.ScreenWidthMM <= 0 {
+		wall.ScreenWidthMM = prev.ScreenWidthMM
+	}
+	if wall.ScreenHeightMM <= 0 {
+		wall.ScreenHeightMM = prev.ScreenHeightMM
+	}
+	tiles, err := videowall.ComputeAllTiles(wall)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.repo.UpdateVideowall(r.Context(), &wall); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	affected := make(map[string]struct{})
+	for _, devID := range prev.Assignments {
+		if devID != "" {
+			affected[devID] = struct{}{}
+		}
+	}
+	for _, devID := range wall.Assignments {
+		if devID != "" {
+			affected[devID] = struct{}{}
+		}
+	}
+	for devID := range affected {
+		s.hub.SendToDevice(devID, "manifest_update", map[string]string{"videowall_id": wall.ID})
+	}
+	s.hub.BroadcastDashboard("videowall_updated", wall)
+	writeJSON(w, http.StatusOK, map[string]any{"wall": wall, "tiles": tiles})
+}
+
+func (s *Server) handleDeleteVideowall(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	prev, _ := s.repo.GetVideowall(r.Context(), id)
+	if err := s.repo.DeleteVideowall(r.Context(), id); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if prev != nil {
+		for _, devID := range prev.Assignments {
+			if devID != "" {
+				s.hub.SendToDevice(devID, "manifest_update", map[string]string{"videowall_deleted": id})
+			}
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

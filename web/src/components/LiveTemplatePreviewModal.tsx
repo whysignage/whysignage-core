@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Clock,
+  Compass,
   Database,
   Eye,
   EyeOff,
@@ -331,6 +332,12 @@ export const LiveTemplatePreviewModal: React.FC<LiveTemplatePreviewModalProps> =
                   />
                 ) : item.type === 'databound' ? (
                   renderDataBoundPreview(item)
+                ) : item.type === 'wayfinder' ? (
+                  <div className="w-full h-full flex flex-col items-center justify-center p-2 text-center bg-slate-950/90 text-white ws-keep-white">
+                    <Compass className="w-6 h-6 text-sky-400 mb-1" />
+                    <div className="text-xs font-semibold">Mappa Wayfinder Interattiva</div>
+                    <div className="text-[10px] text-slate-300">Navigazione A* Multi-Piano Offline</div>
+                  </div>
                 ) : (
                   <div className="w-full h-full flex flex-col items-center justify-center p-2 text-center bg-slate-950/90 text-white ws-keep-white">
                     {item.type === 'pdf' ? (

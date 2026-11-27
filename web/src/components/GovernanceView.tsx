@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { Bell, CheckCircle, Shield, Trash2, UserPlus, XCircle } from 'lucide-react';
+import { Bell, CheckCircle, Eye, Shield, Trash2, UserPlus, XCircle } from 'lucide-react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
-import type { ApprovalRequest, NotificationWebhook, Role, User } from '../types';
+import type { ApprovalRequest, NotificationWebhook, Role, User, ZoneSpec } from '../types';
 
 interface GovernanceViewProps {
   roles: Role[];
@@ -32,6 +32,7 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
   const [hookName, setHookName] = useState('');
   const [hookUrl, setHookUrl] = useState('');
   const [comments, setComments] = useState<Record<string, string>>({});
+  const [expandedPreview, setExpandedPreview] = useState<Record<string, boolean>>({});
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -89,10 +90,103 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
                         <span className="ml-2 text-xs text-indigo-300">Zona: {ar.zone_id}</span>
                       )}
                     </div>
-                    <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
-                      {ar.status} ({approvedVotes}/{ar.required_approvals})
-                    </span>
+                    <div className="flex items-center gap-2">
+                      {ar.payload_json && ar.payload_json !== '{}' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedPreview((prev) => ({
+                              ...prev,
+                              [ar.id]: !(prev[ar.id] ?? ar.status === 'pending_approval'),
+                            }))
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-[var(--ws-panel)] px-2 py-0.5 text-[11px] text-slate-200 hover:border-blue-500"
+                        >
+                          <Eye className="w-3 h-3 text-blue-400" />
+                          Anteprima Visuale Modifica
+                        </button>
+                      )}
+                      <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
+                        {ar.status} ({approvedVotes}/{ar.required_approvals})
+                      </span>
+                    </div>
                   </div>
+
+                  {(() => {
+                    const isOpen = expandedPreview[ar.id] ?? ar.status === 'pending_approval';
+                    if (!isOpen || !ar.payload_json || ar.payload_json === '{}') return null;
+                    try {
+                      const parsed = JSON.parse(ar.payload_json) as {
+                        name?: string;
+                        width?: number;
+                        height?: number;
+                        zones?: ZoneSpec[];
+                        items?: Array<{ id: string; type: string; duration_ms: number }>;
+                      };
+                      if (Array.isArray(parsed.zones) && parsed.zones.length > 0) {
+                        const sorted = [...parsed.zones].sort((a, b) => a.z_index - b.z_index);
+                        return (
+                          <div className="rounded-lg border border-slate-800 bg-[var(--ws-panel)] p-2.5 space-y-2 text-xs">
+                            <div className="text-[11px] text-slate-300 font-semibold">
+                              Proposta Layout: {parsed.name || ar.resource_id} ({parsed.width || 1920}x{parsed.height || 1080})
+                            </div>
+                            <div
+                              className="relative w-full max-w-sm rounded border border-slate-700 bg-black ws-keep-white overflow-hidden"
+                              style={{ aspectRatio: `${parsed.width || 1920} / ${parsed.height || 1080}` }}
+                            >
+                              {sorted.map((z) => (
+                                <div
+                                  key={z.id}
+                                  style={{
+                                    left: `${z.x * 100}%`,
+                                    top: `${z.y * 100}%`,
+                                    width: `${z.w * 100}%`,
+                                    height: `${z.h * 100}%`,
+                                    zIndex: z.z_index,
+                                  }}
+                                  className="absolute border border-sky-400/70 bg-blue-600/25 flex flex-col items-center justify-center p-1 text-center"
+                                >
+                                  <span className="text-[10px] font-semibold text-white truncate max-w-full">
+                                    {z.name}
+                                  </span>
+                                  <span className="text-[9px] text-slate-300">
+                                    Z:{z.z_index} • {z.interactive ? 'Touch' : 'Passivo'}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      }
+                      if (Array.isArray(parsed.items) && parsed.items.length > 0) {
+                        return (
+                          <div className="rounded-lg border border-slate-800 bg-[var(--ws-panel)] p-2.5 text-[11px] text-slate-300">
+                            Proposta Playlist: {parsed.name || ar.resource_id} ({parsed.items.length} elementi)
+                          </div>
+                        );
+                      }
+                    } catch {
+                      return null;
+                    }
+                    return null;
+                  })()}
+
+                  {ar.reviews.length > 0 && (
+                    <div className="space-y-1 pt-1 border-t border-slate-800/70 text-[11px]">
+                      {ar.reviews.map((rev) => (
+                        <div key={rev.id} className="flex items-center justify-between text-slate-400">
+                          <span>
+                            <strong className={rev.decision === 'approved' ? 'text-emerald-400' : 'text-rose-400'}>
+                              {rev.decision}
+                            </strong>{' '}
+                            da {rev.reviewer_id}
+                            {rev.comment ? ` — "${rev.comment}"` : ''}
+                          </span>
+                          <span className="font-mono text-[10px]">{rev.created_at?.slice(0, 16)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
 
                   {ar.status === 'pending_approval' && (
                     <div className="flex flex-col sm:flex-row gap-2">

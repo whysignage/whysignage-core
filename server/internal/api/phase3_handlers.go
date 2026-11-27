@@ -95,6 +95,14 @@ func (s *Server) handleSaveWayfinderBuilding(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if devs, dErr := s.repo.ListDevices(r.Context(), claims.WorkspaceID); dErr == nil {
+		for _, d := range devs {
+			if d.PairingStatus == "approved" {
+				s.hub.SendToDevice(d.ID, "manifest_update", map[string]string{"wayfinder_building_id": rec.ID})
+			}
+		}
+	}
+	s.hub.BroadcastDashboard("wayfinder_updated", rec)
 	writeJSON(w, http.StatusCreated, rec)
 }
 
@@ -130,6 +138,14 @@ func (s *Server) handleUpdateWayfinderBuilding(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if devs, dErr := s.repo.ListDevices(r.Context(), claims.WorkspaceID); dErr == nil {
+		for _, d := range devs {
+			if d.PairingStatus == "approved" {
+				s.hub.SendToDevice(d.ID, "manifest_update", map[string]string{"wayfinder_building_id": rec.ID})
+			}
+		}
+	}
+	s.hub.BroadcastDashboard("wayfinder_updated", rec)
 	writeJSON(w, http.StatusOK, rec)
 }
 

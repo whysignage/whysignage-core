@@ -20,6 +20,8 @@ import (
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
 	"github.com/whysignage/whysignage-core/pkg/storage"
+	"github.com/whysignage/whysignage-core/pkg/videowall"
+	"github.com/whysignage/whysignage-core/pkg/wayfinder"
 	"github.com/whysignage/whysignage-core/server/internal/db"
 	"github.com/whysignage/whysignage-core/server/internal/notify"
 	"github.com/whysignage/whysignage-core/server/internal/pairing"
@@ -1527,6 +1529,80 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Videowall tile orchestration: match device ID in workspace videowalls
+	var videowallTileSpec *protocol.VideowallTileSpec
+	if walls, vwErr := s.repo.ListVideowalls(r.Context(), wsModel.ID); vwErr == nil {
+		for _, wall := range walls {
+			for key, assignedDevID := range wall.Assignments {
+				if assignedDevID != dev.ID {
+					continue
+				}
+				parts := strings.Split(key, ":")
+				if len(parts) != 2 {
+					continue
+				}
+				rIdx, errR := strconv.Atoi(strings.TrimSpace(parts[0]))
+				cIdx, errC := strconv.Atoi(strings.TrimSpace(parts[1]))
+				if errR != nil || errC != nil {
+					continue
+				}
+				if tile, tileErr := videowall.ComputeTileCrop(wall, rIdx, cIdx); tileErr == nil {
+					videowallTileSpec = &protocol.VideowallTileSpec{
+						WallID:   wall.ID,
+						WallName: wall.Name,
+						Row:      tile.Row,
+						Col:      tile.Col,
+						Rows:     wall.Rows,
+						Cols:     wall.Cols,
+						CropX:    tile.CropX,
+						CropY:    tile.CropY,
+						CropW:    tile.CropW,
+						CropH:    tile.CropH,
+					}
+					if len(tplSpec.Zones) == 0 && wall.PlaylistID != "" {
+						tplSpec = protocol.TemplateSpec{
+							ID:     "vw-tpl-" + wall.ID,
+							Name:   wall.Name,
+							Width:  wall.ScreenWidthPx,
+							Height: wall.ScreenHeightPx,
+							Zones: []protocol.ZoneSpec{
+								{
+									ID:           "vw-main",
+									Name:         wall.Name,
+									X:            0,
+									Y:            0,
+									W:            1,
+									H:            1,
+									ZIndex:       1,
+									AudioEnabled: rIdx == 0 && cIdx == 0,
+									Volume:       80,
+									PlaylistID:   wall.PlaylistID,
+								},
+							},
+						}
+						collectTemplateAssets(tplSpec.Zones)
+					}
+					break
+				}
+			}
+			if videowallTileSpec != nil {
+				break
+			}
+		}
+	}
+
+	// Offline Wayfinder building graphs embedded in manifest
+	var wayfinderBuildings []wayfinder.Building
+	if bldgs, wfErr := s.repo.ListWayfinderBuildings(r.Context(), wsModel.ID); wfErr == nil {
+		for _, b := range bldgs {
+			g := b.Graph
+			if g.ID == "" {
+				g.ID = b.ID
+			}
+			wayfinderBuildings = append(wayfinderBuildings, g)
+		}
+	}
+
 	var extraTemplates []protocol.TemplateSpec
 	var tplSchedules []protocol.TemplateScheduleSpec
 	extraTplSeen := map[string]bool{tplSpec.ID: true}
@@ -1746,9 +1822,11 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		DeviceConfig:      devCfgSpec,
 		BandwidthPolicy:   bwSpec,
 		PowerSchedule:     pwrSpec,
-		Fallback:          fallbackSpec,
-		DataSources:       dataSources,
-		PurgedAssetHashes: purgedAssetHashes,
+		Fallback:           fallbackSpec,
+		DataSources:        dataSources,
+		VideowallTile:      videowallTileSpec,
+		WayfinderBuildings: wayfinderBuildings,
+		PurgedAssetHashes:  purgedAssetHashes,
 		HasLocation:       dev.Lat != nil && dev.Lng != nil,
 	}
 

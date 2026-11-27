@@ -1,45 +1,54 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Check,
+  CheckCircle2,
   Copy,
   Eye,
+  GripVertical,
   Layers,
+  ListVideo,
+  Monitor,
   Plus,
   Redo2,
   Save,
+  Search,
   Send,
+  ShieldCheck,
   Trash2,
   Undo2,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
-import { Group, Layer, Rect, Stage, Text, Transformer } from 'react-konva';
-import type Konva from 'konva';
 import { api } from '../api';
 import type {
   DataBoundSourceRecord,
   Device,
+  DeviceGroup,
   MediaAsset,
   Playlist,
   Role,
   Template,
+  WayfinderBuildingRecord,
   ZoneSpec,
 } from '../types';
 import { LiveTemplatePreviewModal } from './LiveTemplatePreviewModal';
+import { WysiwygZoneCanvas } from './WysiwygZoneCanvas';
 
 interface TemplateEditorViewProps {
   templates: Template[];
   playlists: Playlist[];
   devices: Device[];
+  groups?: DeviceGroup[];
   roles?: Role[];
   media?: MediaAsset[];
   dataSources?: DataBoundSourceRecord[];
+  wayfinderBuildings?: WayfinderBuildingRecord[];
   onRefresh: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
-
-const ZONE_COLORS = ['#4f46e5', '#059669', '#d97706', '#db2777', '#0284c7'];
 
 const ASPECT_PRESETS = [
   { label: '16:9 Landscape (1920x1080)', w: 1920, h: 1080 },
@@ -104,9 +113,11 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
   templates,
   playlists,
   devices,
+  groups = [],
   roles = [],
   media = [],
   dataSources = [],
+  wayfinderBuildings = [],
   onRefresh,
   onNotify,
 }) => {
@@ -146,23 +157,12 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
   const [future, setFuture] = useState<ZoneSpec[][]>([]);
   const [previewOpen, setPreviewOpen] = useState(false);
 
-  const trRef = useRef<Konva.Transformer | null>(null);
-  const shapeRefs = useRef<Record<string, Konva.Group | null>>({});
-
-  // Stage preview dimensions (responsive 16:9 or 9:16 scale)
-  const stageW = canvasDim.width >= canvasDim.height ? 640 : 340;
-  const stageH = Math.round((stageW * canvasDim.height) / canvasDim.width);
-
-  useEffect(() => {
-    const tr = trRef.current;
-    const node = shapeRefs.current[selectedZoneId];
-    if (tr && node) {
-      tr.nodes([node]);
-      tr.getLayer()?.batchDraw();
-    } else if (tr) {
-      tr.nodes([]);
-    }
-  }, [selectedZoneId, zones]);
+  // Playlist dock filter & Targeted publish modal state
+  const [playlistQuery, setPlaylistQuery] = useState('');
+  const [publishModalOpen, setPublishModalOpen] = useState(false);
+  const [targetDeviceIds, setTargetDeviceIds] = useState<string[]>([]);
+  const [targetGroupIds, setTargetGroupIds] = useState<string[]>([]);
+  const [publishing, setPublishing] = useState(false);
 
   const commitZones = (next: ZoneSpec[]) => {
     setHistory((h) => [...h.slice(-25), zones]);
@@ -186,13 +186,61 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
     setZones(next);
   };
 
-  const snap = (val: number) => Math.round(val * 20) / 20; // 5% magnetic snap grid
-
   const selectedZone = zones.find((z) => z.id === selectedZoneId) || null;
+  const approvedDevices = useMemo(
+    () => devices.filter((d) => d.pairing_status === 'approved'),
+    [devices]
+  );
+
+  // Keyboard shortcuts (Ctrl/Cmd+Z, Arrow nudge, Delete)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+        return;
+      }
+      if (!selectedZone) return;
+      const step = e.shiftKey ? 0.05 : 0.01;
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        commitZones(zones.map((z) => (z.id === selectedZone.id ? { ...z, x: Math.max(0, Number((z.x - step).toFixed(3))) } : z)));
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        commitZones(zones.map((z) => (z.id === selectedZone.id ? { ...z, x: Math.min(1 - z.w, Number((z.x + step).toFixed(3))) } : z)));
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        commitZones(zones.map((z) => (z.id === selectedZone.id ? { ...z, y: Math.max(0, Number((z.y - step).toFixed(3))) } : z)));
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        commitZones(zones.map((z) => (z.id === selectedZone.id ? { ...z, y: Math.min(1 - z.h, Number((z.y + step).toFixed(3))) } : z)));
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && zones.length > 1) {
+        e.preventDefault();
+        const next = zones.filter((z) => z.id !== selectedZone.id);
+        commitZones(next);
+        setSelectedZoneId(next[0]?.id || '');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   const updateSelected = (patch: Partial<ZoneSpec>) => {
     if (!selectedZone) return;
     commitZones(zones.map((z) => (z.id === selectedZone.id ? { ...z, ...patch } : z)));
+  };
+
+  const assignPlaylistToZone = (zoneId: string, playlistId: string) => {
+    const pl = playlists.find((p) => p.id === playlistId);
+    commitZones(zones.map((z) => (z.id === zoneId ? { ...z, playlist_id: playlistId } : z)));
+    if (pl) {
+      const targetZone = zones.find((z) => z.id === zoneId);
+      onNotify(`Playlist "${pl.name}" assegnata a "${targetZone?.name || zoneId}"`);
+    }
   };
 
   const addZone = () => {
@@ -229,7 +277,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
     setSelectedZoneId(id);
   };
 
-  const handleSave = async () => {
+  const handleSave = async (): Promise<Template> => {
     const payload = {
       name: name.trim() || 'Layout Senza Nome',
       width: canvasDim.width,
@@ -242,15 +290,54 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
     setEditingId(saved.id);
     await onRefresh();
     onNotify('Template salvato');
+    return saved;
   };
 
-  const handlePublishAll = async () => {
-    await handleSave();
-    const approvedIds = devices.filter((d) => d.pairing_status === 'approved').map((d) => d.id);
-    if (editingId && approvedIds.length > 0) {
-      await api.publish({ template_id: editingId, device_ids: approvedIds });
-      onNotify(`Pubblicato su ${approvedIds.length} schermi`);
+  const openPublishModal = () => {
+    const preselected = editingId
+      ? approvedDevices.filter((d) => d.template_id === editingId).map((d) => d.id)
+      : [];
+    setTargetDeviceIds(preselected.length > 0 ? preselected : approvedDevices.map((d) => d.id));
+    setTargetGroupIds([]);
+    setPublishModalOpen(true);
+  };
+
+  const handleConfirmPublish = async () => {
+    setPublishing(true);
+    try {
+      const saved = await handleSave();
+      const res = await api.publish({
+        template_id: saved.id,
+        device_ids: targetDeviceIds,
+        group_ids: targetGroupIds,
+      });
+      setPublishModalOpen(false);
+      await onRefresh();
+      onNotify(`Template pubblicato su ${res.published.length} schermi`);
+    } finally {
+      setPublishing(false);
     }
+  };
+
+  const handleRequestApproval = async () => {
+    const gated = zones.find((z) => z.approval_policy && z.approval_policy !== 'none');
+    const policy = gated?.approval_policy || 'single';
+    const required = policy === 'quorum' ? 2 : policy === 'unanimous' ? Math.max(2, roles.length) : 1;
+    await api.createApproval({
+      resource_type: 'template',
+      resource_id: editingId || `tpl-draft-${Date.now().toString(36)}`,
+      zone_id: gated?.id,
+      policy,
+      required_approvals: required,
+      payload: {
+        name: name.trim() || 'Layout Senza Nome',
+        width: canvasDim.width,
+        height: canvasDim.height,
+        zones,
+      },
+    });
+    await onRefresh();
+    onNotify('Richiesta di approvazione inviata in Governance');
   };
 
   const loadTemplate = (t: Template) => {
@@ -286,9 +373,15 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
 
   const sortedZones = [...zones].sort((a, b) => a.z_index - b.z_index);
   const layersTopDown = [...sortedZones].reverse();
+  const hasApprovalPolicy = zones.some((z) => z.approval_policy && z.approval_policy !== 'none');
+
+  const filteredPlaylists = useMemo(() => {
+    const q = playlistQuery.trim().toLowerCase();
+    if (!q) return playlists;
+    return playlists.filter((p) => p.name.toLowerCase().includes(q));
+  }, [playlists, playlistQuery]);
 
   const moveZoneLayer = (zoneId: string, deltaVisual: -1 | 1) => {
-    // Visual list is top-to-bottom (highest z_index first); deltaVisual=-1 brings closer to front.
     const idx = layersTopDown.findIndex((z) => z.id === zoneId);
     const targetIdx = idx + deltaVisual;
     if (idx < 0 || targetIdx < 0 || targetIdx >= layersTopDown.length) return;
@@ -305,15 +398,17 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Toolbar */}
-      <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="rounded-xl border border-slate-800 bg-[var(--ws-panel)] p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <input
             type="text"
+            aria-label="Nome Template"
             value={name}
             onChange={(e) => setName(e.target.value)}
             className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm font-semibold text-white"
           />
           <select
+            aria-label="Risoluzione Template"
             value={`${canvasDim.width}x${canvasDim.height}`}
             onChange={(e) => {
               const [w, h] = e.target.value.split('x').map(Number);
@@ -351,6 +446,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
 
         <div className="flex flex-wrap items-center gap-2">
           <button
+            type="button"
             onClick={addZone}
             className="inline-flex items-center gap-1 rounded-lg bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs font-semibold text-white"
           >
@@ -358,6 +454,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
             Zona
           </button>
           <button
+            type="button"
             onClick={duplicateSelected}
             disabled={!selectedZone}
             className="inline-flex items-center gap-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 px-2.5 py-1.5 text-xs text-slate-200"
@@ -366,6 +463,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
             <Copy className="w-3.5 h-3.5" />
           </button>
           <button
+            type="button"
             onClick={undo}
             disabled={history.length === 0}
             className="rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 p-1.5 text-slate-200"
@@ -374,6 +472,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
             <Undo2 className="w-4 h-4" />
           </button>
           <button
+            type="button"
             onClick={redo}
             disabled={future.length === 0}
             className="rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 p-1.5 text-slate-200"
@@ -382,106 +481,148 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
             <Redo2 className="w-4 h-4" />
           </button>
           <button
+            type="button"
             onClick={() => setPreviewOpen(true)}
             className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-200"
           >
             <Eye className="w-3.5 h-3.5" />
             Anteprima
           </button>
+          {hasApprovalPolicy && (
+            <button
+              type="button"
+              onClick={() => void handleRequestApproval()}
+              className="inline-flex items-center gap-1 rounded-lg bg-amber-600 hover:bg-amber-500 px-3 py-1.5 text-xs font-semibold text-white"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              Richiedi Approvazione
+            </button>
+          )}
           <button
-            onClick={handleSave}
+            type="button"
+            onClick={() => void handleSave()}
             className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3.5 py-1.5 text-xs font-semibold text-white"
           >
             <Save className="w-3.5 h-3.5" />
             Salva
           </button>
-          {editingId && (
-            <button
-              onClick={handlePublishAll}
-              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-white"
-            >
-              <Send className="w-3.5 h-3.5" />
-              Pubblica
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={openPublishModal}
+            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-white"
+          >
+            <Send className="w-3.5 h-3.5" />
+            Pubblica
+          </button>
         </div>
       </div>
 
-      {/* Canvas + Inspector */}
+      {/* Main Workspace: WYSIWYG Stage + Playlist Dock + Zone Inspector */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-        <div className="xl:col-span-2 rounded-xl border border-slate-800 bg-slate-900/70 p-4 flex flex-col items-center justify-center overflow-x-auto">
-          <Stage
-            width={stageW}
-            height={stageH}
-            className="border border-slate-700 rounded-lg bg-slate-950 shadow-inner"
-          >
-            <Layer>
-              {sortedZones.map((z, idx) => {
-                const color = ZONE_COLORS[idx % ZONE_COLORS.length];
-                return (
-                  <Group
-                    key={z.id}
-                    ref={(node) => {
-                      shapeRefs.current[z.id] = node;
-                    }}
-                    x={z.x * stageW}
-                    y={z.y * stageH}
-                    width={z.w * stageW}
-                    height={z.h * stageH}
-                    draggable
-                    onClick={() => setSelectedZoneId(z.id)}
-                    onTap={() => setSelectedZoneId(z.id)}
-                    onDragEnd={(e) => {
-                      const nx = Math.max(0, Math.min(1 - z.w, snap(e.target.x() / stageW)));
-                      const ny = Math.max(0, Math.min(1 - z.h, snap(e.target.y() / stageH)));
-                      e.target.position({ x: nx * stageW, y: ny * stageH });
-                      commitZones(zones.map((item) => (item.id === z.id ? { ...item, x: nx, y: ny } : item)));
-                    }}
-                    onTransformEnd={(e) => {
-                      const node = e.target;
-                      const scaleX = node.scaleX();
-                      const scaleY = node.scaleY();
-                      node.scaleX(1);
-                      node.scaleY(1);
-                      const nw = Math.max(0.08, Math.min(1, snap((z.w * stageW * scaleX) / stageW)));
-                      const nh = Math.max(0.08, Math.min(1, snap((z.h * stageH * scaleY) / stageH)));
-                      const nx = Math.max(0, Math.min(1 - nw, snap(node.x() / stageW)));
-                      const ny = Math.max(0, Math.min(1 - nh, snap(node.y() / stageH)));
-                      commitZones(
-                        zones.map((item) =>
-                          item.id === z.id ? { ...item, x: nx, y: ny, w: nw, h: nh } : item
-                        )
-                      );
-                    }}
-                  >
-                    <Rect
-                      width={z.w * stageW}
-                      height={z.h * stageH}
-                      fill={color + '44'}
-                      stroke={selectedZoneId === z.id ? '#ffffff' : color}
-                      strokeWidth={selectedZoneId === z.id ? 2 : 1.5}
-                    />
-                    <Text
-                      text={`${z.name}\n${z.audio_enabled ? `🔊 ${z.volume}%` : '🔇 Muto'} • Z:${z.z_index}`}
-                      x={8}
-                      y={8}
-                      fill="#f8fafc"
-                      fontSize={12}
-                      fontStyle="bold"
-                    />
-                  </Group>
-                );
-              })}
-              <Transformer ref={trRef} rotateEnabled={false} keepRatio={false} />
-            </Layer>
-          </Stage>
-          <p className="text-[11px] text-slate-400 mt-2">
-            Trascina e ridimensiona le zone con snap magnetico al 5%.
-          </p>
+        <div className="xl:col-span-2 space-y-4">
+          <div className="rounded-xl border border-slate-800 bg-[var(--ws-panel)] p-4">
+            <WysiwygZoneCanvas
+              canvasDim={canvasDim}
+              zones={zones}
+              selectedZoneId={selectedZoneId}
+              playlists={playlists}
+              media={media}
+              dataSources={dataSources}
+              wayfinderBuildings={wayfinderBuildings}
+              onSelectZone={setSelectedZoneId}
+              onUpdateZonesLive={setZones}
+              onCommitZones={commitZones}
+              onAssignPlaylistToZone={assignPlaylistToZone}
+            />
+          </div>
+
+          {/* Draggable Playlist Assignment Dock */}
+          <div className="rounded-xl border border-slate-800 bg-[var(--ws-panel)] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                  <ListVideo className="w-4 h-4 text-blue-400" />
+                  Playlist Assegnabili ({playlists.length})
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  Trascina una playlist sopra una zona dello schermo oppure clicca Assegna per la zona selezionata ({selectedZone?.name || 'nessuna'}).
+                </p>
+              </div>
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  aria-label="Cerca playlist dock"
+                  value={playlistQuery}
+                  onChange={(e) => setPlaylistQuery(e.target.value)}
+                  placeholder="Cerca playlist..."
+                  className="rounded-lg border border-slate-700 bg-slate-950 pl-8 pr-2.5 py-1 text-xs text-white"
+                />
+              </div>
+            </div>
+
+            {filteredPlaylists.length === 0 ? (
+              <p className="text-xs text-slate-400">
+                Nessuna playlist disponibile. Creane una nella scheda Playlist.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {filteredPlaylists.map((pl) => {
+                  const assignedHere = selectedZone?.playlist_id === pl.id;
+                  const totalSec = Math.round(
+                    pl.items.reduce((acc, it) => acc + (it.duration_ms || 0), 0) / 1000
+                  );
+                  return (
+                    <div
+                      key={pl.id}
+                      draggable
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData('application/x-whysignage-playlist', pl.id);
+                        e.dataTransfer.setData('text/plain', pl.id);
+                        e.dataTransfer.effectAllowed = 'copy';
+                      }}
+                      className={`rounded-xl border p-2.5 flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing ${
+                        assignedHere
+                          ? 'border-emerald-500/50 bg-emerald-500/10'
+                          : 'border-slate-800 bg-[var(--ws-recessed)] hover:border-blue-500/50'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <GripVertical className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-white truncate">
+                            {pl.name}
+                          </div>
+                          <div className="text-[10px] text-slate-400 ws-kpi-num">
+                            {pl.items.length} contenuti • {totalSec}s
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!selectedZone}
+                        aria-label={`Assegna playlist ${pl.name} alla zona selezionata`}
+                        onClick={() =>
+                          selectedZone && assignPlaylistToZone(selectedZone.id, pl.id)
+                        }
+                        className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold shrink-0 ${
+                          assignedHere
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-blue-600 hover:bg-blue-500 text-white'
+                        }`}
+                      >
+                        {assignedHere ? 'Attiva' : 'Assegna'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Zone Inspector & Layers */}
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-4">
+        <div className="rounded-xl border border-slate-800 bg-[var(--ws-panel)] p-4 space-y-4">
           {/* Layer Stacking Panel */}
           <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3 space-y-2">
             <div className="flex items-center justify-between">
@@ -545,6 +686,8 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
             </h3>
             {selectedZone && zones.length > 1 && (
               <button
+                type="button"
+                aria-label="Elimina zona selezionata"
                 onClick={() => {
                   const next = zones.filter((z) => z.id !== selectedZone.id);
                   commitZones(next);
@@ -699,11 +842,6 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                     className="w-full"
                   />
                 </div>
-                <p className="text-[10px] text-slate-500 leading-relaxed">
-                  PNG/SVG con canale alfa, video WebM trasparenti e contenuti con Chroma Key
-                  (Greenscreen) mostrano automaticamente i livelli sottostanti quando lo sfondo
-                  zona è Trasparente.
-                </p>
               </div>
 
               <div className="rounded-lg border border-slate-800 bg-slate-950/80 p-3 space-y-2">
@@ -750,6 +888,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
               <div>
                 <label className="block text-slate-400 mb-1">Playlist Assegnata</label>
                 <select
+                  aria-label="Playlist Assegnata Zona"
                   value={selectedZone.playlist_id}
                   onChange={(e) => updateSelected({ playlist_id: e.target.value })}
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
@@ -763,7 +902,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                 </select>
               </div>
 
-              {/* Phase 2 Governance & Interactivity Controls */}
+              {/* Governance & Interactivity Controls */}
               <div className="pt-2 border-t border-slate-800 space-y-2.5">
                 <div>
                   <label className="block text-slate-400 mb-1">Ruolo Proprietario Zona</label>
@@ -785,6 +924,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                   <div>
                     <label className="block text-slate-400 mb-1">Policy Approvazione</label>
                     <select
+                      aria-label="Policy Approvazione Zona"
                       value={selectedZone.approval_policy || 'none'}
                       onChange={(e) =>
                         updateSelected({
@@ -905,6 +1045,144 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
           dataSources={dataSources}
           onClose={() => setPreviewOpen(false)}
         />
+      )}
+
+      {/* Targeted Screen & Group Publish Modal */}
+      {publishModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Assegna e Pubblica su Schermi"
+        >
+          <div className="w-full max-w-lg rounded-2xl border border-slate-700 bg-[var(--ws-panel)] p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Monitor className="w-5 h-5 text-emerald-400" />
+                <div>
+                  <h3 className="text-sm font-bold text-white">Assegna & Pubblica su Schermi</h3>
+                  <p className="text-[11px] text-slate-400">
+                    Template: {name} ({zones.length} zone)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Chiudi finestra pubblicazione"
+                onClick={() => setPublishModalOpen(false)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {groups.length > 0 && (
+              <div className="space-y-1.5 text-xs">
+                <div className="font-semibold text-slate-300">Gruppi di Schermi</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {groups.map((g) => {
+                    const active = targetGroupIds.includes(g.id);
+                    return (
+                      <button
+                        key={g.id}
+                        type="button"
+                        onClick={() =>
+                          setTargetGroupIds((prev) =>
+                            active ? prev.filter((id) => id !== g.id) : [...prev, g.id]
+                          )
+                        }
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-medium ${
+                          active
+                            ? 'bg-emerald-600/20 border-emerald-500 text-emerald-300'
+                            : 'bg-[var(--ws-recessed)] border-slate-700 text-slate-300'
+                        }`}
+                      >
+                        {active && <Check className="w-3 h-3" />}
+                        {g.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-slate-300">
+                  Singoli Display Approvati ({approvedDevices.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTargetDeviceIds(
+                      targetDeviceIds.length === approvedDevices.length
+                        ? []
+                        : approvedDevices.map((d) => d.id)
+                    )
+                  }
+                  className="text-[11px] text-blue-400 hover:underline"
+                >
+                  {targetDeviceIds.length === approvedDevices.length
+                    ? 'Deseleziona tutti'
+                    : 'Seleziona tutti'}
+                </button>
+              </div>
+              {approvedDevices.length === 0 ? (
+                <p className="text-slate-400">Nessuno schermo approvato disponibile.</p>
+              ) : (
+                <div className="max-h-52 overflow-y-auto space-y-1.5">
+                  {approvedDevices.map((d) => {
+                    const checked = targetDeviceIds.includes(d.id);
+                    return (
+                      <button
+                        key={d.id}
+                        type="button"
+                        aria-label={`Seleziona schermo ${d.name}`}
+                        onClick={() =>
+                          setTargetDeviceIds((prev) =>
+                            checked ? prev.filter((id) => id !== d.id) : [...prev, d.id]
+                          )
+                        }
+                        className={`w-full flex items-center justify-between rounded-xl border p-2.5 text-left ${
+                          checked
+                            ? 'border-emerald-500/50 bg-emerald-500/10'
+                            : 'border-slate-800 bg-[var(--ws-recessed)]'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-white truncate">{d.name}</div>
+                          <div className="text-[10px] text-slate-400 font-mono">
+                            {d.resolution || '—'} • {d.status}
+                          </div>
+                        </div>
+                        {checked && <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-800 text-xs">
+              <button
+                type="button"
+                onClick={() => setPublishModalOpen(false)}
+                className="rounded-lg border border-slate-700 px-3 py-1.5 font-semibold text-slate-300"
+              >
+                Annulla
+              </button>
+              <button
+                type="button"
+                disabled={publishing || (targetDeviceIds.length === 0 && targetGroupIds.length === 0)}
+                onClick={() => void handleConfirmPublish()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 px-4 py-1.5 font-semibold text-white"
+              >
+                <Send className="w-3.5 h-3.5" />
+                Pubblica su {targetDeviceIds.length} Schermi
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

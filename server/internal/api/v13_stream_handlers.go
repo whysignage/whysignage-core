@@ -3,12 +3,15 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 
+	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
 	"github.com/whysignage/whysignage-core/server/internal/db"
 	"github.com/whysignage/whysignage-core/server/internal/rbac"
 )
 
 func (s *Server) registerV13Routes(mux *http.ServeMux) {
+	mux.HandleFunc("PATCH /api/v1/auth/me", s.requireUser(s.handleUpdateAuthMe))
 	mux.HandleFunc("GET /api/v1/rbac/permissions", s.requirePermission(rbac.PermUsersManage, s.handleListRBACPermissions))
 	mux.HandleFunc("POST /api/v1/devices/{id}/live-stream/start", s.requirePermission(rbac.PermDevicesStream, s.handleStartLiveStream))
 	mux.HandleFunc("POST /api/v1/devices/{id}/live-stream/stop", s.requirePermission(rbac.PermDevicesStream, s.handleStopLiveStream))
@@ -31,6 +34,68 @@ func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 	perms := s.resolveUserPermissions(r.Context(), claims)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"user":        u,
+		"permissions": perms,
+	})
+}
+
+func (s *Server) handleUpdateAuthMe(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	u, err := s.repo.GetUserByID(r.Context(), claims.UserID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "user not found")
+		return
+	}
+	var req struct {
+		Name            string `json:"name"`
+		Locale          string `json:"locale"`
+		CurrentPassword string `json:"current_password"`
+		NewPassword     string `json:"new_password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	newHash := ""
+	if strings.TrimSpace(req.NewPassword) != "" {
+		if !wscrypto.VerifyPassword(req.CurrentPassword, u.PasswordHash) {
+			writeError(w, http.StatusUnauthorized, "password attuale non valida")
+			return
+		}
+		if len(req.NewPassword) < 8 {
+			writeError(w, http.StatusBadRequest, "la nuova password deve contenere almeno 8 caratteri")
+			return
+		}
+		hashed, hashErr := wscrypto.HashPassword(req.NewPassword)
+		if hashErr != nil {
+			writeError(w, http.StatusBadRequest, hashErr.Error())
+			return
+		}
+		newHash = hashed
+	}
+	cleanName := strings.TrimSpace(req.Name)
+	cleanLocale := strings.TrimSpace(req.Locale)
+	if cleanLocale != "" && cleanLocale != "it" && cleanLocale != "en" && cleanLocale != "ar" {
+		writeError(w, http.StatusBadRequest, "locale must be it, en, or ar")
+		return
+	}
+	if err := s.repo.UpdateUserProfile(r.Context(), u.ID, cleanName, cleanLocale, newHash); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if newHash != "" {
+		_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+			WorkspaceID: claims.WorkspaceID,
+			ActorID:     claims.UserID,
+			Action:      "USER_PASSWORD_CHANGED",
+			TargetType:  "user",
+			TargetID:    u.ID,
+			Severity:    "info",
+		})
+	}
+	updated, _ := s.repo.GetUserByID(r.Context(), u.ID)
+	perms := s.resolveUserPermissions(r.Context(), claims)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"user":        updated,
 		"permissions": perms,
 	})
 }

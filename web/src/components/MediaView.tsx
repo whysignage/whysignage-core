@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, getMediaContentUrl } from '../api';
-import type { ChromaKeySpec, MediaAsset } from '../types';
+import type { ChromaKeySpec, MediaAsset, Playlist } from '../types';
 import {
   applyChromaKeyToImageData,
   formatDuration,
@@ -23,6 +23,7 @@ import {
 
 interface MediaViewProps {
   media: MediaAsset[];
+  playlists?: Playlist[];
   onRefresh: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
@@ -43,7 +44,12 @@ const CHECKERBOARD_STYLE: React.CSSProperties = {
   backgroundColor: '#0f172a',
 };
 
-export const MediaView: React.FC<MediaViewProps> = ({ media, onRefresh, onNotify }) => {
+export const MediaView: React.FC<MediaViewProps> = ({
+  media,
+  playlists = [],
+  onRefresh,
+  onNotify,
+}) => {
   const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [uploadTagsText, setUploadTagsText] = useState('');
@@ -496,8 +502,24 @@ export const MediaView: React.FC<MediaViewProps> = ({ media, onRefresh, onNotify
                       </button>
                     </div>
 
-                    <div className="text-[11px] text-slate-400">
-                      {m.mime_type} • {(m.size_bytes / 1024).toFixed(1)} KB
+                    <div className="text-[11px] text-slate-400 flex items-center justify-between gap-2">
+                      <span>
+                        {m.mime_type} • {(m.size_bytes / 1024).toFixed(1)} KB
+                      </span>
+                      {(() => {
+                        const usedIn = playlists.filter((pl) =>
+                          pl.items.some((it) => it.media_id === m.id)
+                        );
+                        if (usedIn.length === 0) return null;
+                        return (
+                          <span
+                            title={`Usato in: ${usedIn.map((p) => p.name).join(', ')}`}
+                            className="rounded-full bg-blue-600/15 border border-blue-500/35 px-2 py-0.5 text-[10px] font-semibold text-blue-300 shrink-0"
+                          >
+                            In uso in {usedIn.length} playlist
+                          </span>
+                        );
+                      })()}
                     </div>
 
                     {/* Inline Tags */}

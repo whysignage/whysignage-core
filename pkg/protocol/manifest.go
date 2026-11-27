@@ -7,6 +7,7 @@ import (
 	"time"
 
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
+	"github.com/whysignage/whysignage-core/pkg/wayfinder"
 )
 
 // Manifest is the canonical signed payload delivered to paired WhySignage players.
@@ -26,11 +27,27 @@ type Manifest struct {
 	DeviceConfig      *DeviceConfigSpec      `json:"device_config,omitempty"`
 	BandwidthPolicy   *BandwidthPolicySpec     `json:"bandwidth_policy,omitempty"`
 	PowerSchedule     *PowerScheduleSpec       `json:"power_schedule,omitempty"`
-	Fallback          FallbackSpec             `json:"fallback,omitempty"`
-	DataSources       []DataSourceSnapshotSpec `json:"data_sources,omitempty"`
-	AllowedActions    []string                 `json:"allowed_actions,omitempty"`
-	PurgedAssetHashes []string                 `json:"purged_asset_hashes,omitempty"`
-	HasLocation       bool                     `json:"has_location,omitempty"`
+	Fallback           FallbackSpec             `json:"fallback,omitempty"`
+	DataSources        []DataSourceSnapshotSpec `json:"data_sources,omitempty"`
+	VideowallTile      *VideowallTileSpec       `json:"videowall_tile,omitempty"`
+	WayfinderBuildings []wayfinder.Building     `json:"wayfinder_buildings,omitempty"`
+	AllowedActions     []string                 `json:"allowed_actions,omitempty"`
+	PurgedAssetHashes  []string                 `json:"purged_asset_hashes,omitempty"`
+	HasLocation        bool                     `json:"has_location,omitempty"`
+}
+
+// VideowallTileSpec assigns a synchronized bezel-compensated tile crop to a device.
+type VideowallTileSpec struct {
+	WallID   string  `json:"wall_id"`
+	WallName string  `json:"wall_name,omitempty"`
+	Row      int     `json:"row"`
+	Col      int     `json:"col"`
+	Rows     int     `json:"rows"`
+	Cols     int     `json:"cols"`
+	CropX    float64 `json:"crop_x"`
+	CropY    float64 `json:"crop_y"`
+	CropW    float64 `json:"crop_w"`
+	CropH    float64 `json:"crop_h"`
 }
 
 // DataSourceSnapshotSpec embeds cached rows for offline-first Data-Bound dynamic widgets.
@@ -189,6 +206,7 @@ type PlaylistItemSpec struct {
 	DataSourceID        string            `json:"data_source_id,omitempty"`       // optional Data-Bound widget source reference
 	WidgetLayout        string            `json:"widget_layout,omitempty"`        // "table", "menu", "cards", "ticker"
 	WidgetTitle         string            `json:"widget_title,omitempty"`
+	WayfinderBuildingID string            `json:"wayfinder_building_id,omitempty"` // optional Wayfinder interactive building map
 	ScheduleRule        *ItemScheduleRule `json:"schedule_rule,omitempty"`
 }
 

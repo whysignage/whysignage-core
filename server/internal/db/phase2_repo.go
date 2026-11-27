@@ -245,6 +245,16 @@ func (r *Repository) UpdateUserRole(ctx context.Context, id, roleSlug, roleID, n
 	return err
 }
 
+func (r *Repository) UpdateUserProfile(ctx context.Context, id, name, locale, passwordHash string) error {
+	_, err := r.db.Exec(ctx, `
+		UPDATE users
+		SET name = COALESCE(NULLIF(?, ''), name),
+		    locale = COALESCE(NULLIF(?, ''), locale),
+		    password_hash = COALESCE(NULLIF(?, ''), password_hash)
+		WHERE id = ?`, name, locale, passwordHash, id)
+	return err
+}
+
 func (r *Repository) DeleteUser(ctx context.Context, id string) error {
 	_, err := r.db.Exec(ctx, `DELETE FROM users WHERE id = ?`, id)
 	return err

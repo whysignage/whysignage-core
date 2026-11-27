@@ -4,6 +4,7 @@ import {
   ArrowUp,
   CalendarClock,
   Clock,
+  Compass,
   Copy,
   Database,
   FileText,
@@ -32,6 +33,7 @@ import type {
   PlaylistItemSpec,
   TransitionDirection,
   TransitionType,
+  WayfinderBuildingRecord,
   WidgetLayout,
 } from '../types';
 import {
@@ -46,6 +48,7 @@ interface PlaylistsViewProps {
   playlists: Playlist[];
   media: MediaAsset[];
   dataSources?: DataBoundSourceRecord[];
+  wayfinderBuildings?: WayfinderBuildingRecord[];
   onRefresh: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
@@ -84,6 +87,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   playlists,
   media,
   dataSources = [],
+  wayfinderBuildings = [],
   onRefresh,
   onNotify,
 }) => {
@@ -116,10 +120,15 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
 
   const findAsset = (mediaId?: string) => media.find((m) => m.id === mediaId);
   const findDataSource = (sourceId?: string) => dataSources.find((d) => d.id === sourceId);
+  const findWayfinderBuilding = (bldgId?: string) =>
+    wayfinderBuildings.find((b) => b.id === bldgId);
 
   const resolveItemLabel = (it: PlaylistItemSpec) => {
     if (it.type === 'databound') {
       return it.widget_title || findDataSource(it.data_source_id)?.name || 'Widget Data-Bound';
+    }
+    if (it.type === 'wayfinder') {
+      return findWayfinderBuilding(it.wayfinder_building_id)?.name || 'Mappa Wayfinder';
     }
     return findAsset(it.media_id)?.filename || it.media_id || it.url || 'Elemento';
   };
@@ -359,6 +368,27 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
       },
     ]);
     setDurationDrafts((prev) => ({ ...prev, [newId]: '15' }));
+    setDurationError('');
+  };
+
+  const addWayfinderItem = (bldg: WayfinderBuildingRecord) => {
+    const newId = `it-${Date.now()}-${items.length}`;
+    setItems((prev) => [
+      ...prev,
+      {
+        id: newId,
+        type: 'wayfinder',
+        wayfinder_building_id: bldg.id,
+        interactive_override: true,
+        duration_ms: 60000,
+        order: prev.length,
+        transition: defaultTransition,
+        transition_direction: defaultDirection,
+        transition_override: false,
+        schedule_rule: buildScheduleRule(),
+      },
+    ]);
+    setDurationDrafts((prev) => ({ ...prev, [newId]: '60' }));
     setDurationError('');
   };
 
@@ -857,6 +887,10 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                       ) : it.type === 'databound' ? (
                         <div className="w-8 h-8 rounded bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
                           <Database className="w-4 h-4 text-emerald-400" />
+                        </div>
+                      ) : it.type === 'wayfinder' ? (
+                        <div className="w-8 h-8 rounded bg-sky-500/15 border border-sky-500/30 flex items-center justify-center shrink-0">
+                          <Compass className="w-4 h-4 text-sky-400" />
                         </div>
                       ) : null}
                       <div className="min-w-0">
@@ -1365,6 +1399,34 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                           + Widget
                         </button>
                       </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {wayfinderBuildings.length > 0 && (
+              <div className="pt-3 border-t border-slate-800 space-y-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
+                  <Compass className="w-3.5 h-3.5 text-sky-400" />
+                  Mappe Wayfinder Interattive
+                </div>
+                <div className="space-y-1.5 max-h-32 overflow-y-auto">
+                  {wayfinderBuildings.map((b) => (
+                    <div
+                      key={b.id}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1.5 text-xs"
+                    >
+                      <span className="font-medium text-slate-200 truncate">
+                        {b.name} ({b.graph.floors.length} piani)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => addWayfinderItem(b)}
+                        className="rounded-md bg-sky-600/20 hover:bg-sky-600 border border-sky-500/40 px-2 py-0.5 text-[11px] font-semibold text-sky-300 hover:text-white shrink-0"
+                      >
+                        + Mappa
+                      </button>
                     </div>
                   ))}
                 </div>

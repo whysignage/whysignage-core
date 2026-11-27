@@ -1,7 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Database, Grid, Plus, RefreshCw, Save, Trash2 } from 'lucide-react';
 import { api } from '../api';
-import type { DataBoundSourceRecord, TileViewport, WallLayout } from '../types';
+import type {
+  DataBoundSourceRecord,
+  Device,
+  Playlist,
+  TileViewport,
+  WallLayout,
+} from '../types';
 
 const CSV_PRESETS: Array<{ label: string; name: string; csv: string }> = [
   {
@@ -38,12 +44,16 @@ function rowsToCsv(rawJson?: string): string {
 }
 
 export const VideowallDataView: React.FC<{
+  devices?: Device[];
+  playlists?: Playlist[];
   onNotify: (msg: string) => void;
   onRefresh?: () => Promise<void>;
-}> = ({ onNotify, onRefresh }) => {
+}> = ({ devices = [], playlists = [], onNotify, onRefresh }) => {
   const [walls, setWalls] = useState<WallLayout[]>([]);
   const [selectedWallId, setSelectedWallId] = useState<string>('');
   const [tiles, setTiles] = useState<TileViewport[]>([]);
+  const [wallPlaylistId, setWallPlaylistId] = useState<string>('');
+  const [wallAssignments, setWallAssignments] = useState<Record<string, string>>({});
   const [sources, setSources] = useState<DataBoundSourceRecord[]>([]);
   const [selectedSourceId, setSelectedSourceId] = useState<string>('');
   const [csvDraft, setCsvDraft] = useState<string>('');
@@ -67,8 +77,10 @@ export const VideowallDataView: React.FC<{
     setSources(db);
     if (vw.length > 0 && !selectedWallId) {
       setSelectedWallId(vw[0].id);
+      setWallPlaylistId(vw[0].playlist_id || '');
+      setWallAssignments(vw[0].assignments || {});
       const tRes = await api.getVideowallTiles(vw[0].id).catch(() => null);
-      if (tRes) setTiles(tRes.tiles);
+      if (tRes && Array.isArray(tRes.tiles)) setTiles(tRes.tiles);
     }
     if (db.length > 0 && !selectedSourceId) {
       setSelectedSourceId(db[0].id);
@@ -79,6 +91,16 @@ export const VideowallDataView: React.FC<{
   useEffect(() => {
     void loadAll();
   }, []);
+
+  const selectedWall = useMemo(
+    () => walls.find((w) => w.id === selectedWallId) || null,
+    [walls, selectedWallId]
+  );
+
+  const approvedDevices = useMemo(
+    () => devices.filter((d) => d.pairing_status === 'approved'),
+    [devices]
+  );
 
   const selectedSource = useMemo(
     () => sources.find((s) => s.id === selectedSourceId) || null,
@@ -123,15 +145,33 @@ export const VideowallDataView: React.FC<{
     });
     setSelectedWallId(created.id);
     const tRes = await api.getVideowallTiles(created.id);
-    setTiles(tRes.tiles);
-    onNotify(`Videowall ${created.name} creato (${tRes.tiles.length} schermi).`);
+    const nextTiles = Array.isArray(tRes?.tiles) ? tRes.tiles : [];
+    setTiles(nextTiles);
+    onNotify(`Videowall ${created.name} creato (${nextTiles.length} schermi).`);
     await loadAll();
   };
 
   const handleSelectWall = async (id: string) => {
     setSelectedWallId(id);
+    const match = walls.find((w) => w.id === id);
+    if (match) {
+      setWallPlaylistId(match.playlist_id || '');
+      setWallAssignments(match.assignments || {});
+    }
     const tRes = await api.getVideowallTiles(id);
-    setTiles(tRes.tiles);
+    setTiles(Array.isArray(tRes?.tiles) ? tRes.tiles : []);
+  };
+
+  const handleSaveWallOrchestration = async () => {
+    if (!selectedWall) return;
+    const res = await api.updateVideowall(selectedWall.id, {
+      ...selectedWall,
+      playlist_id: wallPlaylistId,
+      assignments: wallAssignments,
+    });
+    setTiles(Array.isArray(res?.tiles) ? res.tiles : []);
+    onNotify(`Videowall "${selectedWall.name}" salvato e sincronizzato sui display.`);
+    await loadAll();
   };
 
   const handleCreateSource = async (e: React.FormEvent) => {
@@ -271,6 +311,70 @@ export const VideowallDataView: React.FC<{
                 </g>
               ))}
             </svg>
+          )}
+
+          {selectedWall && (
+            <div className="rounded-lg border border-slate-800 bg-[var(--ws-recessed)] p-3 space-y-2.5 text-xs">
+              <div className="font-semibold text-white">
+                Assegnazione Display alla Matrice ({selectedWall.rows}x{selectedWall.cols})
+              </div>
+              <label className="block text-slate-400">
+                Playlist Sincronizzata Videowall
+                <select
+                  aria-label="Playlist Videowall"
+                  value={wallPlaylistId}
+                  onChange={(e) => setWallPlaylistId(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+                >
+                  <option value="">-- Usa template dei singoli schermi --</option>
+                  {playlists.map((pl) => (
+                    <option key={pl.id} value={pl.id}>
+                      {pl.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <div
+                className="grid gap-2"
+                style={{ gridTemplateColumns: `repeat(${selectedWall.cols}, minmax(0, 1fr))` }}
+              >
+                {Array.from({ length: selectedWall.rows }).map((_, r) =>
+                  Array.from({ length: selectedWall.cols }).map((__, c) => {
+                    const key = `${r}:${c}`;
+                    return (
+                      <div key={key} className="rounded border border-slate-800 bg-slate-950 p-2 space-y-1">
+                        <div className="font-mono text-[10px] text-sky-400">Tile [{r},{c}]</div>
+                        <select
+                          aria-label={`Display tile ${key}`}
+                          value={wallAssignments[key] || ''}
+                          onChange={(e) =>
+                            setWallAssignments((prev) => ({ ...prev, [key]: e.target.value }))
+                          }
+                          className="w-full rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-[11px] text-white"
+                        >
+                          <option value="">Non assegnato</option>
+                          {approvedDevices.map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void handleSaveWallOrchestration()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 px-3 py-1.5 font-semibold text-white"
+              >
+                <Save className="w-3.5 h-3.5" />
+                Salva & Applica Videowall
+              </button>
+            </div>
           )}
         </section>
 

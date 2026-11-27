@@ -425,14 +425,35 @@ func (s *Server) applyApprovedPayload(ctx context.Context, ar *db.ApprovalReques
 		if err := json.Unmarshal([]byte(ar.PayloadJSON), &tpl); err == nil && len(tpl.Zones) > 0 {
 			tpl.ID = ar.ResourceID
 			tpl.WorkspaceID = ar.WorkspaceID
-			_ = s.repo.SaveTemplate(ctx, &tpl)
+			if err := s.repo.SaveTemplate(ctx, &tpl); err == nil {
+				s.notifyTemplateDevices(ctx, ar.WorkspaceID, map[string]struct{}{tpl.ID: {}}, map[string]string{
+					"template_id": tpl.ID,
+					"approval_id": ar.ID,
+				})
+			}
 		}
 	case "playlist":
 		var pl db.Playlist
 		if err := json.Unmarshal([]byte(ar.PayloadJSON), &pl); err == nil {
 			pl.ID = ar.ResourceID
 			pl.WorkspaceID = ar.WorkspaceID
-			_ = s.repo.SavePlaylist(ctx, &pl)
+			if err := s.repo.SavePlaylist(ctx, &pl); err == nil {
+				if tpls, err := s.repo.ListTemplates(ctx, ar.WorkspaceID); err == nil {
+					affected := make(map[string]struct{})
+					for _, tpl := range tpls {
+						for _, z := range tpl.Zones {
+							if z.PlaylistID == pl.ID {
+								affected[tpl.ID] = struct{}{}
+								break
+							}
+						}
+					}
+					s.notifyTemplateDevices(ctx, ar.WorkspaceID, affected, map[string]string{
+						"playlist_id": pl.ID,
+						"approval_id": ar.ID,
+					})
+				}
+			}
 		}
 	}
 }

@@ -429,6 +429,11 @@ export const api = {
   listVideowalls: () => request<import('./types').WallLayout[]>('/api/v1/videowalls'),
   createVideowall: (wall: Partial<import('./types').WallLayout>) =>
     request<import('./types').WallLayout>('/api/v1/videowalls', { method: 'POST', body: JSON.stringify(wall) }),
+  updateVideowall: (id: string, wall: Partial<import('./types').WallLayout>) =>
+    request<{ wall: import('./types').WallLayout; tiles: import('./types').TileViewport[] }>(
+      `/api/v1/videowalls/${id}`,
+      { method: 'PUT', body: JSON.stringify(wall) }
+    ),
   getVideowallTiles: (id: string) =>
     request<{ wall: import('./types').WallLayout; tiles: import('./types').TileViewport[] }>(`/api/v1/videowalls/${id}/tiles`),
   deleteVideowall: (id: string) => request<void>(`/api/v1/videowalls/${id}`, { method: 'DELETE' }),
@@ -469,6 +474,16 @@ export const api = {
 
   // v1.3.0: RBAC session permissions, Role Editor, Power Schedule & Real-Time Live Screen Streaming
   authMe: () => request<import('./types').CurrentUserSession>('/api/v1/auth/me'),
+  updateAuthMe: (payload: {
+    name?: string;
+    locale?: string;
+    current_password?: string;
+    new_password?: string;
+  }) =>
+    request<import('./types').CurrentUserSession>('/api/v1/auth/me', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
   listAllPermissions: () => request<string[]>('/api/v1/rbac/permissions'),
   updateRole: (id: string, payload: { name: string; permissions: string[] }) =>
     request<Role>(`/api/v1/roles/${id}`, {

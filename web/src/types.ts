@@ -283,7 +283,7 @@ export type WidgetLayout = 'table' | 'menu' | 'cards' | 'ticker';
 export interface PlaylistItemSpec {
   id: string;
   media_id?: string;
-  type: 'video' | 'image' | 'pdf' | 'web' | 'audio' | 'stream' | 'databound';
+  type: 'video' | 'image' | 'pdf' | 'web' | 'audio' | 'stream' | 'databound' | 'wayfinder';
   duration_ms: number;
   order: number;
   transition?: TransitionType;
@@ -295,6 +295,7 @@ export interface PlaylistItemSpec {
   data_source_id?: string;
   widget_layout?: WidgetLayout;
   widget_title?: string;
+  wayfinder_building_id?: string;
   schedule_rule?: ItemScheduleRule;
 }
 

@@ -500,6 +500,25 @@ func (r *Repository) GetVideowall(ctx context.Context, id string) (*videowall.Wa
 	return &w, nil
 }
 
+func (r *Repository) UpdateVideowall(ctx context.Context, wall *videowall.WallLayout) error {
+	if wall.ScreenWidthPx <= 0 {
+		wall.ScreenWidthPx = 1920
+	}
+	if wall.ScreenHeightPx <= 0 {
+		wall.ScreenHeightPx = 1080
+	}
+	if wall.EpochAnchorMs <= 0 {
+		wall.EpochAnchorMs = 1767225600000
+	}
+	assignRaw, _ := json.Marshal(wall.Assignments)
+	_, err := r.db.Exec(ctx, `
+		UPDATE videowalls
+		SET name = ?, rows = ?, cols = ?, screen_width_px = ?, screen_height_px = ?, screen_width_mm = ?, screen_height_mm = ?, bezel_top_mm = ?, bezel_bottom_mm = ?, bezel_left_mm = ?, bezel_right_mm = ?, playlist_id = ?, epoch_anchor_ms = ?, assignments_json = ?
+		WHERE id = ?`,
+		wall.Name, wall.Rows, wall.Cols, wall.ScreenWidthPx, wall.ScreenHeightPx, wall.ScreenWidthMM, wall.ScreenHeightMM, wall.BezelTopMM, wall.BezelBottomMM, wall.BezelLeftMM, wall.BezelRightMM, wall.PlaylistID, wall.EpochAnchorMs, string(assignRaw), wall.ID)
+	return err
+}
+
 func (r *Repository) DeleteVideowall(ctx context.Context, id string) error {
 	_, err := r.db.Exec(ctx, `DELETE FROM videowalls WHERE id = ?`, id)
 	return err

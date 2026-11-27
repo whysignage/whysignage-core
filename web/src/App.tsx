@@ -15,6 +15,7 @@ import {
   Package,
   Shield,
   Sparkles,
+  User as UserIcon,
   Wrench,
   Zap,
 } from 'lucide-react';
@@ -31,6 +32,7 @@ import { OverridesView } from './components/OverridesView';
 import { OverviewView } from './components/OverviewView';
 import { PlaylistsView } from './components/PlaylistsView';
 import { PluginStoreView } from './components/PluginStoreView';
+import { ProfileModal } from './components/ProfileModal';
 import { TemplateEditorView } from './components/TemplateEditorView';
 import { TriggersIntegrationsView } from './components/TriggersIntegrationsView';
 import { VideowallDataView } from './components/VideowallDataView';
@@ -60,6 +62,7 @@ import type {
   TemplateSchedule,
   TenantBranding,
   User,
+  WayfinderBuildingRecord,
   Workspace,
   ZoneOverride,
 } from './types';
@@ -111,6 +114,9 @@ const AppInner: React.FC = () => {
   const [interactions, setInteractions] = useState<InteractionAnalytics | null>(null);
   const [otaReleases, setOtaReleases] = useState<OTARelease[]>([]);
   const [dataSources, setDataSources] = useState<DataBoundSourceRecord[]>([]);
+  const [wayfinderBuildings, setWayfinderBuildings] = useState<WayfinderBuildingRecord[]>([]);
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [profileOpen, setProfileOpen] = useState(false);
   const [currentPermissions, setCurrentPermissions] = useState<string[]>(['*']);
   const [allPermissions, setAllPermissions] = useState<string[]>([]);
   const [liveScreenshots, setLiveScreenshots] = useState<Record<string, ScreenshotUpdateEvent>>({});
@@ -170,6 +176,7 @@ const AppInner: React.FC = () => {
       rOta,
       rBrand,
       rDataSources,
+      rWayfinder,
     ] = await Promise.all([
       api.authMe().catch(() => null),
       api.listAllPermissions().catch(() => []),
@@ -186,12 +193,15 @@ const AppInner: React.FC = () => {
       api.listOTAReleases().catch(() => []),
       api.getPublicBranding().catch(() => null),
       api.listDataBoundSources().catch(() => []),
+      api.listWayfinderBuildings().catch(() => []),
       api.listTemplateSchedules().catch(() => []).then(setTemplateSchedules),
     ]);
+    if (rMe?.user) setCurrentUser(rMe.user);
     if (rMe?.permissions) setCurrentPermissions(rMe.permissions);
     if (rAllPerms.length > 0) setAllPermissions(rAllPerms);
     setBranding(rBrand);
     setDataSources(rDataSources);
+    setWayfinderBuildings(rWayfinder);
     setRoles(rRoles);
     setUsers(rUsers);
     setApprovals(rApr);
@@ -431,6 +441,21 @@ const AppInner: React.FC = () => {
               {isEasy ? t('mode.toPro') : t('mode.toEasy')}
             </button>
 
+            {currentUser && (
+              <button
+                type="button"
+                aria-label="Profilo Utente"
+                onClick={() => setProfileOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[var(--ws-recessed)] hover:border-blue-500/60 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors"
+                title={currentUser.email}
+              >
+                <UserIcon className="w-3.5 h-3.5 text-blue-400" />
+                <span className="hidden sm:inline max-w-[9rem] truncate">
+                  {currentUser.name || currentUser.email}
+                </span>
+              </button>
+            )}
+
             <button
               onClick={() => {
                 initializedTabRef.current = false;
@@ -551,9 +576,11 @@ const AppInner: React.FC = () => {
               templates={templates}
               playlists={playlists}
               devices={devices}
+              groups={groups}
               roles={roles}
               media={media}
               dataSources={dataSources}
+              wayfinderBuildings={wayfinderBuildings}
               onRefresh={refreshAll}
               onNotify={notify}
             />
@@ -563,6 +590,7 @@ const AppInner: React.FC = () => {
               playlists={playlists}
               media={media}
               dataSources={dataSources}
+              wayfinderBuildings={wayfinderBuildings}
               onRefresh={refreshAll}
               onNotify={notify}
             />
@@ -578,7 +606,14 @@ const AppInner: React.FC = () => {
               onNotify={notify}
             />
           )}
-          {tab === 'media' && <MediaView media={media} onRefresh={refreshAll} onNotify={notify} />}
+          {tab === 'media' && (
+            <MediaView
+              media={media}
+              playlists={playlists}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
+          )}
           {tab === 'governance' && (
             <GovernanceView
               roles={roles}
@@ -609,7 +644,14 @@ const AppInner: React.FC = () => {
           )}
           {tab === 'wayfinder' && <WayfinderEditorView />}
           {tab === 'triggers' && <TriggersIntegrationsView />}
-          {tab === 'videowall' && <VideowallDataView onNotify={notify} onRefresh={refreshAll} />}
+          {tab === 'videowall' && (
+            <VideowallDataView
+              devices={devices}
+              playlists={playlists}
+              onNotify={notify}
+              onRefresh={refreshAll}
+            />
+          )}
           {tab === 'enterprise' && <EnterpriseView onRefresh={refreshAll} onNotify={notify} />}
         </main>
       </div>
@@ -637,6 +679,21 @@ const AppInner: React.FC = () => {
         >
           {toast}
         </div>
+      )}
+
+      {profileOpen && currentUser && (
+        <ProfileModal
+          user={currentUser}
+          permissions={currentPermissions}
+          onClose={() => setProfileOpen(false)}
+          onUpdated={(u) => {
+            setCurrentUser(u);
+            if (u.locale === 'it' || u.locale === 'en' || u.locale === 'ar') {
+              setLocale(u.locale);
+            }
+          }}
+          onNotify={notify}
+        />
       )}
     </div>
   );
