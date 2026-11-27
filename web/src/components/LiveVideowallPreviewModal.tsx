@@ -79,7 +79,7 @@ export const LiveVideowallPreviewModal: React.FC<{
         <div className="w-full flex justify-center rounded-xl border border-slate-800 bg-slate-950 p-4 overflow-hidden">
           <div
             data-testid="videowall-preview-stage"
-            className="relative w-full max-w-4xl overflow-hidden rounded border border-slate-800 bg-black"
+            className="relative w-full max-w-4xl overflow-hidden rounded border border-slate-800 bg-black ws-keep-white"
             style={{ aspectRatio: String(aspectRatio) }}
           >
             {/* Base wall content (visible in unmasked mode or through tile windows in physical bezel mode) */}

@@ -238,7 +238,7 @@ export const WayfinderEditorView: React.FC = () => {
         </form>
       </div>
 
-      {error && <div className="p-3 rounded-lg bg-rose-950/60 border border-rose-700 text-rose-200 text-sm">{error}</div>}
+      {error && <div className="p-3 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-200 text-sm">{error}</div>}
       {statusMsg && <div className="p-2.5 rounded-lg bg-slate-800 border border-slate-700 text-sky-200 text-xs">{statusMsg}</div>}
 
       {buildings.length === 0 ? (
@@ -271,7 +271,7 @@ export const WayfinderEditorView: React.FC = () => {
                     </button>
                     <button
                       onClick={() => void handleDelete(current.id)}
-                      className="p-1.5 rounded-lg bg-slate-800 hover:bg-rose-700 text-slate-300"
+                      className="p-1.5 rounded-lg bg-slate-800 hover:bg-rose-700 hover:text-white text-slate-300"
                       title="Elimina edificio"
                     >
                       <Trash2 className="w-4 h-4" />

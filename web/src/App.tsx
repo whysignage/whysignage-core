@@ -415,7 +415,7 @@ const AppInner: React.FC = () => {
                 </span>
                 {workspace?.server_id && (
                   <>
-                    <span className="text-slate-600">•</span>
+                    <span className="text-slate-400">•</span>
                     <span className="font-mono text-slate-400 truncate">{workspace.server_id}</span>
                   </>
                 )}

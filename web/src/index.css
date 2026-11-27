@@ -10,18 +10,26 @@
   --color-slate-800: #222938;
   --color-slate-700: #313b50;
   --color-slate-600: #475569;
-  --color-slate-500: #8794a8;
+  --color-slate-500: #94a3b8;
   --color-slate-400: #a4b0c2;
   --color-slate-300: #cbd5e1;
 
   /* Precision Broadcast Blue replacing generic violet/indigo AI slop (WCAG AA >= 5.17:1) */
   --color-indigo-950: #101b33;
   --color-indigo-900: #172554;
-  --color-indigo-600: #2563eb;
+  --color-indigo-600: #1d4ed8;
   --color-indigo-500: #1d4ed8;
   --color-indigo-400: #60a5fa;
   --color-indigo-300: #93c5fd;
   --color-indigo-200: #bfdbfe;
+
+  /* WCAG AA solid CTA backgrounds with #ffffff ink (>= 5.0:1) */
+  --color-blue-600: #1d4ed8;
+  --color-emerald-600: #047857;
+  --color-sky-600: #0369a1;
+  --color-amber-600: #b45309;
+  --color-rose-600: #be123c;
+  --color-cyan-600: #0e7490;
 }
 
 :root,
@@ -59,36 +67,50 @@ html[data-theme="light"] {
   --ws-scroll-thumb: #cbd5e1;
   --ws-scroll-thumb-hover: #94a3b8;
 
-  /* Flip neutral ramp cleanly so slate-950/900/800 become light surfaces & slate-100..500 become readable dark inks */
+  /* Flip neutral ramp cleanly so slate-950/900/800 become light surfaces & slate-100..600 become readable dark inks */
   --color-slate-950: #f1f5f9;
   --color-slate-900: #ffffff;
   --color-slate-800: #e2e8f0;
   --color-slate-700: #cbd5e1;
-  --color-slate-600: #64748b;
-  --color-slate-500: #526074;
+  --color-slate-600: #475569;
+  --color-slate-500: #475569;
   --color-slate-400: #475569;
   --color-slate-300: #334155;
   --color-slate-200: #1e293b;
   --color-slate-100: #0f172a;
 
-  /* High-contrast daylight accent & semantic status inks on light surfaces */
-  --color-blue-400: #2563eb;
-  --color-blue-300: #1d4ed8;
-  --color-indigo-400: #2563eb;
-  --color-indigo-300: #1d4ed8;
-  --color-indigo-200: #1e40af;
-  --color-emerald-400: #059669;
-  --color-emerald-300: #047857;
-  --color-amber-400: #d97706;
-  --color-amber-300: #b45309;
-  --color-amber-200: #92400e;
-  --color-rose-400: #e11d48;
-  --color-rose-300: #be123c;
-  --color-rose-200: #9f1239;
-  --color-sky-400: #0284c7;
-  --color-sky-300: #0369a1;
-  --color-cyan-400: #0891b2;
-  --color-cyan-300: #0e7490;
+  /* High-contrast daylight accent & semantic status inks on light surfaces (WCAG AA >= 4.5:1) */
+  --color-blue-400: #1d4ed8;
+  --color-blue-300: #1e40af;
+  --color-blue-200: #1e3a8a;
+  --color-blue-100: #1e3a8a;
+  --color-indigo-400: #1d4ed8;
+  --color-indigo-300: #1e40af;
+  --color-indigo-200: #1e3a8a;
+  --color-indigo-100: #1e3a8a;
+  --color-emerald-400: #065f46;
+  --color-emerald-300: #065f46;
+  --color-emerald-200: #064e3b;
+  --color-emerald-100: #064e3b;
+  --color-amber-400: #92400e;
+  --color-amber-300: #78350f;
+  --color-amber-200: #78350f;
+  --color-amber-100: #78350f;
+  --color-rose-400: #be123c;
+  --color-rose-300: #9f1239;
+  --color-rose-200: #881337;
+  --color-rose-100: #881337;
+  --color-sky-400: #0369a1;
+  --color-sky-300: #075985;
+  --color-sky-200: #0c4a6e;
+  --color-sky-100: #0c4a6e;
+  --color-cyan-400: #155e75;
+  --color-cyan-300: #155e75;
+  --color-cyan-200: #164e63;
+  --color-cyan-100: #164e63;
+  --color-purple-400: #6d28d9;
+  --color-purple-300: #5b21b6;
+  --color-purple-200: #4c1d95;
 }
 
 @layer base {
@@ -209,8 +231,11 @@ html[data-theme="light"] :is(
   .bg-blue-600,
   .bg-indigo-600,
   .bg-emerald-600,
+  .bg-emerald-600\/90,
+  .bg-emerald-700,
   .bg-sky-600,
   .bg-rose-600,
+  .bg-rose-700,
   .bg-amber-600,
   .bg-cyan-600,
   .bg-black,
@@ -224,13 +249,42 @@ html[data-theme="light"] :is(
   .bg-blue-600,
   .bg-indigo-600,
   .bg-emerald-600,
+  .bg-emerald-600\/90,
+  .bg-emerald-700,
   .bg-sky-600,
   .bg-rose-600,
+  .bg-rose-700,
   .bg-amber-600,
   .bg-cyan-600,
   .bg-black,
   .ws-keep-white
 ) .text-white {
+  color: #ffffff;
+}
+
+html[data-theme="light"] :is(
+  .hover\:bg-indigo-600,
+  .hover\:bg-blue-600,
+  .hover\:bg-emerald-600,
+  .hover\:bg-sky-600,
+  .hover\:bg-rose-600,
+  .hover\:bg-rose-700
+):hover {
+  color: #ffffff;
+}
+
+/* Keep dark broadcast stages dark inside Light Mode so overlays stay legible */
+html[data-theme="light"] .ws-keep-white {
+  --color-slate-950: #0a0c10;
+  --color-slate-900: #131821;
+  --color-slate-800: #222938;
+  --color-slate-700: #313b50;
+  --color-slate-400: #a4b0c2;
+  --color-slate-300: #cbd5e1;
+  --color-slate-200: #e2e8f0;
+  --color-sky-300: #7dd3fc;
+  --color-blue-400: #60a5fa;
+  --color-emerald-400: #34d399;
   color: #ffffff;
 }
 

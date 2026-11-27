@@ -461,13 +461,13 @@ export const MediaView: React.FC<MediaViewProps> = ({
                     {m.has_audio && (
                       <span
                         title="Contiene traccia audio"
-                        className="rounded bg-emerald-950/90 border border-emerald-500/40 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300 flex items-center gap-0.5"
+                        className="rounded bg-emerald-700 border border-emerald-500/50 px-1.5 py-0.5 text-[10px] font-semibold text-white flex items-center gap-0.5"
                       >
                         <Volume2 className="w-3 h-3" /> Audio
                       </span>
                     )}
                     {m.chroma_key?.enabled && (
-                      <span className="rounded bg-emerald-600/90 px-1.5 py-0.5 text-[10px] font-semibold text-white flex items-center gap-1">
+                      <span className="rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-semibold text-white flex items-center gap-1">
                         <Sparkles className="w-3 h-3" /> Greenscreen
                       </span>
                     )}

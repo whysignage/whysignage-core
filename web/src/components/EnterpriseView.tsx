@@ -147,7 +147,7 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({ onRefresh, onNot
                 </div>
                 <button
                   onClick={() => void handleSwitchTenant(t.id)}
-                  className="px-2.5 py-1 rounded bg-slate-800 hover:bg-indigo-600 text-slate-200 font-medium"
+                  className="px-2.5 py-1 rounded bg-slate-800 hover:bg-indigo-600 hover:text-white text-slate-200 font-medium"
                 >
                   Gestisci Tenant
                 </button>

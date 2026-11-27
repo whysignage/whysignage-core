@@ -105,7 +105,7 @@ export const AssignmentConfirmModal: React.FC<{
                       {d.resolution || 'auto'} • {d.status}
                     </div>
                   </div>
-                  <div className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-0.5 text-[11px] font-medium text-sky-200 shrink-0">
+                  <div className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/45 bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-sky-200 shrink-0">
                     <MapPin className="w-3 h-3 text-sky-400" />
                     <span>{city}</span>
                   </div>
@@ -121,7 +121,7 @@ export const AssignmentConfirmModal: React.FC<{
               <Lock className="w-3.5 h-3.5 text-amber-300" />
               {lockedDevices.length} display bloccati con lucchetto verranno ignorati:
             </div>
-            <div className="text-[11px] text-amber-100/80">
+            <div className="text-[11px] text-amber-200">
               {lockedDevices
                 .map((d) => `${d.name || d.id} (${extractCityFromLocation(d.location_label, d.lat, d.lng)})`)
                 .join(', ')}
