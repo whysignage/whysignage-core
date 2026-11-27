@@ -205,7 +205,29 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  listAuditLogs: () => request<AuditLog[]>('/api/v1/audit-logs'),
+  listAuditLogs: (filters?: { q?: string; severity?: string; action?: string; limit?: number }) => {
+    const params = new URLSearchParams();
+    if (filters?.q) params.set('q', filters.q);
+    if (filters?.severity) params.set('severity', filters.severity);
+    if (filters?.action) params.set('action', filters.action);
+    if (filters?.limit) params.set('limit', String(filters.limit));
+    const qs = params.toString();
+    return request<AuditLog[]>(`/api/v1/audit-logs${qs ? `?${qs}` : ''}`);
+  },
+  exportAuditLogsCsv: async (filters?: { q?: string; severity?: string; action?: string }): Promise<string> => {
+    const params = new URLSearchParams({ format: 'csv', limit: '1000' });
+    if (filters?.q) params.set('q', filters.q);
+    if (filters?.severity) params.set('severity', filters.severity);
+    if (filters?.action) params.set('action', filters.action);
+    const token = getStoredToken();
+    const headers = new Headers();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    const res = await fetch(`/api/v1/audit-logs?${params.toString()}`, { headers });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    return res.text();
+  },
 
   // Phase 2 APIs
   listRoles: () => request<Role[]>('/api/v1/roles'),
@@ -382,8 +404,24 @@ export const api = {
   getEdgeAiSummary: () => request<import('./types').EdgeAISummary>('/api/v1/analytics/edge-ai'),
 
   listDataBoundSources: () => request<import('./types').DataBoundSourceRecord[]>('/api/v1/databound/sources'),
-  createDataBoundSource: (body: { name: string; kind: string; url: string; root_path?: string }) =>
+  createDataBoundSource: (body: {
+    name: string;
+    kind: string;
+    url?: string;
+    root_path?: string;
+    rows?: Array<Record<string, unknown>>;
+    csv_text?: string;
+  }) =>
     request<import('./types').DataBoundSourceRecord>('/api/v1/databound/sources', { method: 'POST', body: JSON.stringify(body) }),
+  updateDataBoundRows: (
+    id: string,
+    body: { rows?: Array<Record<string, unknown>>; csv_text?: string }
+  ) =>
+    request<{
+      source?: import('./types').DataBoundSourceRecord;
+      rows: Array<Record<string, unknown>>;
+      count: number;
+    }>(`/api/v1/databound/sources/${id}/rows`, { method: 'PUT', body: JSON.stringify(body) }),
   syncDataBoundSource: (id: string) =>
     request<{ rows: Array<Record<string, unknown>>; count: number }>(`/api/v1/databound/sources/${id}/sync`, { method: 'POST', body: '{}' }),
   deleteDataBoundSource: (id: string) => request<void>(`/api/v1/databound/sources/${id}`, { method: 'DELETE' }),

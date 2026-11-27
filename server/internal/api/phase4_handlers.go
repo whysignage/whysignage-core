@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
@@ -56,9 +57,10 @@ func (s *Server) registerPhase4Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/device/edge-ai/events", s.requireDevice(false, s.handleIngestEdgeAIEvents))
 	mux.HandleFunc("GET /api/v1/analytics/edge-ai", s.requirePermission(rbac.PermAnalyticsRead, s.handleEdgeAISummary))
 
-	// Data-Bound Dynamic Widgets (JSON REST, CSV, RSS)
+	// Data-Bound Dynamic Widgets (JSON REST, CSV, RSS, Manual Offline)
 	mux.HandleFunc("GET /api/v1/databound/sources", s.requirePermission(rbac.PermPlaylistsRead, s.handleListDataBoundSources))
 	mux.HandleFunc("POST /api/v1/databound/sources", s.requirePermission(rbac.PermPlaylistsWrite, s.handleCreateDataBoundSource))
+	mux.HandleFunc("PUT /api/v1/databound/sources/{id}/rows", s.requirePermission(rbac.PermPlaylistsWrite, s.handleUpdateDataBoundRows))
 	mux.HandleFunc("POST /api/v1/databound/sources/{id}/sync", s.requirePermission(rbac.PermPlaylistsWrite, s.handleSyncDataBoundSource))
 	mux.HandleFunc("GET /api/v1/databound/sources/{id}/data", s.requirePermission(rbac.PermPlaylistsRead, s.handleGetDataBoundData))
 	mux.HandleFunc("DELETE /api/v1/databound/sources/{id}", s.requirePermission(rbac.PermPlaylistsWrite, s.handleDeleteDataBoundSource))
@@ -174,6 +176,14 @@ func (s *Server) handleUpdateBranding(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if devs, err := s.repo.ListDevices(r.Context(), claims.WorkspaceID); err == nil {
+		for _, d := range devs {
+			if d.PairingStatus == "approved" {
+				s.hub.SendToDevice(d.ID, "manifest_update", map[string]string{"branding": "updated"})
+			}
+		}
+	}
+	s.hub.BroadcastDashboard("branding_updated", b)
 	writeJSON(w, http.StatusOK, b)
 }
 
@@ -594,20 +604,123 @@ func (s *Server) handleListDataBoundSources(w http.ResponseWriter, r *http.Reque
 
 func (s *Server) handleCreateDataBoundSource(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
-	var req db.DataBoundSourceRecord
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" || strings.TrimSpace(req.URL) == "" {
-		writeError(w, http.StatusBadRequest, "name and url required")
+	var req struct {
+		db.DataBoundSourceRecord
+		Rows    []map[string]any `json:"rows"`
+		CSVText string           `json:"csv_text"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" {
+		writeError(w, http.StatusBadRequest, "name required")
 		return
 	}
-	req.WorkspaceID = claims.WorkspaceID
-	if req.Kind == "" {
-		req.Kind = "json_rest"
+	src := req.DataBoundSourceRecord
+	src.WorkspaceID = claims.WorkspaceID
+	if strings.TrimSpace(src.Kind) == "" {
+		if strings.TrimSpace(src.URL) == "" {
+			src.Kind = "manual"
+		} else {
+			src.Kind = "json_rest"
+		}
 	}
-	if err := s.repo.SaveDataBoundSource(r.Context(), &req); err != nil {
+	if src.Kind != "manual" && strings.TrimSpace(src.URL) == "" && len(req.Rows) == 0 && strings.TrimSpace(req.CSVText) == "" {
+		writeError(w, http.StatusBadRequest, "url or inline rows required")
+		return
+	}
+	if len(req.Rows) > 0 {
+		raw, _ := json.Marshal(req.Rows)
+		src.CachedRowsJSON = string(raw)
+		src.LastSyncAt = time.Now().UTC().Format(time.RFC3339)
+	} else if strings.TrimSpace(req.CSVText) != "" {
+		rows, parseErr := databound.ParseBytes("csv", "", []byte(req.CSVText))
+		if parseErr != nil {
+			writeError(w, http.StatusBadRequest, "invalid csv_text: "+parseErr.Error())
+			return
+		}
+		raw, _ := json.Marshal(rows)
+		src.CachedRowsJSON = string(raw)
+		src.LastSyncAt = time.Now().UTC().Format(time.RFC3339)
+	}
+	if err := s.repo.SaveDataBoundSource(r.Context(), &src); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusCreated, req)
+	s.hub.BroadcastDashboard("databound_updated", src)
+	writeJSON(w, http.StatusCreated, src)
+}
+
+func (s *Server) handleUpdateDataBoundRows(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	src, err := s.repo.GetDataBoundSource(r.Context(), r.PathValue("id"))
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "databound source not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var req struct {
+		Rows    []map[string]any `json:"rows"`
+		CSVText string           `json:"csv_text"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	rows := req.Rows
+	if strings.TrimSpace(req.CSVText) != "" {
+		parsed, parseErr := databound.ParseBytes("csv", "", []byte(req.CSVText))
+		if parseErr != nil {
+			writeError(w, http.StatusBadRequest, "invalid csv_text: "+parseErr.Error())
+			return
+		}
+		rows = parsed
+	}
+	if rows == nil {
+		rows = []map[string]any{}
+	}
+	raw, _ := json.Marshal(rows)
+	if err := s.repo.UpdateDataBoundCache(r.Context(), src.ID, string(raw), ""); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	updated, _ := s.repo.GetDataBoundSource(r.Context(), src.ID)
+	s.notifyDataBoundDevices(r.Context(), claims.WorkspaceID, src.ID)
+	s.hub.BroadcastDashboard("databound_updated", map[string]any{"source_id": src.ID, "count": len(rows)})
+	writeJSON(w, http.StatusOK, map[string]any{"source": updated, "rows": rows, "count": len(rows)})
+}
+
+func (s *Server) notifyDataBoundDevices(ctx context.Context, workspaceID, sourceID string) {
+	playlists, err := s.repo.ListPlaylists(ctx, workspaceID)
+	if err != nil {
+		return
+	}
+	plSet := make(map[string]struct{})
+	for _, pl := range playlists {
+		for _, it := range pl.Items {
+			if it.DataSourceID == sourceID {
+				plSet[pl.ID] = struct{}{}
+				break
+			}
+		}
+	}
+	if len(plSet) == 0 {
+		return
+	}
+	templates, err := s.repo.ListTemplates(ctx, workspaceID)
+	if err != nil {
+		return
+	}
+	affected := make(map[string]struct{})
+	for _, tpl := range templates {
+		for _, z := range tpl.Zones {
+			if _, ok := plSet[z.PlaylistID]; ok {
+				affected[tpl.ID] = struct{}{}
+				break
+			}
+		}
+	}
+	s.notifyTemplateDevices(ctx, workspaceID, affected, map[string]string{"databound_source_id": sourceID})
 }
 
 func (s *Server) handleSyncDataBoundSource(w http.ResponseWriter, r *http.Request) {
@@ -636,6 +749,8 @@ func (s *Server) handleSyncDataBoundSource(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.notifyDataBoundDevices(r.Context(), src.WorkspaceID, src.ID)
+	s.hub.BroadcastDashboard("databound_updated", map[string]any{"source_id": src.ID, "count": len(rows)})
 	writeJSON(w, http.StatusOK, map[string]any{"rows": rows, "count": len(rows)})
 }
 

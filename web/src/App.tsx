@@ -41,6 +41,7 @@ import type {
   ApprovalRequest,
   AuditLog,
   CatalogPlugin,
+  DataBoundSourceRecord,
   Device,
   DeviceGroup,
   EnrollmentTokenInfo,
@@ -109,6 +110,7 @@ const AppInner: React.FC = () => {
   const [popRecords, setPopRecords] = useState<ProofOfPlayRecord[]>([]);
   const [interactions, setInteractions] = useState<InteractionAnalytics | null>(null);
   const [otaReleases, setOtaReleases] = useState<OTARelease[]>([]);
+  const [dataSources, setDataSources] = useState<DataBoundSourceRecord[]>([]);
   const [currentPermissions, setCurrentPermissions] = useState<string[]>(['*']);
   const [allPermissions, setAllPermissions] = useState<string[]>([]);
   const [liveScreenshots, setLiveScreenshots] = useState<Record<string, ScreenshotUpdateEvent>>({});
@@ -167,6 +169,7 @@ const AppInner: React.FC = () => {
       rInt,
       rOta,
       rBrand,
+      rDataSources,
     ] = await Promise.all([
       api.authMe().catch(() => null),
       api.listAllPermissions().catch(() => []),
@@ -182,11 +185,13 @@ const AppInner: React.FC = () => {
       api.getInteractionAnalytics().catch(() => null),
       api.listOTAReleases().catch(() => []),
       api.getPublicBranding().catch(() => null),
+      api.listDataBoundSources().catch(() => []),
       api.listTemplateSchedules().catch(() => []).then(setTemplateSchedules),
     ]);
     if (rMe?.permissions) setCurrentPermissions(rMe.permissions);
     if (rAllPerms.length > 0) setAllPermissions(rAllPerms);
     setBranding(rBrand);
+    setDataSources(rDataSources);
     setRoles(rRoles);
     setUsers(rUsers);
     setApprovals(rApr);
@@ -509,7 +514,10 @@ const AppInner: React.FC = () => {
               workspace={workspace}
               devices={devices}
               auditLogs={auditLogs}
+              overrides={overrides}
               onGoDevices={() => setTab('devices')}
+              onRefresh={refreshAll}
+              onNotify={notify}
             />
           )}
           {tab === 'devices' && (
@@ -544,12 +552,20 @@ const AppInner: React.FC = () => {
               playlists={playlists}
               devices={devices}
               roles={roles}
+              media={media}
+              dataSources={dataSources}
               onRefresh={refreshAll}
               onNotify={notify}
             />
           )}
           {tab === 'playlists' && (
-            <PlaylistsView playlists={playlists} media={media} onRefresh={refreshAll} onNotify={notify} />
+            <PlaylistsView
+              playlists={playlists}
+              media={media}
+              dataSources={dataSources}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
           )}
           {tab === 'overrides' && (
             <OverridesView
@@ -593,7 +609,7 @@ const AppInner: React.FC = () => {
           )}
           {tab === 'wayfinder' && <WayfinderEditorView />}
           {tab === 'triggers' && <TriggersIntegrationsView />}
-          {tab === 'videowall' && <VideowallDataView onNotify={notify} />}
+          {tab === 'videowall' && <VideowallDataView onNotify={notify} onRefresh={refreshAll} />}
           {tab === 'enterprise' && <EnterpriseView onRefresh={refreshAll} onNotify={notify} />}
         </main>
       </div>

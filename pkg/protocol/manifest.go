@@ -24,12 +24,22 @@ type Manifest struct {
 	Assets            []AssetSpec            `json:"assets"`
 	ZoneOverrides     []ZoneOverrideSpec     `json:"zone_overrides,omitempty"`
 	DeviceConfig      *DeviceConfigSpec      `json:"device_config,omitempty"`
-	BandwidthPolicy   *BandwidthPolicySpec   `json:"bandwidth_policy,omitempty"`
-	PowerSchedule     *PowerScheduleSpec     `json:"power_schedule,omitempty"`
-	Fallback          FallbackSpec           `json:"fallback,omitempty"`
-	AllowedActions    []string               `json:"allowed_actions,omitempty"`
-	PurgedAssetHashes []string               `json:"purged_asset_hashes,omitempty"`
-	HasLocation       bool                   `json:"has_location,omitempty"`
+	BandwidthPolicy   *BandwidthPolicySpec     `json:"bandwidth_policy,omitempty"`
+	PowerSchedule     *PowerScheduleSpec       `json:"power_schedule,omitempty"`
+	Fallback          FallbackSpec             `json:"fallback,omitempty"`
+	DataSources       []DataSourceSnapshotSpec `json:"data_sources,omitempty"`
+	AllowedActions    []string                 `json:"allowed_actions,omitempty"`
+	PurgedAssetHashes []string                 `json:"purged_asset_hashes,omitempty"`
+	HasLocation       bool                     `json:"has_location,omitempty"`
+}
+
+// DataSourceSnapshotSpec embeds cached rows for offline-first Data-Bound dynamic widgets.
+type DataSourceSnapshotSpec struct {
+	ID         string           `json:"id"`
+	Name       string           `json:"name"`
+	Kind       string           `json:"kind"`
+	CachedRows []map[string]any `json:"cached_rows"`
+	SyncedAt   string           `json:"synced_at,omitempty"`
 }
 
 // BandwidthPolicySpec defines scheduled download throttling windows delivered in the signed manifest.
@@ -100,8 +110,12 @@ type ZoneOverrideSpec struct {
 
 // FallbackSpec defines the safe local fallback when a playlist is empty or quarantined.
 type FallbackSpec struct {
-	Mode  string `json:"mode"`
-	Label string `json:"label"`
+	Mode          string `json:"mode"`
+	Label         string `json:"label"`
+	Subtitle      string `json:"subtitle,omitempty"`
+	LogoURL       string `json:"logo_url,omitempty"`
+	PrimaryColor  string `json:"primary_color,omitempty"`
+	HidePoweredBy bool   `json:"hide_powered_by,omitempty"`
 }
 
 // TemplateSpec describes a multizone canvas layout.
@@ -172,6 +186,9 @@ type PlaylistItemSpec struct {
 	TransitionDirection string            `json:"transition_direction,omitempty"` // "left", "right", "up", "down"
 	TransitionOverride  bool              `json:"transition_override,omitempty"`  // true when explicitly overridden between item i and i+1
 	AudioEnabled        *bool             `json:"audio_enabled,omitempty"`        // optional per-slot audio enable override (nil inherits zone.audio_enabled)
+	DataSourceID        string            `json:"data_source_id,omitempty"`       // optional Data-Bound widget source reference
+	WidgetLayout        string            `json:"widget_layout,omitempty"`        // "table", "menu", "cards", "ticker"
+	WidgetTitle         string            `json:"widget_title,omitempty"`
 	ScheduleRule        *ItemScheduleRule `json:"schedule_rule,omitempty"`
 }
 

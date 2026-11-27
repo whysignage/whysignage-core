@@ -925,8 +925,10 @@ func (r *Repository) AddAuditLog(ctx context.Context, entry *AuditLog) error {
 }
 
 func (r *Repository) ListAuditLogs(ctx context.Context, workspaceID string, limit int) ([]AuditLog, error) {
-	if limit <= 0 || limit > 200 {
+	if limit <= 0 {
 		limit = 100
+	} else if limit > 1000 {
+		limit = 1000
 	}
 	rows, err := r.db.Query(ctx, `
 		SELECT id, workspace_id, actor_id, action, target_type, target_id, severity, details_json, created_at

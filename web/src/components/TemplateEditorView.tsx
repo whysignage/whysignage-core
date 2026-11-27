@@ -17,13 +17,24 @@ import {
 import { Group, Layer, Rect, Stage, Text, Transformer } from 'react-konva';
 import type Konva from 'konva';
 import { api } from '../api';
-import type { Device, Playlist, Role, Template, ZoneSpec } from '../types';
+import type {
+  DataBoundSourceRecord,
+  Device,
+  MediaAsset,
+  Playlist,
+  Role,
+  Template,
+  ZoneSpec,
+} from '../types';
+import { LiveTemplatePreviewModal } from './LiveTemplatePreviewModal';
 
 interface TemplateEditorViewProps {
   templates: Template[];
   playlists: Playlist[];
   devices: Device[];
   roles?: Role[];
+  media?: MediaAsset[];
+  dataSources?: DataBoundSourceRecord[];
   onRefresh: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
@@ -94,6 +105,8 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
   playlists,
   devices,
   roles = [],
+  media = [],
+  dataSources = [],
   onRefresh,
   onNotify,
 }) => {
@@ -248,6 +261,27 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
     setSelectedZoneId(t.zones[0]?.id || '');
     setHistory([]);
     setFuture([]);
+  };
+
+  const handleDuplicateTemplate = async (t: Template) => {
+    const cloned = await api.createTemplate({
+      name: `${t.name} (Copia)`,
+      width: t.width,
+      height: t.height,
+      zones: t.zones,
+    });
+    await onRefresh();
+    loadTemplate(cloned);
+    onNotify(`Template "${t.name}" duplicato`);
+  };
+
+  const handleDeleteTemplate = async (t: Template) => {
+    await api.deleteTemplate(t.id);
+    if (editingId === t.id) {
+      setEditingId('');
+    }
+    await onRefresh();
+    onNotify(`Template "${t.name}" eliminato`);
   };
 
   const sortedZones = [...zones].sort((a, b) => a.z_index - b.z_index);
@@ -820,75 +854,57 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
             <div className="pt-3 border-t border-slate-800 space-y-1.5">
               <div className="text-xs font-semibold text-slate-300">Template Salvati</div>
               {templates.map((t) => (
-                <button
+                <div
                   key={t.id}
-                  onClick={() => loadTemplate(t)}
-                  className={`w-full text-left rounded-lg px-2.5 py-1.5 text-xs ${
+                  className={`flex items-center justify-between gap-1.5 rounded-lg px-2.5 py-1.5 text-xs ${
                     editingId === t.id
                       ? 'bg-indigo-600/30 text-indigo-200 border border-indigo-500/40'
                       : 'bg-slate-950 text-slate-300 hover:bg-slate-800'
                   }`}
                 >
-                  {t.name} ({t.zones.length} zone)
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => loadTemplate(t)}
+                    className="flex-1 text-left truncate"
+                  >
+                    {t.name} ({t.zones.length} zone)
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Duplica template ${t.name}`}
+                    title="Duplica template"
+                    onClick={() => void handleDuplicateTemplate(t)}
+                    className="rounded p-1 text-slate-400 hover:text-white shrink-0"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Elimina template ${t.name}`}
+                    title="Elimina template"
+                    onClick={() => void handleDeleteTemplate(t)}
+                    className="rounded p-1 text-slate-400 hover:text-rose-400 shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               ))}
             </div>
           )}
         </div>
       </div>
 
-      {/* Live Preview Modal */}
+      {/* Live Browser Player Simulator */}
       {previewOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
-          <div className="w-full max-w-4xl rounded-2xl border border-slate-700 bg-slate-900 p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-white">Simulazione Live Player ({name})</h3>
-              <button
-                onClick={() => setPreviewOpen(false)}
-                className="rounded-lg bg-slate-800 px-3 py-1 text-xs text-white"
-              >
-                Chiudi
-              </button>
-            </div>
-            <div
-              className="relative w-full rounded-xl overflow-hidden border border-slate-700"
-              style={{
-                aspectRatio: `${canvasDim.width} / ${canvasDim.height}`,
-                backgroundImage:
-                  'linear-gradient(45deg, #1e293b 25%, transparent 25%), linear-gradient(-45deg, #1e293b 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #1e293b 75%), linear-gradient(-45deg, transparent 75%, #1e293b 75%)',
-                backgroundSize: '18px 18px',
-                backgroundPosition: '0 0, 0 9px, 9px -9px, -9px 0px',
-                backgroundColor: '#020617',
-              }}
-            >
-              {sortedZones.map((z, idx) => (
-                <div
-                  key={z.id}
-                  style={{
-                    left: `${z.x * 100}%`,
-                    top: `${z.y * 100}%`,
-                    width: `${z.w * 100}%`,
-                    height: `${z.h * 100}%`,
-                    zIndex: z.z_index,
-                    opacity: z.opacity ?? 1,
-                    backgroundColor:
-                      z.background && z.background !== 'transparent'
-                        ? z.background
-                        : ZONE_COLORS[idx % ZONE_COLORS.length] + '55',
-                  }}
-                  className="absolute border border-white/30 flex flex-col items-center justify-center p-2 text-center"
-                >
-                  <div className="text-xs font-bold text-white">{z.name}</div>
-                  <div className="text-[10px] text-slate-200">
-                    Z:{z.z_index} • {z.fit || 'cover'} •{' '}
-                    {z.audio_enabled ? `Audio ${z.volume}%` : 'Muto'} •{' '}
-                    {z.interactive ? 'Touch' : 'Passivo'}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
+        <LiveTemplatePreviewModal
+          name={name}
+          canvasDim={canvasDim}
+          zones={zones}
+          playlists={playlists}
+          media={media}
+          dataSources={dataSources}
+          onClose={() => setPreviewOpen(false)}
+        />
       )}
     </div>
   );

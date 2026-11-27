@@ -993,8 +993,9 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
                 <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 space-y-2 text-xs">
                   <div className="font-semibold text-slate-300">Telemetria Hardware</div>
                   <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px] text-slate-400">
-                    <div>CPU: {selected.properties.telemetry?.cpu_percent ?? 0}%</div>
+                    <div>CPU: {(selected.properties.telemetry?.cpu_percent ?? 0).toFixed(1)}%</div>
                     <div>RAM libera: {selected.properties.telemetry?.memory_free_mb ?? 0} MB</div>
+                    <div>Disco libero: {selected.properties.telemetry?.disk_free_mb ?? 0} MB</div>
                     <div>Temp SoC: {selected.properties.telemetry?.soc_temp_c ?? 0}°C</div>
                     <div>Latenza: {selected.properties.telemetry?.net_latency_ms ?? 0} ms</div>
                   </div>

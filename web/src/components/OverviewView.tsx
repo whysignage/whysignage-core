@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -6,41 +6,141 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Download,
+  Megaphone,
   MonitorOff,
+  Search,
   ShieldAlert,
+  ShieldOff,
 } from 'lucide-react';
-import type { AuditLog, Device, Workspace } from '../types';
+import { api } from '../api';
+import type { AuditLog, Device, Workspace, ZoneOverride } from '../types';
 
 interface OverviewViewProps {
   workspace: Workspace | null;
   devices: Device[];
   auditLogs: AuditLog[];
+  overrides?: ZoneOverride[];
   onGoDevices: () => void;
+  onRefresh?: () => Promise<void>;
+  onNotify?: (msg: string) => void;
 }
 
 export const OverviewView: React.FC<OverviewViewProps> = ({
   workspace,
   devices,
   auditLogs,
+  overrides = [],
   onGoDevices,
+  onRefresh,
+  onNotify,
 }) => {
   const [copiedId, setCopiedId] = useState(false);
 
-  const approvedCount = devices.filter((d) => d.pairing_status === 'approved').length;
-  const online = devices.filter(
-    (d) => d.pairing_status === 'approved' && d.status === 'online'
-  ).length;
-  const offline = devices.filter(
-    (d) => d.pairing_status === 'approved' && d.status === 'offline'
-  ).length;
+  // 1-Click Emergency Alert state
+  const [emergencyTitle, setEmergencyTitle] = useState('ALLERTA SICUREZZA');
+  const [emergencyBody, setEmergencyBody] = useState('Seguire le indicazioni del personale e dirigersi alle uscite di sicurezza.');
+  const [emergencySeverity, setEmergencySeverity] = useState<'critical' | 'warning'>('critical');
+  const [emergencyTargetId, setEmergencyTargetId] = useState('');
+  const [emergencyBusy, setEmergencyBusy] = useState(false);
+
+  // Audit log filter & export state
+  const [auditQuery, setAuditQuery] = useState('');
+  const [auditSeverity, setAuditSeverity] = useState<'all' | 'info' | 'warning' | 'critical'>('all');
+
+  const approvedDevices = devices.filter((d) => d.pairing_status === 'approved');
+  const approvedCount = approvedDevices.length;
+  const online = approvedDevices.filter((d) => d.status === 'online').length;
+  const offline = approvedDevices.filter((d) => d.status === 'offline').length;
   const pending = devices.filter((d) => d.pairing_status === 'pending').length;
   const tamper = devices.filter((d) => d.status === 'tamper_alert').length;
+
+  const activeEmergencies = useMemo(
+    () => overrides.filter((ov) => ov.enabled && ov.priority === 1 && ov.media_type === 'emergency'),
+    [overrides]
+  );
+
+  const filteredLogs = useMemo(() => {
+    const q = auditQuery.trim().toLowerCase();
+    return auditLogs.filter((log) => {
+      if (auditSeverity !== 'all' && log.severity !== auditSeverity) return false;
+      if (!q) return true;
+      return `${log.action} ${log.actor_id} ${log.target_type} ${log.target_id} ${log.details_json}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [auditLogs, auditQuery, auditSeverity]);
 
   const copyServerId = () => {
     if (!workspace?.server_id) return;
     navigator.clipboard?.writeText(workspace.server_id);
     setCopiedId(true);
     setTimeout(() => setCopiedId(false), 1800);
+  };
+
+  const handleTriggerEmergency = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!emergencyTitle.trim()) return;
+    setEmergencyBusy(true);
+    try {
+      const encodedBody = encodeURIComponent(emergencyBody.trim());
+      await api.createOverride({
+        name: emergencyTitle.trim(),
+        zone_id: '*',
+        target_device_ids: emergencyTargetId ? [emergencyTargetId] : [],
+        media_type: 'emergency',
+        url: `emergency://${emergencySeverity}?body=${encodedBody}`,
+        priority: 1,
+        enabled: true,
+      });
+      if (onRefresh) await onRefresh();
+      onNotify?.('Allerta Emergenza Priority 1 inviata a tutti gli schermi target!');
+    } finally {
+      setEmergencyBusy(false);
+    }
+  };
+
+  const handleClearEmergencies = async () => {
+    setEmergencyBusy(true);
+    try {
+      for (const ov of activeEmergencies) {
+        await api.deleteOverride(ov.id);
+      }
+      if (onRefresh) await onRefresh();
+      onNotify?.('Allerta Emergenza disattivata: ripresa riproduzione normale.');
+    } finally {
+      setEmergencyBusy(false);
+    }
+  };
+
+  const handleExportAuditCsv = async () => {
+    let csvContent = '';
+    try {
+      csvContent = await api.exportAuditLogsCsv({
+        q: auditQuery.trim() || undefined,
+        severity: auditSeverity === 'all' ? undefined : auditSeverity,
+      });
+    } catch {
+      const rows = ['id,created_at,severity,action,actor_id,target_type,target_id,details_json'];
+      for (const log of filteredLogs) {
+        rows.push(
+          [log.id, log.created_at, log.severity, log.action, log.actor_id, log.target_type, log.target_id, log.details_json]
+            .map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`)
+            .join(',')
+        );
+      }
+      csvContent = rows.join('\n');
+    }
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'whysignage-audit-log.csv';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    onNotify?.('Audit Log esportato in CSV');
   };
 
   return (
@@ -130,6 +230,94 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </div>
       </section>
 
+      {/* 1-Click Emergency Alert Broadcast */}
+      <section className="rounded-2xl border border-rose-500/40 bg-[var(--ws-panel)] p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Megaphone className="w-4 h-4 text-rose-400" />
+            <h3 className="text-sm font-semibold text-white">
+              Avviso di Emergenza 1-Click (Priority 1)
+            </h3>
+          </div>
+          {activeEmergencies.length > 0 && (
+            <button
+              type="button"
+              disabled={emergencyBusy}
+              onClick={() => void handleClearEmergencies()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 px-3 py-1.5 text-xs font-semibold text-white"
+            >
+              <ShieldOff className="w-3.5 h-3.5" />
+              Disattiva Emergenza ({activeEmergencies.length})
+            </button>
+          )}
+        </div>
+
+        {activeEmergencies.length > 0 && (
+          <div className="rounded-xl border border-rose-500/50 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200 flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold">
+              Emergenza in onda: {activeEmergencies.map((a) => a.name).join(', ')}
+            </span>
+            <span className="font-mono text-[11px]">Priority 1 • Schermo Intero</span>
+          </div>
+        )}
+
+        <form onSubmit={handleTriggerEmergency} className="grid grid-cols-1 md:grid-cols-12 gap-2.5 text-xs items-end">
+          <label className="md:col-span-3 block text-slate-400">
+            Titolo Emergenza
+            <input
+              aria-label="Titolo Emergenza"
+              value={emergencyTitle}
+              onChange={(e) => setEmergencyTitle(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-2.5 py-1.5 text-white"
+            />
+          </label>
+          <label className="md:col-span-4 block text-slate-400">
+            Istruzioni / Messaggio
+            <input
+              aria-label="Messaggio Emergenza"
+              value={emergencyBody}
+              onChange={(e) => setEmergencyBody(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-2.5 py-1.5 text-white"
+            />
+          </label>
+          <label className="md:col-span-2 block text-slate-400">
+            Gravità
+            <select
+              aria-label="Gravità Emergenza"
+              value={emergencySeverity}
+              onChange={(e) => setEmergencySeverity(e.target.value as 'critical' | 'warning')}
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-2 py-1.5 text-white"
+            >
+              <option value="critical">Critica (Rosso)</option>
+              <option value="warning">Avviso (Ambra)</option>
+            </select>
+          </label>
+          <label className="md:col-span-2 block text-slate-400">
+            Destinatari
+            <select
+              aria-label="Destinatari Emergenza"
+              value={emergencyTargetId}
+              onChange={(e) => setEmergencyTargetId(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-2 py-1.5 text-white"
+            >
+              <option value="">Tutti gli schermi</option>
+              {approvedDevices.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="submit"
+            disabled={emergencyBusy}
+            className="md:col-span-1 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-50 px-3 py-2 font-semibold text-white whitespace-nowrap"
+          >
+            Invia
+          </button>
+        </form>
+      </section>
+
       {workspace && (
         <section className="rounded-2xl border border-slate-800 bg-[var(--ws-panel)] px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="space-y-1">
@@ -172,17 +360,51 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       )}
 
       <section className="rounded-2xl border border-slate-800 bg-[var(--ws-panel)] overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-800/80 flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-white">Audit Log di Sicurezza Recenti</h3>
-          <span className="text-[11px] font-mono text-slate-500 ws-kpi-num">
-            {auditLogs.length} eventi
-          </span>
+        <div className="px-5 py-3.5 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <h3 className="text-sm font-semibold text-white">Audit Log di Sicurezza Recenti</h3>
+            <span className="text-[11px] font-mono text-slate-500 ws-kpi-num">
+              {filteredLogs.length}/{auditLogs.length} eventi
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                aria-label="Cerca audit log"
+                value={auditQuery}
+                onChange={(e) => setAuditQuery(e.target.value)}
+                placeholder="Filtra evento, attore, ID..."
+                className="rounded-lg border border-slate-700 bg-[var(--ws-recessed)] pl-8 pr-2.5 py-1 text-xs text-white"
+              />
+            </div>
+            <select
+              aria-label="Filtra gravità audit"
+              value={auditSeverity}
+              onChange={(e) => setAuditSeverity(e.target.value as typeof auditSeverity)}
+              className="rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-2 py-1 text-xs text-white"
+            >
+              <option value="all">Tutte</option>
+              <option value="info">Info</option>
+              <option value="warning">Warning</option>
+              <option value="critical">Critical</option>
+            </select>
+            <button
+              type="button"
+              onClick={() => void handleExportAuditCsv()}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-[var(--ws-recessed)] hover:border-blue-500 px-2.5 py-1 text-xs font-semibold text-slate-200"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Esporta CSV
+            </button>
+          </div>
         </div>
-        {auditLogs.length === 0 ? (
+        {filteredLogs.length === 0 ? (
           <p className="px-5 py-6 text-xs text-slate-400">Nessun evento registrato.</p>
         ) : (
           <div className="divide-y divide-slate-800/70 max-h-80 overflow-y-auto">
-            {auditLogs.map((log) => (
+            {filteredLogs.map((log) => (
               <div
                 key={log.id}
                 className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 px-5 py-2.5 text-xs hover:bg-slate-800/25 transition-colors"

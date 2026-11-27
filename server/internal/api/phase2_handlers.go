@@ -504,6 +504,27 @@ func (s *Server) handleListOverrides(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, items)
 }
 
+func (s *Server) notifyOverrideDevices(ctx context.Context, workspaceID string, targetDeviceIDs []string, overrideID string) {
+	devs, err := s.repo.ListDevices(ctx, workspaceID)
+	if err != nil {
+		return
+	}
+	targetSet := make(map[string]struct{}, len(targetDeviceIDs))
+	for _, id := range targetDeviceIDs {
+		targetSet[id] = struct{}{}
+	}
+	for _, d := range devs {
+		if d.PairingStatus != "approved" {
+			continue
+		}
+		if len(targetSet) == 0 {
+			s.hub.SendToDevice(d.ID, "manifest_update", map[string]string{"override_id": overrideID})
+		} else if _, ok := targetSet[d.ID]; ok {
+			s.hub.SendToDevice(d.ID, "manifest_update", map[string]string{"override_id": overrideID})
+		}
+	}
+}
+
 func (s *Server) handleCreateOverride(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	var ov db.ZoneOverride
@@ -520,6 +541,19 @@ func (s *Server) handleCreateOverride(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if ov.Priority == protocol.PriorityEmergency {
+		_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+			WorkspaceID: claims.WorkspaceID,
+			ActorID:     claims.UserID,
+			Action:      "EMERGENCY_OVERRIDE_ACTIVATED",
+			TargetType:  "override",
+			TargetID:    ov.ID,
+			Severity:    "critical",
+			DetailsJSON: fmt.Sprintf(`{"name":%q,"zone_id":%q}`, ov.Name, ov.ZoneID),
+		})
+	}
+	s.notifyOverrideDevices(r.Context(), claims.WorkspaceID, ov.TargetDeviceIDs, ov.ID)
+	s.hub.BroadcastDashboard("override_updated", ov)
 	writeJSON(w, http.StatusCreated, ov)
 }
 
@@ -536,14 +570,20 @@ func (s *Server) handleUpdateOverride(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.notifyOverrideDevices(r.Context(), claims.WorkspaceID, ov.TargetDeviceIDs, ov.ID)
+	s.hub.BroadcastDashboard("override_updated", ov)
 	writeJSON(w, http.StatusOK, ov)
 }
 
 func (s *Server) handleDeleteOverride(w http.ResponseWriter, r *http.Request) {
-	if err := s.repo.DeleteZoneOverride(r.Context(), r.PathValue("id")); err != nil {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	if err := s.repo.DeleteZoneOverride(r.Context(), id); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.notifyOverrideDevices(r.Context(), claims.WorkspaceID, nil, id)
+	s.hub.BroadcastDashboard("override_updated", map[string]string{"deleted_id": id})
 	w.WriteHeader(http.StatusNoContent)
 }
 

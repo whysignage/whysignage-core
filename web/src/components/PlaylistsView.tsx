@@ -2,10 +2,14 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  CalendarClock,
   Clock,
+  Copy,
+  Database,
   FileText,
   Film,
   GripVertical,
+  Hand,
   Image as ImageIcon,
   ListVideo,
   Music,
@@ -21,11 +25,14 @@ import {
 } from 'lucide-react';
 import { api, getMediaContentUrl } from '../api';
 import type {
+  DataBoundSourceRecord,
+  ItemScheduleRule,
   MediaAsset,
   Playlist,
   PlaylistItemSpec,
   TransitionDirection,
   TransitionType,
+  WidgetLayout,
 } from '../types';
 import {
   DIRECTION_OPTIONS,
@@ -38,9 +45,27 @@ import {
 interface PlaylistsViewProps {
   playlists: Playlist[];
   media: MediaAsset[];
+  dataSources?: DataBoundSourceRecord[];
   onRefresh: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
+
+const WEEKDAY_SHORT = [
+  { val: 1, label: 'Lun' },
+  { val: 2, label: 'Mar' },
+  { val: 3, label: 'Mer' },
+  { val: 4, label: 'Gio' },
+  { val: 5, label: 'Ven' },
+  { val: 6, label: 'Sab' },
+  { val: 0, label: 'Dom' },
+];
+
+const WIDGET_LAYOUT_LABELS: Record<WidgetLayout, string> = {
+  table: 'Tabella',
+  menu: 'Menù Prezzi',
+  cards: 'Card Griglia',
+  ticker: 'Ticker Scorrevole',
+};
 
 function formatSecondsDraft(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return '10';
@@ -58,6 +83,7 @@ function parseDurationDraftMs(raw: string): number | null {
 export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   playlists,
   media,
+  dataSources = [],
   onRefresh,
   onNotify,
 }) => {
@@ -73,6 +99,8 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   const [daypartEnd, setDaypartEnd] = useState('');
   const [defaultTransition, setDefaultTransition] = useState<TransitionType>('fade');
   const [defaultDirection, setDefaultDirection] = useState<TransitionDirection>('left');
+  const [expandedScheduleId, setExpandedScheduleId] = useState<string | null>(null);
+  const [widgetLayoutDraft, setWidgetLayoutDraft] = useState<Record<string, WidgetLayout>>({});
 
   // Media picker search & tag filters
   const [mediaQuery, setMediaQuery] = useState('');
@@ -87,9 +115,14 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   const draggingIdRef = useRef<string | null>(null);
 
   const findAsset = (mediaId?: string) => media.find((m) => m.id === mediaId);
+  const findDataSource = (sourceId?: string) => dataSources.find((d) => d.id === sourceId);
 
-  const resolveItemLabel = (it: PlaylistItemSpec) =>
-    findAsset(it.media_id)?.filename || it.media_id || it.url || 'Elemento';
+  const resolveItemLabel = (it: PlaylistItemSpec) => {
+    if (it.type === 'databound') {
+      return it.widget_title || findDataSource(it.data_source_id)?.name || 'Widget Data-Bound';
+    }
+    return findAsset(it.media_id)?.filename || it.media_id || it.url || 'Elemento';
+  };
 
   const buildScheduleRule = () =>
     daypartStart && daypartEnd
@@ -306,6 +339,91 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
     setWebUrl('');
   };
 
+  const addDataBoundItem = (src: DataBoundSourceRecord) => {
+    const newId = `it-${Date.now()}-${items.length}`;
+    const layout: WidgetLayout = widgetLayoutDraft[src.id] || 'table';
+    setItems((prev) => [
+      ...prev,
+      {
+        id: newId,
+        type: 'databound',
+        data_source_id: src.id,
+        widget_layout: layout,
+        widget_title: src.name,
+        duration_ms: 15000,
+        order: prev.length,
+        transition: defaultTransition,
+        transition_direction: defaultDirection,
+        transition_override: false,
+        schedule_rule: buildScheduleRule(),
+      },
+    ]);
+    setDurationDrafts((prev) => ({ ...prev, [newId]: '15' }));
+    setDurationError('');
+  };
+
+  const updateItemInteractive = (id: string, mode: 'inherit' | 'on' | 'off') => {
+    setItems((prev) =>
+      prev.map((it) => {
+        if (it.id !== id) return it;
+        const copy = { ...it };
+        if (mode === 'inherit') {
+          delete copy.interactive_override;
+        } else {
+          copy.interactive_override = mode === 'on';
+        }
+        return copy;
+      })
+    );
+  };
+
+  const updateItemScheduleRule = (id: string, patch: Partial<ItemScheduleRule> | null) => {
+    setItems((prev) =>
+      prev.map((it) => {
+        if (it.id !== id) return it;
+        if (patch === null) {
+          const copy = { ...it };
+          delete copy.schedule_rule;
+          return copy;
+        }
+        const nextRule: ItemScheduleRule = { ...(it.schedule_rule || {}), ...patch };
+        if (nextRule.days_of_week && nextRule.days_of_week.length === 0) {
+          delete nextRule.days_of_week;
+        }
+        if (!nextRule.start_hhmm) delete nextRule.start_hhmm;
+        if (!nextRule.end_hhmm) delete nextRule.end_hhmm;
+        if (!nextRule.start_date) delete nextRule.start_date;
+        if (!nextRule.end_date) delete nextRule.end_date;
+        const hasAny =
+          Boolean(nextRule.start_hhmm) ||
+          Boolean(nextRule.end_hhmm) ||
+          Boolean(nextRule.start_date) ||
+          Boolean(nextRule.end_date) ||
+          Boolean(nextRule.days_of_week && nextRule.days_of_week.length > 0);
+        return { ...it, schedule_rule: hasAny ? nextRule : undefined };
+      })
+    );
+  };
+
+  const updateItemWidgetLayout = (id: string, layout: WidgetLayout) => {
+    setItems((prev) =>
+      prev.map((it) => (it.id === id ? { ...it, widget_layout: layout } : it))
+    );
+  };
+
+  const duplicatePlaylist = async (pl: Playlist) => {
+    await api.createPlaylist({
+      name: `${pl.name} (Copia)`,
+      sync_enabled: pl.sync_enabled,
+      epoch_anchor_ms: pl.epoch_anchor_ms || 1767225600000,
+      default_transition: pl.default_transition || 'fade',
+      default_transition_direction: pl.default_transition_direction || 'left',
+      items: pl.items,
+    });
+    await onRefresh();
+    onNotify(`Playlist "${pl.name}" duplicata`);
+  };
+
   const reorderById = (fromId: string, toId: string) => {
     if (!fromId || !toId || fromId === toId) return;
     setItems((prev) => {
@@ -470,6 +588,16 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                   )}
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    aria-label={`Duplica playlist ${pl.name}`}
+                    onClick={() => void duplicatePlaylist(pl)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 hover:border-blue-500 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-200"
+                    title="Duplica playlist"
+                  >
+                    <Copy className="w-3.5 h-3.5 text-slate-300" />
+                    Duplica
+                  </button>
                   <button
                     type="button"
                     onClick={() => startEdit(pl)}
@@ -726,6 +854,10 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                         <div className="w-8 h-8 rounded bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center shrink-0">
                           <Film className="w-4 h-4 text-indigo-400" />
                         </div>
+                      ) : it.type === 'databound' ? (
+                        <div className="w-8 h-8 rounded bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
+                          <Database className="w-4 h-4 text-emerald-400" />
+                        </div>
                       ) : null}
                       <div className="min-w-0">
                         <div className="text-slate-200 font-medium truncate">
@@ -842,7 +974,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Per-slot transition override toward next item */}
+                  {/* Per-slot transition, interactivity, widget layout & dayparting */}
                   <div className="flex flex-wrap items-center gap-2 pl-6 pt-1 border-t border-slate-900 text-[11px]">
                     <span className="text-slate-500">
                       Transizione #{idx + 1} → {nextLabel}:
@@ -881,7 +1013,160 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                         ))}
                       </select>
                     )}
+
+                    {it.type === 'databound' && (
+                      <select
+                        aria-label={`Layout widget elemento ${idx + 1}`}
+                        value={it.widget_layout || 'table'}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onChange={(e) =>
+                          updateItemWidgetLayout(it.id, e.target.value as WidgetLayout)
+                        }
+                        className="rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-300"
+                      >
+                        {Object.entries(WIDGET_LAYOUT_LABELS).map(([k, lbl]) => (
+                          <option key={k} value={k}>
+                            Layout: {lbl}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+
+                    <span className="inline-flex items-center gap-1 text-slate-400">
+                      <Hand className="w-3 h-3" />
+                      <select
+                        aria-label={`Interattività elemento ${idx + 1}`}
+                        value={
+                          it.interactive_override === undefined
+                            ? 'inherit'
+                            : it.interactive_override
+                            ? 'on'
+                            : 'off'
+                        }
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onChange={(e) =>
+                          updateItemInteractive(it.id, e.target.value as 'inherit' | 'on' | 'off')
+                        }
+                        className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-200"
+                      >
+                        <option value="inherit">Touch: Eredita zona</option>
+                        <option value="on">Touch: Attivo (Slot)</option>
+                        <option value="off">Touch: Disattivo</option>
+                      </select>
+                    </span>
+
+                    <button
+                      type="button"
+                      aria-label={`Programmazione elemento ${idx + 1}`}
+                      onClick={() =>
+                        setExpandedScheduleId((cur) => (cur === it.id ? null : it.id))
+                      }
+                      className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] ${
+                        it.schedule_rule
+                          ? 'border-blue-500/50 bg-blue-500/15 text-blue-300 font-semibold'
+                          : 'border-slate-700 bg-slate-900 text-slate-300'
+                      }`}
+                    >
+                      <CalendarClock className="w-3 h-3" />
+                      {it.schedule_rule?.start_hhmm && it.schedule_rule?.end_hhmm
+                        ? `${it.schedule_rule.start_hhmm}–${it.schedule_rule.end_hhmm}`
+                        : it.schedule_rule
+                        ? 'Programmato'
+                        : 'Dayparting'}
+                    </button>
                   </div>
+
+                  {expandedScheduleId === it.id && (
+                    <div className="ml-6 rounded-lg border border-slate-800 bg-[var(--ws-recessed)] p-2.5 space-y-2 text-[11px]">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <label className="block text-slate-400">
+                          Dalle (HH:MM)
+                          <input
+                            type="time"
+                            aria-label={`Ora inizio elemento ${idx + 1}`}
+                            value={it.schedule_rule?.start_hhmm || ''}
+                            onChange={(e) =>
+                              updateItemScheduleRule(it.id, { start_hhmm: e.target.value })
+                            }
+                            className="mt-0.5 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white"
+                          />
+                        </label>
+                        <label className="block text-slate-400">
+                          Alle (HH:MM)
+                          <input
+                            type="time"
+                            aria-label={`Ora fine elemento ${idx + 1}`}
+                            value={it.schedule_rule?.end_hhmm || ''}
+                            onChange={(e) =>
+                              updateItemScheduleRule(it.id, { end_hhmm: e.target.value })
+                            }
+                            className="mt-0.5 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white"
+                          />
+                        </label>
+                        <label className="block text-slate-400">
+                          Dal (Data)
+                          <input
+                            type="date"
+                            aria-label={`Data inizio elemento ${idx + 1}`}
+                            value={it.schedule_rule?.start_date || ''}
+                            onChange={(e) =>
+                              updateItemScheduleRule(it.id, { start_date: e.target.value })
+                            }
+                            className="mt-0.5 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white"
+                          />
+                        </label>
+                        <label className="block text-slate-400">
+                          Al (Data)
+                          <input
+                            type="date"
+                            aria-label={`Data fine elemento ${idx + 1}`}
+                            value={it.schedule_rule?.end_date || ''}
+                            onChange={(e) =>
+                              updateItemScheduleRule(it.id, { end_date: e.target.value })
+                            }
+                            className="mt-0.5 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white"
+                          />
+                        </label>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1">
+                          <span className="text-slate-400 mr-1">Giorni:</span>
+                          {WEEKDAY_SHORT.map((d) => {
+                            const active = (it.schedule_rule?.days_of_week || []).includes(d.val);
+                            return (
+                              <button
+                                key={d.val}
+                                type="button"
+                                onClick={() => {
+                                  const cur = it.schedule_rule?.days_of_week || [];
+                                  const next = active
+                                    ? cur.filter((x) => x !== d.val)
+                                    : [...cur, d.val];
+                                  updateItemScheduleRule(it.id, { days_of_week: next });
+                                }}
+                                className={`rounded px-2 py-0.5 text-[10px] font-semibold border ${
+                                  active
+                                    ? 'bg-blue-600 text-white border-blue-500'
+                                    : 'bg-slate-900 text-slate-300 border-slate-700'
+                                }`}
+                              >
+                                {d.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {it.schedule_rule && (
+                          <button
+                            type="button"
+                            onClick={() => updateItemScheduleRule(it.id, null)}
+                            className="text-[10px] font-semibold text-rose-400 hover:underline"
+                          >
+                            Rimuovi programmazione
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -1041,6 +1326,50 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                 + Web
               </button>
             </div>
+
+            {dataSources.length > 0 && (
+              <div className="pt-3 border-t border-slate-800 space-y-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
+                  <Database className="w-3.5 h-3.5 text-emerald-400" />
+                  Widget Data-Bound Dinamici
+                </div>
+                <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                  {dataSources.map((src) => (
+                    <div
+                      key={src.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1.5 text-xs"
+                    >
+                      <span className="font-medium text-slate-200 truncate">{src.name}</span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <select
+                          aria-label={`Layout widget ${src.name}`}
+                          value={widgetLayoutDraft[src.id] || 'table'}
+                          onChange={(e) =>
+                            setWidgetLayoutDraft((prev) => ({
+                              ...prev,
+                              [src.id]: e.target.value as WidgetLayout,
+                            }))
+                          }
+                          className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-200"
+                        >
+                          <option value="table">Tabella</option>
+                          <option value="menu">Menù Prezzi</option>
+                          <option value="cards">Card Griglia</option>
+                          <option value="ticker">Ticker Scorrevole</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => addDataBoundItem(src)}
+                          className="rounded-md bg-emerald-600/20 hover:bg-emerald-600 border border-emerald-500/40 px-2 py-0.5 text-[11px] font-semibold text-emerald-300 hover:text-white"
+                        >
+                          + Widget
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>

@@ -278,10 +278,12 @@ export interface ItemScheduleRule {
   end_hhmm?: string;
 }
 
+export type WidgetLayout = 'table' | 'menu' | 'cards' | 'ticker';
+
 export interface PlaylistItemSpec {
   id: string;
   media_id?: string;
-  type: 'video' | 'image' | 'pdf' | 'web' | 'audio' | 'stream';
+  type: 'video' | 'image' | 'pdf' | 'web' | 'audio' | 'stream' | 'databound';
   duration_ms: number;
   order: number;
   transition?: TransitionType;
@@ -290,6 +292,9 @@ export interface PlaylistItemSpec {
   audio_enabled?: boolean;
   interactive_override?: boolean;
   url?: string;
+  data_source_id?: string;
+  widget_layout?: WidgetLayout;
+  widget_title?: string;
   schedule_rule?: ItemScheduleRule;
 }
 
@@ -531,7 +536,7 @@ export interface EdgeAISummary {
 export interface DataBoundSourceRecord {
   id: string;
   name: string;
-  kind: 'json_rest' | 'csv' | 'rss';
+  kind: 'json_rest' | 'csv' | 'rss' | 'manual';
   url: string;
   root_path: string;
   cached_rows_json: string;

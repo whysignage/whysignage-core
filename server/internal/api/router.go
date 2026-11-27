@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1371,15 +1372,62 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleListAuditLogs(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
-	logs, err := s.repo.ListAuditLogs(r.Context(), claims.WorkspaceID, 100)
+	limit := 200
+	if rawLimit := strings.TrimSpace(r.URL.Query().Get("limit")); rawLimit != "" {
+		if parsed, err := strconv.Atoi(rawLimit); err == nil && parsed > 0 {
+			limit = parsed
+		}
+	}
+	if limit > 1000 {
+		limit = 1000
+	}
+	logs, err := s.repo.ListAuditLogs(r.Context(), claims.WorkspaceID, limit)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if logs == nil {
-		logs = []db.AuditLog{}
+	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+	sevFilter := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("severity")))
+	actFilter := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("action")))
+
+	filtered := make([]db.AuditLog, 0, len(logs))
+	for _, entry := range logs {
+		if sevFilter != "" && strings.ToLower(entry.Severity) != sevFilter {
+			continue
+		}
+		if actFilter != "" && strings.ToLower(entry.Action) != actFilter {
+			continue
+		}
+		if q != "" {
+			haystack := strings.ToLower(entry.Action + " " + entry.ActorID + " " + entry.TargetType + " " + entry.TargetID + " " + entry.DetailsJSON)
+			if !strings.Contains(haystack, q) {
+				continue
+			}
+		}
+		filtered = append(filtered, entry)
 	}
-	writeJSON(w, http.StatusOK, logs)
+
+	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("format")), "csv") {
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename="whysignage-audit-log.csv"`)
+		cw := csv.NewWriter(w)
+		_ = cw.Write([]string{"id", "created_at", "severity", "action", "actor_id", "target_type", "target_id", "details_json"})
+		for _, entry := range filtered {
+			_ = cw.Write([]string{
+				entry.ID,
+				entry.CreatedAt,
+				entry.Severity,
+				entry.Action,
+				entry.ActorID,
+				entry.TargetType,
+				entry.TargetID,
+				entry.DetailsJSON,
+			})
+		}
+		cw.Flush()
+		return
+	}
+	writeJSON(w, http.StatusOK, filtered)
 }
 
 func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
@@ -1400,6 +1448,8 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 	var playlists []protocol.PlaylistSpec
 	assetMap := make(map[string]protocol.AssetSpec)
 	plSeen := make(map[string]bool)
+	var dataSources []protocol.DataSourceSnapshotSpec
+	dsSeen := make(map[string]bool)
 
 	collectTemplateAssets := func(zones []protocol.ZoneSpec) {
 		for _, z := range zones {
@@ -1421,6 +1471,25 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 				Items:                      pl.Items,
 			})
 			for _, item := range pl.Items {
+				if item.DataSourceID != "" && !dsSeen[item.DataSourceID] {
+					dsSeen[item.DataSourceID] = true
+					if src, dsErr := s.repo.GetDataBoundSource(r.Context(), item.DataSourceID); dsErr == nil {
+						var parsedRows []map[string]any
+						if src.CachedRowsJSON != "" {
+							_ = json.Unmarshal([]byte(src.CachedRowsJSON), &parsedRows)
+						}
+						if parsedRows == nil {
+							parsedRows = []map[string]any{}
+						}
+						dataSources = append(dataSources, protocol.DataSourceSnapshotSpec{
+							ID:         src.ID,
+							Name:       src.Name,
+							Kind:       src.Kind,
+							CachedRows: parsedRows,
+							SyncedAt:   src.LastSyncAt,
+						})
+					}
+				}
 				if item.MediaID == "" {
 					continue
 				}
@@ -1646,6 +1715,21 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	fallbackLabel := wsModel.Name
+	fallbackSpec := protocol.FallbackSpec{
+		Mode:  "built_in_brand",
+		Label: fallbackLabel,
+	}
+	if brand, bErr := s.repo.GetBranding(r.Context(), wsModel.ID); bErr == nil {
+		if strings.TrimSpace(brand.BrandName) != "" && brand.BrandName != "WhySignage" {
+			fallbackSpec.Label = brand.BrandName
+		}
+		fallbackSpec.Subtitle = brand.Subtitle
+		fallbackSpec.LogoURL = brand.LogoURL
+		fallbackSpec.PrimaryColor = brand.PrimaryColor
+		fallbackSpec.HidePoweredBy = brand.HidePoweredBy
+	}
+
 	manifest := protocol.Manifest{
 		Version:           1,
 		ManifestID:        fmt.Sprintf("man-%d", time.Now().UTC().UnixMilli()),
@@ -1662,10 +1746,8 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		DeviceConfig:      devCfgSpec,
 		BandwidthPolicy:   bwSpec,
 		PowerSchedule:     pwrSpec,
-		Fallback: protocol.FallbackSpec{
-			Mode:  "built_in_brand",
-			Label: wsModel.Name,
-		},
+		Fallback:          fallbackSpec,
+		DataSources:       dataSources,
 		PurgedAssetHashes: purgedAssetHashes,
 		HasLocation:       dev.Lat != nil && dev.Lng != nil,
 	}
