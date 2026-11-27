@@ -433,7 +433,8 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
       ) : (
         <div className="space-y-2.5">
           {playlists.map((pl) => {
-            const previewLabels = pl.items
+            const previewLabels = [...pl.items]
+              .sort((a, b) => a.order - b.order)
               .slice(0, 3)
               .map((it) => resolveItemLabel(it))
               .join(' → ');
@@ -843,7 +844,9 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
 
                   {/* Per-slot transition override toward next item */}
                   <div className="flex flex-wrap items-center gap-2 pl-6 pt-1 border-t border-slate-900 text-[11px]">
-                    <span className="text-slate-500">Transizione verso {nextLabel}:</span>
+                    <span className="text-slate-500">
+                      Transizione #{idx + 1} → {nextLabel}:
+                    </span>
                     <select
                       aria-label={`Transizione elemento ${idx + 1}`}
                       value={it.transition_override ? effectiveTr : '__inherit__'}

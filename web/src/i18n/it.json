@@ -32,5 +32,9 @@
   "nav.wayfinder": "Wayfinder Mappe",
   "nav.triggers": "Trigger & Integrazioni",
   "nav.videowall": "Videowall & Dati",
-  "nav.enterprise": "Enterprise & AI"
+  "nav.enterprise": "Enterprise & AI",
+  "theme.label": "Tema interfaccia",
+  "theme.system": "Sistema",
+  "theme.light": "Chiaro",
+  "theme.dark": "Scuro"
 }

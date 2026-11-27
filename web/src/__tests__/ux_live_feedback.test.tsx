@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api';
 import { DevicesView } from '../components/DevicesView';
@@ -13,6 +13,7 @@ import { LiveScreenModal } from '../components/LiveScreenModal';
 import { MediaView } from '../components/MediaView';
 import { PlaylistsView } from '../components/PlaylistsView';
 import { I18nProvider } from '../i18n';
+import { THEME_STORAGE_KEY, ThemeProvider, ThemeSwitcher } from '../theme';
 import type { Device, FleetMapFeature, MediaAsset, Playlist } from '../types';
 
 const { mapCtorSpy, markerSetLngLatSpy, markerAddToSpy, markerElements } = vi.hoisted(() => ({
@@ -1089,5 +1090,65 @@ describe('UX live fixes verification', () => {
     expect(screen.getByText('Cubo 3D')).toBeInTheDocument();
     expect(screen.getByText('Iride (Cerchio)')).toBeInTheDocument();
     expect(screen.getByText('Dissolvenza Sfocata (Blur)')).toBeInTheDocument();
+  });
+
+  it('supports manual dark/light selection and live system preference via ThemeProvider & ThemeSwitcher', () => {
+    localStorage.removeItem(THEME_STORAGE_KEY);
+    let systemMatchesDark = false;
+    const listeners: Array<(ev: MediaQueryListEvent) => void> = [];
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: systemMatchesDark,
+      media: query,
+      onchange: null,
+      addEventListener: (_: string, cb: (ev: MediaQueryListEvent) => void) => {
+        listeners.push(cb);
+      },
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    try {
+      render(
+        <ThemeProvider>
+          <I18nProvider>
+            <ThemeSwitcher />
+          </I18nProvider>
+        </ThemeProvider>
+      );
+
+      // Defaults to 'system' -> OS light initially -> data-theme='light'
+      expect(document.documentElement.dataset.theme).toBe('light');
+      expect(document.documentElement.classList.contains('light')).toBe(true);
+
+      // OS switches to dark while still in 'system' mode
+      systemMatchesDark = true;
+      act(() => {
+        for (const cb of listeners) {
+          cb({ matches: true } as MediaQueryListEvent);
+        }
+      });
+      expect(document.documentElement.dataset.theme).toBe('dark');
+
+      // Manual switch to Light persists across OS setting
+      fireEvent.click(screen.getByLabelText('Tema interfaccia: Chiaro'));
+      expect(document.documentElement.dataset.theme).toBe('light');
+      expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
+
+      // Manual switch to Dark
+      fireEvent.click(screen.getByLabelText('Tema interfaccia: Scuro'));
+      expect(document.documentElement.dataset.theme).toBe('dark');
+      expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark');
+
+      // Switch back to System -> inherits OS dark (currently true)
+      fireEvent.click(screen.getByLabelText('Tema interfaccia: Sistema'));
+      expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('system');
+      expect(document.documentElement.dataset.theme).toBe('dark');
+    } finally {
+      window.matchMedia = origMatchMedia;
+      localStorage.removeItem(THEME_STORAGE_KEY);
+    }
   });
 });

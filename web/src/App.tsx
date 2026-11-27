@@ -36,6 +36,7 @@ import { TriggersIntegrationsView } from './components/TriggersIntegrationsView'
 import { VideowallDataView } from './components/VideowallDataView';
 import { WayfinderEditorView } from './components/WayfinderEditorView';
 import { I18nProvider, LocaleCode, useI18n } from './i18n';
+import { ThemeProvider, ThemeSwitcher } from './theme';
 import type {
   ApprovalRequest,
   AuditLog,
@@ -404,11 +405,13 @@ const AppInner: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <ThemeSwitcher />
+
             <select
               aria-label="Language"
               value={locale}
               onChange={(e) => setLocale(e.target.value as LocaleCode)}
-              className="rounded-lg border border-slate-700 bg-[#0c0f15] px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-600 transition-colors"
+              className="rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-600 transition-colors"
             >
               <option value="it">IT</option>
               <option value="en">EN</option>
@@ -417,7 +420,7 @@ const AppInner: React.FC = () => {
 
             <button
               onClick={toggleUIMode}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[#131821] hover:border-blue-500/60 hover:bg-[#1b2230] px-3 py-1.5 text-xs font-semibold text-slate-100 transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[var(--ws-panel)] hover:border-blue-500/60 hover:bg-[var(--ws-elevated)] px-3 py-1.5 text-xs font-semibold text-slate-100 transition-colors"
             >
               {isEasy ? <Wrench className="w-3.5 h-3.5 text-blue-400" /> : <Sparkles className="w-3.5 h-3.5 text-emerald-400" />}
               {isEasy ? t('mode.toPro') : t('mode.toEasy')}
@@ -429,7 +432,7 @@ const AppInner: React.FC = () => {
                 setStoredToken(null);
                 setAuthenticated(false);
               }}
-              className="rounded-lg border border-slate-800 bg-[#0c0f15] hover:border-slate-700 hover:text-white p-2 text-slate-400 transition-colors"
+              className="rounded-lg border border-slate-800 bg-[var(--ws-recessed)] hover:border-slate-700 hover:text-white p-2 text-slate-400 transition-colors"
               title={t('auth.signOut')}
               aria-label={t('auth.signOut')}
             >
@@ -458,7 +461,7 @@ const AppInner: React.FC = () => {
                     className={`w-full flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                       active
                         ? 'bg-blue-600/15 text-white border border-blue-500/40'
-                        : 'text-slate-400 border border-transparent hover:bg-[#131821] hover:text-slate-100'
+                        : 'text-slate-400 border border-transparent hover:bg-[var(--ws-panel)] hover:text-slate-100'
                     }`}
                   >
                     <span className="flex items-center gap-2.5 min-w-0 truncate">
@@ -485,7 +488,7 @@ const AppInner: React.FC = () => {
               {activeNavItem?.label || 'WhySignage'}
             </h1>
             <div className="flex items-center gap-2 text-xs text-slate-400 ws-kpi-num">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-800 bg-[#131821] px-2.5 py-1">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-800 bg-[var(--ws-panel)] px-2.5 py-1">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
                 <span>
                   {onlineDevicesCount}/{approvedDevicesCount} schermi online
@@ -614,7 +617,7 @@ const AppInner: React.FC = () => {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-16 md:bottom-6 right-4 z-50 rounded-xl border border-blue-500/40 bg-[#131821] px-4 py-2.5 text-xs font-semibold text-white shadow-2xl"
+          className="fixed bottom-16 md:bottom-6 right-4 z-50 rounded-xl border border-blue-500/40 bg-[var(--ws-panel)] px-4 py-2.5 text-xs font-semibold text-white shadow-2xl"
         >
           {toast}
         </div>
@@ -624,9 +627,11 @@ const AppInner: React.FC = () => {
 };
 
 export const App: React.FC = () => (
-  <I18nProvider>
-    <AppInner />
-  </I18nProvider>
+  <ThemeProvider>
+    <I18nProvider>
+      <AppInner />
+    </I18nProvider>
+  </ThemeProvider>
 );
 
 export default App;

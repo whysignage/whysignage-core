@@ -48,7 +48,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       {/* Unified Operational Telemetry Strip */}
       <section
         aria-label="Stato flotta"
-        className="rounded-2xl border border-slate-800 bg-[#131821] overflow-hidden grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-800/80"
+        className="rounded-2xl border border-slate-800 bg-[var(--ws-panel)] overflow-hidden grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-800/80"
       >
         <div className="p-5 flex flex-col justify-between gap-3">
           <div className="flex items-center justify-between text-xs font-medium text-slate-400">
@@ -131,7 +131,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       </section>
 
       {workspace && (
-        <section className="rounded-2xl border border-slate-800 bg-[#131821] px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <section className="rounded-2xl border border-slate-800 bg-[var(--ws-panel)] px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="space-y-1">
             <div className="text-xs font-medium text-slate-400">
               Server ID Univoco (Zero-Config Tunnel)
@@ -143,7 +143,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               <button
                 type="button"
                 onClick={copyServerId}
-                className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-[#0c0f15] hover:border-slate-600 px-2 py-1 text-[11px] font-medium text-slate-300 transition-colors"
+                className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-[var(--ws-recessed)] hover:border-slate-600 px-2 py-1 text-[11px] font-medium text-slate-300 transition-colors"
                 title="Copia Server ID"
               >
                 {copiedId ? (
@@ -171,7 +171,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </section>
       )}
 
-      <section className="rounded-2xl border border-slate-800 bg-[#131821] overflow-hidden">
+      <section className="rounded-2xl border border-slate-800 bg-[var(--ws-panel)] overflow-hidden">
         <div className="px-5 py-3.5 border-b border-slate-800/80 flex items-center justify-between">
           <h3 className="text-sm font-semibold text-white">Audit Log di Sicurezza Recenti</h3>
           <span className="text-[11px] font-mono text-slate-500 ws-kpi-num">

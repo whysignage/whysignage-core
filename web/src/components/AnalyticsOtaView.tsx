@@ -35,7 +35,7 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Touch Interaction KPIs */}
-      <div className="rounded-2xl border border-slate-800 bg-[#131821] overflow-hidden grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-800/80">
+      <div className="rounded-2xl border border-slate-800 bg-[var(--ws-panel)] overflow-hidden grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-800/80">
         <div className="p-5">
           <div className="text-xs font-medium text-slate-400">Interazioni Touch Totali</div>
           <div className="text-3xl font-bold tracking-tight text-white mt-1.5 ws-kpi-num">

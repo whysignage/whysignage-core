@@ -32,5 +32,9 @@
   "nav.wayfinder": "خرائط الإرشاد",
   "nav.triggers": "المحفزات والتكاملات",
   "nav.videowall": "جدار الفيديو والبيانات",
-  "nav.enterprise": "المؤسسات والذكاء المحلي"
+  "nav.enterprise": "المؤسسات والذكاء المحلي",
+  "theme.label": "مظهر الواجهة",
+  "theme.system": "النظام",
+  "theme.light": "فاتح",
+  "theme.dark": "داكن"
 }

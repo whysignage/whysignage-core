@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { KeyRound, Monitor, ShieldCheck } from 'lucide-react';
 import { api, setStoredToken } from '../api';
+import { ThemeSwitcher } from '../theme';
 import type { PublicSSOProvider, TenantBranding } from '../types';
 
 interface AuthViewProps {
@@ -47,8 +48,11 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
       : undefined;
 
   return (
-    <div className="min-h-screen flex items-center justify-center ws-studio-grid p-4 sm:p-6">
-      <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-[#121620] p-6 sm:p-8 shadow-[0_24px_60px_-20px_rgba(0,0,0,0.88)]">
+    <div className="min-h-screen flex flex-col items-center justify-center ws-studio-grid p-4 sm:p-6">
+      <div className="w-full max-w-md flex justify-end mb-3">
+        <ThemeSwitcher />
+      </div>
+      <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-[var(--ws-panel)] p-6 sm:p-8 shadow-[var(--ws-card-shadow)]">
         <div className="flex items-center gap-3.5 pb-6 mb-6 border-b border-slate-800/80">
           <div
             className="h-11 w-11 rounded-xl bg-blue-600/15 border border-blue-500/35 flex items-center justify-center text-blue-400 shrink-0"
@@ -104,7 +108,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
                   required
                   value={workspaceName}
                   onChange={(e) => setWorkspaceName(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-[#0c0f15] px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none transition-colors"
+                  className="w-full rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none transition-colors"
                 />
               </div>
               <div>
@@ -120,7 +124,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-[#0c0f15] px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none transition-colors"
+                  className="w-full rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none transition-colors"
                 />
               </div>
             </>
@@ -141,7 +145,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="admin@azienda.it"
-              className="w-full rounded-lg border border-slate-700 bg-[#0c0f15] px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none transition-colors"
+              className="w-full rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none transition-colors"
             />
           </div>
 
@@ -161,7 +165,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Minimo 8 caratteri"
-              className="w-full rounded-lg border border-slate-700 bg-[#0c0f15] px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none transition-colors"
+              className="w-full rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none transition-colors"
             />
           </div>
 
@@ -183,7 +187,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
               <a
                 key={prov.id}
                 href={`/api/v1/auth/sso/oidc/${encodeURIComponent(prov.id)}/start`}
-                className="w-full flex items-center justify-center gap-2 rounded-lg border border-slate-700 bg-[#0c0f15] hover:border-blue-500 px-3 py-2 text-xs font-medium text-slate-200 transition-colors"
+                className="w-full flex items-center justify-center gap-2 rounded-lg border border-slate-700 bg-[var(--ws-recessed)] hover:border-blue-500 px-3 py-2 text-xs font-medium text-slate-200 transition-colors"
               >
                 <KeyRound className="w-3.5 h-3.5 text-blue-400" />
                 Accedi con {prov.name} ({prov.kind.toUpperCase()})
