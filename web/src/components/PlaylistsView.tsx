@@ -964,7 +964,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
               </div>
             )}
 
-            <div className="max-h-72 overflow-y-auto space-y-1.5 pr-1">
+            <div className="max-h-[30rem] overflow-y-auto space-y-1.5 pr-1">
               {filteredMedia.length === 0 ? (
                 <div className="text-xs text-slate-500 py-4 text-center">
                   Nessun media corrispondente.
@@ -1039,8 +1039,6 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
               </button>
             </div>
           </div>
-
-          {existingPlaylistsCard}
         </div>
       </div>
     </div>

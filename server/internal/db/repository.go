@@ -640,6 +640,57 @@ func (r *Repository) DeleteMediaAsset(ctx context.Context, id string) error {
 	return err
 }
 
+func (r *Repository) CountMediaAssetsBySHA256(ctx context.Context, sha256Hash string) (int, error) {
+	var n int
+	norm := strings.ToLower(strings.TrimSpace(sha256Hash))
+	err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM media_assets WHERE LOWER(sha256_hash) = ?`, norm).Scan(&n)
+	return n, err
+}
+
+func (r *Repository) RecordPurgedMediaHash(ctx context.Context, workspaceID, sha256Hash, mediaID string) error {
+	norm := strings.ToLower(strings.TrimSpace(sha256Hash))
+	if norm == "" {
+		return nil
+	}
+	if _, err := r.db.Exec(ctx, `DELETE FROM purged_media_hashes WHERE workspace_id = ? AND sha256_hash = ?`, workspaceID, norm); err != nil {
+		return err
+	}
+	_, err := r.db.Exec(ctx, `
+		INSERT INTO purged_media_hashes (workspace_id, sha256_hash, media_id, purged_at)
+		VALUES (?, ?, ?, ?)`,
+		workspaceID, norm, mediaID, nowRFC3339(),
+	)
+	return err
+}
+
+func (r *Repository) ClearPurgedMediaHash(ctx context.Context, workspaceID, sha256Hash string) error {
+	norm := strings.ToLower(strings.TrimSpace(sha256Hash))
+	if norm == "" {
+		return nil
+	}
+	_, err := r.db.Exec(ctx, `DELETE FROM purged_media_hashes WHERE workspace_id = ? AND sha256_hash = ?`, workspaceID, norm)
+	return err
+}
+
+func (r *Repository) ListPurgedMediaHashes(ctx context.Context, workspaceID string) ([]string, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT sha256_hash FROM purged_media_hashes
+		WHERE workspace_id = ? ORDER BY purged_at DESC LIMIT 500`, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
 func (r *Repository) SaveTemplate(ctx context.Context, t *Template) error {
 	now := nowRFC3339()
 	zonesRaw, err := json.Marshal(t.Zones)

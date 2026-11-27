@@ -726,6 +726,7 @@ func (s *Server) handleUploadMedia(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	_ = s.repo.ClearPurgedMediaHash(r.Context(), claims.WorkspaceID, blobMeta.SHA256)
 	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
 		WorkspaceID: claims.WorkspaceID,
 		ActorID:     claims.UserID,
@@ -892,9 +893,34 @@ func (s *Server) handleMediaContent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteMedia(w http.ResponseWriter, r *http.Request) {
-	if err := s.repo.DeleteMediaAsset(r.Context(), r.PathValue("id")); err != nil {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	asset, _ := s.repo.GetMediaAsset(r.Context(), id)
+	if err := s.repo.DeleteMediaAsset(r.Context(), id); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if asset != nil && asset.SHA256Hash != "" {
+		if cnt, err := s.repo.CountMediaAssetsBySHA256(r.Context(), asset.SHA256Hash); err == nil && cnt == 0 {
+			_ = s.cas.Delete(r.Context(), asset.SHA256Hash)
+			_ = s.repo.RecordPurgedMediaHash(r.Context(), claims.WorkspaceID, asset.SHA256Hash, asset.ID)
+			if devs, devErr := s.repo.ListDevices(r.Context(), claims.WorkspaceID); devErr == nil {
+				purgePayload := map[string]any{
+					"sha256_hashes": []string{strings.ToLower(asset.SHA256Hash)},
+					"media_id":      asset.ID,
+				}
+				for _, d := range devs {
+					if d.PairingStatus == "approved" {
+						s.hub.SendToDevice(d.ID, "cache_purge", purgePayload)
+					}
+				}
+			}
+		}
+		s.notifyMediaDevices(r.Context(), claims.WorkspaceID, asset.ID)
+		s.hub.BroadcastDashboard("media_deleted", map[string]string{
+			"id":          asset.ID,
+			"sha256_hash": asset.SHA256Hash,
+		})
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -1412,6 +1438,23 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	activeHashSet := make(map[string]struct{}, len(assets))
+	for _, a := range assets {
+		activeHashSet[strings.ToLower(a.SHA256Hash)] = struct{}{}
+	}
+	var purgedAssetHashes []string
+	if purgedList, pErr := s.repo.ListPurgedMediaHashes(r.Context(), wsModel.ID); pErr == nil {
+		for _, h := range purgedList {
+			nh := strings.ToLower(strings.TrimSpace(h))
+			if nh == "" {
+				continue
+			}
+			if _, stillActive := activeHashSet[nh]; !stillActive {
+				purgedAssetHashes = append(purgedAssetHashes, nh)
+			}
+		}
+	}
+
 	manifest := protocol.Manifest{
 		Version:           1,
 		ManifestID:        fmt.Sprintf("man-%d", time.Now().UTC().UnixMilli()),
@@ -1432,6 +1475,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 			Mode:  "built_in_brand",
 			Label: wsModel.Name,
 		},
+		PurgedAssetHashes: purgedAssetHashes,
 	}
 
 	privBytes, err := wscrypto.DecodeBase64(wsModel.ServerPrivEd25519)

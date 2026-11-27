@@ -28,6 +28,7 @@ type Manifest struct {
 	PowerSchedule     *PowerScheduleSpec     `json:"power_schedule,omitempty"`
 	Fallback          FallbackSpec           `json:"fallback,omitempty"`
 	AllowedActions    []string               `json:"allowed_actions,omitempty"`
+	PurgedAssetHashes []string               `json:"purged_asset_hashes,omitempty"`
 }
 
 // BandwidthPolicySpec defines scheduled download throttling windows delivered in the signed manifest.

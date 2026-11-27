@@ -745,18 +745,22 @@ describe('UX live fixes verification', () => {
       />
     );
 
-    // Media library is hidden until creating or editing a playlist
+    // Media library is hidden until creating or editing a playlist; when open, existing playlists are hidden
     expect(screen.queryByText('Libreria Media (Aggiungi a Playlist)')).toBeNull();
+    expect(screen.getByText(/Playlist Esistenti/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('Nuova Playlist'));
     expect(screen.getByText('Libreria Media (Aggiungi a Playlist)')).toBeInTheDocument();
+    expect(screen.queryByText(/Playlist Esistenti/)).toBeNull();
 
     fireEvent.click(screen.getByText('Annulla'));
     expect(screen.queryByText('Libreria Media (Aggiungi a Playlist)')).toBeNull();
+    expect(screen.getByText(/Playlist Esistenti/)).toBeInTheDocument();
 
-    // Edit existing playlist -> media picker opens
+    // Edit existing playlist -> media picker opens & existing playlists hide
     fireEvent.click(screen.getByText('Modifica'));
     expect(screen.getByText('Libreria Media (Aggiungi a Playlist)')).toBeInTheDocument();
+    expect(screen.queryByText(/Playlist Esistenti/)).toBeNull();
 
     const durInput = screen.getByLabelText('Durata secondi elemento 1') as HTMLInputElement;
     // Clearing input stays empty instead of clamping back to '1'
@@ -782,5 +786,6 @@ describe('UX live fixes verification', () => {
       )
     );
     expect(screen.queryByText('Libreria Media (Aggiungi a Playlist)')).toBeNull();
+    expect(screen.getByText(/Playlist Esistenti/)).toBeInTheDocument();
   });
 });

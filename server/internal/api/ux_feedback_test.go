@@ -343,3 +343,105 @@ func TestMediaTagsChromaKeyProbeAndLayerManifest(t *testing.T) {
 		t.Fatalf("expected zone overlay metadata in manifest, got %+v", gotZ)
 	}
 }
+
+func TestMediaDeletePurgesCASPushesWSAndRecordsTombstoneUntilReupload(t *testing.T) {
+	h, _, wsModel := newTestServer(t)
+	adminToken := setupAdminToken(t, h)
+	devID, devPriv := pairTestDevice(t, h, adminToken, wsModel.ServerID, "Cache Purge Screen")
+
+	// Upload a media asset
+	var mp bytes.Buffer
+	mw := multipart.NewWriter(&mp)
+	fw, _ := mw.CreateFormFile("file", "ephemeral_logo.png")
+	_, _ = fw.Write([]byte("PNG-EPHEMERAL-BYTES"))
+	_ = mw.Close()
+
+	upReq := httptest.NewRequest(http.MethodPost, "/api/v1/media", &mp)
+	upReq.Header.Set("Authorization", "Bearer "+adminToken)
+	upReq.Header.Set("Content-Type", mw.FormDataContentType())
+	upRec := httptest.NewRecorder()
+	h.ServeHTTP(upRec, upReq)
+	if upRec.Code != http.StatusCreated {
+		t.Fatalf("upload failed: %d %s", upRec.Code, upRec.Body.String())
+	}
+	var asset db.MediaAsset
+	_ = json.Unmarshal(upRec.Body.Bytes(), &asset)
+
+	// Subscribe device WS
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	wsBase := "ws" + strings.TrimPrefix(srv.URL, "http")
+	ts := time.Now().Unix()
+	devSig := wscrypto.SignDeviceRequest(devPriv, http.MethodGet, "/api/v1/ws/device", ts, nil)
+	devConn, _, err := websocket.DefaultDialer.Dial(wsBase+"/api/v1/ws/device", http.Header{
+		"X-Device-ID":        {devID},
+		"X-Device-Timestamp": {fmt.Sprintf("%d", ts)},
+		"X-Device-Signature": {devSig},
+	})
+	if err != nil {
+		t.Fatalf("ws dial failed: %v", err)
+	}
+	defer devConn.Close()
+
+	// Delete media -> deletes CAS blob, pushes cache_purge WS, records tombstone for offline players
+	delRec := doJSON(t, h, http.MethodDelete, "/api/v1/media/"+asset.ID, adminToken, nil)
+	if delRec.Code != http.StatusNoContent {
+		t.Fatalf("delete media failed: %d %s", delRec.Code, delRec.Body.String())
+	}
+
+	blobRec := doDeviceSigned(t, h, http.MethodGet, "/api/v1/device/blobs/"+asset.SHA256Hash, devID, devPriv, nil)
+	if blobRec.Code != http.StatusNotFound {
+		t.Fatalf("expected server CAS blob %s to be deleted (404), got %d", asset.SHA256Hash, blobRec.Code)
+	}
+
+	_ = devConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var wsEv struct {
+		Type    string `json:"type"`
+		Payload struct {
+			SHA256Hashes []string `json:"sha256_hashes"`
+			MediaID      string   `json:"media_id"`
+		} `json:"payload"`
+	}
+	if err := devConn.ReadJSON(&wsEv); err != nil {
+		t.Fatalf("expected cache_purge WS message, got err: %v", err)
+	}
+	if wsEv.Type != "cache_purge" || len(wsEv.Payload.SHA256Hashes) != 1 || wsEv.Payload.SHA256Hashes[0] != asset.SHA256Hash {
+		t.Fatalf("unexpected cache_purge payload: %+v", wsEv)
+	}
+
+	// Offline players fetching manifest see deleted hash in purged_asset_hashes
+	manRec := doDeviceSigned(t, h, http.MethodGet, "/api/v1/device/manifest", devID, devPriv, nil)
+	var env protocol.SignedManifestEnvelope
+	_ = json.Unmarshal(manRec.Body.Bytes(), &env)
+	rawMan, _ := base64.StdEncoding.DecodeString(env.ManifestBytesB64)
+	var man protocol.Manifest
+	_ = json.Unmarshal(rawMan, &man)
+	if len(man.PurgedAssetHashes) != 1 || man.PurgedAssetHashes[0] != asset.SHA256Hash {
+		t.Fatalf("expected purged_asset_hashes=[%s], got %+v", asset.SHA256Hash, man.PurgedAssetHashes)
+	}
+
+	// Re-uploading the exact same content clears the tombstone
+	var mp2 bytes.Buffer
+	mw2 := multipart.NewWriter(&mp2)
+	fw2, _ := mw2.CreateFormFile("file", "ephemeral_logo.png")
+	_, _ = fw2.Write([]byte("PNG-EPHEMERAL-BYTES"))
+	_ = mw2.Close()
+	upReq2 := httptest.NewRequest(http.MethodPost, "/api/v1/media", &mp2)
+	upReq2.Header.Set("Authorization", "Bearer "+adminToken)
+	upReq2.Header.Set("Content-Type", mw2.FormDataContentType())
+	upRec2 := httptest.NewRecorder()
+	h.ServeHTTP(upRec2, upReq2)
+	if upRec2.Code != http.StatusCreated {
+		t.Fatalf("reupload failed: %d %s", upRec2.Code, upRec2.Body.String())
+	}
+
+	manRec2 := doDeviceSigned(t, h, http.MethodGet, "/api/v1/device/manifest", devID, devPriv, nil)
+	var env2 protocol.SignedManifestEnvelope
+	_ = json.Unmarshal(manRec2.Body.Bytes(), &env2)
+	rawMan2, _ := base64.StdEncoding.DecodeString(env2.ManifestBytesB64)
+	var man2 protocol.Manifest
+	_ = json.Unmarshal(rawMan2, &man2)
+	if len(man2.PurgedAssetHashes) != 0 {
+		t.Fatalf("expected cleared tombstone after reupload, got %+v", man2.PurgedAssetHashes)
+	}
+}
