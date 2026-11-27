@@ -77,6 +77,19 @@ vi.mock('../api', async () => {
         master_volume: 100,
         bandwidth_kbps: 0,
         screenshot_interval_sec: 300,
+        fullscreen: false,
+        always_on_top: false,
+        kiosk_mode: false,
+      }),
+      updateDeviceConfig: vi.fn().mockResolvedValue({
+        device_id: 'dev-1',
+        rotation_degrees: 0,
+        master_volume: 100,
+        bandwidth_kbps: 0,
+        screenshot_interval_sec: 300,
+        fullscreen: true,
+        always_on_top: true,
+        kiosk_mode: true,
       }),
       getDevicePowerSchedule: vi.fn().mockResolvedValue({
         on_hhmm: '08:00',
@@ -84,6 +97,7 @@ vi.mock('../api', async () => {
         days: [1, 2, 3, 4, 5],
         enabled: false,
       }),
+      updateDevicePowerSchedule: vi.fn().mockResolvedValue({}),
       requestScreenshot: vi.fn().mockResolvedValue({ device_id: 'dev-1', dispatched_ws: true }),
       getScreenshot: vi.fn().mockResolvedValue({
         device_id: 'dev-1',
@@ -787,5 +801,66 @@ describe('UX live fixes verification', () => {
     );
     expect(screen.queryByText('Libreria Media (Aggiungi a Playlist)')).toBeNull();
     expect(screen.getByText(/Playlist Esistenti/)).toBeInTheDocument();
+  });
+
+  it('allows toggling remote fullscreen, always_on_top, and kiosk_mode in DevicesView Config Remota', async () => {
+    const onNotify = vi.fn();
+    render(
+      <DevicesView
+        workspace={null}
+        devices={[
+          {
+            id: 'dev-1',
+            workspace_id: 'ws-1',
+            name: 'Hall Player',
+            hostname: 'hall-mac',
+            os_type: 'darwin',
+            resolution: '1920x1080',
+            app_version: '1.6.0',
+            pairing_status: 'approved',
+            pub_ed25519: '',
+            status: 'online',
+            telemetry_json: '{}',
+            created_at: '2026-11-27T10:00:00Z',
+          },
+        ]}
+        groups={[]}
+        templates={[]}
+        tokens={[]}
+        onRefresh={vi.fn().mockResolvedValue(undefined)}
+        onNotify={onNotify}
+      />
+    );
+
+    fireEvent.click(screen.getByText('Config Remota'));
+    await waitFor(() => expect(screen.getByLabelText('Modalità Kiosk')).toBeInTheDocument());
+
+    const fsCheck = screen.getByLabelText('Schermo Intero') as HTMLInputElement;
+    const aotCheck = screen.getByLabelText('Sempre in Primo Piano') as HTMLInputElement;
+    const kioskCheck = screen.getByLabelText('Modalità Kiosk') as HTMLInputElement;
+    expect(fsCheck.checked).toBe(false);
+    expect(aotCheck.checked).toBe(false);
+    expect(kioskCheck.checked).toBe(false);
+
+    // Hint mentions localhost / 127.0.0.1 safety escape hatch
+    expect(screen.getByText(/ESC 10 volte di seguito entro 10 secondi/i)).toBeInTheDocument();
+
+    fireEvent.click(kioskCheck);
+    expect(kioskCheck.checked).toBe(true);
+    expect(fsCheck.checked).toBe(true);
+    expect(aotCheck.checked).toBe(true);
+
+    fireEvent.click(screen.getByText('Salva Config'));
+
+    await waitFor(() =>
+      expect(api.updateDeviceConfig).toHaveBeenCalledWith(
+        'dev-1',
+        expect.objectContaining({
+          fullscreen: true,
+          always_on_top: true,
+          kiosk_mode: true,
+        })
+      )
+    );
   });
 });

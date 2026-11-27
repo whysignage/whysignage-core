@@ -445,3 +445,110 @@ func TestMediaDeletePurgesCASPushesWSAndRecordsTombstoneUntilReupload(t *testing
 		t.Fatalf("expected cleared tombstone after reupload, got %+v", man2.PurgedAssetHashes)
 	}
 }
+
+func TestRemoteWindowKioskConfigManifestAndPush(t *testing.T) {
+	h, _, wsModel := newTestServer(t)
+	adminToken := setupAdminToken(t, h)
+	devID, devPriv := pairTestDevice(t, h, adminToken, wsModel.ServerID, "Kiosk Player")
+
+	// Connect device WS to verify PATCH /config pushes manifest_update immediately
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	wsBase := "ws" + strings.TrimPrefix(srv.URL, "http")
+
+	ts := time.Now().Unix()
+	devSig := wscrypto.SignDeviceRequest(devPriv, http.MethodGet, "/api/v1/ws/device", ts, nil)
+	devConn, _, err := websocket.DefaultDialer.Dial(wsBase+"/api/v1/ws/device", http.Header{
+		"X-Device-ID":        {devID},
+		"X-Device-Timestamp": {fmt.Sprintf("%d", ts)},
+		"X-Device-Signature": {devSig},
+	})
+	if err != nil {
+		t.Fatalf("device ws dial failed: %v", err)
+	}
+	defer devConn.Close()
+
+	// 1. Default flags are all false
+	getRec := doJSON(t, h, http.MethodGet, "/api/v1/devices/"+devID+"/config", adminToken, nil)
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("get config failed: %d %s", getRec.Code, getRec.Body.String())
+	}
+	var defCfg db.DeviceConfig
+	if err := json.Unmarshal(getRec.Body.Bytes(), &defCfg); err != nil {
+		t.Fatalf("unmarshal default config: %v", err)
+	}
+	if defCfg.Fullscreen || defCfg.AlwaysOnTop || defCfg.KioskMode {
+		t.Fatalf("expected default window flags false, got %+v", defCfg)
+	}
+
+	// 2. Enabling kiosk_mode enforces fullscreen + always_on_top and pushes manifest_update
+	patchRec := doJSON(t, h, http.MethodPatch, "/api/v1/devices/"+devID+"/config", adminToken, map[string]any{
+		"rotation_degrees": 0,
+		"master_volume":    100,
+		"bandwidth_kbps":   0,
+		"kiosk_mode":       true,
+	})
+	if patchRec.Code != http.StatusOK {
+		t.Fatalf("patch kiosk config failed: %d %s", patchRec.Code, patchRec.Body.String())
+	}
+	var kioskCfg db.DeviceConfig
+	_ = json.Unmarshal(patchRec.Body.Bytes(), &kioskCfg)
+	if !kioskCfg.KioskMode || !kioskCfg.Fullscreen || !kioskCfg.AlwaysOnTop {
+		t.Fatalf("expected kiosk_mode to enforce fullscreen & always_on_top, got %+v", kioskCfg)
+	}
+
+	_ = devConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var wsEv struct {
+		Type string `json:"type"`
+	}
+	if err := devConn.ReadJSON(&wsEv); err != nil || wsEv.Type != "manifest_update" {
+		t.Fatalf("expected manifest_update over WS after config PATCH, got %+v err=%v", wsEv, err)
+	}
+
+	// Signed manifest reflects kiosk_mode, fullscreen, always_on_top
+	manRec := doDeviceSigned(t, h, http.MethodGet, "/api/v1/device/manifest", devID, devPriv, nil)
+	if manRec.Code != http.StatusOK {
+		t.Fatalf("get manifest failed: %d %s", manRec.Code, manRec.Body.String())
+	}
+	var env protocol.SignedManifestEnvelope
+	_ = json.Unmarshal(manRec.Body.Bytes(), &env)
+	rawMan, _ := base64.StdEncoding.DecodeString(env.ManifestBytesB64)
+	var man protocol.Manifest
+	_ = json.Unmarshal(rawMan, &man)
+	if man.DeviceConfig == nil || !man.DeviceConfig.KioskMode || !man.DeviceConfig.Fullscreen || !man.DeviceConfig.AlwaysOnTop {
+		t.Fatalf("expected kiosk flags in signed manifest, got %+v", man.DeviceConfig)
+	}
+
+	// 3. Disabling kiosk_mode & always_on_top while keeping fullscreen=true persists accurately
+	patch2Rec := doJSON(t, h, http.MethodPatch, "/api/v1/devices/"+devID+"/config", adminToken, map[string]any{
+		"rotation_degrees": 0,
+		"master_volume":    90,
+		"bandwidth_kbps":   0,
+		"fullscreen":       true,
+		"always_on_top":    false,
+		"kiosk_mode":       false,
+	})
+	if patch2Rec.Code != http.StatusOK {
+		t.Fatalf("patch2 config failed: %d %s", patch2Rec.Code, patch2Rec.Body.String())
+	}
+	var fsOnlyCfg db.DeviceConfig
+	_ = json.Unmarshal(patch2Rec.Body.Bytes(), &fsOnlyCfg)
+	if !fsOnlyCfg.Fullscreen || fsOnlyCfg.AlwaysOnTop || fsOnlyCfg.KioskMode {
+		t.Fatalf("expected fullscreen-only flags, got %+v", fsOnlyCfg)
+	}
+
+	// 4. Legacy partial PATCH omitting window flags preserves existing fullscreen=true
+	patch3Rec := doJSON(t, h, http.MethodPatch, "/api/v1/devices/"+devID+"/config", adminToken, map[string]any{
+		"rotation_degrees": 180,
+		"master_volume":    75,
+		"bandwidth_kbps":   0,
+	})
+	if patch3Rec.Code != http.StatusOK {
+		t.Fatalf("patch3 config failed: %d %s", patch3Rec.Code, patch3Rec.Body.String())
+	}
+	var preservedCfg db.DeviceConfig
+	_ = json.Unmarshal(patch3Rec.Body.Bytes(), &preservedCfg)
+	if !preservedCfg.Fullscreen || preservedCfg.AlwaysOnTop || preservedCfg.KioskMode || preservedCfg.RotationDegrees != 180 {
+		t.Fatalf("expected omitted window flags to preserve fullscreen=true, got %+v", preservedCfg)
+	}
+}

@@ -49,6 +49,9 @@ func (s *Server) handleUpdateDeviceConfig(w http.ResponseWriter, r *http.Request
 		ScreenshotIntervalSec *int    `json:"screenshot_interval_sec"`
 		Resolution            *string `json:"resolution"`
 		NTPServer             *string `json:"ntp_server"`
+		Fullscreen            *bool   `json:"fullscreen"`
+		AlwaysOnTop           *bool   `json:"always_on_top"`
+		KioskMode             *bool   `json:"kiosk_mode"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -71,12 +74,18 @@ func (s *Server) handleUpdateDeviceConfig(w http.ResponseWriter, r *http.Request
 	intervalSec := 300
 	resolution := ""
 	ntpServer := "pool.ntp.org"
+	fullscreen := false
+	alwaysOnTop := false
+	kioskMode := false
 	if existing, err := s.repo.GetDeviceConfig(r.Context(), id); err == nil {
 		intervalSec = existing.ScreenshotIntervalSec
 		resolution = existing.Resolution
 		if existing.NTPServer != "" {
 			ntpServer = existing.NTPServer
 		}
+		fullscreen = existing.Fullscreen
+		alwaysOnTop = existing.AlwaysOnTop
+		kioskMode = existing.KioskMode
 	}
 	if req.ScreenshotIntervalSec != nil {
 		iv := *req.ScreenshotIntervalSec
@@ -92,6 +101,19 @@ func (s *Server) handleUpdateDeviceConfig(w http.ResponseWriter, r *http.Request
 	if req.NTPServer != nil && strings.TrimSpace(*req.NTPServer) != "" {
 		ntpServer = strings.TrimSpace(*req.NTPServer)
 	}
+	if req.Fullscreen != nil {
+		fullscreen = *req.Fullscreen
+	}
+	if req.AlwaysOnTop != nil {
+		alwaysOnTop = *req.AlwaysOnTop
+	}
+	if req.KioskMode != nil {
+		kioskMode = *req.KioskMode
+	}
+	if kioskMode {
+		fullscreen = true
+		alwaysOnTop = true
+	}
 	cfg := &db.DeviceConfig{
 		DeviceID:              id,
 		RotationDegrees:       req.RotationDegrees,
@@ -100,6 +122,9 @@ func (s *Server) handleUpdateDeviceConfig(w http.ResponseWriter, r *http.Request
 		ScreenshotIntervalSec: intervalSec,
 		Resolution:            resolution,
 		NTPServer:             ntpServer,
+		Fullscreen:            fullscreen,
+		AlwaysOnTop:           alwaysOnTop,
+		KioskMode:             kioskMode,
 	}
 	if err := s.repo.UpsertDeviceConfig(r.Context(), cfg); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

@@ -373,6 +373,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                 master_volume: 100,
                                 bandwidth_kbps: 0,
                                 screenshot_interval_sec: 300,
+                                fullscreen: false,
+                                always_on_top: false,
+                                kiosk_mode: false,
                               })),
                               api.getDevicePowerSchedule(d.id).catch(() => ({
                                 on_hhmm: '08:00',
@@ -556,6 +559,65 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                   </label>
                 </div>
 
+                <div className="pt-3 border-t border-slate-800 space-y-2">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-sky-400">
+                    Finestra &amp; Modalità Kiosk Remota
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <label className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2 text-slate-200 cursor-pointer">
+                      <input
+                        aria-label="Schermo Intero"
+                        type="checkbox"
+                        checked={Boolean(cfgDraft.fullscreen || cfgDraft.kiosk_mode)}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setCfgDraft({
+                            ...cfgDraft,
+                            fullscreen: checked,
+                            ...(checked ? {} : { kiosk_mode: false }),
+                          });
+                        }}
+                      />
+                      <span>Schermo Intero (Fullscreen)</span>
+                    </label>
+                    <label className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2 text-slate-200 cursor-pointer">
+                      <input
+                        aria-label="Sempre in Primo Piano"
+                        type="checkbox"
+                        checked={Boolean(cfgDraft.always_on_top || cfgDraft.kiosk_mode)}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setCfgDraft({
+                            ...cfgDraft,
+                            always_on_top: checked,
+                            ...(checked ? {} : { kiosk_mode: false }),
+                          });
+                        }}
+                      />
+                      <span>Sempre in Primo Piano</span>
+                    </label>
+                    <label className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-amber-200 cursor-pointer">
+                      <input
+                        aria-label="Modalità Kiosk"
+                        type="checkbox"
+                        checked={Boolean(cfgDraft.kiosk_mode)}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setCfgDraft({
+                            ...cfgDraft,
+                            kiosk_mode: checked,
+                            ...(checked ? { fullscreen: true, always_on_top: true } : {}),
+                          });
+                        }}
+                      />
+                      <span>Modalità Kiosk (Blocca finestra)</span>
+                    </label>
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    La Modalità Kiosk forza schermo intero, finestra sempre sopra tutto e nasconde Dock/barra di sistema. Se il player è connesso a <span className="font-mono text-slate-300">localhost</span> o <span className="font-mono text-slate-300">127.0.0.1</span>, premendo <strong className="text-slate-200">ESC 10 volte di seguito entro 10 secondi</strong> sul player si esce subito dalla modalità Kiosk/Fullscreen.
+                  </p>
+                </div>
+
                 <div className="pt-2 border-t border-slate-800 space-y-2">
                   <p className="text-[11px] text-slate-400">
                     Controllo del solo schermo (il player resta attivo in background): usa comandi hardware HDMI-CEC / DDC-CI dove supportato; sugli altri display/PC imposta automaticamente il player in Standby nero con audio muto.
@@ -598,6 +660,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                         screenshot_interval_sec: cfgDraft.screenshot_interval_sec,
                         ...(cfgDraft.resolution ? { resolution: cfgDraft.resolution } : {}),
                         ...(cfgDraft.ntp_server ? { ntp_server: cfgDraft.ntp_server } : {}),
+                        ...(typeof cfgDraft.fullscreen === 'boolean' ? { fullscreen: cfgDraft.fullscreen } : {}),
+                        ...(typeof cfgDraft.always_on_top === 'boolean' ? { always_on_top: cfgDraft.always_on_top } : {}),
+                        ...(typeof cfgDraft.kiosk_mode === 'boolean' ? { kiosk_mode: cfgDraft.kiosk_mode } : {}),
                       });
                       await api.updateDevicePowerSchedule(editingCfgDeviceId, powerDraft);
                       setEditingCfgDeviceId(null);

@@ -1385,6 +1385,9 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 			ScreenshotIntervalSec: devCfg.ScreenshotIntervalSec,
 			Resolution:            devCfg.Resolution,
 			NTPServer:             devCfg.NTPServer,
+			Fullscreen:            devCfg.Fullscreen,
+			AlwaysOnTop:           devCfg.AlwaysOnTop,
+			KioskMode:             devCfg.KioskMode,
 		}
 	}
 

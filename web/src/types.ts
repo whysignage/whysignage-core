@@ -571,6 +571,9 @@ export interface DeviceConfig {
   screenshot_interval_sec: number;
   resolution?: string;
   ntp_server?: string;
+  fullscreen?: boolean;
+  always_on_top?: boolean;
+  kiosk_mode?: boolean;
   updated_at?: string;
 }
 

@@ -15,6 +15,9 @@ type DeviceConfig struct {
 	ScreenshotIntervalSec int    `json:"screenshot_interval_sec"`
 	Resolution            string `json:"resolution"`
 	NTPServer             string `json:"ntp_server"`
+	Fullscreen            bool   `json:"fullscreen"`
+	AlwaysOnTop           bool   `json:"always_on_top"`
+	KioskMode             bool   `json:"kiosk_mode"`
 	UpdatedAt             string `json:"updated_at"`
 }
 
@@ -42,10 +45,11 @@ type PluginAsset struct {
 
 func (r *Repository) GetDeviceConfig(ctx context.Context, deviceID string) (*DeviceConfig, error) {
 	row := r.db.QueryRow(ctx, `
-		SELECT device_id, rotation_degrees, master_volume, bandwidth_kbps, screenshot_interval_sec, resolution, ntp_server, updated_at
+		SELECT device_id, rotation_degrees, master_volume, bandwidth_kbps, screenshot_interval_sec, resolution, ntp_server, fullscreen, always_on_top, kiosk_mode, updated_at
 		FROM device_configs WHERE device_id = ?`, deviceID)
 	var cfg DeviceConfig
-	err := row.Scan(&cfg.DeviceID, &cfg.RotationDegrees, &cfg.MasterVolume, &cfg.BandwidthKbps, &cfg.ScreenshotIntervalSec, &cfg.Resolution, &cfg.NTPServer, &cfg.UpdatedAt)
+	var fsInt, aotInt, kioskInt int
+	err := row.Scan(&cfg.DeviceID, &cfg.RotationDegrees, &cfg.MasterVolume, &cfg.BandwidthKbps, &cfg.ScreenshotIntervalSec, &cfg.Resolution, &cfg.NTPServer, &fsInt, &aotInt, &kioskInt, &cfg.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return &DeviceConfig{
 			DeviceID:              deviceID,
@@ -62,6 +66,9 @@ func (r *Repository) GetDeviceConfig(ctx context.Context, deviceID string) (*Dev
 	if cfg.NTPServer == "" {
 		cfg.NTPServer = "pool.ntp.org"
 	}
+	cfg.Fullscreen = fsInt != 0
+	cfg.AlwaysOnTop = aotInt != 0
+	cfg.KioskMode = kioskInt != 0
 	return &cfg, nil
 }
 
@@ -70,9 +77,19 @@ func (r *Repository) UpsertDeviceConfig(ctx context.Context, cfg *DeviceConfig) 
 	if cfg.NTPServer == "" {
 		cfg.NTPServer = "pool.ntp.org"
 	}
+	fsInt, aotInt, kioskInt := 0, 0, 0
+	if cfg.Fullscreen {
+		fsInt = 1
+	}
+	if cfg.AlwaysOnTop {
+		aotInt = 1
+	}
+	if cfg.KioskMode {
+		kioskInt = 1
+	}
 	_, err := r.db.Exec(ctx, `
-		INSERT INTO device_configs (device_id, rotation_degrees, master_volume, bandwidth_kbps, screenshot_interval_sec, resolution, ntp_server, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO device_configs (device_id, rotation_degrees, master_volume, bandwidth_kbps, screenshot_interval_sec, resolution, ntp_server, fullscreen, always_on_top, kiosk_mode, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(device_id) DO UPDATE SET
 			rotation_degrees = excluded.rotation_degrees,
 			master_volume = excluded.master_volume,
@@ -80,8 +97,11 @@ func (r *Repository) UpsertDeviceConfig(ctx context.Context, cfg *DeviceConfig) 
 			screenshot_interval_sec = excluded.screenshot_interval_sec,
 			resolution = excluded.resolution,
 			ntp_server = excluded.ntp_server,
+			fullscreen = excluded.fullscreen,
+			always_on_top = excluded.always_on_top,
+			kiosk_mode = excluded.kiosk_mode,
 			updated_at = excluded.updated_at`,
-		cfg.DeviceID, cfg.RotationDegrees, cfg.MasterVolume, cfg.BandwidthKbps, cfg.ScreenshotIntervalSec, cfg.Resolution, cfg.NTPServer, cfg.UpdatedAt,
+		cfg.DeviceID, cfg.RotationDegrees, cfg.MasterVolume, cfg.BandwidthKbps, cfg.ScreenshotIntervalSec, cfg.Resolution, cfg.NTPServer, fsInt, aotInt, kioskInt, cfg.UpdatedAt,
 	)
 	return err
 }

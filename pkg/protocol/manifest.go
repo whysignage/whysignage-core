@@ -71,6 +71,9 @@ type DeviceConfigSpec struct {
 	ScreenshotIntervalSec int    `json:"screenshot_interval_sec"`
 	Resolution            string `json:"resolution,omitempty"`
 	NTPServer             string `json:"ntp_server,omitempty"`
+	Fullscreen            bool   `json:"fullscreen,omitempty"`
+	AlwaysOnTop           bool   `json:"always_on_top,omitempty"`
+	KioskMode             bool   `json:"kiosk_mode,omitempty"`
 }
 
 // ZoneOverrideSpec represents a Priority 1 (Emergency), 2 (Trigger), or 3 (Timed Slot) zone interruption.
