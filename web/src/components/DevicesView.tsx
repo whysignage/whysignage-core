@@ -1,11 +1,33 @@
 import React, { useEffect, useState } from 'react';
-import { Camera, Copy, Lock, LockOpen, QrCode, Radio, ShieldCheck, SlidersHorizontal, Trash2, UserX, X } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowDownLeft,
+  ArrowDownRight,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  ArrowUpLeft,
+  ArrowUpRight,
+  Ban,
+  Camera,
+  Copy,
+  Lock,
+  LockOpen,
+  QrCode,
+  Radio,
+  ShieldCheck,
+  SlidersHorizontal,
+  Trash2,
+  UserX,
+  X,
+} from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { api } from '../api';
 import type {
   Device,
   DeviceConfig,
   DeviceGroup,
+  EmergencyArrowDirection,
   EnrollmentTokenInfo,
   LiveFrameEvent,
   PowerSchedule,
@@ -15,6 +37,22 @@ import type {
 } from '../types';
 import { AssignmentConfirmModal, extractCityFromLocation } from './AssignmentConfirmModal';
 import { LiveScreenModal } from './LiveScreenModal';
+
+const EMERGENCY_ARROW_OPTIONS: Array<{
+  dir: EmergencyArrowDirection;
+  label: string;
+  renderIcon: () => React.ReactNode;
+}> = [
+  { dir: 'up_left', label: 'Alto-Sinistra', renderIcon: () => <ArrowUpLeft className="w-4 h-4" /> },
+  { dir: 'up', label: 'Alto', renderIcon: () => <ArrowUp className="w-4 h-4" /> },
+  { dir: 'up_right', label: 'Alto-Destra', renderIcon: () => <ArrowUpRight className="w-4 h-4" /> },
+  { dir: 'left', label: 'Sinistra', renderIcon: () => <ArrowLeft className="w-4 h-4" /> },
+  { dir: '', label: 'Nessuna', renderIcon: () => <Ban className="w-3.5 h-3.5" /> },
+  { dir: 'right', label: 'Destra', renderIcon: () => <ArrowRight className="w-4 h-4" /> },
+  { dir: 'down_left', label: 'Basso-Sinistra', renderIcon: () => <ArrowDownLeft className="w-4 h-4" /> },
+  { dir: 'down', label: 'Basso', renderIcon: () => <ArrowDown className="w-4 h-4" /> },
+  { dir: 'down_right', label: 'Basso-Destra', renderIcon: () => <ArrowDownRight className="w-4 h-4" /> },
+];
 
 interface DevicesViewProps {
   workspace: Workspace | null;
@@ -982,6 +1020,51 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                             </div>
                           </div>
                         </div>
+                        <div className="pt-2 border-t border-slate-800 space-y-2">
+                          <div className="text-[11px] font-semibold text-rose-300">
+                            Freccia Direzione Emergenza (opzionale)
+                          </div>
+                          <div className="flex flex-wrap items-center gap-4">
+                            <div
+                              role="group"
+                              aria-label="Direzione freccia emergenza"
+                              className="grid grid-cols-3 gap-1.5 w-32"
+                            >
+                              {EMERGENCY_ARROW_OPTIONS.map((opt) => {
+                                const currentDir = cfgDraft.emergency_arrow_direction ?? '';
+                                const active = currentDir === opt.dir;
+                                return (
+                                  <button
+                                    key={opt.dir || 'none'}
+                                    type="button"
+                                    aria-label={`Freccia emergenza: ${opt.label}`}
+                                    aria-pressed={active}
+                                    title={opt.label}
+                                    onClick={() =>
+                                      setCfgDraft({
+                                        ...cfgDraft,
+                                        emergency_arrow_direction: opt.dir,
+                                      })
+                                    }
+                                    className={`h-9 w-9 flex items-center justify-center rounded-lg border transition-colors ${
+                                      active
+                                        ? opt.dir === ''
+                                          ? 'border-slate-500 bg-slate-700 text-white'
+                                          : 'border-rose-500/70 bg-rose-500/20 text-rose-200'
+                                        : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-white'
+                                    }`}
+                                  >
+                                    {opt.renderIcon()}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            <p className="flex-1 min-w-[200px] text-[11px] text-slate-400">
+                              Quando viene attivata una schermata di Emergenza (Priorità 1), questo display mostrerà la freccia selezionata insieme al testo di allerta. Se lasciata su <strong className="text-slate-200">Nessuna</strong>, verrà mostrato solo il testo.
+                            </p>
+                          </div>
+                        </div>
+
                         <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
                           <span className="text-[11px] text-slate-500">
                             Geolocalizzazione automatica (se OS preciso ≤ 150m): prima volta automatica, poi solo su richiesta.
@@ -1053,6 +1136,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                   : {}),
                                 ...(cfgDraft.display_fit ? { display_fit: cfgDraft.display_fit } : {}),
                                 ...(cfgDraft.letterbox_color ? { letterbox_color: cfgDraft.letterbox_color } : {}),
+                                ...(cfgDraft.emergency_arrow_direction !== undefined
+                                  ? { emergency_arrow_direction: cfgDraft.emergency_arrow_direction }
+                                  : {}),
                                 ...(clearDeviceKioskPassword
                                   ? { kiosk_unlock_password: '' }
                                   : deviceKioskPasswordDraft.length > 0

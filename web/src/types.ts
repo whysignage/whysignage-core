@@ -616,6 +616,17 @@ export interface TileViewport {
   total_canvas_height_mm: number;
 }
 
+export type EmergencyArrowDirection =
+  | ''
+  | 'up'
+  | 'up_right'
+  | 'right'
+  | 'down_right'
+  | 'down'
+  | 'down_left'
+  | 'left'
+  | 'up_left';
+
 export interface DeviceConfig {
   device_id: string;
   rotation_degrees: 0 | 90 | 180 | 270;
@@ -631,6 +642,7 @@ export interface DeviceConfig {
   display_fit?: 'contain' | 'cover' | 'fill';
   letterbox_color?: string;
   kiosk_password_set?: boolean;
+  emergency_arrow_direction?: EmergencyArrowDirection;
   updated_at?: string;
 }
 

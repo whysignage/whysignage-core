@@ -110,6 +110,7 @@ type DeviceConfigSpec struct {
 	DisplayFit              string `json:"display_fit,omitempty"`
 	LetterboxColor          string `json:"letterbox_color,omitempty"`
 	KioskUnlockPasswordHash string `json:"kiosk_unlock_password_hash,omitempty"`
+	EmergencyArrowDirection string `json:"emergency_arrow_direction,omitempty"`
 }
 
 // ZoneOverrideSpec represents a Priority 1 (Emergency), 2 (Trigger), or 3 (Timed Slot) zone interruption.

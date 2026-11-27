@@ -91,6 +91,7 @@ func (s *Server) handleUpdateDeviceConfig(w http.ResponseWriter, r *http.Request
 		DisplayFit              *string `json:"display_fit"`
 		LetterboxColor          *string `json:"letterbox_color"`
 		KioskUnlockPassword     *string `json:"kiosk_unlock_password"`
+		EmergencyArrowDirection *string `json:"emergency_arrow_direction"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -120,6 +121,7 @@ func (s *Server) handleUpdateDeviceConfig(w http.ResponseWriter, r *http.Request
 	displayFit := "contain"
 	letterboxColor := "#000000"
 	kioskPasswordHash := ""
+	emergencyArrowDir := ""
 	if existing, err := s.repo.GetDeviceConfig(r.Context(), id); err == nil {
 		intervalSec = existing.ScreenshotIntervalSec
 		resolution = existing.Resolution
@@ -137,6 +139,7 @@ func (s *Server) handleUpdateDeviceConfig(w http.ResponseWriter, r *http.Request
 			letterboxColor = existing.LetterboxColor
 		}
 		kioskPasswordHash = existing.KioskUnlockPasswordHash
+		emergencyArrowDir = existing.EmergencyArrowDirection
 	}
 	if req.ScreenshotIntervalSec != nil {
 		iv := *req.ScreenshotIntervalSec
@@ -202,6 +205,16 @@ func (s *Server) handleUpdateDeviceConfig(w http.ResponseWriter, r *http.Request
 			kioskPasswordHash = hashed
 		}
 	}
+	if req.EmergencyArrowDirection != nil {
+		dir := strings.ToLower(strings.TrimSpace(*req.EmergencyArrowDirection))
+		switch dir {
+		case "", "up", "up_right", "right", "down_right", "down", "down_left", "left", "up_left":
+			emergencyArrowDir = dir
+		default:
+			writeError(w, http.StatusBadRequest, "emergency_arrow_direction must be empty or one of up, up_right, right, down_right, down, down_left, left, up_left")
+			return
+		}
+	}
 	cfg := &db.DeviceConfig{
 		DeviceID:                id,
 		RotationDegrees:         req.RotationDegrees,
@@ -217,6 +230,7 @@ func (s *Server) handleUpdateDeviceConfig(w http.ResponseWriter, r *http.Request
 		DisplayFit:              displayFit,
 		LetterboxColor:          letterboxColor,
 		KioskUnlockPasswordHash: kioskPasswordHash,
+		EmergencyArrowDirection: emergencyArrowDir,
 	}
 	if err := s.repo.UpsertDeviceConfig(r.Context(), cfg); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

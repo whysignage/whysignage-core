@@ -23,6 +23,7 @@ type DeviceConfig struct {
 	LetterboxColor          string `json:"letterbox_color"`
 	KioskUnlockPasswordHash string `json:"-"`
 	KioskPasswordSet        bool   `json:"kiosk_password_set"`
+	EmergencyArrowDirection string `json:"emergency_arrow_direction"`
 	UpdatedAt               string `json:"updated_at"`
 }
 
@@ -50,11 +51,11 @@ type PluginAsset struct {
 
 func (r *Repository) GetDeviceConfig(ctx context.Context, deviceID string) (*DeviceConfig, error) {
 	row := r.db.QueryRow(ctx, `
-		SELECT device_id, rotation_degrees, master_volume, bandwidth_kbps, screenshot_interval_sec, resolution, ntp_server, fullscreen, always_on_top, kiosk_mode, force_template_resolution, display_fit, letterbox_color, COALESCE(kiosk_unlock_password_hash, ''), updated_at
+		SELECT device_id, rotation_degrees, master_volume, bandwidth_kbps, screenshot_interval_sec, resolution, ntp_server, fullscreen, always_on_top, kiosk_mode, force_template_resolution, display_fit, letterbox_color, COALESCE(kiosk_unlock_password_hash, ''), COALESCE(emergency_arrow_direction, ''), updated_at
 		FROM device_configs WHERE device_id = ?`, deviceID)
 	var cfg DeviceConfig
 	var fsInt, aotInt, kioskInt, forceTplInt int
-	err := row.Scan(&cfg.DeviceID, &cfg.RotationDegrees, &cfg.MasterVolume, &cfg.BandwidthKbps, &cfg.ScreenshotIntervalSec, &cfg.Resolution, &cfg.NTPServer, &fsInt, &aotInt, &kioskInt, &forceTplInt, &cfg.DisplayFit, &cfg.LetterboxColor, &cfg.KioskUnlockPasswordHash, &cfg.UpdatedAt)
+	err := row.Scan(&cfg.DeviceID, &cfg.RotationDegrees, &cfg.MasterVolume, &cfg.BandwidthKbps, &cfg.ScreenshotIntervalSec, &cfg.Resolution, &cfg.NTPServer, &fsInt, &aotInt, &kioskInt, &forceTplInt, &cfg.DisplayFit, &cfg.LetterboxColor, &cfg.KioskUnlockPasswordHash, &cfg.EmergencyArrowDirection, &cfg.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return &DeviceConfig{
 			DeviceID:              deviceID,
@@ -113,8 +114,8 @@ func (r *Repository) UpsertDeviceConfig(ctx context.Context, cfg *DeviceConfig) 
 		forceTplInt = 1
 	}
 	_, err := r.db.Exec(ctx, `
-		INSERT INTO device_configs (device_id, rotation_degrees, master_volume, bandwidth_kbps, screenshot_interval_sec, resolution, ntp_server, fullscreen, always_on_top, kiosk_mode, force_template_resolution, display_fit, letterbox_color, kiosk_unlock_password_hash, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO device_configs (device_id, rotation_degrees, master_volume, bandwidth_kbps, screenshot_interval_sec, resolution, ntp_server, fullscreen, always_on_top, kiosk_mode, force_template_resolution, display_fit, letterbox_color, kiosk_unlock_password_hash, emergency_arrow_direction, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(device_id) DO UPDATE SET
 			rotation_degrees = excluded.rotation_degrees,
 			master_volume = excluded.master_volume,
@@ -129,8 +130,9 @@ func (r *Repository) UpsertDeviceConfig(ctx context.Context, cfg *DeviceConfig) 
 			display_fit = excluded.display_fit,
 			letterbox_color = excluded.letterbox_color,
 			kiosk_unlock_password_hash = excluded.kiosk_unlock_password_hash,
+			emergency_arrow_direction = excluded.emergency_arrow_direction,
 			updated_at = excluded.updated_at`,
-		cfg.DeviceID, cfg.RotationDegrees, cfg.MasterVolume, cfg.BandwidthKbps, cfg.ScreenshotIntervalSec, cfg.Resolution, cfg.NTPServer, fsInt, aotInt, kioskInt, forceTplInt, cfg.DisplayFit, cfg.LetterboxColor, cfg.KioskUnlockPasswordHash, cfg.UpdatedAt,
+		cfg.DeviceID, cfg.RotationDegrees, cfg.MasterVolume, cfg.BandwidthKbps, cfg.ScreenshotIntervalSec, cfg.Resolution, cfg.NTPServer, fsInt, aotInt, kioskInt, forceTplInt, cfg.DisplayFit, cfg.LetterboxColor, cfg.KioskUnlockPasswordHash, cfg.EmergencyArrowDirection, cfg.UpdatedAt,
 	)
 	return err
 }
