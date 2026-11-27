@@ -9,10 +9,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/whysignage/whysignage-core/pkg/discovery"
 	"github.com/whysignage/whysignage-core/pkg/ntp"
 	"github.com/whysignage/whysignage-core/pkg/storage"
 	"github.com/whysignage/whysignage-core/pkg/tunnel"
@@ -84,6 +86,29 @@ func main() {
 			logger.Error("failed to start built-in SNTP server", "addr", sntpAddr, "err", err)
 		} else {
 			logger.Info("built-in SNTP v4 server listening", "addr", boundAddr.String())
+		}
+	}
+
+	discPort := strings.TrimSpace(envOr("LAN_DISCOVERY_PORT", strconv.Itoa(discovery.DefaultPort)))
+	if httpPort, portErr := strconv.Atoi(strings.TrimSpace(port)); portErr == nil &&
+		httpPort > 0 &&
+		discPort != "0" &&
+		!strings.EqualFold(discPort, "disabled") &&
+		!strings.EqualFold(discPort, "off") {
+		responder := discovery.NewLANResponder(
+			":"+discPort,
+			httpPort,
+			envOr("PUBLIC_SCHEME", "http"),
+			func(matchCtx context.Context, serverID string) bool {
+				matched, matchErr := repo.HasWorkspaceServerID(matchCtx, serverID)
+				return matchErr == nil && matched
+			},
+			logger,
+		)
+		if boundAddr, err := responder.Start(ctx); err != nil {
+			logger.Warn("failed to start LAN discovery responder", "addr", ":"+discPort, "err", err)
+		} else {
+			logger.Info("LAN auto-discovery responder listening", "addr", boundAddr.String(), "http_port", httpPort)
 		}
 	}
 

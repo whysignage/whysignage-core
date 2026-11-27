@@ -248,6 +248,16 @@ func (r *Repository) SetWorkspaceKioskPasswordHash(ctx context.Context, id, hash
 	return err
 }
 
+func (r *Repository) HasWorkspaceServerID(ctx context.Context, serverID string) (bool, error) {
+	clean := strings.TrimSpace(serverID)
+	if clean == "" {
+		return false, nil
+	}
+	var n int
+	err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM workspaces WHERE LOWER(server_id) = LOWER(?)`, clean).Scan(&n)
+	return n > 0, err
+}
+
 func (r *Repository) SetPairingWindow(ctx context.Context, id, untilRFC3339 string) error {
 	if untilRFC3339 == "" {
 		_, err := r.db.Exec(ctx, `UPDATE workspaces SET pairing_window_until = NULL WHERE id = ?`, id)

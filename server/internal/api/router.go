@@ -84,6 +84,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /healthz", s.handleHealth)
+	mux.HandleFunc("GET /api/v1/public/discovery", s.handlePublicDiscovery)
 	mux.HandleFunc("GET /api/v1/auth/status", s.handleAuthStatus)
 	mux.HandleFunc("POST /api/v1/auth/setup", s.handleAuthSetup)
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleAuthLogin)
@@ -165,6 +166,24 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{
 		"status":  "ok",
 		"service": "whysignage-server",
+	})
+}
+
+func (s *Server) handlePublicDiscovery(w http.ResponseWriter, r *http.Request) {
+	serverID := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("server_id")))
+	if serverID == "" {
+		writeError(w, http.StatusNotFound, "server not found")
+		return
+	}
+	matched, err := s.repo.HasWorkspaceServerID(r.Context(), serverID)
+	if err != nil || !matched {
+		writeError(w, http.StatusNotFound, "server not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"matched":   true,
+		"server_id": serverID,
+		"service":   "whysignage-server",
 	})
 }
 

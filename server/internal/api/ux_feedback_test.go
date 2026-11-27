@@ -964,3 +964,31 @@ func TestHierarchicalRemoteKioskUnlockPasswordAndSecurity(t *testing.T) {
 		t.Fatalf("expected empty kiosk password hash after clearing workspace password, got %q", got)
 	}
 }
+
+func TestPublicLANDiscoveryEndpointMatchesExactServerID(t *testing.T) {
+	h, _, wsModel := newTestServer(t)
+
+	// Matching server_id (case-insensitive) returns 200 OK
+	reqMatch := httptest.NewRequest(http.MethodGet, "/api/v1/public/discovery?server_id="+strings.ToUpper(wsModel.ServerID), nil)
+	recMatch := httptest.NewRecorder()
+	h.ServeHTTP(recMatch, reqMatch)
+	if recMatch.Code != http.StatusOK {
+		t.Fatalf("expected 200 for matching server_id, got %d %s", recMatch.Code, recMatch.Body.String())
+	}
+	if !strings.Contains(recMatch.Body.String(), `"matched":true`) {
+		t.Fatalf("expected matched:true in response, got %s", recMatch.Body.String())
+	}
+
+	// Empty or non-matching server_id returns 404 without leaking actual server_id
+	for _, query := range []string{"", "?server_id=", "?server_id=srv-wrong-0000"} {
+		reqMiss := httptest.NewRequest(http.MethodGet, "/api/v1/public/discovery"+query, nil)
+		recMiss := httptest.NewRecorder()
+		h.ServeHTTP(recMiss, reqMiss)
+		if recMiss.Code != http.StatusNotFound {
+			t.Fatalf("expected 404 for %q, got %d %s", query, recMiss.Code, recMiss.Body.String())
+		}
+		if strings.Contains(recMiss.Body.String(), wsModel.ServerID) {
+			t.Fatalf("404 response leaked actual server_id: %s", recMiss.Body.String())
+		}
+	}
+}
