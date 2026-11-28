@@ -9,6 +9,7 @@ export interface Workspace {
   pairing_window_until?: string;
   max_pending_devices: number;
   kiosk_password_set?: boolean;
+  map_tile_url?: string;
   created_at: string;
 }
 
@@ -29,6 +30,7 @@ export interface Role {
   slug: string;
   is_system: boolean;
   permissions: string[];
+  allowed_group_ids?: string[];
   created_at: string;
 }
 
@@ -38,6 +40,8 @@ export interface DeviceGroup {
   name: string;
   description: string;
   kiosk_password_set?: boolean;
+  approval_policy?: 'none' | 'single' | 'quorum' | 'unanimous';
+  required_approvals?: number;
   created_at: string;
 }
 

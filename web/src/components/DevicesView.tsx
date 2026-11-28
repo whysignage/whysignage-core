@@ -675,6 +675,47 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                       >
                         {g.kiosk_password_set ? 'Password Gruppo Attiva' : 'Eredita Globale'}
                       </span>
+                      <select
+                        aria-label={`Policy Approvazione Gruppo ${g.name}`}
+                        value={g.approval_policy || 'none'}
+                        onChange={async (e) => {
+                          const policy = e.target.value as 'none' | 'single' | 'quorum' | 'unanimous';
+                          const reqVotes =
+                            policy === 'quorum' || policy === 'unanimous'
+                              ? Math.max(2, g.required_approvals ?? 2)
+                              : 1;
+                          await api.updateGroup(g.id, {
+                            approval_policy: policy,
+                            required_approvals: reqVotes,
+                          });
+                          await onRefresh();
+                          onNotify(`Policy approvazione gruppo ${g.name}: ${policy}`);
+                        }}
+                        className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-slate-200"
+                      >
+                        <option value="none">Pubblicazione libera</option>
+                        <option value="single">Approvazione singola</option>
+                        <option value="quorum">Quorum multi-revisore</option>
+                        <option value="unanimous">Approvazione unanime</option>
+                      </select>
+                      {(g.approval_policy === 'quorum' || g.approval_policy === 'unanimous') && (
+                        <input
+                          aria-label={`Voti Richiesti Gruppo ${g.name}`}
+                          type="number"
+                          min={2}
+                          max={10}
+                          value={g.required_approvals ?? 2}
+                          onChange={async (e) => {
+                            const votes = Math.max(2, Math.min(10, Number(e.target.value) || 2));
+                            await api.updateGroup(g.id, {
+                              approval_policy: g.approval_policy,
+                              required_approvals: votes,
+                            });
+                            await onRefresh();
+                          }}
+                          className="w-16 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-slate-200 ws-kpi-num"
+                        />
+                      )}
                       <input
                         aria-label={`Password Kiosk Gruppo ${g.name}`}
                         type="password"

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -215,6 +216,31 @@ func (s *Server) isAdminUser(r *http.Request, claims *UserClaims) bool {
 		}
 	}
 	return false
+}
+
+func (s *Server) resolveUserAllowedGroups(ctx context.Context, r *http.Request, claims *UserClaims) []string {
+	if claims == nil || s.isAdminUser(r, claims) {
+		return nil
+	}
+	if strings.TrimSpace(claims.RoleID) != "" {
+		if roleObj, err := s.repo.GetRole(ctx, claims.RoleID); err == nil {
+			return roleObj.AllowedGroupIDs
+		}
+	}
+	if strings.TrimSpace(claims.Role) != "" {
+		if roleObj, err := s.repo.GetRoleBySlug(ctx, claims.WorkspaceID, claims.Role); err == nil {
+			return roleObj.AllowedGroupIDs
+		}
+	}
+	return nil
+}
+
+func canAccessDeviceGroup(allowedGroups []string, groupID string) bool {
+	if len(allowedGroups) == 0 {
+		return true
+	}
+	groupID = strings.TrimSpace(groupID)
+	return groupID != "" && slices.Contains(allowedGroups, groupID)
 }
 
 func (s *Server) resolveUserPermissions(ctx context.Context, claims *UserClaims) []string {

@@ -12,13 +12,14 @@ import (
 )
 
 type Role struct {
-	ID          string   `json:"id"`
-	WorkspaceID string   `json:"workspace_id"`
-	Name        string   `json:"name"`
-	Slug        string   `json:"slug"`
-	IsSystem    bool     `json:"is_system"`
-	Permissions []string `json:"permissions"`
-	CreatedAt   string   `json:"created_at"`
+	ID              string   `json:"id"`
+	WorkspaceID     string   `json:"workspace_id"`
+	Name            string   `json:"name"`
+	Slug            string   `json:"slug"`
+	IsSystem        bool     `json:"is_system"`
+	Permissions     []string `json:"permissions"`
+	AllowedGroupIDs []string `json:"allowed_group_ids"`
+	CreatedAt       string   `json:"created_at"`
 }
 
 type ApprovalReview struct {
@@ -135,11 +136,11 @@ func (r *Repository) EnsureSystemRoles(ctx context.Context, workspaceID string) 
 
 func (r *Repository) GetRoleBySlug(ctx context.Context, workspaceID, slug string) (*Role, error) {
 	row := r.db.QueryRow(ctx, `
-		SELECT id, workspace_id, name, slug, is_system, permissions_json, created_at
+		SELECT id, workspace_id, name, slug, is_system, permissions_json, COALESCE(allowed_group_ids_json, '[]'), created_at
 		FROM roles WHERE workspace_id = ? AND slug = ?`, workspaceID, slug)
 	var role Role
-	var permsRaw string
-	err := row.Scan(&role.ID, &role.WorkspaceID, &role.Name, &role.Slug, &role.IsSystem, &permsRaw, &role.CreatedAt)
+	var permsRaw, grpRaw string
+	err := row.Scan(&role.ID, &role.WorkspaceID, &role.Name, &role.Slug, &role.IsSystem, &permsRaw, &grpRaw, &role.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -147,16 +148,20 @@ func (r *Repository) GetRoleBySlug(ctx context.Context, workspaceID, slug string
 		return nil, err
 	}
 	_ = json.Unmarshal([]byte(permsRaw), &role.Permissions)
+	_ = json.Unmarshal([]byte(grpRaw), &role.AllowedGroupIDs)
+	if role.AllowedGroupIDs == nil {
+		role.AllowedGroupIDs = []string{}
+	}
 	return &role, nil
 }
 
 func (r *Repository) GetRole(ctx context.Context, id string) (*Role, error) {
 	row := r.db.QueryRow(ctx, `
-		SELECT id, workspace_id, name, slug, is_system, permissions_json, created_at
+		SELECT id, workspace_id, name, slug, is_system, permissions_json, COALESCE(allowed_group_ids_json, '[]'), created_at
 		FROM roles WHERE id = ?`, id)
 	var role Role
-	var permsRaw string
-	err := row.Scan(&role.ID, &role.WorkspaceID, &role.Name, &role.Slug, &role.IsSystem, &permsRaw, &role.CreatedAt)
+	var permsRaw, grpRaw string
+	err := row.Scan(&role.ID, &role.WorkspaceID, &role.Name, &role.Slug, &role.IsSystem, &permsRaw, &grpRaw, &role.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -164,12 +169,16 @@ func (r *Repository) GetRole(ctx context.Context, id string) (*Role, error) {
 		return nil, err
 	}
 	_ = json.Unmarshal([]byte(permsRaw), &role.Permissions)
+	_ = json.Unmarshal([]byte(grpRaw), &role.AllowedGroupIDs)
+	if role.AllowedGroupIDs == nil {
+		role.AllowedGroupIDs = []string{}
+	}
 	return &role, nil
 }
 
 func (r *Repository) ListRoles(ctx context.Context, workspaceID string) ([]Role, error) {
 	rows, err := r.db.Query(ctx, `
-		SELECT id, workspace_id, name, slug, is_system, permissions_json, created_at
+		SELECT id, workspace_id, name, slug, is_system, permissions_json, COALESCE(allowed_group_ids_json, '[]'), created_at
 		FROM roles WHERE workspace_id = ? ORDER BY is_system DESC, name ASC`, workspaceID)
 	if err != nil {
 		return nil, err
@@ -178,28 +187,36 @@ func (r *Repository) ListRoles(ctx context.Context, workspaceID string) ([]Role,
 	var out []Role
 	for rows.Next() {
 		var role Role
-		var permsRaw string
-		if err := rows.Scan(&role.ID, &role.WorkspaceID, &role.Name, &role.Slug, &role.IsSystem, &permsRaw, &role.CreatedAt); err != nil {
+		var permsRaw, grpRaw string
+		if err := rows.Scan(&role.ID, &role.WorkspaceID, &role.Name, &role.Slug, &role.IsSystem, &permsRaw, &grpRaw, &role.CreatedAt); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(permsRaw), &role.Permissions)
+		_ = json.Unmarshal([]byte(grpRaw), &role.AllowedGroupIDs)
+		if role.AllowedGroupIDs == nil {
+			role.AllowedGroupIDs = []string{}
+		}
 		out = append(out, role)
 	}
 	return out, rows.Err()
 }
 
 func (r *Repository) SaveRole(ctx context.Context, role *Role) error {
+	if role.AllowedGroupIDs == nil {
+		role.AllowedGroupIDs = []string{}
+	}
 	permsRaw, _ := json.Marshal(role.Permissions)
+	grpRaw, _ := json.Marshal(role.AllowedGroupIDs)
 	if role.ID == "" {
 		role.ID = "role-" + uuid.NewString()[:8]
 		role.CreatedAt = nowRFC3339()
 		_, err := r.db.Exec(ctx, `
-			INSERT INTO roles (id, workspace_id, name, slug, is_system, permissions_json, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			role.ID, role.WorkspaceID, role.Name, role.Slug, role.IsSystem, string(permsRaw), role.CreatedAt)
+			INSERT INTO roles (id, workspace_id, name, slug, is_system, permissions_json, allowed_group_ids_json, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			role.ID, role.WorkspaceID, role.Name, role.Slug, role.IsSystem, string(permsRaw), string(grpRaw), role.CreatedAt)
 		return err
 	}
-	_, err := r.db.Exec(ctx, `UPDATE roles SET name = ?, permissions_json = ? WHERE id = ?`, role.Name, string(permsRaw), role.ID)
+	_, err := r.db.Exec(ctx, `UPDATE roles SET name = ?, permissions_json = ?, allowed_group_ids_json = ? WHERE id = ?`, role.Name, string(permsRaw), string(grpRaw), role.ID)
 	return err
 }
 

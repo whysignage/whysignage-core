@@ -49,6 +49,12 @@ type CacheServer struct {
 	httpClient     *http.Client
 	rebootHook     func(mode string) error
 	otaHealthCheck func(ctx context.Context, binPath string) error
+	slewHook       func(ctx context.Context, offsetMs int64, server string) error
+	slewAttempts   int
+	lastSlewAt     time.Time
+	lastSlewMethod string
+	lastSlewError  string
+	virtualSlewMs  float64
 }
 
 // NewCacheServer initializes the Supervisor local cache & telemetry HTTP server.
@@ -86,9 +92,42 @@ func (cs *CacheServer) SetOTAHealthCheck(fn func(ctx context.Context, binPath st
 	cs.mu.Unlock()
 }
 
+// SetNTPSlewHook configures a custom clock slew handler when NTP drift exceeds the 50ms threshold.
+func (cs *CacheServer) SetNTPSlewHook(fn func(ctx context.Context, offsetMs int64, server string) error) {
+	cs.mu.Lock()
+	cs.slewHook = fn
+	cs.mu.Unlock()
+}
+
+func (cs *CacheServer) defaultNTPSlew(ctx context.Context, offsetMs int64, _ string) (string, error) {
+	if _, err := exec.LookPath("chronyc"); err == nil {
+		slewCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(slewCtx, "chronyc", "-a", "burst", "2/4")
+		if runErr := cmd.Run(); runErr == nil {
+			return "chronyc_burst", nil
+		}
+	}
+	step := float64(offsetMs)
+	if step > 25.0 {
+		step = 25.0
+	} else if step < -25.0 {
+		step = -25.0
+	}
+	cs.mu.Lock()
+	cs.virtualSlewMs += step
+	cs.mu.Unlock()
+	return "virtual_slew", nil
+}
+
 // RefreshNTP queries the configured SNTP server and caches the latest clock offset sample.
 func (cs *CacheServer) RefreshNTP(ctx context.Context) (ntp.Sample, error) {
-	sample, err := cs.ntpClient.Query(ctx, cs.ntpServer)
+	cs.mu.RLock()
+	ntpSrv := cs.ntpServer
+	hook := cs.slewHook
+	cs.mu.RUnlock()
+
+	sample, err := cs.ntpClient.Query(ctx, ntpSrv)
 	if err != nil {
 		return ntp.Sample{}, err
 	}
@@ -96,7 +135,27 @@ func (cs *CacheServer) RefreshNTP(ctx context.Context) (ntp.Sample, error) {
 	cs.lastNTP = &sample
 	cs.mu.Unlock()
 	if sample.DriftWarning {
-		cs.logger.Warn("ntp drift exceeded 50ms threshold", "offset_ms", sample.OffsetMs, "server", cs.ntpServer)
+		cs.logger.Warn("ntp drift exceeded 50ms threshold", "offset_ms", sample.OffsetMs, "server", ntpSrv)
+		var method string
+		var slewErr error
+		if hook != nil {
+			method = "custom_hook"
+			slewErr = hook(ctx, sample.OffsetMs, ntpSrv)
+		} else {
+			method, slewErr = cs.defaultNTPSlew(ctx, sample.OffsetMs, ntpSrv)
+		}
+		cs.mu.Lock()
+		cs.slewAttempts++
+		cs.lastSlewAt = time.Now().UTC()
+		cs.lastSlewMethod = method
+		if slewErr != nil {
+			cs.lastSlewError = slewErr.Error()
+		} else {
+			cs.lastSlewError = ""
+		}
+		attempts := cs.slewAttempts
+		cs.mu.Unlock()
+		cs.logger.Warn("ntp gradual slew triggered", "method", method, "attempts", attempts, "offset_ms", sample.OffsetMs, "err", slewErr)
 	}
 	return sample, nil
 }
@@ -213,6 +272,12 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 func (cs *CacheServer) handleSyncStatus(w http.ResponseWriter, r *http.Request) {
 	cs.mu.RLock()
 	sample := cs.lastNTP
+	ntpSrv := cs.ntpServer
+	slewAttempts := cs.slewAttempts
+	lastSlewAt := cs.lastSlewAt
+	lastSlewMethod := cs.lastSlewMethod
+	lastSlewError := cs.lastSlewError
+	virtualSlewMs := cs.virtualSlewMs
 	cs.mu.RUnlock()
 
 	var offsetMs int64
@@ -223,12 +288,22 @@ func (cs *CacheServer) handleSyncStatus(w http.ResponseWriter, r *http.Request) 
 		driftWarn = sample.DriftWarning
 		measuredAt = sample.MeasuredAt.Format(time.RFC3339)
 	}
+	var lastSlewStr string
+	if !lastSlewAt.IsZero() {
+		lastSlewStr = lastSlewAt.Format(time.RFC3339)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"utc_now_ms":    time.Now().UTC().UnixMilli() + offsetMs,
-		"ntp_server":    cs.ntpServer,
-		"ntp_offset_ms": offsetMs,
-		"drift_warning": driftWarn,
-		"measured_at":   measuredAt,
+		"utc_now_ms":       time.Now().UTC().UnixMilli() + offsetMs,
+		"ntp_server":       ntpSrv,
+		"ntp_offset_ms":    offsetMs,
+		"drift_warning":    driftWarn,
+		"measured_at":      measuredAt,
+		"slew_active":      driftWarn,
+		"slew_attempts":    slewAttempts,
+		"last_slew_at":     lastSlewStr,
+		"last_slew_method": lastSlewMethod,
+		"last_slew_error":  lastSlewError,
+		"virtual_slew_ms":  virtualSlewMs,
 	})
 }
 
@@ -245,27 +320,43 @@ func (cs *CacheServer) handleTelemetry(w http.ResponseWriter, r *http.Request) {
 	sample := cs.lastNTP
 	tamperCount := len(cs.tamperLog)
 	ntpServer := cs.ntpServer
+	slewAttempts := cs.slewAttempts
+	lastSlewAt := cs.lastSlewAt
+	lastSlewMethod := cs.lastSlewMethod
+	virtualSlewMs := cs.virtualSlewMs
 	cs.mu.RUnlock()
 
 	var offsetMs int64
+	var driftWarn bool
 	if sample != nil {
 		offsetMs = sample.OffsetMs
+		driftWarn = sample.DriftWarning
+	}
+	var lastSlewStr string
+	if !lastSlewAt.IsZero() {
+		lastSlewStr = lastSlewAt.Format(time.RFC3339)
 	}
 	memFreeMB := readMemoryFreeMB(memStats)
 	socTempC := readSoCTempC()
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"os":             runtime.GOOS,
-		"arch":           runtime.GOARCH,
-		"cpus":           runtime.NumCPU(),
-		"heap_alloc_mb":  memStats.HeapAlloc / (1024 * 1024),
-		"memory_free_mb": memFreeMB,
-		"disk_free_mb":   diskFreeMB,
-		"soc_temp_c":     socTempC,
-		"uptime_sec":     int64(time.Since(cs.startedAt).Seconds()),
-		"ntp_server":     ntpServer,
-		"ntp_offset_ms":  offsetMs,
-		"tamper_events":  tamperCount,
+		"os":               runtime.GOOS,
+		"arch":             runtime.GOARCH,
+		"cpus":             runtime.NumCPU(),
+		"heap_alloc_mb":    memStats.HeapAlloc / (1024 * 1024),
+		"memory_free_mb":   memFreeMB,
+		"disk_free_mb":     diskFreeMB,
+		"soc_temp_c":       socTempC,
+		"uptime_sec":       int64(time.Since(cs.startedAt).Seconds()),
+		"ntp_server":       ntpServer,
+		"ntp_offset_ms":    offsetMs,
+		"drift_warning":    driftWarn,
+		"slew_active":      driftWarn,
+		"slew_attempts":    slewAttempts,
+		"last_slew_at":     lastSlewStr,
+		"last_slew_method": lastSlewMethod,
+		"virtual_slew_ms":  virtualSlewMs,
+		"tamper_events":    tamperCount,
 	})
 }
 

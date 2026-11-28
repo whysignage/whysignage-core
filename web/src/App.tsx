@@ -111,6 +111,7 @@ const AppInner: React.FC = () => {
   const [overrides, setOverrides] = useState<ZoneOverride[]>([]);
   const [templateSchedules, setTemplateSchedules] = useState<TemplateSchedule[]>([]);
   const [mapFeatures, setMapFeatures] = useState<FleetMapFeature[]>([]);
+  const [mapTileUrl, setMapTileUrl] = useState<string>('');
   const [storeCatalog, setStoreCatalog] = useState<CatalogPlugin[]>([]);
   const [installedPlugins, setInstalledPlugins] = useState<InstalledPlugin[]>([]);
   const [branding, setBranding] = useState<TenantBranding | null>(null);
@@ -223,6 +224,7 @@ const AppInner: React.FC = () => {
     setWebhooks(rHooks);
     setOverrides(rOv);
     setMapFeatures(rMap.features);
+    setMapTileUrl(ws.map_tile_url || ('map_tile_url' in rMap ? rMap.map_tile_url : '') || '');
     setStoreCatalog(rStore);
     setInstalledPlugins(rInst);
     setPopRecords(rPop);
@@ -600,6 +602,7 @@ const AppInner: React.FC = () => {
           {tab === 'map' && (
             <FleetMapView
               features={mapFeatures}
+              mapTileUrl={mapTileUrl}
               canPreview={canPreview}
               canStream={canStream}
               liveScreenshots={liveScreenshots}
@@ -658,6 +661,7 @@ const AppInner: React.FC = () => {
             <GovernanceView
               roles={roles}
               allPermissions={allPermissions}
+              groups={groups}
               users={users}
               approvals={approvals}
               webhooks={webhooks}

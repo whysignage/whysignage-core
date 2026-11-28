@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Bell, CheckCircle, Eye, Play, Shield, Trash2, UserPlus, XCircle } from 'lucide-react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
-import type { ApprovalRequest, NotificationWebhook, Role, User, ZoneSpec } from '../types';
+import type { ApprovalRequest, DeviceGroup, NotificationWebhook, Role, User, ZoneSpec } from '../types';
 
 const WEBHOOK_EVENT_OPTIONS: Array<{ id: string; label: string }> = [
   { id: 'approval', label: 'Approvazioni' },
@@ -31,6 +31,7 @@ function detectWebhookChannelLabel(rawUrl: string): string {
 interface GovernanceViewProps {
   roles: Role[];
   allPermissions?: string[];
+  groups?: DeviceGroup[];
   users: User[];
   approvals: ApprovalRequest[];
   webhooks: NotificationWebhook[];
@@ -41,6 +42,7 @@ interface GovernanceViewProps {
 export const GovernanceView: React.FC<GovernanceViewProps> = ({
   roles,
   allPermissions,
+  groups = [],
   users,
   approvals,
   webhooks,
@@ -68,6 +70,7 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
     'playlists.read',
     'templates.read',
   ]);
+  const [newRoleGroups, setNewRoleGroups] = useState<string[]>([]);
   const [comments, setComments] = useState<Record<string, string>>({});
   const [expandedPreview, setExpandedPreview] = useState<Record<string, boolean>>({});
 
@@ -159,7 +162,23 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
                         height?: number;
                         zones?: ZoneSpec[];
                         items?: Array<{ id: string; type: string; duration_ms: number }>;
+                        template_name?: string;
+                        group_name?: string;
+                        device_ids?: string[];
                       };
+                      if (ar.resource_type === 'publish') {
+                        return (
+                          <div className="rounded-lg border border-slate-800 bg-[var(--ws-panel)] p-2.5 text-[11px] text-slate-300 space-y-1">
+                            <div className="font-semibold text-white">
+                              Pubblicazione Template: {parsed.template_name || ar.resource_id}
+                            </div>
+                            <div className="text-slate-400">
+                              Gruppo: {parsed.group_name || ar.zone_id} •{' '}
+                              {Array.isArray(parsed.device_ids) ? parsed.device_ids.length : 0} display destinatari
+                            </div>
+                          </div>
+                        );
+                      }
                       if (Array.isArray(parsed.zones) && parsed.zones.length > 0) {
                         const sorted = [...parsed.zones].sort((a, b) => a.z_index - b.z_index);
                         return (
@@ -415,6 +434,7 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
                         {isSuper ? (
                           <div className="text-slate-400 font-mono text-[11px]">* (accesso completo)</div>
                         ) : (
+                          <>
                           <div className="flex flex-wrap gap-1.5">
                             {permCatalog.map((perm) => {
                               const enabled = r.permissions.includes(perm);
@@ -427,7 +447,10 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
                                     const next = enabled
                                       ? r.permissions.filter((x) => x !== perm)
                                       : [...r.permissions, perm];
-                                    await api.updateRole(r.id, { name: r.name, permissions: next });
+                                    await api.updateRole(r.id, {
+                                      name: r.name,
+                                      permissions: next,
+                                    });
                                     await onRefresh();
                                     onNotify(`Permesso ${perm} ${enabled ? 'rimosso' : 'assegnato'} a ${r.name}`);
                                   }}
@@ -442,6 +465,61 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
                               );
                             })}
                           </div>
+                          {groups.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-800/70">
+                              <span className="text-[10px] text-slate-400">Scope gruppi:</span>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await api.updateRole(r.id, {
+                                    name: r.name,
+                                    permissions: r.permissions,
+                                    allowed_group_ids: [],
+                                  });
+                                  await onRefresh();
+                                  onNotify(`Scope gruppi reimpostato a tutti per ${r.name}`);
+                                }}
+                                className={`rounded-full px-2 py-0.5 text-[10px] border ${
+                                  !(r.allowed_group_ids && r.allowed_group_ids.length > 0)
+                                    ? 'bg-emerald-500/20 text-emerald-200 border-emerald-500/40'
+                                    : 'bg-slate-900 text-slate-500 border-slate-800'
+                                }`}
+                              >
+                                Tutti
+                              </button>
+                              {groups.map((g) => {
+                                const curGroups = r.allowed_group_ids ?? [];
+                                const inScope = curGroups.includes(g.id);
+                                return (
+                                  <button
+                                    key={g.id}
+                                    type="button"
+                                    aria-label={`${r.slug}:group:${g.id}`}
+                                    onClick={async () => {
+                                      const next = inScope
+                                        ? curGroups.filter((id) => id !== g.id)
+                                        : [...curGroups, g.id];
+                                      await api.updateRole(r.id, {
+                                        name: r.name,
+                                        permissions: r.permissions,
+                                        allowed_group_ids: next,
+                                      });
+                                      await onRefresh();
+                                      onNotify(`Scope gruppo ${g.name} aggiornato per ${r.name}`);
+                                    }}
+                                    className={`rounded-full px-2 py-0.5 text-[10px] border ${
+                                      inScope
+                                        ? 'bg-sky-500/20 text-sky-200 border-sky-500/40'
+                                        : 'bg-slate-900 text-slate-500 border-slate-800'
+                                    }`}
+                                  >
+                                    {g.name}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                          </>
                         )}
                       </div>
                     );
@@ -465,8 +543,10 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
                           await api.createRole({
                             name: newRoleName.trim(),
                             permissions: newRolePerms,
+                            allowed_group_ids: newRoleGroups,
                           });
                           setNewRoleName('');
+                          setNewRoleGroups([]);
                           await onRefresh();
                           onNotify('Ruolo personalizzato creato');
                         }}
@@ -498,6 +578,33 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
                         );
                       })}
                     </div>
+                    {groups.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        <span className="text-[10px] text-slate-400">Limita a gruppi:</span>
+                        {groups.map((g) => {
+                          const checked = newRoleGroups.includes(g.id);
+                          return (
+                            <button
+                              key={g.id}
+                              type="button"
+                              aria-label={`newrole:group:${g.name}`}
+                              onClick={() =>
+                                setNewRoleGroups((prev) =>
+                                  checked ? prev.filter((id) => id !== g.id) : [...prev, g.id]
+                                )
+                              }
+                              className={`rounded-full px-2 py-0.5 text-[10px] border ${
+                                checked
+                                  ? 'bg-sky-500/20 text-sky-200 border-sky-500/40'
+                                  : 'bg-slate-900 text-slate-400 border-slate-800'
+                              }`}
+                            >
+                              {g.name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 </div>
               );

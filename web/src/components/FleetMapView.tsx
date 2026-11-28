@@ -9,6 +9,7 @@ import { LiveScreenModal } from './LiveScreenModal';
 
 interface FleetMapViewProps {
   features: FleetMapFeature[];
+  mapTileUrl?: string;
   canPreview?: boolean;
   canStream?: boolean;
   liveScreenshots?: Record<string, ScreenshotUpdateEvent>;
@@ -442,6 +443,7 @@ function getInitialCenter(list: FleetMapFeature[]): { center: [number, number]; 
 
 export const FleetMapView: React.FC<FleetMapViewProps> = ({
   features,
+  mapTileUrl = '',
   canPreview = true,
   canStream = true,
   liveScreenshots = {},
@@ -469,6 +471,15 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
   const [listFilter, setListFilter] = useState('');
   const [deviceEvents, setDeviceEvents] = useState<AuditLog[]>([]);
   const [locating, setLocating] = useState(false);
+  const [tilePanelOpen, setTilePanelOpen] = useState(false);
+  const [tileInput, setTileInput] = useState(mapTileUrl);
+
+  useEffect(() => {
+    setTileInput(mapTileUrl);
+  }, [mapTileUrl]);
+
+  const effectiveTileUrl =
+    (mapTileUrl || '').trim() || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 
   const selected = features.find((f) => f.properties.device_id === selectedId) || features[0] || null;
   const normalizedFilter = listFilter.trim().toLowerCase();
@@ -565,9 +576,9 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
           sources: {
             osm: {
               type: 'raster',
-              tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+              tiles: [effectiveTileUrl],
               tileSize: 256,
-              attribution: '&copy; OpenStreetMap contributors',
+              attribution: '&copy; OpenStreetMap / Intranet Tiles',
             },
           },
           layers: [{ id: 'osm-tiles', type: 'raster', source: 'osm' }],
@@ -618,7 +629,7 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
       map?.remove();
       mapRef.current = null;
     };
-  }, [fitToFleet]);
+  }, [fitToFleet, effectiveTileUrl]);
 
   useEffect(() => {
     featuresRef.current = features;
@@ -728,6 +739,16 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
           <span className="inline-flex items-center gap-1 text-rose-300">
             <span className="w-2.5 h-2.5 rounded-full bg-rose-400" /> Tutti offline / Tamper
           </span>
+          <button
+            type="button"
+            onClick={() => setTilePanelOpen((v) => !v)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:border-indigo-500 px-2.5 py-1 text-xs font-semibold text-slate-200"
+          >
+            Tile Server
+            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-indigo-300">
+              {(mapTileUrl || '').trim() ? 'Intranet' : 'OSM'}
+            </span>
+          </button>
           {features.length > 0 && (
             <button
               type="button"
@@ -740,6 +761,48 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
           )}
         </div>
       </div>
+
+      {tilePanelOpen && (
+        <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3 flex flex-wrap items-center gap-2 text-xs">
+          <input
+            type="url"
+            aria-label="URL Tile Server Intranet"
+            placeholder="https://tiles.intranet.local/{z}/{x}/{y}.png"
+            value={tileInput}
+            onChange={(e) => setTileInput(e.target.value)}
+            className="flex-1 min-w-[260px] rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-white font-mono"
+          />
+          <button
+            type="button"
+            onClick={async () => {
+              await api.updateWorkspace({ map_tile_url: tileInput.trim() });
+              await onRefresh();
+              onNotify(
+                tileInput.trim()
+                  ? 'Tile Server Intranet salvato'
+                  : 'Ripristinato OpenStreetMap predefinito'
+              );
+            }}
+            className="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 font-semibold text-white"
+          >
+            Salva Tile URL
+          </button>
+          {(mapTileUrl || '').trim() && (
+            <button
+              type="button"
+              onClick={async () => {
+                setTileInput('');
+                await api.updateWorkspace({ map_tile_url: '' });
+                await onRefresh();
+                onNotify('Ripristinato OpenStreetMap predefinito');
+              }}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-300"
+            >
+              Ripristina OSM
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Top Row: Panoramic Map + Scrollable Fleet Device List on Right */}
       <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_320px] gap-4">

@@ -29,6 +29,7 @@ type Workspace struct {
 	MaxPendingDevices       int    `json:"max_pending_devices"`
 	KioskUnlockPasswordHash string `json:"-"`
 	KioskPasswordSet        bool   `json:"kiosk_password_set"`
+	MapTileURL              string `json:"map_tile_url,omitempty"`
 	CreatedAt               string `json:"created_at"`
 }
 
@@ -51,6 +52,8 @@ type DeviceGroup struct {
 	Description             string `json:"description"`
 	KioskUnlockPasswordHash string `json:"-"`
 	KioskPasswordSet        bool   `json:"kiosk_password_set"`
+	ApprovalPolicy          string `json:"approval_policy"`
+	RequiredApprovals       int    `json:"required_approvals"`
 	CreatedAt               string `json:"created_at"`
 }
 
@@ -218,13 +221,13 @@ func (r *Repository) GetDefaultWorkspace(ctx context.Context) (*Workspace, error
 		SELECT id, name, server_id, ui_mode, default_locale,
 		       server_pub_ed25519, server_priv_ed25519, server_pub_x25519, server_priv_x25519,
 		       COALESCE(pairing_window_until, ''), max_pending_devices,
-		       COALESCE(kiosk_unlock_password_hash, ''), created_at
+		       COALESCE(kiosk_unlock_password_hash, ''), COALESCE(map_tile_url, ''), created_at
 		FROM workspaces ORDER BY created_at ASC LIMIT 1`)
 	var ws Workspace
 	err := row.Scan(
 		&ws.ID, &ws.Name, &ws.ServerID, &ws.UIMode, &ws.DefaultLocale,
 		&ws.ServerPubEd25519, &ws.ServerPrivEd25519, &ws.ServerPubX25519, &ws.ServerPrivX25519,
-		&ws.PairingWindowUntil, &ws.MaxPendingDevices, &ws.KioskUnlockPasswordHash, &ws.CreatedAt,
+		&ws.PairingWindowUntil, &ws.MaxPendingDevices, &ws.KioskUnlockPasswordHash, &ws.MapTileURL, &ws.CreatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -245,6 +248,14 @@ func (r *Repository) SetWorkspaceKioskPasswordHash(ctx context.Context, id, hash
 	_, err := r.db.Exec(ctx, `
 		UPDATE workspaces SET kiosk_unlock_password_hash = ? WHERE id = ?`,
 		hash, id,
+	)
+	return err
+}
+
+func (r *Repository) SetWorkspaceMapTileURL(ctx context.Context, id, mapTileURL string) error {
+	_, err := r.db.Exec(ctx, `
+		UPDATE workspaces SET map_tile_url = ? WHERE id = ?`,
+		mapTileURL, id,
 	)
 	return err
 }
@@ -473,7 +484,8 @@ func (r *Repository) DeleteDevice(ctx context.Context, id string) error {
 
 func (r *Repository) ListGroups(ctx context.Context, workspaceID string) ([]DeviceGroup, error) {
 	rows, err := r.db.Query(ctx, `
-		SELECT id, workspace_id, name, description, COALESCE(kiosk_unlock_password_hash, ''), created_at
+		SELECT id, workspace_id, name, description, COALESCE(kiosk_unlock_password_hash, ''),
+		       COALESCE(approval_policy, 'none'), COALESCE(required_approvals, 1), created_at
 		FROM device_groups WHERE workspace_id = ? ORDER BY name ASC`, workspaceID)
 	if err != nil {
 		return nil, err
@@ -482,8 +494,14 @@ func (r *Repository) ListGroups(ctx context.Context, workspaceID string) ([]Devi
 	var out []DeviceGroup
 	for rows.Next() {
 		var g DeviceGroup
-		if err := rows.Scan(&g.ID, &g.WorkspaceID, &g.Name, &g.Description, &g.KioskUnlockPasswordHash, &g.CreatedAt); err != nil {
+		if err := rows.Scan(&g.ID, &g.WorkspaceID, &g.Name, &g.Description, &g.KioskUnlockPasswordHash, &g.ApprovalPolicy, &g.RequiredApprovals, &g.CreatedAt); err != nil {
 			return nil, err
+		}
+		if g.ApprovalPolicy == "" {
+			g.ApprovalPolicy = "none"
+		}
+		if g.RequiredApprovals < 1 {
+			g.RequiredApprovals = 1
 		}
 		g.KioskPasswordSet = g.KioskUnlockPasswordHash != ""
 		out = append(out, g)
@@ -493,15 +511,22 @@ func (r *Repository) ListGroups(ctx context.Context, workspaceID string) ([]Devi
 
 func (r *Repository) GetGroup(ctx context.Context, id string) (*DeviceGroup, error) {
 	row := r.db.QueryRow(ctx, `
-		SELECT id, workspace_id, name, description, COALESCE(kiosk_unlock_password_hash, ''), created_at
+		SELECT id, workspace_id, name, description, COALESCE(kiosk_unlock_password_hash, ''),
+		       COALESCE(approval_policy, 'none'), COALESCE(required_approvals, 1), created_at
 		FROM device_groups WHERE id = ?`, id)
 	var g DeviceGroup
-	err := row.Scan(&g.ID, &g.WorkspaceID, &g.Name, &g.Description, &g.KioskUnlockPasswordHash, &g.CreatedAt)
+	err := row.Scan(&g.ID, &g.WorkspaceID, &g.Name, &g.Description, &g.KioskUnlockPasswordHash, &g.ApprovalPolicy, &g.RequiredApprovals, &g.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
+	}
+	if g.ApprovalPolicy == "" {
+		g.ApprovalPolicy = "none"
+	}
+	if g.RequiredApprovals < 1 {
+		g.RequiredApprovals = 1
 	}
 	g.KioskPasswordSet = g.KioskUnlockPasswordHash != ""
 	return &g, nil
@@ -514,9 +539,15 @@ func (r *Repository) CreateGroup(ctx context.Context, g *DeviceGroup) error {
 	if g.CreatedAt == "" {
 		g.CreatedAt = nowRFC3339()
 	}
+	if g.ApprovalPolicy == "" {
+		g.ApprovalPolicy = "none"
+	}
+	if g.RequiredApprovals < 1 {
+		g.RequiredApprovals = 1
+	}
 	g.KioskPasswordSet = g.KioskUnlockPasswordHash != ""
-	_, err := r.db.Exec(ctx, `INSERT INTO device_groups (id, workspace_id, name, description, kiosk_unlock_password_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		g.ID, g.WorkspaceID, g.Name, g.Description, g.KioskUnlockPasswordHash, g.CreatedAt)
+	_, err := r.db.Exec(ctx, `INSERT INTO device_groups (id, workspace_id, name, description, kiosk_unlock_password_hash, approval_policy, required_approvals, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		g.ID, g.WorkspaceID, g.Name, g.Description, g.KioskUnlockPasswordHash, g.ApprovalPolicy, g.RequiredApprovals, g.CreatedAt)
 	return err
 }
 
@@ -524,6 +555,20 @@ func (r *Repository) UpdateGroup(ctx context.Context, id, name, description, kio
 	_, err := r.db.Exec(ctx, `
 		UPDATE device_groups SET name = ?, description = ?, kiosk_unlock_password_hash = ? WHERE id = ?`,
 		name, description, kioskPasswordHash, id,
+	)
+	return err
+}
+
+func (r *Repository) UpdateGroupGovernance(ctx context.Context, id, approvalPolicy string, requiredApprovals int) error {
+	if approvalPolicy == "" {
+		approvalPolicy = "none"
+	}
+	if requiredApprovals < 1 {
+		requiredApprovals = 1
+	}
+	_, err := r.db.Exec(ctx, `
+		UPDATE device_groups SET approval_policy = ?, required_approvals = ? WHERE id = ?`,
+		approvalPolicy, requiredApprovals, id,
 	)
 	return err
 }

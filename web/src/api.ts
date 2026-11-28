@@ -145,11 +145,22 @@ export const api = {
     }>('/api/v1/devices/bulk', { method: 'POST', body: JSON.stringify(payload) }),
 
   listGroups: () => request<DeviceGroup[]>('/api/v1/groups'),
-  createGroup: (payload: { name: string; description: string; kiosk_unlock_password?: string }) =>
-    request<DeviceGroup>('/api/v1/groups', { method: 'POST', body: JSON.stringify(payload) }),
+  createGroup: (payload: {
+    name: string;
+    description: string;
+    kiosk_unlock_password?: string;
+    approval_policy?: string;
+    required_approvals?: number;
+  }) => request<DeviceGroup>('/api/v1/groups', { method: 'POST', body: JSON.stringify(payload) }),
   updateGroup: (
     id: string,
-    payload: { name?: string; description?: string; kiosk_unlock_password?: string }
+    payload: {
+      name?: string;
+      description?: string;
+      kiosk_unlock_password?: string;
+      approval_policy?: string;
+      required_approvals?: number;
+    }
   ) =>
     request<DeviceGroup>(`/api/v1/groups/${id}`, {
       method: 'PATCH',
@@ -262,7 +273,7 @@ export const api = {
 
   // Phase 2 APIs
   listRoles: () => request<Role[]>('/api/v1/roles'),
-  createRole: (payload: { name: string; permissions: string[] }) =>
+  createRole: (payload: { name: string; permissions: string[]; allowed_group_ids?: string[] }) =>
     request<Role>('/api/v1/roles', { method: 'POST', body: JSON.stringify(payload) }),
   deleteRole: (id: string) => request<void>(`/api/v1/roles/${id}`, { method: 'DELETE' }),
   listUsers: () => request<User[]>('/api/v1/users'),
@@ -304,7 +315,8 @@ export const api = {
     request<ZoneOverride>(`/api/v1/overrides/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
   deleteOverride: (id: string) => request<void>(`/api/v1/overrides/${id}`, { method: 'DELETE' }),
 
-  getFleetMap: () => request<{ type: string; features: FleetMapFeature[] }>('/api/v1/fleet/map'),
+  getFleetMap: () =>
+    request<{ type: string; features: FleetMapFeature[]; map_tile_url?: string }>('/api/v1/fleet/map'),
   updateDeviceLocation: (
     id: string,
     payload: { lat?: number; lng?: number; location_label?: string; ota_channel?: string }
@@ -680,7 +692,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   listAllPermissions: () => request<string[]>('/api/v1/rbac/permissions'),
-  updateRole: (id: string, payload: { name: string; permissions: string[] }) =>
+  updateRole: (id: string, payload: { name: string; permissions: string[]; allowed_group_ids?: string[] }) =>
     request<Role>(`/api/v1/roles/${id}`, {
       method: 'PUT',
       body: JSON.stringify(payload),

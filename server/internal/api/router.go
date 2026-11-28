@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -422,10 +423,22 @@ func (s *Server) handleUpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 		DefaultLocale       string  `json:"default_locale"`
 		MaxPendingDevices   int     `json:"max_pending_devices"`
 		KioskUnlockPassword *string `json:"kiosk_unlock_password"`
+		MapTileURL          *string `json:"map_tile_url"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
+	}
+	if req.MapTileURL != nil {
+		cleanTile := strings.TrimSpace(*req.MapTileURL)
+		if cleanTile != "" && !strings.HasPrefix(cleanTile, "http://") && !strings.HasPrefix(cleanTile, "https://") {
+			writeError(w, http.StatusBadRequest, "map_tile_url must start with http:// or https://")
+			return
+		}
+		if err := s.repo.SetWorkspaceMapTileURL(r.Context(), wsModel.ID, cleanTile); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 	}
 	if req.Name == "" {
 		req.Name = wsModel.Name
@@ -536,6 +549,16 @@ func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	allowedGroups := s.resolveUserAllowedGroups(r.Context(), r, claims)
+	if len(allowedGroups) > 0 {
+		filtered := make([]db.Device, 0, len(devs))
+		for _, d := range devs {
+			if canAccessDeviceGroup(allowedGroups, d.GroupID) {
+				filtered = append(filtered, d)
+			}
+		}
+		devs = filtered
+	}
 	if devs == nil {
 		devs = []db.Device{}
 	}
@@ -629,6 +652,11 @@ func (s *Server) handlePatchDevice(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden workspace")
 		return
 	}
+	allowedGroups := s.resolveUserAllowedGroups(r.Context(), r, claims)
+	if !canAccessDeviceGroup(allowedGroups, existing.GroupID) {
+		writeError(w, http.StatusForbidden, "device outside role allowed_group_ids scope")
+		return
+	}
 	var req struct {
 		Name             *string `json:"name"`
 		GroupID          *string `json:"group_id"`
@@ -637,6 +665,10 @@ func (s *Server) handlePatchDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if req.GroupID != nil && !canAccessDeviceGroup(allowedGroups, *req.GroupID) {
+		writeError(w, http.StatusForbidden, "target group outside role allowed_group_ids scope")
 		return
 	}
 	effectiveLocked := existing.AssignmentLocked
@@ -693,6 +725,11 @@ func (s *Server) handleDeleteDevice(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden workspace")
 		return
 	}
+	allowedGroups := s.resolveUserAllowedGroups(r.Context(), r, claims)
+	if !canAccessDeviceGroup(allowedGroups, existing.GroupID) {
+		writeError(w, http.StatusForbidden, "device outside role allowed_group_ids scope")
+		return
+	}
 	s.hub.KickDevice(id)
 	if err := s.repo.DeleteDevice(r.Context(), id); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -722,6 +759,25 @@ func (s *Server) handleBulkDevices(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeError(w, http.StatusBadRequest, "unsupported bulk action")
 		return
+	}
+
+	allowedGroups := s.resolveUserAllowedGroups(r.Context(), r, claims)
+	if len(allowedGroups) > 0 {
+		if req.Action == "assign_group" && !canAccessDeviceGroup(allowedGroups, req.GroupID) {
+			writeError(w, http.StatusForbidden, "target group outside role allowed_group_ids scope")
+			return
+		}
+		for _, devID := range req.DeviceIDs {
+			devID = strings.TrimSpace(devID)
+			if devID == "" {
+				continue
+			}
+			dev, err := s.repo.GetDevice(r.Context(), devID)
+			if err == nil && dev.WorkspaceID == claims.WorkspaceID && !canAccessDeviceGroup(allowedGroups, dev.GroupID) {
+				writeError(w, http.StatusForbidden, "device outside role allowed_group_ids scope")
+				return
+			}
+		}
 	}
 
 	updated := make([]string, 0, len(req.DeviceIDs))
@@ -822,16 +878,43 @@ func (s *Server) handleListGroups(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, groups)
 }
 
+func validateApprovalPolicy(raw string) (string, bool) {
+	p := strings.ToLower(strings.TrimSpace(raw))
+	if p == "" {
+		return "none", true
+	}
+	switch p {
+	case "none", "single", "quorum", "unanimous":
+		return p, true
+	default:
+		return "", false
+	}
+}
+
 func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	var req struct {
 		Name                string `json:"name"`
 		Description         string `json:"description"`
 		KioskUnlockPassword string `json:"kiosk_unlock_password"`
+		ApprovalPolicy      string `json:"approval_policy"`
+		RequiredApprovals   int    `json:"required_approvals"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" {
 		writeError(w, http.StatusBadRequest, "group name required")
 		return
+	}
+	policy, ok := validateApprovalPolicy(req.ApprovalPolicy)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "approval_policy must be none, single, quorum, or unanimous")
+		return
+	}
+	reqApprovals := req.RequiredApprovals
+	if reqApprovals < 1 {
+		reqApprovals = 1
+	}
+	if (policy == "quorum" || policy == "unanimous") && reqApprovals < 2 {
+		reqApprovals = 2
 	}
 	kioskHash := ""
 	if strings.TrimSpace(req.KioskUnlockPassword) != "" {
@@ -851,6 +934,8 @@ func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 		Name:                    strings.TrimSpace(req.Name),
 		Description:             req.Description,
 		KioskUnlockPasswordHash: kioskHash,
+		ApprovalPolicy:          policy,
+		RequiredApprovals:       reqApprovals,
 	}
 	if err := s.repo.CreateGroup(r.Context(), g); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -879,6 +964,8 @@ func (s *Server) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
 		Name                *string `json:"name"`
 		Description         *string `json:"description"`
 		KioskUnlockPassword *string `json:"kiosk_unlock_password"`
+		ApprovalPolicy      *string `json:"approval_policy"`
+		RequiredApprovals   *int    `json:"required_approvals"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -887,11 +974,30 @@ func (s *Server) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
 	name := existing.Name
 	desc := existing.Description
 	kioskHash := existing.KioskUnlockPasswordHash
+	approvalPolicy := existing.ApprovalPolicy
+	requiredApprovals := existing.RequiredApprovals
 	if req.Name != nil && strings.TrimSpace(*req.Name) != "" {
 		name = strings.TrimSpace(*req.Name)
 	}
 	if req.Description != nil {
 		desc = *req.Description
+	}
+	if req.ApprovalPolicy != nil {
+		p, ok := validateApprovalPolicy(*req.ApprovalPolicy)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "approval_policy must be none, single, quorum, or unanimous")
+			return
+		}
+		approvalPolicy = p
+	}
+	if req.RequiredApprovals != nil {
+		requiredApprovals = *req.RequiredApprovals
+	}
+	if requiredApprovals < 1 {
+		requiredApprovals = 1
+	}
+	if (approvalPolicy == "quorum" || approvalPolicy == "unanimous") && requiredApprovals < 2 {
+		requiredApprovals = 2
 	}
 	if req.KioskUnlockPassword != nil {
 		rawPw := *req.KioskUnlockPassword
@@ -910,6 +1016,10 @@ func (s *Server) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := s.repo.UpdateGroup(r.Context(), id, name, desc, kioskHash); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := s.repo.UpdateGroupGovernance(r.Context(), id, approvalPolicy, requiredApprovals); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -1794,6 +1904,15 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 	for _, id := range req.DeviceIDs {
 		targetSet[id] = struct{}{}
 	}
+	allowedGroups := s.resolveUserAllowedGroups(r.Context(), r, claims)
+	if len(allowedGroups) > 0 {
+		for _, gid := range req.GroupIDs {
+			if !canAccessDeviceGroup(allowedGroups, gid) {
+				writeError(w, http.StatusForbidden, "group outside role allowed_group_ids scope")
+				return
+			}
+		}
+	}
 	if len(req.GroupIDs) > 0 {
 		groupSet := make(map[string]struct{})
 		for _, gid := range req.GroupIDs {
@@ -1807,9 +1926,89 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	targetDeviceIDs := make([]string, 0, len(targetSet))
+	groupCheckSet := make(map[string]struct{})
+	for _, gid := range req.GroupIDs {
+		if strings.TrimSpace(gid) != "" {
+			groupCheckSet[strings.TrimSpace(gid)] = struct{}{}
+		}
+	}
+	for devID := range targetSet {
+		dev, devErr := s.repo.GetDevice(r.Context(), devID)
+		if devErr != nil || dev.WorkspaceID != claims.WorkspaceID {
+			continue
+		}
+		if !canAccessDeviceGroup(allowedGroups, dev.GroupID) {
+			writeError(w, http.StatusForbidden, "device outside role allowed_group_ids scope")
+			return
+		}
+		targetDeviceIDs = append(targetDeviceIDs, devID)
+		if strings.TrimSpace(dev.GroupID) != "" {
+			groupCheckSet[strings.TrimSpace(dev.GroupID)] = struct{}{}
+		}
+	}
+	slices.Sort(targetDeviceIDs)
+
+	if !s.isAdminUser(r, claims) && len(groupCheckSet) > 0 {
+		groupIDsList := make([]string, 0, len(groupCheckSet))
+		for gid := range groupCheckSet {
+			groupIDsList = append(groupIDsList, gid)
+		}
+		slices.Sort(groupIDsList)
+		for _, gid := range groupIDsList {
+			grp, grpErr := s.repo.GetGroup(r.Context(), gid)
+			if grpErr == nil && grp.WorkspaceID == claims.WorkspaceID && grp.ApprovalPolicy != "" && grp.ApprovalPolicy != "none" {
+				reqApprovals := 1
+				switch grp.ApprovalPolicy {
+				case "quorum", "unanimous":
+					reqApprovals = grp.RequiredApprovals
+					if reqApprovals < 2 {
+						reqApprovals = 2
+					}
+				}
+				payloadRaw, _ := json.Marshal(map[string]any{
+					"template_id":   tpl.ID,
+					"template_name": tpl.Name,
+					"device_ids":    targetDeviceIDs,
+					"group_id":      grp.ID,
+					"group_name":    grp.Name,
+				})
+				ar := &db.ApprovalRequest{
+					WorkspaceID:       claims.WorkspaceID,
+					ResourceType:      "publish",
+					ResourceID:        tpl.ID,
+					ZoneID:            grp.ID,
+					SubmittedBy:       claims.UserID,
+					Status:            "pending_approval",
+					Policy:            grp.ApprovalPolicy,
+					RequiredApprovals: reqApprovals,
+					PayloadJSON:       string(payloadRaw),
+					Reviews:           []db.ApprovalReview{},
+				}
+				if err := s.repo.CreateApprovalRequest(r.Context(), ar); err != nil {
+					writeError(w, http.StatusInternalServerError, err.Error())
+					return
+				}
+				s.hub.BroadcastWorkspace(claims.WorkspaceID, "approval_updated", ar)
+				s.dispatchNotifications(claims.WorkspaceID, "approval", map[string]any{
+					"request_id":    ar.ID,
+					"resource_type": ar.ResourceType,
+					"resource_id":   ar.ResourceID,
+					"zone_id":       ar.ZoneID,
+					"status":        ar.Status,
+				})
+				writeJSON(w, http.StatusAccepted, map[string]any{
+					"status":           "pending_approval",
+					"approval_request": ar,
+				})
+				return
+			}
+		}
+	}
+
 	var updated []string
 	var skippedLocked []string
-	for devID := range targetSet {
+	for _, devID := range targetDeviceIDs {
 		dev, err := s.repo.GetDevice(r.Context(), devID)
 		if err != nil || dev.WorkspaceID != claims.WorkspaceID {
 			continue

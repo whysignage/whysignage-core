@@ -106,9 +106,10 @@ func (s *Server) handleListRoles(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleCreateRole(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	var req struct {
-		Name        string   `json:"name"`
-		Slug        string   `json:"slug"`
-		Permissions []string `json:"permissions"`
+		Name            string   `json:"name"`
+		Slug            string   `json:"slug"`
+		Permissions     []string `json:"permissions"`
+		AllowedGroupIDs []string `json:"allowed_group_ids"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" {
 		writeError(w, http.StatusBadRequest, "role name required")
@@ -119,10 +120,11 @@ func (s *Server) handleCreateRole(w http.ResponseWriter, r *http.Request) {
 		slug = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(req.Name), " ", "_"))
 	}
 	role := &db.Role{
-		WorkspaceID: claims.WorkspaceID,
-		Name:        strings.TrimSpace(req.Name),
-		Slug:        slug,
-		Permissions: req.Permissions,
+		WorkspaceID:     claims.WorkspaceID,
+		Name:            strings.TrimSpace(req.Name),
+		Slug:            slug,
+		Permissions:     req.Permissions,
+		AllowedGroupIDs: compactTrimmedList(req.AllowedGroupIDs),
 	}
 	if err := s.repo.SaveRole(r.Context(), role); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -152,8 +154,9 @@ func (s *Server) handleUpdateRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Name        string   `json:"name"`
-		Permissions []string `json:"permissions"`
+		Name            string    `json:"name"`
+		Permissions     []string  `json:"permissions"`
+		AllowedGroupIDs *[]string `json:"allowed_group_ids"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -164,6 +167,9 @@ func (s *Server) handleUpdateRole(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Permissions != nil {
 		role.Permissions = req.Permissions
+	}
+	if req.AllowedGroupIDs != nil {
+		role.AllowedGroupIDs = compactTrimmedList(*req.AllowedGroupIDs)
 	}
 	if err := s.repo.SaveRole(r.Context(), role); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -577,6 +583,39 @@ func (s *Server) applyApprovedPayload(ctx context.Context, ar *db.ApprovalReques
 				}
 			}
 		}
+	case "publish":
+		var payload struct {
+			TemplateID string   `json:"template_id"`
+			DeviceIDs  []string `json:"device_ids"`
+		}
+		if err := json.Unmarshal([]byte(ar.PayloadJSON), &payload); err == nil && payload.TemplateID != "" {
+			var updated []string
+			for _, devID := range payload.DeviceIDs {
+				dev, gErr := s.repo.GetDevice(ctx, devID)
+				if gErr != nil || dev.WorkspaceID != ar.WorkspaceID {
+					continue
+				}
+				if dev.AssignmentLocked && dev.TemplateID != payload.TemplateID {
+					continue
+				}
+				if err := s.repo.UpdateDeviceAssignment(ctx, dev.ID, dev.Name, dev.GroupID, payload.TemplateID); err == nil {
+					s.hub.SendToDevice(dev.ID, "manifest_update", map[string]string{"template_id": payload.TemplateID})
+					updated = append(updated, dev.ID)
+				}
+			}
+			_ = s.repo.AddAuditLog(ctx, &db.AuditLog{
+				WorkspaceID: ar.WorkspaceID,
+				ActorID:     ar.SubmittedBy,
+				Action:      "TEMPLATE_PUBLISHED_APPROVED",
+				TargetType:  "template",
+				TargetID:    payload.TemplateID,
+				DetailsJSON: fmt.Sprintf(`{"approval_id":%q,"device_count":%d}`, ar.ID, len(updated)),
+			})
+			s.hub.BroadcastWorkspace(ar.WorkspaceID, "manifest_published", map[string]any{
+				"template_id": payload.TemplateID,
+				"device_ids":  updated,
+			})
+		}
 	}
 }
 
@@ -806,10 +845,18 @@ func (s *Server) handleFleetMap(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	allowedGroups := s.resolveUserAllowedGroups(r.Context(), r, claims)
+	var mapTileURL string
+	if wsModel, wsErr := s.repo.GetWorkspaceByID(r.Context(), claims.WorkspaceID); wsErr == nil && wsModel != nil {
+		mapTileURL = wsModel.MapTileURL
+	}
 
 	features := make([]map[string]any, 0, len(devs))
 	for _, d := range devs {
 		if d.PairingStatus != "approved" {
+			continue
+		}
+		if !canAccessDeviceGroup(allowedGroups, d.GroupID) {
 			continue
 		}
 		var tel protocol.TelemetryPayload
@@ -878,8 +925,9 @@ func (s *Server) handleFleetMap(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"type":     "FeatureCollection",
-		"features": features,
+		"type":         "FeatureCollection",
+		"features":     features,
+		"map_tile_url": mapTileURL,
 	})
 }
 
@@ -893,6 +941,10 @@ func (s *Server) handleUpdateDeviceLocation(w http.ResponseWriter, r *http.Reque
 	}
 	if existingDev.WorkspaceID != claims.WorkspaceID {
 		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	if !canAccessDeviceGroup(s.resolveUserAllowedGroups(r.Context(), r, claims), existingDev.GroupID) {
+		writeError(w, http.StatusForbidden, "device outside role allowed_group_ids scope")
 		return
 	}
 	var req struct {
@@ -929,6 +981,10 @@ func (s *Server) handleRequestDeviceScreenshot(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusForbidden, "forbidden workspace")
 		return
 	}
+	if !canAccessDeviceGroup(s.resolveUserAllowedGroups(r.Context(), r, claims), existingDev.GroupID) {
+		writeError(w, http.StatusForbidden, "device outside role allowed_group_ids scope")
+		return
+	}
 	sent := s.hub.SendToDevice(id, "command", map[string]string{"action": "screenshot_request"})
 	writeJSON(w, http.StatusAccepted, map[string]any{"device_id": id, "dispatched_ws": sent})
 }
@@ -943,6 +999,10 @@ func (s *Server) handleGetDeviceScreenshot(w http.ResponseWriter, r *http.Reques
 	}
 	if existingDev.WorkspaceID != claims.WorkspaceID {
 		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	if !canAccessDeviceGroup(s.resolveUserAllowedGroups(r.Context(), r, claims), existingDev.GroupID) {
+		writeError(w, http.StatusForbidden, "device outside role allowed_group_ids scope")
 		return
 	}
 	b64, ts, err := s.repo.GetDeviceScreenshot(r.Context(), id)
@@ -1016,6 +1076,10 @@ func (s *Server) handleDeviceCommand(w http.ResponseWriter, r *http.Request) {
 	}
 	if claims != nil && existingDev.WorkspaceID != claims.WorkspaceID {
 		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	if claims != nil && !canAccessDeviceGroup(s.resolveUserAllowedGroups(r.Context(), r, claims), existingDev.GroupID) {
+		writeError(w, http.StatusForbidden, "device outside role allowed_group_ids scope")
 		return
 	}
 	var req struct {
