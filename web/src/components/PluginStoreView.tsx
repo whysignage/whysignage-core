@@ -123,6 +123,17 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
     entry.manifest
       ? { plugin_id: entry.id, manifest: entry.manifest }
       : { plugin_id: entry.id };
+  const installOrUpdateEntry = async (entry: CatalogPlugin) => {
+    if (entry.download_url?.trim()) {
+      await api.installRegistryPlugin({
+        download_url: entry.download_url.trim(),
+        zip_sha256: entry.zip_sha256,
+        verified_official: entry.verified_official,
+      });
+      return;
+    }
+    await api.installPlugin(buildInstallPayload(entry));
+  };
 
   const mergedCatalogMap = new Map<string, CatalogPlugin & { fromExternalRegistry?: boolean }>();
   for (const c of catalog) {
@@ -270,7 +281,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                       <button
                         type="button"
                         onClick={async () => {
-                          await api.installPlugin(buildInstallPayload(entry));
+                          await installOrUpdateEntry(entry);
                           await onRefresh();
                           onNotify(`Plugin ${entry.name} aggiornato a v${entry.version}!`);
                         }}
@@ -294,7 +305,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                 ) : (
                   <button
                     onClick={async () => {
-                      await api.installPlugin(buildInstallPayload(entry));
+                      await installOrUpdateEntry(entry);
                       await onRefresh();
                       onNotify(`Plugin ${entry.name} installato!`);
                     }}
@@ -462,14 +473,14 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
               </div>
             )}
             <label className="block text-xs space-y-1">
-              <span className="text-slate-400">Envelope Registry JSON (version, payload_b64, signature_b64)</span>
+              <span className="text-slate-400">Envelope Registry JSON (registry_bytes_b64, signature_b64, publisher_public_key_b64)</span>
               <textarea
                 aria-label="Registry Envelope JSON"
                 rows={4}
                 required
                 value={registryEnvelopeJson}
                 onChange={(e) => setRegistryEnvelopeJson(e.target.value)}
-                placeholder='{"version":1,"payload_b64":"...","signature_b64":"..."}'
+                placeholder='{"registry_bytes_b64":"...","signature_b64":"...","publisher_public_key_b64":"..."}'
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 p-2 font-mono text-xs text-white"
               />
             </label>

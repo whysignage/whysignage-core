@@ -27,6 +27,7 @@ func (s *Server) registerV12Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/plugins/{id}/assets/{path...}", s.requireUser(s.handleGetPluginAsset))
 	mux.HandleFunc("GET /api/v1/device/plugins/{id}/assets/{path...}", s.requireDevice(false, s.handleDevicePluginAsset))
 	mux.HandleFunc("POST /api/v1/plugins/registry/verify", s.requirePermission(rbac.PermPluginsManage, s.handleVerifyPluginRegistry))
+	mux.HandleFunc("POST /api/v1/plugins/registry/install", s.requirePermission(rbac.PermPluginsManage, s.handleInstallRegistryPlugin))
 	mux.HandleFunc("POST /api/v1/plugins/{id}/invoke", s.requirePermission(rbac.PermPluginsManage, s.handleInvokePluginWASM))
 	mux.HandleFunc("GET /api/v1/plugins/{id}/kv", s.requirePermission(rbac.PermPluginsManage, s.handleGetPluginKV))
 	mux.HandleFunc("PUT /api/v1/plugins/{id}/kv", s.requirePermission(rbac.PermPluginsManage, s.handleUpdatePluginKV))
@@ -614,7 +615,13 @@ func stringifyScalar(v any) string {
 }
 
 func (s *Server) handleGetTenantQuota(w http.ResponseWriter, r *http.Request) {
-	q, err := s.repo.GetTenantQuota(r.Context(), r.PathValue("id"))
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	tenantID := r.PathValue("id")
+	if claims.Role != "super_admin" && tenantID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden tenant quota access")
+		return
+	}
+	q, err := s.repo.GetTenantQuota(r.Context(), tenantID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -623,6 +630,11 @@ func (s *Server) handleGetTenantQuota(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateTenantQuota(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	if claims.Role != "super_admin" {
+		writeError(w, http.StatusForbidden, "only super_admin can modify tenant quotas")
+		return
+	}
 	tenantID := r.PathValue("id")
 	var req struct {
 		PlanTier          string `json:"plan_tier"`
@@ -655,6 +667,7 @@ func (s *Server) handleUpdateTenantQuota(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleBillingSummary(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	tenants, err := s.repo.ListTenantWorkspaces(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -685,6 +698,9 @@ func (s *Server) handleBillingSummary(w http.ResponseWriter, r *http.Request) {
 	rows := make([]billingTenantRow, 0, len(tenants))
 	totalMRR := 0
 	for _, t := range tenants {
+		if claims.Role != "super_admin" && t.ID != claims.WorkspaceID {
+			continue
+		}
 		q := quotas[t.ID]
 		if q.PlanTier == "" {
 			q.PlanTier = "community"

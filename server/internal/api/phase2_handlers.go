@@ -836,6 +836,14 @@ func (s *Server) handleFleetMap(w http.ResponseWriter, r *http.Request) {
 				color = "yellow"
 				warnings = append(warnings, "high_temp")
 			}
+			if tel.DecodeErrors > 0 {
+				color = "yellow"
+				warnings = append(warnings, "decode_errors")
+			}
+			if tel.TotalAssets > 0 && tel.CachedAssets < tel.TotalAssets {
+				color = "yellow"
+				warnings = append(warnings, "cache_pending")
+			}
 		}
 
 		lat := 45.4642

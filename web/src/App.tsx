@@ -296,7 +296,9 @@ const AppInner: React.FC = () => {
           notify(`Dispositivo offline: ${String(msg.payload?.name || msg.payload?.device_id || 'Display')}`);
         } else if (msg.type === 'plugin_event') {
           const pluginId = String(msg.payload?.plugin_id || '').trim();
-          const evtName = String(msg.payload?.event || msg.payload?.type || 'aggiornamento');
+          const evtName = String(
+            msg.payload?.name || msg.payload?.event || msg.payload?.type || 'aggiornamento'
+          );
           notify(`Evento plugin${pluginId ? ` ${pluginId}` : ''}: ${evtName}`);
         } else if (msg.type === 'trigger_fired') {
           notify(`Trigger attivato: ${String(msg.payload?.name || msg.payload?.rule_id || 'regola')}`);

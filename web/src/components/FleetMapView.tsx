@@ -998,10 +998,37 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
                     <div>Disco libero: {selected.properties.telemetry?.disk_free_mb ?? 0} MB</div>
                     <div>Temp SoC: {selected.properties.telemetry?.soc_temp_c ?? 0}°C</div>
                     <div>Latenza: {selected.properties.telemetry?.net_latency_ms ?? 0} ms</div>
+                    {selected.properties.telemetry?.app_version && (
+                      <div>App: v{selected.properties.telemetry.app_version}</div>
+                    )}
                     {selected.properties.telemetry?.timezone_name && (
                       <div>Fuso: {selected.properties.telemetry.timezone_name}</div>
                     )}
+                    {(selected.properties.telemetry?.total_assets !== undefined ||
+                      selected.properties.telemetry?.cache_status) && (
+                      <div>
+                        Cache: {selected.properties.telemetry?.cached_assets ?? 0}/
+                        {selected.properties.telemetry?.total_assets ?? 0} (
+                        {selected.properties.telemetry?.cache_status || 'unknown'})
+                      </div>
+                    )}
+                    {selected.properties.telemetry?.decode_errors !== undefined && (
+                      <div
+                        className={
+                          selected.properties.telemetry.decode_errors > 0
+                            ? 'text-amber-300 font-semibold'
+                            : undefined
+                        }
+                      >
+                        Errori decodifica: {selected.properties.telemetry.decode_errors}
+                      </div>
+                    )}
                   </div>
+                  {selected.properties.telemetry?.last_decode_error && (
+                    <div className="text-[11px] text-amber-300 break-all">
+                      Ultimo errore: {selected.properties.telemetry.last_decode_error}
+                    </div>
+                  )}
                   {selected.properties.warnings?.length > 0 && (
                     <div className="text-[11px] text-amber-300 font-semibold">
                       Avvisi: {selected.properties.warnings.join(', ')}

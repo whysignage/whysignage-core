@@ -34,4 +34,9 @@ type TelemetryPayload struct {
 	ScreenResolution string  `json:"screen_resolution,omitempty"`
 	TimezoneName     string  `json:"timezone_name,omitempty"`
 	UTCOffsetMin     int     `json:"utc_offset_min,omitempty"`
+	CachedAssets     int     `json:"cached_assets,omitempty"`
+	TotalAssets      int     `json:"total_assets,omitempty"`
+	CacheStatus      string  `json:"cache_status,omitempty"`
+	DecodeErrors     int     `json:"decode_errors,omitempty"`
+	LastDecodeError  string  `json:"last_decode_error,omitempty"`
 }

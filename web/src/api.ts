@@ -631,6 +631,15 @@ export const api = {
         body: JSON.stringify({ envelope, trusted_public_key_b64 }),
       }
     ),
+  installRegistryPlugin: (body: {
+    download_url: string;
+    zip_sha256?: string;
+    verified_official?: boolean;
+  }) =>
+    request<import('./types').InstalledPlugin>('/api/v1/plugins/registry/install', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   getPluginKv: (id: string) =>
     request<{ plugin_id: string; kv: Record<string, string> }>(
       `/api/v1/plugins/${encodeURIComponent(id)}/kv`

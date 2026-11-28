@@ -3,6 +3,7 @@ package api
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -12,33 +13,22 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/whysignage/whysignage-core/pkg/plugin"
 	"github.com/whysignage/whysignage-core/server/internal/db"
 )
 
-func (s *Server) handleUploadPluginZip(w http.ResponseWriter, r *http.Request) {
-	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
-	if err := r.ParseMultipartForm(32 << 20); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid multipart plugin zip upload")
-		return
-	}
-	file, _, err := r.FormFile("file")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "missing 'file' zip field")
-		return
-	}
-	defer file.Close()
-
-	zipBytes, err := io.ReadAll(io.LimitReader(file, 32<<20))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "failed reading plugin zip")
-		return
-	}
+func (s *Server) installPluginZipBytes(
+	ctx context.Context,
+	workspaceID string,
+	actorID string,
+	zipBytes []byte,
+	verifiedOfficial bool,
+) (*db.InstalledPlugin, int, string) {
 	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid zip archive")
-		return
+		return nil, http.StatusBadRequest, "invalid zip archive"
 	}
 
 	files := make(map[string][]byte, len(zr.File))
@@ -60,17 +50,14 @@ func (s *Server) handleUploadPluginZip(w http.ResponseWriter, r *http.Request) {
 
 	manifestRaw, ok := files["plugin.json"]
 	if !ok {
-		writeError(w, http.StatusBadRequest, "plugin.json missing at zip root")
-		return
+		return nil, http.StatusBadRequest, "plugin.json missing at zip root"
 	}
 	var man plugin.Manifest
 	if err := json.Unmarshal(manifestRaw, &man); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid plugin.json: "+err.Error())
-		return
+		return nil, http.StatusBadRequest, "invalid plugin.json: " + err.Error()
 	}
 	if err := man.Validate(); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
+		return nil, http.StatusBadRequest, err.Error()
 	}
 
 	wasmEntry := ""
@@ -80,34 +67,30 @@ func (s *Server) handleUploadPluginZip(w http.ResponseWriter, r *http.Request) {
 		wasmEntry = ep
 		wasmBytes, hasWASM := files[ep]
 		if !hasWASM {
-			writeError(w, http.StatusBadRequest, "missing wasm entrypoint in zip: "+ep)
-			return
+			return nil, http.StatusBadRequest, "missing wasm entrypoint in zip: " + ep
 		}
 		sum := sha256.Sum256(wasmBytes)
 		actualSHA := hex.EncodeToString(sum[:])
 		if man.Layers.BackendWASM.SHA256 != "" && actualSHA != strings.ToLower(man.Layers.BackendWASM.SHA256) {
-			writeError(w, http.StatusBadRequest, "wasm sha256 mismatch with plugin.json")
-			return
+			return nil, http.StatusBadRequest, "wasm sha256 mismatch with plugin.json"
 		}
 		rt := plugin.NewRuntime()
-		if _, err := rt.LoadAndInit(r.Context(), man.ID, wasmBytes, man.Layers.BackendWASM.MemoryLimitMB); err != nil {
-			writeError(w, http.StatusBadRequest, "wasm sandbox validation failed: "+err.Error())
-			return
+		if _, err := rt.LoadAndInit(ctx, man.ID, wasmBytes, man.Layers.BackendWASM.MemoryLimitMB); err != nil {
+			return nil, http.StatusBadRequest, "wasm sandbox validation failed: " + err.Error()
 		}
-		meta, err := s.cas.Put(r.Context(), bytes.NewReader(wasmBytes))
+		meta, err := s.cas.Put(ctx, bytes.NewReader(wasmBytes))
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
+			return nil, http.StatusInternalServerError, err.Error()
 		}
 		wasmSHA = meta.SHA256
 	}
 
-	_ = s.repo.DeletePluginAssets(r.Context(), claims.WorkspaceID, man.ID)
+	_ = s.repo.DeletePluginAssets(ctx, workspaceID, man.ID)
 	for relPath, content := range files {
 		if relPath == "plugin.json" || (wasmEntry != "" && relPath == wasmEntry) {
 			continue
 		}
-		meta, err := s.cas.Put(r.Context(), bytes.NewReader(content))
+		meta, err := s.cas.Put(ctx, bytes.NewReader(content))
 		if err != nil {
 			continue
 		}
@@ -115,8 +98,8 @@ func (s *Server) handleUploadPluginZip(w http.ResponseWriter, r *http.Request) {
 		if mimeType == "" {
 			mimeType = "application/octet-stream"
 		}
-		_ = s.repo.UpsertPluginAsset(r.Context(), &db.PluginAsset{
-			WorkspaceID: claims.WorkspaceID,
+		_ = s.repo.UpsertPluginAsset(ctx, &db.PluginAsset{
+			WorkspaceID: workspaceID,
 			PluginID:    man.ID,
 			AssetPath:   relPath,
 			SHA256:      meta.SHA256,
@@ -124,21 +107,126 @@ func (s *Server) handleUploadPluginZip(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	configJSON := "{}"
+	enabled := true
+	action := "PLUGIN_INSTALLED"
+	detailsJSON := ""
+	if prev, err := s.repo.GetInstalledPlugin(ctx, workspaceID, man.ID); err == nil && prev != nil {
+		if strings.TrimSpace(prev.ConfigJSON) != "" {
+			configJSON = prev.ConfigJSON
+		}
+		enabled = prev.Enabled
+		action = "PLUGIN_UPDATED"
+		det, _ := json.Marshal(map[string]string{
+			"previous_version": prev.Version,
+			"version":          man.Version,
+		})
+		detailsJSON = string(det)
+	}
+
 	installed := &db.InstalledPlugin{
 		ID:               man.ID,
-		WorkspaceID:      claims.WorkspaceID,
+		WorkspaceID:      workspaceID,
 		Name:             man.Name,
 		Version:          man.Version,
 		Author:           man.Author,
 		License:          man.License,
-		VerifiedOfficial: false,
-		Enabled:          true,
+		VerifiedOfficial: verifiedOfficial,
+		Enabled:          enabled,
 		ManifestJSON:     string(manifestRaw),
-		ConfigJSON:       "{}",
+		ConfigJSON:       configJSON,
 		WASMSHA256:       wasmSHA,
 	}
-	if err := s.repo.UpsertInstalledPlugin(r.Context(), installed); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := s.repo.UpsertInstalledPlugin(ctx, installed); err != nil {
+		return nil, http.StatusInternalServerError, err.Error()
+	}
+	_ = s.repo.AddAuditLog(ctx, &db.AuditLog{
+		WorkspaceID: workspaceID,
+		ActorID:     actorID,
+		Action:      action,
+		TargetType:  "plugin",
+		TargetID:    installed.ID,
+		DetailsJSON: detailsJSON,
+	})
+	return installed, http.StatusCreated, ""
+}
+
+func (s *Server) handleUploadPluginZip(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	if err := r.ParseMultipartForm(32 << 20); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid multipart plugin zip upload")
+		return
+	}
+	file, _, err := r.FormFile("file")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "missing 'file' zip field")
+		return
+	}
+	defer file.Close()
+
+	zipBytes, err := io.ReadAll(io.LimitReader(file, 32<<20))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "failed reading plugin zip")
+		return
+	}
+	installed, code, errMsg := s.installPluginZipBytes(r.Context(), claims.WorkspaceID, claims.UserID, zipBytes, false)
+	if errMsg != "" {
+		writeError(w, code, errMsg)
+		return
+	}
+	writeJSON(w, http.StatusCreated, installed)
+}
+
+func (s *Server) handleInstallRegistryPlugin(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	var req struct {
+		DownloadURL      string `json:"download_url"`
+		ZipSHA256        string `json:"zip_sha256"`
+		VerifiedOfficial bool   `json:"verified_official"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	dlURL := strings.TrimSpace(req.DownloadURL)
+	if !strings.HasPrefix(dlURL, "http://") && !strings.HasPrefix(dlURL, "https://") {
+		writeError(w, http.StatusBadRequest, "valid http(s) download_url is required")
+		return
+	}
+
+	httpReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, dlURL, nil)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	client := &http.Client{Timeout: 30 * time.Second}
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "failed downloading registry plugin zip: "+err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		writeError(w, http.StatusBadGateway, "registry download returned non-200 status")
+		return
+	}
+	zipBytes, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "failed reading registry plugin zip")
+		return
+	}
+	if expected := strings.ToLower(strings.TrimSpace(req.ZipSHA256)); expected != "" {
+		sum := sha256.Sum256(zipBytes)
+		actual := hex.EncodeToString(sum[:])
+		if actual != expected {
+			writeError(w, http.StatusUnprocessableEntity, "registry plugin zip sha256 mismatch")
+			return
+		}
+	}
+
+	installed, code, errMsg := s.installPluginZipBytes(r.Context(), claims.WorkspaceID, claims.UserID, zipBytes, req.VerifiedOfficial)
+	if errMsg != "" {
+		writeError(w, code, errMsg)
 		return
 	}
 	writeJSON(w, http.StatusCreated, installed)

@@ -202,6 +202,12 @@ export interface FleetMapFeature {
       net_latency_ms?: number;
       timezone_name?: string;
       utc_offset_min?: number;
+      app_version?: string;
+      cached_assets?: number;
+      total_assets?: number;
+      cache_status?: string;
+      decode_errors?: number;
+      last_decode_error?: string;
     };
   };
 }
@@ -216,6 +222,8 @@ export interface CatalogPlugin {
   categories: string[];
   verified_official: boolean;
   changelog: string;
+  download_url?: string;
+  zip_sha256?: string;
   manifest: Record<string, unknown>;
 }
 

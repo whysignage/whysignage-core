@@ -74,10 +74,20 @@ func (s *Server) registerPhase4Routes(mux *http.ServeMux) {
 }
 
 func (s *Server) handleListTenants(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	list, err := s.repo.ListTenantWorkspaces(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if claims.Role != "super_admin" {
+		filtered := make([]db.TenantSummary, 0, 1)
+		for _, t := range list {
+			if t.ID == claims.WorkspaceID {
+				filtered = append(filtered, t)
+			}
+		}
+		list = filtered
 	}
 	if list == nil {
 		list = []db.TenantSummary{}
@@ -86,6 +96,11 @@ func (s *Server) handleListTenants(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCreateTenant(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	if claims.Role != "super_admin" {
+		writeError(w, http.StatusForbidden, "only super_admin can create tenant workspaces")
+		return
+	}
 	var req struct {
 		Name   string `json:"name"`
 		Locale string `json:"locale"`
