@@ -433,6 +433,8 @@ func (s *Server) handleFireWebhookTrigger(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.notifyOverrideDevices(r.Context(), rule.WorkspaceID, ov.TargetDeviceIDs, ov.ID)
+	s.hub.BroadcastDashboard("override_updated", ov)
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"status":      "triggered",
 		"override_id": ov.ID,
@@ -476,6 +478,8 @@ func (s *Server) handleDeviceHIDTrigger(w http.ResponseWriter, r *http.Request) 
 				writeError(w, http.StatusInternalServerError, err.Error())
 				return
 			}
+			s.notifyOverrideDevices(r.Context(), dev.WorkspaceID, ov.TargetDeviceIDs, ov.ID)
+			s.hub.BroadcastDashboard("override_updated", ov)
 			writeJSON(w, http.StatusAccepted, map[string]any{"matched": true, "override_id": ov.ID})
 			return
 		}
@@ -517,13 +521,15 @@ func (s *Server) handleIngestCAPAlert(w http.ResponseWriter, r *http.Request) {
 	var ovID string
 	if strings.EqualFold(alert.MsgType, "Cancel") {
 		_ = s.repo.DeactivateCAPAndOverrides(r.Context(), claims.WorkspaceID, alert.Identifier)
+		s.notifyOverrideDevices(r.Context(), claims.WorkspaceID, nil, alert.Identifier)
+		s.hub.BroadcastDashboard("override_updated", map[string]string{"cancelled_identifier": alert.Identifier})
 	} else if alert.IsEmergency() {
 		now := time.Now().UTC()
 		ov := &db.ZoneOverride{
 			WorkspaceID:  claims.WorkspaceID,
 			Name:         "CAP EMERGENCY: " + alert.Headline,
-			ZoneID:       "main",
-			MediaType:    "alert",
+			ZoneID:       "*",
+			MediaType:    "emergency",
 			URL:          fmt.Sprintf("cap://%s?severity=%s", alert.Identifier, alert.Severity),
 			StartTimeUTC: now.Format(time.RFC3339),
 			EndTimeUTC:   now.Add(24 * time.Hour).Format(time.RFC3339),
@@ -532,6 +538,8 @@ func (s *Server) handleIngestCAPAlert(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := s.repo.SaveZoneOverride(r.Context(), ov); err == nil {
 			ovID = ov.ID
+			s.notifyOverrideDevices(r.Context(), claims.WorkspaceID, nil, ov.ID)
+			s.hub.BroadcastDashboard("override_updated", ov)
 		}
 	}
 
@@ -548,6 +556,8 @@ func (s *Server) handleResetTriggersAndCAP(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.notifyOverrideDevices(r.Context(), claims.WorkspaceID, nil, "cap-reset")
+	s.hub.BroadcastDashboard("override_updated", map[string]string{"reset": "true"})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "reset"})
 }
 
@@ -654,15 +664,17 @@ func (s *Server) handleGetDevicePowerSchedule(w http.ResponseWriter, r *http.Req
 }
 
 func (s *Server) handleUpdateDevicePowerSchedule(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 64*1024))
 	if err != nil || !json.Valid(raw) {
 		writeError(w, http.StatusBadRequest, "invalid schedule json")
 		return
 	}
-	if err := s.repo.SaveDevicePowerSchedule(r.Context(), r.PathValue("id"), raw); err != nil {
+	if err := s.repo.SaveDevicePowerSchedule(r.Context(), id, raw); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.hub.SendToDevice(id, "manifest_update", map[string]string{"reason": "power_schedule_updated"})
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(raw)
 }
@@ -695,10 +707,12 @@ func (s *Server) handleUpdateBandwidthPolicy(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "invalid bandwidth policy json")
 		return
 	}
+	pol.TimeMode = protocol.NormalizeTimeMode(pol.TimeMode)
 	if err := s.repo.SaveBandwidthPolicy(r.Context(), claims.WorkspaceID, pol); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.notifyOverrideDevices(r.Context(), claims.WorkspaceID, nil, "bandwidth_policy_updated")
 	writeJSON(w, http.StatusOK, pol)
 }
 

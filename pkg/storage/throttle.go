@@ -13,9 +13,24 @@ import (
 type DownloadWindowPolicy struct {
 	WindowStartHHMM    string `json:"window_start_hhmm"`    // e.g. "22:00"; empty means always open
 	WindowEndHHMM      string `json:"window_end_hhmm"`      // e.g. "06:00"
+	TimeMode           string `json:"time_mode,omitempty"`  // "utc" or "local" (empty evaluates now as passed)
 	MaxBytesPerSec     int64  `json:"max_bytes_per_sec"`    // 0 means unlimited
 	BypassForEmergency bool   `json:"bypass_for_emergency"` // Priority 1 CAP / emergency assets bypass limits
 	PauseOutsideWindow bool   `json:"pause_outside_window"` // Pause scheduled downloads outside window
+}
+
+func evalTimeInLocation(now time.Time, loc *time.Location, timeMode string) time.Time {
+	switch strings.ToLower(strings.TrimSpace(timeMode)) {
+	case "utc":
+		return now.UTC()
+	case "local":
+		if loc == nil {
+			loc = time.Local
+		}
+		return now.In(loc)
+	default:
+		return now
+	}
 }
 
 // ParseHHMMMinutes parses an "HH:MM" clock value into minutes since midnight [0..1439].
@@ -35,9 +50,14 @@ func ParseHHMMMinutes(hhmm string) (int, error) {
 	return h*60 + m, nil
 }
 
-// IsWindowOpen checks whether now (in its own Location) falls inside [WindowStartHHMM, WindowEndHHMM).
+// IsWindowOpen checks whether now falls inside [WindowStartHHMM, WindowEndHHMM) according to TimeMode.
 // Supports overnight wrap-around windows such as 22:00 -> 06:00.
 func (p DownloadWindowPolicy) IsWindowOpen(now time.Time) bool {
+	return p.IsWindowOpenInLocation(now, time.Local)
+}
+
+// IsWindowOpenInLocation checks whether now falls inside [WindowStartHHMM, WindowEndHHMM) using loc when TimeMode is "local".
+func (p DownloadWindowPolicy) IsWindowOpenInLocation(now time.Time, loc *time.Location) bool {
 	if strings.TrimSpace(p.WindowStartHHMM) == "" || strings.TrimSpace(p.WindowEndHHMM) == "" {
 		return true
 	}
@@ -46,7 +66,8 @@ func (p DownloadWindowPolicy) IsWindowOpen(now time.Time) bool {
 	if err1 != nil || err2 != nil || start == end {
 		return true
 	}
-	cur := now.Hour()*60 + now.Minute()
+	eval := evalTimeInLocation(now, loc, p.TimeMode)
+	cur := eval.Hour()*60 + eval.Minute()
 	if start < end {
 		return cur >= start && cur < end
 	}
@@ -56,13 +77,18 @@ func (p DownloadWindowPolicy) IsWindowOpen(now time.Time) bool {
 
 // CanDownload reports whether a transfer is allowed under the policy at now.
 func (p DownloadWindowPolicy) CanDownload(now time.Time, emergency bool) bool {
+	return p.CanDownloadInLocation(now, time.Local, emergency)
+}
+
+// CanDownloadInLocation reports whether a transfer is allowed under the policy using loc when TimeMode is "local".
+func (p DownloadWindowPolicy) CanDownloadInLocation(now time.Time, loc *time.Location, emergency bool) bool {
 	if emergency && p.BypassForEmergency {
 		return true
 	}
 	if !p.PauseOutsideWindow {
 		return true
 	}
-	return p.IsWindowOpen(now)
+	return p.IsWindowOpenInLocation(now, loc)
 }
 
 // EffectiveRate returns the byte/s cap for a transfer at now (0 means unlimited).

@@ -48,6 +48,20 @@ func main() {
 		}
 	}()
 
+	// Autonomous Power Schedule evaluation every 30s (HDMI-CEC / DDC-CI wake & sleep)
+	go func() {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				_, _ = cs.TickPowerSchedule(ctx, time.Now())
+			}
+		}
+	}()
+
 	if *playerBin != "" {
 		var args []string
 		if strings.TrimSpace(*playerArgs) != "" {

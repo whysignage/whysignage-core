@@ -15,6 +15,24 @@ const (
 	PriorityFallback  = 5
 )
 
+// NormalizeTimeMode normalizes schedule timezone evaluation mode to "utc" (default) or "local".
+func NormalizeTimeMode(raw string) string {
+	if strings.EqualFold(strings.TrimSpace(raw), "local") {
+		return "local"
+	}
+	return "utc"
+}
+
+func evalClockForMode(now time.Time, loc *time.Location, timeMode string) time.Time {
+	if NormalizeTimeMode(timeMode) == "local" {
+		if loc == nil {
+			loc = time.Local
+		}
+		return now.In(loc)
+	}
+	return now.UTC()
+}
+
 // PlaybackDecision identifies what content should render in a zone at nowUTC.
 type PlaybackDecision struct {
 	Priority     int               `json:"priority"`
@@ -24,9 +42,14 @@ type PlaybackDecision struct {
 	SeekOffsetMs int64             `json:"seek_offset_ms"`
 }
 
-// ResolveZonePlayback evaluates Priority 1..5 deterministically for a zone at nowUTC.
+// ResolveZonePlayback evaluates Priority 1..5 deterministically for a zone at nowUTC (using time.Local for "local" schedules).
 func ResolveZonePlayback(nowUTC time.Time, zoneID string, overrides []ZoneOverrideSpec, basePlaylist *PlaylistSpec) PlaybackDecision {
-	nowUTC = nowUTC.UTC()
+	return ResolveZonePlaybackInLocation(nowUTC, time.Local, zoneID, overrides, basePlaylist)
+}
+
+// ResolveZonePlaybackInLocation evaluates Priority 1..5 deterministically with an explicit display timezone location.
+func ResolveZonePlaybackInLocation(now time.Time, loc *time.Location, zoneID string, overrides []ZoneOverrideSpec, basePlaylist *PlaylistSpec) PlaybackDecision {
+	nowUTC := now.UTC()
 
 	// Collect matching active overrides for this zone (or "*" wildcard for emergency full-screen)
 	var matching []ZoneOverrideSpec
@@ -37,7 +60,7 @@ func ResolveZonePlayback(nowUTC time.Time, zoneID string, overrides []ZoneOverri
 		if ov.ZoneID != zoneID && ov.ZoneID != "*" {
 			continue
 		}
-		if isOverrideActive(nowUTC, ov) {
+		if isOverrideActiveInLocation(nowUTC, loc, ov) {
 			matching = append(matching, ov)
 		}
 	}
@@ -64,7 +87,7 @@ func ResolveZonePlayback(nowUTC time.Time, zoneID string, overrides []ZoneOverri
 	if basePlaylist != nil && len(basePlaylist.Items) > 0 {
 		activeItems := make([]PlaylistItemSpec, 0, len(basePlaylist.Items))
 		for _, it := range basePlaylist.Items {
-			if isPlaylistItemActive(nowUTC, it) {
+			if IsPlaylistItemActiveInLocation(nowUTC, loc, it) {
 				activeItems = append(activeItems, it)
 			}
 		}
@@ -150,8 +173,9 @@ func ResolveZonePlayback(nowUTC time.Time, zoneID string, overrides []ZoneOverri
 	}
 }
 
-func isScheduleWindowActive(nowUTC time.Time, startDate, endDate string, daysOfWeek []int, startHHMM, endHHMM string) bool {
-	ymd := nowUTC.Format("2006-01-02")
+func isScheduleWindowActiveInLocation(now time.Time, loc *time.Location, timeMode, startDate, endDate string, daysOfWeek []int, startHHMM, endHHMM string) bool {
+	eval := evalClockForMode(now, loc, timeMode)
+	ymd := eval.Format("2006-01-02")
 	if startDate != "" && ymd < startDate {
 		return false
 	}
@@ -159,7 +183,7 @@ func isScheduleWindowActive(nowUTC time.Time, startDate, endDate string, daysOfW
 		return false
 	}
 	if len(daysOfWeek) > 0 {
-		wd := int(nowUTC.Weekday())
+		wd := int(eval.Weekday())
 		matched := false
 		for _, allowed := range daysOfWeek {
 			if allowed == wd {
@@ -172,7 +196,7 @@ func isScheduleWindowActive(nowUTC time.Time, startDate, endDate string, daysOfW
 		}
 	}
 	if startHHMM != "" && endHHMM != "" {
-		hhmm := fmt.Sprintf("%02d:%02d", nowUTC.Hour(), nowUTC.Minute())
+		hhmm := fmt.Sprintf("%02d:%02d", eval.Hour(), eval.Minute())
 		if startHHMM <= endHHMM {
 			if hhmm < startHHMM || hhmm >= endHHMM {
 				return false
@@ -186,17 +210,23 @@ func isScheduleWindowActive(nowUTC time.Time, startDate, endDate string, daysOfW
 	return true
 }
 
-func isPlaylistItemActive(nowUTC time.Time, item PlaylistItemSpec) bool {
+// IsPlaylistItemActiveInLocation evaluates an item's optional ScheduleRule using loc for "local" time mode.
+func IsPlaylistItemActiveInLocation(now time.Time, loc *time.Location, item PlaylistItemSpec) bool {
 	if item.ScheduleRule == nil {
 		return true
 	}
 	r := item.ScheduleRule
-	return isScheduleWindowActive(nowUTC, r.StartDate, r.EndDate, r.DaysOfWeek, r.StartHHMM, r.EndHHMM)
+	return isScheduleWindowActiveInLocation(now, loc, r.TimeMode, r.StartDate, r.EndDate, r.DaysOfWeek, r.StartHHMM, r.EndHHMM)
 }
 
-// ResolveActiveTemplate selects the highest-priority active scheduled template at nowUTC, or falls back to defaultTemplate.
+// ResolveActiveTemplate selects the highest-priority active scheduled template at nowUTC.
 func ResolveActiveTemplate(nowUTC time.Time, defaultTemplate TemplateSpec, extraTemplates []TemplateSpec, schedules []TemplateScheduleSpec) TemplateSpec {
-	nowUTC = nowUTC.UTC()
+	return ResolveActiveTemplateInLocation(nowUTC, time.Local, defaultTemplate, extraTemplates, schedules)
+}
+
+// ResolveActiveTemplateInLocation selects the highest-priority active scheduled template using loc for "local" schedules.
+func ResolveActiveTemplateInLocation(now time.Time, loc *time.Location, defaultTemplate TemplateSpec, extraTemplates []TemplateSpec, schedules []TemplateScheduleSpec) TemplateSpec {
+	nowUTC := now.UTC()
 	byID := make(map[string]TemplateSpec, len(extraTemplates)+1)
 	byID[defaultTemplate.ID] = defaultTemplate
 	for _, tpl := range extraTemplates {
@@ -210,7 +240,7 @@ func ResolveActiveTemplate(nowUTC time.Time, defaultTemplate TemplateSpec, extra
 		if _, exists := byID[sc.TemplateID]; !exists {
 			continue
 		}
-		if isScheduleWindowActive(nowUTC, sc.StartDate, sc.EndDate, sc.DaysOfWeek, sc.StartHHMM, sc.EndHHMM) {
+		if isScheduleWindowActiveInLocation(nowUTC, loc, sc.TimeMode, sc.StartDate, sc.EndDate, sc.DaysOfWeek, sc.StartHHMM, sc.EndHHMM) {
 			matching = append(matching, sc)
 		}
 	}
@@ -223,7 +253,7 @@ func ResolveActiveTemplate(nowUTC time.Time, defaultTemplate TemplateSpec, extra
 	return byID[matching[0].TemplateID]
 }
 
-func isOverrideActive(nowUTC time.Time, ov ZoneOverrideSpec) bool {
+func isOverrideActiveInLocation(nowUTC time.Time, loc *time.Location, ov ZoneOverrideSpec) bool {
 	if ov.StartTimeUTC != "" {
 		start, err := time.Parse(time.RFC3339, ov.StartTimeUTC)
 		if err != nil || nowUTC.Before(start.UTC()) {
@@ -236,15 +266,16 @@ func isOverrideActive(nowUTC time.Time, ov ZoneOverrideSpec) bool {
 			return false
 		}
 	}
+	eval := evalClockForMode(nowUTC, loc, ov.TimeMode)
 	switch strings.ToLower(strings.TrimSpace(ov.RecurrenceRule)) {
 	case "weekdays":
-		wd := nowUTC.Weekday()
+		wd := eval.Weekday()
 		if wd == time.Saturday || wd == time.Sunday {
 			return false
 		}
 	}
 	if ov.DailyStartHHMM != "" && ov.DailyEndHHMM != "" {
-		hhmm := fmt.Sprintf("%02d:%02d", nowUTC.Hour(), nowUTC.Minute())
+		hhmm := fmt.Sprintf("%02d:%02d", eval.Hour(), eval.Minute())
 		if ov.DailyStartHHMM <= ov.DailyEndHHMM {
 			if hhmm < ov.DailyStartHHMM || hhmm >= ov.DailyEndHHMM {
 				return false

@@ -1,9 +1,11 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/whysignage/whysignage-core/pkg/storage"
 	"github.com/whysignage/whysignage-core/supervisor/internal/power"
@@ -88,4 +90,17 @@ func (cs *CacheServer) handleCachePolicy(w http.ResponseWriter, r *http.Request)
 	}
 	cs.setDownloadPolicy(pol)
 	writeJSON(w, http.StatusOK, pol)
+}
+
+// TickPowerSchedule evaluates the configured HDMI-CEC/DDC power schedule using the NTP-adjusted clock.
+func (cs *CacheServer) TickPowerSchedule(ctx context.Context, now time.Time) (power.PowerState, error) {
+	cs.mu.RLock()
+	sample := cs.lastNTP
+	cs.mu.RUnlock()
+	adjustedNow := now
+	if sample != nil && sample.OffsetMs != 0 {
+		adjustedNow = now.Add(time.Duration(sample.OffsetMs) * time.Millisecond)
+	}
+	_, st, err := cs.phase3State().powerCtrl.EvaluateSchedule(ctx, adjustedNow)
+	return st, err
 }

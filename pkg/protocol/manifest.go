@@ -71,6 +71,7 @@ type DataSourceSnapshotSpec struct {
 type BandwidthPolicySpec struct {
 	WindowStartHHMM    string `json:"window_start_hhmm,omitempty"`
 	WindowEndHHMM      string `json:"window_end_hhmm,omitempty"`
+	TimeMode           string `json:"time_mode,omitempty"` // "utc" (default) or "local" (display timezone)
 	MaxBytesPerSec     int64  `json:"max_bytes_per_sec"`
 	BypassForEmergency bool   `json:"bypass_for_emergency"`
 	PauseOutsideWindow bool   `json:"pause_outside_window"`
@@ -82,6 +83,7 @@ type PowerScheduleSpec struct {
 	WakeHHMM     string `json:"wake_hhmm,omitempty"`
 	SleepHHMM    string `json:"sleep_hhmm,omitempty"`
 	DaysOfWeek   []int  `json:"days_of_week,omitempty"`
+	TimeMode     string `json:"time_mode,omitempty"` // "utc" or "local" (display timezone)
 	DefaultInput string `json:"default_input,omitempty"`
 }
 
@@ -95,6 +97,7 @@ type TemplateScheduleSpec struct {
 	DaysOfWeek []int  `json:"days_of_week,omitempty"`
 	StartHHMM  string `json:"start_hhmm,omitempty"`
 	EndHHMM    string `json:"end_hhmm,omitempty"`
+	TimeMode   string `json:"time_mode,omitempty"` // "utc" (default) or "local" (display timezone)
 	Priority   int    `json:"priority"`
 	Enabled    bool   `json:"enabled"`
 }
@@ -130,7 +133,8 @@ type ZoneOverrideSpec struct {
 	RecurrenceRule string `json:"recurrence_rule,omitempty"` // "", "daily", "weekdays"
 	DailyStartHHMM string `json:"daily_start_hhmm,omitempty"`
 	DailyEndHHMM   string `json:"daily_end_hhmm,omitempty"`
-	Priority       int    `json:"priority"` // 1=Emergency, 2=Trigger, 3=TimedSlot
+	TimeMode       string `json:"time_mode,omitempty"` // "utc" (default) or "local" (display timezone)
+	Priority       int    `json:"priority"`            // 1=Emergency, 2=Trigger, 3=TimedSlot
 	Enabled        bool   `json:"enabled"`
 }
 
@@ -201,6 +205,7 @@ type ItemScheduleRule struct {
 	DaysOfWeek []int  `json:"days_of_week,omitempty"` // 0=Sunday .. 6=Saturday
 	StartHHMM  string `json:"start_hhmm,omitempty"`
 	EndHHMM    string `json:"end_hhmm,omitempty"`
+	TimeMode   string `json:"time_mode,omitempty"` // "utc" (default) or "local" (display timezone)
 }
 
 // ClockConfigSpec configures customizable analog/digital/hybrid clock widgets.

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -10,6 +11,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/whysignage/whysignage-core/supervisor/internal/power"
 )
 
 func TestSupervisorPowerAndDownloadWindowPolicy(t *testing.T) {
@@ -81,5 +84,33 @@ func TestSupervisorPowerAndDownloadWindowPolicy(t *testing.T) {
 	h.ServeHTTP(emergRec, emergReq)
 	if emergRec.Code != http.StatusCreated {
 		t.Fatalf("expected emergency download to bypass closed window (201), got %d %s", emergRec.Code, emergRec.Body.String())
+	}
+
+	// 5. Autonomous TickPowerSchedule & TimeMode local vs utc evaluation
+	romeLoc := time.FixedZone("Europe/Rome", 3600)       // UTC+1
+	nyLoc := time.FixedZone("America/New_York", -5*3600) // UTC-5
+	t0830UTC := time.Date(2026, 11, 28, 8, 30, 0, 0, time.UTC)
+
+	pwrLocal := power.PowerSchedule{Enabled: true, WakeHHMM: "09:00", SleepHHMM: "10:00", TimeMode: "local"}
+	if !power.EvaluatePowerScheduleInLocation(pwrLocal, t0830UTC, romeLoc) {
+		t.Fatalf("expected power schedule ON in Rome at 09:30 local (08:30 UTC)")
+	}
+	if power.EvaluatePowerScheduleInLocation(pwrLocal, t0830UTC, nyLoc) {
+		t.Fatalf("expected power schedule OFF in NY at 03:30 local (08:30 UTC)")
+	}
+
+	utcSchedReq := httptest.NewRequest(http.MethodPut, "/api/power/schedule", bytes.NewBufferString(`{"enabled":true,"wake_hhmm":"09:00","sleep_hhmm":"10:00","time_mode":"utc"}`))
+	utcSchedRec := httptest.NewRecorder()
+	h.ServeHTTP(utcSchedRec, utcSchedReq)
+	if utcSchedRec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/power/schedule failed: %d", utcSchedRec.Code)
+	}
+	stOff, err := cs.TickPowerSchedule(context.Background(), time.Date(2026, 11, 28, 22, 0, 0, 0, time.UTC))
+	if err != nil || stOff.DisplayOn {
+		t.Fatalf("expected TickPowerSchedule DisplayOn=false at 22:00 UTC, got %+v err=%v", stOff, err)
+	}
+	stOn, err := cs.TickPowerSchedule(context.Background(), time.Date(2026, 11, 28, 9, 30, 0, 0, time.UTC))
+	if err != nil || !stOn.DisplayOn {
+		t.Fatalf("expected TickPowerSchedule DisplayOn=true at 09:30 UTC, got %+v err=%v", stOn, err)
 	}
 }

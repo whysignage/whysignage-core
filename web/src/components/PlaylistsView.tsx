@@ -33,6 +33,7 @@ import type {
   MediaAsset,
   Playlist,
   PlaylistItemSpec,
+  ScheduleTimeMode,
   TransitionDirection,
   TransitionType,
   WayfinderBuildingRecord,
@@ -108,6 +109,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   const [webUrl, setWebUrl] = useState('');
   const [daypartStart, setDaypartStart] = useState('');
   const [daypartEnd, setDaypartEnd] = useState('');
+  const [daypartTimeMode, setDaypartTimeMode] = useState<ScheduleTimeMode>('utc');
   const [defaultTransition, setDefaultTransition] = useState<TransitionType>('fade');
   const [defaultDirection, setDefaultDirection] = useState<TransitionDirection>('left');
   const [expandedScheduleId, setExpandedScheduleId] = useState<string | null>(null);
@@ -147,7 +149,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
 
   const buildScheduleRule = () =>
     daypartStart && daypartEnd
-      ? { start_hhmm: daypartStart, end_hhmm: daypartEnd }
+      ? { start_hhmm: daypartStart, end_hhmm: daypartEnd, time_mode: daypartTimeMode }
       : undefined;
 
   const allTags = useMemo(() => {
@@ -200,6 +202,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
     setWebUrl('');
     setDaypartStart('');
     setDaypartEnd('');
+    setDaypartTimeMode('utc');
     setMediaQuery('');
     setMediaTypeFilter('all');
     setMediaTagFilter('');
@@ -453,7 +456,11 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
           delete copy.schedule_rule;
           return copy;
         }
-        const nextRule: ItemScheduleRule = { ...(it.schedule_rule || {}), ...patch };
+        const nextRule: ItemScheduleRule = {
+          time_mode: it.schedule_rule?.time_mode ?? daypartTimeMode,
+          ...(it.schedule_rule || {}),
+          ...patch,
+        };
         if (nextRule.days_of_week && nextRule.days_of_week.length === 0) {
           delete nextRule.days_of_week;
         }
@@ -867,9 +874,9 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-2 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
             <label className="block text-slate-400">
-              Dayparting Dalle (opzionale HH:MM)
+              Dayparting Dalle ({daypartTimeMode === 'local' ? 'Locale Display' : 'UTC'})
               <input
                 type="time"
                 value={daypartStart}
@@ -878,13 +885,25 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
               />
             </label>
             <label className="block text-slate-400">
-              Dayparting Alle (opzionale HH:MM)
+              Dayparting Alle ({daypartTimeMode === 'local' ? 'Locale Display' : 'UTC'})
               <input
                 type="time"
                 value={daypartEnd}
                 onChange={(e) => setDaypartEnd(e.target.value)}
                 className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
               />
+            </label>
+            <label className="block text-slate-400">
+              Fuso Orario Dayparting
+              <select
+                aria-label="Fuso orario rapido dayparting"
+                value={daypartTimeMode}
+                onChange={(e) => setDaypartTimeMode(e.target.value as ScheduleTimeMode)}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+              >
+                <option value="utc">Orario Assoluto UTC</option>
+                <option value="local">Orario Locale Display</option>
+              </select>
             </label>
           </div>
 
@@ -1251,9 +1270,9 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                     >
                       <CalendarClock className="w-3 h-3" />
                       {it.schedule_rule?.start_hhmm && it.schedule_rule?.end_hhmm
-                        ? `${it.schedule_rule.start_hhmm}–${it.schedule_rule.end_hhmm}`
+                        ? `${it.schedule_rule.start_hhmm}–${it.schedule_rule.end_hhmm} (${it.schedule_rule.time_mode === 'local' ? 'Locale' : 'UTC'})`
                         : it.schedule_rule
-                        ? 'Programmato'
+                        ? `Programmato (${it.schedule_rule.time_mode === 'local' ? 'Locale' : 'UTC'})`
                         : 'Dayparting'}
                     </button>
 
@@ -1288,9 +1307,25 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
 
                   {expandedScheduleId === it.id && (
                     <div className="ml-6 rounded-lg border border-slate-800 bg-[var(--ws-recessed)] p-2.5 space-y-2 text-[11px]">
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                         <label className="block text-slate-400">
-                          Dalle (HH:MM)
+                          Fuso Orario
+                          <select
+                            aria-label={`Fuso orario elemento ${idx + 1}`}
+                            value={(it.schedule_rule?.time_mode ?? daypartTimeMode) === 'local' ? 'local' : 'utc'}
+                            onChange={(e) =>
+                              updateItemScheduleRule(it.id, {
+                                time_mode: e.target.value as ScheduleTimeMode,
+                              })
+                            }
+                            className="mt-0.5 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white"
+                          >
+                            <option value="utc">UTC Assoluto</option>
+                            <option value="local">Locale Display</option>
+                          </select>
+                        </label>
+                        <label className="block text-slate-400">
+                          Dalle ({it.schedule_rule?.time_mode === 'local' ? 'Locale' : 'UTC'})
                           <input
                             type="time"
                             aria-label={`Ora inizio elemento ${idx + 1}`}
@@ -1302,7 +1337,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                           />
                         </label>
                         <label className="block text-slate-400">
-                          Alle (HH:MM)
+                          Alle ({it.schedule_rule?.time_mode === 'local' ? 'Locale' : 'UTC'})
                           <input
                             type="time"
                             aria-label={`Ora fine elemento ${idx + 1}`}

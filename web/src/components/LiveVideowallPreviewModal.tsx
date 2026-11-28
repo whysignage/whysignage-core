@@ -36,15 +36,48 @@ import { formatAspectLabel } from './VideowallCanvas';
 
 const WEEKDAY_LABELS = ['Dom', 'Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab'];
 
-function isRuleActiveAt(rule: ItemScheduleRule | undefined, hhmm: string, weekday: number): boolean {
+function shiftHhmmAndWeekday(
+  hhmm: string,
+  weekday: number,
+  offsetMin: number
+): { hhmm: string; weekday: number } {
+  const [hStr, mStr] = hhmm.split(':');
+  const h = Number(hStr);
+  const m = Number(mStr);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) {
+    return { hhmm, weekday };
+  }
+  const rawMin = h * 60 + m - offsetMin;
+  const dayShift = Math.floor(rawMin / 1440);
+  const modMin = ((rawMin % 1440) + 1440) % 1440;
+  const nextHh = String(Math.floor(modMin / 60)).padStart(2, '0');
+  const nextMm = String(modMin % 60).padStart(2, '0');
+  const nextDay = (((weekday + dayShift) % 7) + 7) % 7;
+  return { hhmm: `${nextHh}:${nextMm}`, weekday: nextDay };
+}
+
+function isRuleActiveAt(
+  rule: ItemScheduleRule | undefined,
+  hhmm: string,
+  weekday: number,
+  displayUtcOffsetMin: number
+): boolean {
   if (!rule) return true;
-  if (rule.days_of_week && rule.days_of_week.length > 0 && !rule.days_of_week.includes(weekday)) {
+  const effective =
+    rule.time_mode === 'local'
+      ? { hhmm, weekday }
+      : shiftHhmmAndWeekday(hhmm, weekday, displayUtcOffsetMin);
+  if (
+    rule.days_of_week &&
+    rule.days_of_week.length > 0 &&
+    !rule.days_of_week.includes(effective.weekday)
+  ) {
     return false;
   }
   if (rule.start_hhmm && rule.end_hhmm) {
     if (rule.start_hhmm <= rule.end_hhmm) {
-      if (hhmm < rule.start_hhmm || hhmm >= rule.end_hhmm) return false;
-    } else if (hhmm < rule.start_hhmm && hhmm >= rule.end_hhmm) {
+      if (effective.hhmm < rule.start_hhmm || effective.hhmm >= rule.end_hhmm) return false;
+    } else if (effective.hhmm < rule.start_hhmm && effective.hhmm >= rule.end_hhmm) {
       return false;
     }
   }
@@ -74,14 +107,15 @@ function resolvePlaylistItemAt(
   pl: Playlist | undefined | null,
   elapsedMs: number,
   simHhmm: string,
-  simDay: number
+  simDay: number,
+  displayUtcOffsetMin: number
 ): PlaybackResult {
   if (!pl || pl.items.length === 0) {
     return { item: null, index: 0, total: 0, progress: 0, durationMs: 0, offsetStartMs: 0 };
   }
   const activeItems = [...pl.items]
     .sort((a, b) => a.order - b.order)
-    .filter((it) => isRuleActiveAt(it.schedule_rule, simHhmm, simDay));
+    .filter((it) => isRuleActiveAt(it.schedule_rule, simHhmm, simDay, displayUtcOffsetMin));
   if (activeItems.length === 0) {
     return { item: null, index: 0, total: 0, progress: 0, durationMs: 0, offsetStartMs: 0 };
   }
@@ -205,6 +239,7 @@ export const LiveVideowallPreviewStage: React.FC<LiveVideowallPreviewProps> = ({
   const [speed, setSpeed] = useState<1 | 2>(1);
   const [simHhmm, setSimHhmm] = useState(initialHhmm);
   const [simDay, setSimDay] = useState<number>(now.getDay());
+  const [simTzOffsetMin, setSimTzOffsetMin] = useState<number>(() => -now.getTimezoneOffset());
   const [elapsedMs, setElapsedMs] = useState(0);
 
   // Sync automatically if the user changes the wall's assigned playlist from outside
@@ -247,8 +282,8 @@ export const LiveVideowallPreviewStage: React.FC<LiveVideowallPreviewProps> = ({
   }, [sourceMode, templateById]);
 
   const playlistPlayback = useMemo(
-    () => resolvePlaylistItemAt(activePlaylist, elapsedMs, simHhmm, simDay),
-    [activePlaylist, elapsedMs, simHhmm, simDay]
+    () => resolvePlaylistItemAt(activePlaylist, elapsedMs, simHhmm, simDay, simTzOffsetMin),
+    [activePlaylist, elapsedMs, simHhmm, simDay, simTzOffsetMin]
   );
 
   const currentMedia = useMemo(
@@ -264,7 +299,7 @@ export const LiveVideowallPreviewStage: React.FC<LiveVideowallPreviewProps> = ({
     if (!activePlaylist || activePlaylist.items.length === 0) return;
     const sorted = [...activePlaylist.items]
       .sort((a, b) => a.order - b.order)
-      .filter((it) => isRuleActiveAt(it.schedule_rule, simHhmm, simDay));
+      .filter((it) => isRuleActiveAt(it.schedule_rule, simHhmm, simDay, simTzOffsetMin));
     if (sorted.length <= 1) return;
     const nextIdx = (playlistPlayback.index + 1) % sorted.length;
     let nextMs = 0;
@@ -401,7 +436,7 @@ export const LiveVideowallPreviewStage: React.FC<LiveVideowallPreviewProps> = ({
         {sortedZones.map((z) => {
           const zPl = playlistById.get(z.playlist_id);
           const pb = zPl
-            ? resolvePlaylistItemAt(zPl, elapsedMs, simHhmm, simDay)
+            ? resolvePlaylistItemAt(zPl, elapsedMs, simHhmm, simDay, simTzOffsetMin)
             : z.fixed_item
             ? { item: z.fixed_item, index: 0, total: 1, progress: 1, durationMs: 0, offsetStartMs: 0 }
             : { item: null, index: 0, total: 0, progress: 0, durationMs: 0, offsetStartMs: 0 };
@@ -614,6 +649,18 @@ export const LiveVideowallPreviewStage: React.FC<LiveVideowallPreviewProps> = ({
                 {lbl}
               </option>
             ))}
+          </select>
+          <select
+            aria-label="Fuso orario simulato videowall"
+            value={simTzOffsetMin}
+            onChange={(e) => setSimTzOffsetMin(Number(e.target.value))}
+            className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-white"
+          >
+            <option value={-now.getTimezoneOffset()}>Locale Browser</option>
+            <option value={0}>UTC (+0)</option>
+            <option value={60}>Roma/Milano (UTC+1)</option>
+            <option value={-300}>New York (UTC-5)</option>
+            <option value={540}>Tokyo (UTC+9)</option>
           </select>
         </div>
       </div>

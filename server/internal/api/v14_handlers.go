@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/whysignage/whysignage-core/pkg/protocol"
 	"github.com/whysignage/whysignage-core/server/internal/db"
 	"github.com/whysignage/whysignage-core/server/internal/rbac"
 )
@@ -20,6 +21,7 @@ func (s *Server) registerV14Routes(mux *http.ServeMux) {
 	// Template-switching Dayparting schedules
 	mux.HandleFunc("GET /api/v1/template-schedules", s.requirePermission(rbac.PermTemplatesRead, s.handleListTemplateSchedules))
 	mux.HandleFunc("POST /api/v1/template-schedules", s.requirePermission(rbac.PermTemplatesWrite, s.handleCreateTemplateSchedule))
+	mux.HandleFunc("PUT /api/v1/template-schedules/{id}", s.requirePermission(rbac.PermTemplatesWrite, s.handleUpdateTemplateSchedule))
 	mux.HandleFunc("DELETE /api/v1/template-schedules/{id}", s.requirePermission(rbac.PermTemplatesWrite, s.handleDeleteTemplateSchedule))
 
 	// Offline HTML5 .ZIP package upload & sandboxed asset serving
@@ -52,20 +54,70 @@ func (s *Server) handleCreateTemplateSchedule(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusBadRequest, "name and template_id are required")
 		return
 	}
+	req.ID = ""
 	req.WorkspaceID = claims.WorkspaceID
 	req.Enabled = true
+	req.TimeMode = protocol.NormalizeTimeMode(req.TimeMode)
 	if err := s.repo.SaveTemplateSchedule(r.Context(), &req); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.notifyOverrideDevices(r.Context(), claims.WorkspaceID, req.TargetDeviceIDs, req.ID)
+	s.hub.BroadcastDashboard("template_schedule_updated", req)
 	writeJSON(w, http.StatusCreated, req)
 }
 
-func (s *Server) handleDeleteTemplateSchedule(w http.ResponseWriter, r *http.Request) {
-	if err := s.repo.DeleteTemplateSchedule(r.Context(), r.PathValue("id")); err != nil {
+func (s *Server) handleUpdateTemplateSchedule(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	prev, err := s.repo.GetTemplateSchedule(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "template schedule not found")
+		return
+	}
+	var req db.TemplateSchedule
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if strings.TrimSpace(req.Name) == "" || strings.TrimSpace(req.TemplateID) == "" {
+		writeError(w, http.StatusBadRequest, "name and template_id are required")
+		return
+	}
+	req.ID = id
+	req.WorkspaceID = claims.WorkspaceID
+	req.CreatedAt = prev.CreatedAt
+	req.TimeMode = protocol.NormalizeTimeMode(req.TimeMode)
+	if err := s.repo.SaveTemplateSchedule(r.Context(), &req); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// Notify union of previous & new targets in case target_device_ids changed
+	notifyTargets := append([]string(nil), prev.TargetDeviceIDs...)
+	if len(prev.TargetDeviceIDs) == 0 || len(req.TargetDeviceIDs) == 0 {
+		notifyTargets = nil
+	} else {
+		notifyTargets = append(notifyTargets, req.TargetDeviceIDs...)
+	}
+	s.notifyOverrideDevices(r.Context(), claims.WorkspaceID, notifyTargets, req.ID)
+	s.hub.BroadcastDashboard("template_schedule_updated", req)
+	writeJSON(w, http.StatusOK, req)
+}
+
+func (s *Server) handleDeleteTemplateSchedule(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	prev, _ := s.repo.GetTemplateSchedule(r.Context(), id)
+	if err := s.repo.DeleteTemplateSchedule(r.Context(), id); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var targets []string
+	if prev != nil {
+		targets = prev.TargetDeviceIDs
+	}
+	s.notifyOverrideDevices(r.Context(), claims.WorkspaceID, targets, id)
+	s.hub.BroadcastDashboard("template_schedule_updated", map[string]string{"deleted_id": id})
 	w.WriteHeader(http.StatusNoContent)
 }
 

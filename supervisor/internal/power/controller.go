@@ -12,10 +12,11 @@ import (
 // PowerSchedule configures automated HDMI-CEC / DDC/CI display wake & sleep windows.
 type PowerSchedule struct {
 	Enabled      bool   `json:"enabled"`
-	WakeHHMM     string `json:"wake_hhmm"`     // e.g. "07:30"
-	SleepHHMM    string `json:"sleep_hhmm"`    // e.g. "21:00"
-	DaysOfWeek   []int  `json:"days_of_week"`  // 0=Sun..6=Sat; empty means every day
-	DefaultInput string `json:"default_input"` // e.g. "HDMI1"
+	WakeHHMM     string `json:"wake_hhmm"`            // e.g. "07:30"
+	SleepHHMM    string `json:"sleep_hhmm"`           // e.g. "21:00"
+	DaysOfWeek   []int  `json:"days_of_week"`         // 0=Sun..6=Sat; empty means every day
+	TimeMode     string `json:"time_mode,omitempty"`  // "utc" or "local" (empty evaluates now in caller location)
+	DefaultInput string `json:"default_input"`        // e.g. "HDMI1"
 }
 
 // PowerState reflects the current hardware/logical display state.
@@ -182,8 +183,24 @@ func (c *Controller) EvaluateSchedule(ctx context.Context, now time.Time) (bool,
 }
 
 func isScheduledOn(s PowerSchedule, now time.Time) bool {
+	return EvaluatePowerScheduleInLocation(s, now, time.Local)
+}
+
+// EvaluatePowerScheduleInLocation evaluates whether a PowerSchedule expects the display ON at now,
+// interpreting HH:MM & weekdays in UTC ("utc"), loc ("local"), or now's own Location ("").
+func EvaluatePowerScheduleInLocation(s PowerSchedule, now time.Time, loc *time.Location) bool {
+	eval := now
+	switch strings.ToLower(strings.TrimSpace(s.TimeMode)) {
+	case "utc":
+		eval = now.UTC()
+	case "local":
+		if loc == nil {
+			loc = time.Local
+		}
+		eval = now.In(loc)
+	}
 	if len(s.DaysOfWeek) > 0 {
-		day := int(now.Weekday())
+		day := int(eval.Weekday())
 		matched := false
 		for _, d := range s.DaysOfWeek {
 			if d == day {
@@ -200,7 +217,7 @@ func isScheduledOn(s PowerSchedule, now time.Time) bool {
 	if err1 != nil || err2 != nil || wakeMin == sleepMin {
 		return true
 	}
-	cur := now.Hour()*60 + now.Minute()
+	cur := eval.Hour()*60 + eval.Minute()
 	if wakeMin < sleepMin {
 		return cur >= wakeMin && cur < sleepMin
 	}

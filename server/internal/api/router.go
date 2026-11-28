@@ -1673,6 +1673,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 				DaysOfWeek: sc.DaysOfWeek,
 				StartHHMM:  sc.StartHHMM,
 				EndHHMM:    sc.EndHHMM,
+				TimeMode:   sc.TimeMode,
 				Priority:   sc.Priority,
 				Enabled:    sc.Enabled,
 			})
@@ -1714,6 +1715,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 				RecurrenceRule: ov.RecurrenceRule,
 				DailyStartHHMM: ov.DailyStartHHMM,
 				DailyEndHHMM:   ov.DailyEndHHMM,
+				TimeMode:       ov.TimeMode,
 				Priority:       ov.Priority,
 				Enabled:        ov.Enabled,
 			})
@@ -1781,6 +1783,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 			bwSpec = &protocol.BandwidthPolicySpec{
 				WindowStartHHMM:    bwPol.WindowStartHHMM,
 				WindowEndHHMM:      bwPol.WindowEndHHMM,
+				TimeMode:           bwPol.TimeMode,
 				MaxBytesPerSec:     bwPol.MaxBytesPerSec,
 				BypassForEmergency: bwPol.BypassForEmergency,
 				PauseOutsideWindow: bwPol.PauseOutsideWindow,
@@ -1798,6 +1801,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 			OffHHMM      string `json:"off_hhmm"`
 			DaysOfWeek   []int  `json:"days_of_week"`
 			Days         []int  `json:"days"`
+			TimeMode     string `json:"time_mode"`
 			DefaultInput string `json:"default_input"`
 		}
 		if json.Unmarshal(rawPwr, &pwrDTO) == nil {
@@ -1819,6 +1823,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 					WakeHHMM:     wake,
 					SleepHHMM:    sleep,
 					DaysOfWeek:   days,
+					TimeMode:     pwrDTO.TimeMode,
 					DefaultInput: pwrDTO.DefaultInput,
 				}
 			}

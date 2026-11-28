@@ -998,6 +998,9 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
                     <div>Disco libero: {selected.properties.telemetry?.disk_free_mb ?? 0} MB</div>
                     <div>Temp SoC: {selected.properties.telemetry?.soc_temp_c ?? 0}°C</div>
                     <div>Latenza: {selected.properties.telemetry?.net_latency_ms ?? 0} ms</div>
+                    {selected.properties.telemetry?.timezone_name && (
+                      <div>Fuso: {selected.properties.telemetry.timezone_name}</div>
+                    )}
                   </div>
                   {selected.properties.warnings?.length > 0 && (
                     <div className="text-[11px] text-amber-300 font-semibold">

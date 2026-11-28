@@ -267,6 +267,8 @@ export const api = {
   listOverrides: () => request<ZoneOverride[]>('/api/v1/overrides'),
   createOverride: (payload: Partial<ZoneOverride>) =>
     request<ZoneOverride>('/api/v1/overrides', { method: 'POST', body: JSON.stringify(payload) }),
+  updateOverride: (id: string, payload: Partial<ZoneOverride>) =>
+    request<ZoneOverride>(`/api/v1/overrides/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
   deleteOverride: (id: string) => request<void>(`/api/v1/overrides/${id}`, { method: 'DELETE' }),
 
   getFleetMap: () => request<{ type: string; features: FleetMapFeature[] }>('/api/v1/fleet/map'),
@@ -570,6 +572,11 @@ export const api = {
   createTemplateSchedule: (payload: Partial<import('./types').TemplateSchedule>) =>
     request<import('./types').TemplateSchedule>('/api/v1/template-schedules', {
       method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateTemplateSchedule: (id: string, payload: Partial<import('./types').TemplateSchedule>) =>
+    request<import('./types').TemplateSchedule>(`/api/v1/template-schedules/${id}`, {
+      method: 'PUT',
       body: JSON.stringify(payload),
     }),
   deleteTemplateSchedule: (id: string) =>

@@ -61,6 +61,7 @@ type ZoneOverride struct {
 	RecurrenceRule  string   `json:"recurrence_rule"`
 	DailyStartHHMM  string   `json:"daily_start_hhmm"`
 	DailyEndHHMM    string   `json:"daily_end_hhmm"`
+	TimeMode        string   `json:"time_mode,omitempty"`
 	Priority        int      `json:"priority"`
 	Enabled         bool     `json:"enabled"`
 	CreatedAt       string   `json:"created_at"`
@@ -397,6 +398,7 @@ func (r *Repository) SaveZoneOverride(ctx context.Context, ov *ZoneOverride) err
 	if ov.Priority <= 0 {
 		ov.Priority = protocol.PriorityTimedSlot
 	}
+	ov.TimeMode = protocol.NormalizeTimeMode(ov.TimeMode)
 	if ov.ID == "" {
 		ov.ID = "ov-" + uuid.NewString()[:8]
 		ov.CreatedAt = nowRFC3339()
@@ -404,11 +406,11 @@ func (r *Repository) SaveZoneOverride(ctx context.Context, ov *ZoneOverride) err
 			INSERT INTO zone_overrides (
 				id, workspace_id, name, zone_id, template_id, target_device_ids_json,
 				media_id, media_type, url, start_time_utc, end_time_utc,
-				recurrence_rule, daily_start_hhmm, daily_end_hhmm, priority, enabled, created_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				recurrence_rule, daily_start_hhmm, daily_end_hhmm, time_mode, priority, enabled, created_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			ov.ID, ov.WorkspaceID, ov.Name, ov.ZoneID, ov.TemplateID, string(targetsRaw),
 			ov.MediaID, ov.MediaType, ov.URL, ov.StartTimeUTC, ov.EndTimeUTC,
-			ov.RecurrenceRule, ov.DailyStartHHMM, ov.DailyEndHHMM, ov.Priority, ov.Enabled, ov.CreatedAt,
+			ov.RecurrenceRule, ov.DailyStartHHMM, ov.DailyEndHHMM, ov.TimeMode, ov.Priority, ov.Enabled, ov.CreatedAt,
 		)
 		return err
 	}
@@ -416,11 +418,11 @@ func (r *Repository) SaveZoneOverride(ctx context.Context, ov *ZoneOverride) err
 		UPDATE zone_overrides
 		SET name = ?, zone_id = ?, template_id = ?, target_device_ids_json = ?,
 		    media_id = ?, media_type = ?, url = ?, start_time_utc = ?, end_time_utc = ?,
-		    recurrence_rule = ?, daily_start_hhmm = ?, daily_end_hhmm = ?, priority = ?, enabled = ?
+		    recurrence_rule = ?, daily_start_hhmm = ?, daily_end_hhmm = ?, time_mode = ?, priority = ?, enabled = ?
 		WHERE id = ?`,
 		ov.Name, ov.ZoneID, ov.TemplateID, string(targetsRaw),
 		ov.MediaID, ov.MediaType, ov.URL, ov.StartTimeUTC, ov.EndTimeUTC,
-		ov.RecurrenceRule, ov.DailyStartHHMM, ov.DailyEndHHMM, ov.Priority, ov.Enabled, ov.ID,
+		ov.RecurrenceRule, ov.DailyStartHHMM, ov.DailyEndHHMM, ov.TimeMode, ov.Priority, ov.Enabled, ov.ID,
 	)
 	return err
 }
@@ -429,7 +431,7 @@ func (r *Repository) ListZoneOverrides(ctx context.Context, workspaceID string) 
 	rows, err := r.db.Query(ctx, `
 		SELECT id, workspace_id, name, zone_id, template_id, target_device_ids_json,
 		       media_id, media_type, url, start_time_utc, end_time_utc,
-		       recurrence_rule, daily_start_hhmm, daily_end_hhmm, priority, enabled, created_at
+		       recurrence_rule, daily_start_hhmm, daily_end_hhmm, COALESCE(NULLIF(time_mode, ''), 'utc'), priority, enabled, created_at
 		FROM zone_overrides WHERE workspace_id = ? ORDER BY priority ASC, created_at DESC`, workspaceID)
 	if err != nil {
 		return nil, err
@@ -441,7 +443,7 @@ func (r *Repository) ListZoneOverrides(ctx context.Context, workspaceID string) 
 		var targetsRaw string
 		if err := rows.Scan(&ov.ID, &ov.WorkspaceID, &ov.Name, &ov.ZoneID, &ov.TemplateID, &targetsRaw,
 			&ov.MediaID, &ov.MediaType, &ov.URL, &ov.StartTimeUTC, &ov.EndTimeUTC,
-			&ov.RecurrenceRule, &ov.DailyStartHHMM, &ov.DailyEndHHMM, &ov.Priority, &ov.Enabled, &ov.CreatedAt); err != nil {
+			&ov.RecurrenceRule, &ov.DailyStartHHMM, &ov.DailyEndHHMM, &ov.TimeMode, &ov.Priority, &ov.Enabled, &ov.CreatedAt); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(targetsRaw), &ov.TargetDeviceIDs)

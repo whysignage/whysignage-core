@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/whysignage/whysignage-core/pkg/protocol"
 	"github.com/whysignage/whysignage-core/pkg/storage"
 	"github.com/whysignage/whysignage-core/pkg/wayfinder"
 	"github.com/whysignage/whysignage-core/server/internal/triggers"
@@ -404,31 +405,32 @@ func (r *Repository) DeleteIntegration(ctx context.Context, id string) error {
 func (r *Repository) GetBandwidthPolicy(ctx context.Context, workspaceID string) (storage.DownloadWindowPolicy, error) {
 	var pol storage.DownloadWindowPolicy
 	err := r.db.QueryRow(ctx, `
-		SELECT window_start_hhmm, window_end_hhmm, max_bytes_per_sec, bypass_for_emergency, pause_outside_window
+		SELECT window_start_hhmm, window_end_hhmm, COALESCE(NULLIF(time_mode, ''), 'utc'), max_bytes_per_sec, bypass_for_emergency, pause_outside_window
 		FROM bandwidth_policies WHERE workspace_id = ?`, workspaceID).
-		Scan(&pol.WindowStartHHMM, &pol.WindowEndHHMM, &pol.MaxBytesPerSec, &pol.BypassForEmergency, &pol.PauseOutsideWindow)
+		Scan(&pol.WindowStartHHMM, &pol.WindowEndHHMM, &pol.TimeMode, &pol.MaxBytesPerSec, &pol.BypassForEmergency, &pol.PauseOutsideWindow)
 	if errors.Is(err, sql.ErrNoRows) {
-		return storage.DownloadWindowPolicy{BypassForEmergency: true}, nil
+		return storage.DownloadWindowPolicy{TimeMode: "utc", BypassForEmergency: true}, nil
 	}
 	return pol, err
 }
 
 func (r *Repository) SaveBandwidthPolicy(ctx context.Context, workspaceID string, pol storage.DownloadWindowPolicy) error {
 	now := nowRFC3339()
+	pol.TimeMode = protocol.NormalizeTimeMode(pol.TimeMode)
 	var exists int
 	_ = r.db.QueryRow(ctx, `SELECT COUNT(1) FROM bandwidth_policies WHERE workspace_id = ?`, workspaceID).Scan(&exists)
 	if exists == 0 {
 		_, err := r.db.Exec(ctx, `
-			INSERT INTO bandwidth_policies (workspace_id, window_start_hhmm, window_end_hhmm, max_bytes_per_sec, bypass_for_emergency, pause_outside_window, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			workspaceID, pol.WindowStartHHMM, pol.WindowEndHHMM, pol.MaxBytesPerSec, pol.BypassForEmergency, pol.PauseOutsideWindow, now)
+			INSERT INTO bandwidth_policies (workspace_id, window_start_hhmm, window_end_hhmm, time_mode, max_bytes_per_sec, bypass_for_emergency, pause_outside_window, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			workspaceID, pol.WindowStartHHMM, pol.WindowEndHHMM, pol.TimeMode, pol.MaxBytesPerSec, pol.BypassForEmergency, pol.PauseOutsideWindow, now)
 		return err
 	}
 	_, err := r.db.Exec(ctx, `
 		UPDATE bandwidth_policies
-		SET window_start_hhmm = ?, window_end_hhmm = ?, max_bytes_per_sec = ?, bypass_for_emergency = ?, pause_outside_window = ?, updated_at = ?
+		SET window_start_hhmm = ?, window_end_hhmm = ?, time_mode = ?, max_bytes_per_sec = ?, bypass_for_emergency = ?, pause_outside_window = ?, updated_at = ?
 		WHERE workspace_id = ?`,
-		pol.WindowStartHHMM, pol.WindowEndHHMM, pol.MaxBytesPerSec, pol.BypassForEmergency, pol.PauseOutsideWindow, now, workspaceID)
+		pol.WindowStartHHMM, pol.WindowEndHHMM, pol.TimeMode, pol.MaxBytesPerSec, pol.BypassForEmergency, pol.PauseOutsideWindow, now, workspaceID)
 	return err
 }
 

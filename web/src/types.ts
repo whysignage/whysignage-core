@@ -130,6 +130,8 @@ export interface ZoneSpec {
   fixed_item?: PlaylistItemSpec;
 }
 
+export type ScheduleTimeMode = 'utc' | 'local';
+
 export interface ZoneOverride {
   id: string;
   workspace_id: string;
@@ -145,6 +147,7 @@ export interface ZoneOverride {
   recurrence_rule: string;
   daily_start_hhmm: string;
   daily_end_hhmm: string;
+  time_mode?: ScheduleTimeMode;
   priority: number;
   enabled: boolean;
   created_at: string;
@@ -196,6 +199,8 @@ export interface FleetMapFeature {
       ntp_offset_ms?: number;
       soc_temp_c?: number;
       net_latency_ms?: number;
+      timezone_name?: string;
+      utc_offset_min?: number;
     };
   };
 }
@@ -282,6 +287,7 @@ export interface ItemScheduleRule {
   days_of_week?: number[];
   start_hhmm?: string;
   end_hhmm?: string;
+  time_mode?: ScheduleTimeMode;
 }
 
 export type WidgetLayout = 'table' | 'menu' | 'cards' | 'ticker';
@@ -485,6 +491,7 @@ export interface IntegrationRecord {
 export interface BandwidthPolicy {
   window_start_hhmm: string;
   window_end_hhmm: string;
+  time_mode?: ScheduleTimeMode;
   max_bytes_per_sec: number;
   bypass_for_emergency: boolean;
   pause_outside_window: boolean;
@@ -655,6 +662,8 @@ export interface PowerSchedule {
   on_hhmm: string;
   off_hhmm: string;
   days?: number[];
+  time_mode?: ScheduleTimeMode;
+  default_input?: string;
   enabled: boolean;
 }
 
@@ -735,6 +744,7 @@ export interface TemplateSchedule {
   days_of_week?: number[];
   start_hhmm: string;
   end_hhmm: string;
+  time_mode?: ScheduleTimeMode;
   priority: number;
   enabled: boolean;
   created_at?: string;

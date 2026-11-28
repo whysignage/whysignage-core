@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, BellRing, Gauge, Plug, Plus, RefreshCw, ShieldAlert, Trash2, Zap } from 'lucide-react';
 import { api } from '../api';
-import { BandwidthPolicy, CAPAlertRecord, IntegrationRecord, TriggerRule } from '../types';
+import { BandwidthPolicy, CAPAlertRecord, IntegrationRecord, ScheduleTimeMode, TriggerRule } from '../types';
 
 const SAMPLE_CAP_XML = `<alert xmlns="urn:oasis:names:tc:emergency:cap:1.2">
   <identifier>CAP-DEMO-01</identifier>
@@ -23,6 +23,7 @@ export const TriggersIntegrationsView: React.FC = () => {
   const [policy, setPolicy] = useState<BandwidthPolicy>({
     window_start_hhmm: '22:00',
     window_end_hhmm: '06:00',
+    time_mode: 'utc',
     max_bytes_per_sec: 1048576,
     bypass_for_emergency: true,
     pause_outside_window: false,
@@ -230,13 +231,40 @@ export const TriggersIntegrationsView: React.FC = () => {
 
         {/* Bandwidth Policy */}
         <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-4">
-          <h3 className="font-semibold text-white flex items-center gap-2">
-            <Gauge className="w-4 h-4 text-sky-400" /> Finestre Download & Bandwidth Shaping
-          </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-semibold text-white flex items-center gap-2">
+              <Gauge className="w-4 h-4 text-sky-400" /> Finestre Download & Bandwidth Shaping
+            </h3>
+            <span
+              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                policy.time_mode === 'local'
+                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                  : 'border-indigo-500/40 bg-indigo-500/15 text-indigo-300'
+              }`}
+            >
+              {policy.time_mode === 'local' ? 'Orario Locale Display' : 'UTC'}
+            </span>
+          </div>
           <form onSubmit={handleSavePolicy} className="space-y-3 text-sm">
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <label className="block">
-                <span className="text-xs text-slate-400">Inizio finestra (HH:MM)</span>
+                <span className="text-xs text-slate-400">Fuso Orario Finestra</span>
+                <select
+                  aria-label="Fuso orario bandwidth policy"
+                  value={policy.time_mode === 'local' ? 'local' : 'utc'}
+                  onChange={(e) =>
+                    setPolicy({ ...policy, time_mode: e.target.value as ScheduleTimeMode })
+                  }
+                  className="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white"
+                >
+                  <option value="utc">Orario Assoluto UTC</option>
+                  <option value="local">Orario Locale Display</option>
+                </select>
+              </label>
+              <label className="block">
+                <span className="text-xs text-slate-400">
+                  Inizio finestra ({policy.time_mode === 'local' ? 'Locale' : 'UTC'})
+                </span>
                 <input
                   value={policy.window_start_hhmm}
                   onChange={(e) => setPolicy({ ...policy, window_start_hhmm: e.target.value })}
@@ -244,7 +272,9 @@ export const TriggersIntegrationsView: React.FC = () => {
                 />
               </label>
               <label className="block">
-                <span className="text-xs text-slate-400">Fine finestra (HH:MM)</span>
+                <span className="text-xs text-slate-400">
+                  Fine finestra ({policy.time_mode === 'local' ? 'Locale' : 'UTC'})
+                </span>
                 <input
                   value={policy.window_end_hhmm}
                   onChange={(e) => setPolicy({ ...policy, window_end_hhmm: e.target.value })}
@@ -253,7 +283,13 @@ export const TriggersIntegrationsView: React.FC = () => {
               </label>
             </div>
             <label className="block">
-              <span className="text-xs text-slate-400">Limite Banda (Bytes/sec, 0 = illimitato)</span>
+              <span className="text-xs text-slate-400">
+                Limite Banda (Bytes/sec, 0 = illimitato{' '}
+                {policy.max_bytes_per_sec > 0
+                  ? `• ~${(policy.max_bytes_per_sec / (1024 * 1024)).toFixed(2)} MB/s`
+                  : ''}
+                )
+              </span>
               <input
                 type="number"
                 value={policy.max_bytes_per_sec}
@@ -266,6 +302,7 @@ export const TriggersIntegrationsView: React.FC = () => {
                 type="checkbox"
                 checked={policy.pause_outside_window}
                 onChange={(e) => setPolicy({ ...policy, pause_outside_window: e.target.checked })}
+                className="accent-sky-400"
               />
               Metti in pausa sync media fuori finestra oraria
             </label>
@@ -274,6 +311,7 @@ export const TriggersIntegrationsView: React.FC = () => {
                 type="checkbox"
                 checked={policy.bypass_for_emergency}
                 onChange={(e) => setPolicy({ ...policy, bypass_for_emergency: e.target.checked })}
+                className="accent-sky-400"
               />
               Bypassa limiti per allerte emergenza CAP Priority 1
             </label>

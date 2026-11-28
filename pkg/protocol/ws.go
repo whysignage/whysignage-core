@@ -32,4 +32,6 @@ type TelemetryPayload struct {
 	AppVersion       string  `json:"app_version"`
 	TemplateID       string  `json:"template_id,omitempty"`
 	ScreenResolution string  `json:"screen_resolution,omitempty"`
+	TimezoneName     string  `json:"timezone_name,omitempty"`
+	UTCOffsetMin     int     `json:"utc_offset_min,omitempty"`
 }

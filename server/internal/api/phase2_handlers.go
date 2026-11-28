@@ -585,6 +585,7 @@ func (s *Server) handleCreateOverride(w http.ResponseWriter, r *http.Request) {
 	}
 	ov.ID = ""
 	ov.WorkspaceID = claims.WorkspaceID
+	ov.TimeMode = protocol.NormalizeTimeMode(ov.TimeMode)
 	if ov.Priority <= 0 {
 		ov.Priority = protocol.PriorityTimedSlot
 	}
@@ -617,6 +618,7 @@ func (s *Server) handleUpdateOverride(w http.ResponseWriter, r *http.Request) {
 	}
 	ov.ID = r.PathValue("id")
 	ov.WorkspaceID = claims.WorkspaceID
+	ov.TimeMode = protocol.NormalizeTimeMode(ov.TimeMode)
 	if err := s.repo.SaveZoneOverride(r.Context(), &ov); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

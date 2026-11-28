@@ -1,8 +1,15 @@
 import React, { useState } from 'react';
-import { Clock, Plus, Trash2 } from 'lucide-react';
+import { Clock, Edit3, Globe, Plus, Power, Trash2, X } from 'lucide-react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
-import type { Device, MediaAsset, Template, TemplateSchedule, ZoneOverride } from '../types';
+import type {
+  Device,
+  MediaAsset,
+  ScheduleTimeMode,
+  Template,
+  TemplateSchedule,
+  ZoneOverride,
+} from '../types';
 
 interface OverridesViewProps {
   overrides: ZoneOverride[];
@@ -14,6 +21,16 @@ interface OverridesViewProps {
   onNotify: (msg: string) => void;
 }
 
+const WEEKDAY_OPTIONS = [
+  { val: 1, label: 'Lun' },
+  { val: 2, label: 'Mar' },
+  { val: 3, label: 'Mer' },
+  { val: 4, label: 'Gio' },
+  { val: 5, label: 'Ven' },
+  { val: 6, label: 'Sab' },
+  { val: 0, label: 'Dom' },
+];
+
 export const OverridesView: React.FC<OverridesViewProps> = ({
   overrides,
   media,
@@ -24,6 +41,7 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
   onNotify,
 }) => {
   const { t } = useI18n();
+  const [editingOvId, setEditingOvId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [zoneId, setZoneId] = useState('zone-1');
   const [priority, setPriority] = useState(3);
@@ -32,15 +50,44 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
   const [recurrence, setRecurrence] = useState('daily');
   const [dailyStart, setDailyStart] = useState('12:00');
   const [dailyEnd, setDailyEnd] = useState('12:05');
+  const [ovTimeMode, setOvTimeMode] = useState<ScheduleTimeMode>('utc');
+
+  const [editingTplSchedId, setEditingTplSchedId] = useState<string | null>(null);
   const [tplSchedName, setTplSchedName] = useState('');
   const [tplSchedTemplateId, setTplSchedTemplateId] = useState('');
   const [tplSchedDeviceId, setTplSchedDeviceId] = useState('');
   const [tplSchedStart, setTplSchedStart] = useState('08:00');
   const [tplSchedEnd, setTplSchedEnd] = useState('12:00');
+  const [tplSchedDays, setTplSchedDays] = useState<number[]>([]);
+  const [tplSchedTimeMode, setTplSchedTimeMode] = useState<ScheduleTimeMode>('utc');
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const resetOverrideForm = () => {
+    setEditingOvId(null);
+    setName('');
+    setZoneId('zone-1');
+    setPriority(3);
+    setMediaId('');
+    setUrl('');
+    setRecurrence('daily');
+    setDailyStart('12:00');
+    setDailyEnd('12:05');
+    setOvTimeMode('utc');
+  };
+
+  const resetTplSchedForm = () => {
+    setEditingTplSchedId(null);
+    setTplSchedName('');
+    setTplSchedTemplateId('');
+    setTplSchedDeviceId('');
+    setTplSchedStart('08:00');
+    setTplSchedEnd('12:00');
+    setTplSchedDays([]);
+    setTplSchedTimeMode('utc');
+  };
+
+  const handleSaveOverride = async (e: React.FormEvent) => {
     e.preventDefault();
-    await api.createOverride({
+    const payload: Partial<ZoneOverride> = {
       name: name || 'Slot Programmato',
       zone_id: zoneId,
       priority,
@@ -50,23 +97,92 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
       recurrence_rule: recurrence,
       daily_start_hhmm: dailyStart,
       daily_end_hhmm: dailyEnd,
+      time_mode: ovTimeMode,
       enabled: true,
-    });
-    setName('');
+    };
+    if (editingOvId) {
+      const existing = overrides.find((x) => x.id === editingOvId);
+      await api.updateOverride(editingOvId, {
+        ...existing,
+        ...payload,
+        enabled: existing?.enabled ?? true,
+      });
+      onNotify('Override programmato aggiornato');
+    } else {
+      await api.createOverride(payload);
+      onNotify('Override programmato salvato');
+    }
+    resetOverrideForm();
     await onRefresh();
-    onNotify('Override programmato salvato');
+  };
+
+  const handleSaveTemplateSchedule = async () => {
+    if (!tplSchedName.trim() || !tplSchedTemplateId) return;
+    const payload: Partial<TemplateSchedule> = {
+      name: tplSchedName.trim(),
+      template_id: tplSchedTemplateId,
+      target_device_ids: tplSchedDeviceId ? [tplSchedDeviceId] : [],
+      days_of_week: tplSchedDays,
+      start_hhmm: tplSchedStart,
+      end_hhmm: tplSchedEnd,
+      time_mode: tplSchedTimeMode,
+      priority: 5,
+      enabled: true,
+    };
+    if (editingTplSchedId) {
+      const existing = templateSchedules.find((x) => x.id === editingTplSchedId);
+      await api.updateTemplateSchedule(editingTplSchedId, {
+        ...existing,
+        ...payload,
+        enabled: existing?.enabled ?? true,
+      });
+      onNotify('Fascia cambio template aggiornata!');
+    } else {
+      await api.createTemplateSchedule(payload);
+      onNotify('Cambio template programmato salvato!');
+    }
+    resetTplSchedForm();
+    await onRefresh();
+  };
+
+  const renderTimeModeBadge = (mode?: string) => {
+    const isLocal = mode === 'local';
+    return (
+      <span
+        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+          isLocal
+            ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+            : 'border-indigo-500/40 bg-indigo-500/15 text-indigo-300'
+        }`}
+      >
+        <Globe className="w-2.5 h-2.5" />
+        {isLocal ? 'Locale Display' : 'UTC'}
+      </span>
+    );
   };
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
       <form
-        onSubmit={handleCreate}
+        onSubmit={handleSaveOverride}
         className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-3 text-xs"
       >
-        <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-          <Plus className="w-4 h-4 text-indigo-400" />
-          {t('overrides.title')}
-        </h3>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+            <Plus className="w-4 h-4 text-indigo-400" />
+            {editingOvId ? 'Modifica Override' : t('overrides.title')}
+          </h3>
+          {editingOvId && (
+            <button
+              type="button"
+              onClick={resetOverrideForm}
+              className="inline-flex items-center gap-1 text-[11px] text-slate-300 hover:text-white"
+            >
+              <X className="w-3.5 h-3.5" />
+              Annulla
+            </button>
+          )}
+        </div>
 
         <input
           required
@@ -76,7 +192,7 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
           className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
         />
 
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
           <div>
             <label className="text-slate-400">Zone ID (* per tutte)</label>
             <input
@@ -97,6 +213,18 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
               <option value={3}>3 — Timed Slot (Req. 24)</option>
             </select>
           </div>
+          <div>
+            <label className="text-slate-400">Fuso Orario</label>
+            <select
+              aria-label="Fuso orario override"
+              value={ovTimeMode}
+              onChange={(e) => setOvTimeMode(e.target.value as ScheduleTimeMode)}
+              className="w-full mt-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+            >
+              <option value="utc">Orario Assoluto UTC</option>
+              <option value="local">Orario Locale Display</option>
+            </select>
+          </div>
         </div>
 
         <div className="grid grid-cols-3 gap-2">
@@ -113,7 +241,9 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
             </select>
           </div>
           <div>
-            <label className="text-slate-400">Inizio (HH:MM UTC)</label>
+            <label className="text-slate-400">
+              Inizio (HH:MM {ovTimeMode === 'local' ? 'Locale' : 'UTC'})
+            </label>
             <input
               value={dailyStart}
               onChange={(e) => setDailyStart(e.target.value)}
@@ -121,7 +251,9 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
             />
           </div>
           <div>
-            <label className="text-slate-400">Fine (HH:MM UTC)</label>
+            <label className="text-slate-400">
+              Fine (HH:MM {ovTimeMode === 'local' ? 'Locale' : 'UTC'})
+            </label>
             <input
               value={dailyEnd}
               onChange={(e) => setDailyEnd(e.target.value)}
@@ -129,6 +261,12 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
             />
           </div>
         </div>
+
+        <p className="text-[11px] text-slate-400">
+          {ovTimeMode === 'local'
+            ? 'Relativo al fuso orario locale di ogni display (es. le 12:00 a Milano e le 12:00 a New York).'
+            : 'Assoluto UTC sincronizzato via NTP: scatta nello stesso istante in tutto il mondo.'}
+        </p>
 
         <select
           value={mediaId}
@@ -154,7 +292,7 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
           type="submit"
           className="w-full rounded-lg bg-indigo-600 hover:bg-indigo-500 py-2 font-semibold text-white"
         >
-          Salva Override
+          {editingOvId ? 'Aggiorna Override' : 'Salva Override'}
         </button>
       </form>
 
@@ -166,36 +304,97 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
         {overrides.map((ov) => (
           <div
             key={ov.id}
-            className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-xs"
+            className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-xs"
           >
-            <div>
-              <div className="font-semibold text-white">
-                [P{ov.priority}] {ov.name}
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2 font-semibold text-white">
+                <span>
+                  [P{ov.priority}] {ov.name}
+                </span>
+                {renderTimeModeBadge(ov.time_mode)}
+                {!ov.enabled && (
+                  <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
+                    Disattivato
+                  </span>
+                )}
               </div>
               <div className="text-slate-400 mt-0.5 font-mono">
                 Zona: {ov.zone_id} • {ov.daily_start_hhmm}–{ov.daily_end_hhmm} ({ov.recurrence_rule || 'always'})
               </div>
             </div>
-            <button
-              onClick={async () => {
-                await api.deleteOverride(ov.id);
-                await onRefresh();
-              }}
-              className="text-rose-400"
-            >
-              <Trash2 className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                aria-label={`Stato override ${ov.name}`}
+                title={ov.enabled ? 'Disattiva override' : 'Attiva override'}
+                onClick={async () => {
+                  await api.updateOverride(ov.id, { ...ov, enabled: !ov.enabled });
+                  await onRefresh();
+                  onNotify(ov.enabled ? 'Override disattivato' : 'Override attivato');
+                }}
+                className={`rounded-lg border p-1.5 ${
+                  ov.enabled
+                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                    : 'border-slate-700 bg-slate-900 text-slate-400'
+                }`}
+              >
+                <Power className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label={`Modifica override ${ov.name}`}
+                onClick={() => {
+                  setEditingOvId(ov.id);
+                  setName(ov.name || '');
+                  setZoneId(ov.zone_id || 'zone-1');
+                  setPriority(ov.priority || 3);
+                  setMediaId(ov.media_id || '');
+                  setUrl(ov.url || '');
+                  setRecurrence(ov.recurrence_rule || '');
+                  setDailyStart(ov.daily_start_hhmm || '12:00');
+                  setDailyEnd(ov.daily_end_hhmm || '12:05');
+                  setOvTimeMode(ov.time_mode === 'local' ? 'local' : 'utc');
+                }}
+                className="rounded-lg border border-slate-700 bg-slate-900 p-1.5 text-slate-300 hover:text-white"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label={`Elimina override ${ov.name}`}
+                onClick={async () => {
+                  await api.deleteOverride(ov.id);
+                  await onRefresh();
+                }}
+                className="text-rose-400 p-1.5"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </div>
           </div>
         ))}
       </div>
 
       {/* v1.4.0 Template-Switching Dayparting Schedules */}
       <div className="lg:col-span-2 rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-4">
-        <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-          <Clock className="w-4 h-4 text-emerald-400" />
-          Pianificazione Template (Dayparting Avanzato)
-        </h3>
-        <div className="grid grid-cols-1 md:grid-cols-6 gap-2 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+            <Clock className="w-4 h-4 text-emerald-400" />
+            Pianificazione Template (Dayparting Avanzato)
+          </h3>
+          {editingTplSchedId && (
+            <button
+              type="button"
+              onClick={resetTplSchedForm}
+              className="inline-flex items-center gap-1 text-xs text-slate-300 hover:text-white"
+            >
+              <X className="w-3.5 h-3.5" />
+              Annulla modifica
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-7 gap-2 text-xs">
           <input
             aria-label="Nome Fascia Template"
             placeholder="es. Menu Mattina"
@@ -229,6 +428,15 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
               </option>
             ))}
           </select>
+          <select
+            aria-label="Fuso Orario Fascia Template"
+            value={tplSchedTimeMode}
+            onChange={(e) => setTplSchedTimeMode(e.target.value as ScheduleTimeMode)}
+            className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
+          >
+            <option value="utc">Orario Assoluto UTC</option>
+            <option value="local">Orario Locale Display</option>
+          </select>
           <input
             aria-label="Inizio Template HH:MM"
             value={tplSchedStart}
@@ -245,49 +453,102 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
           />
           <button
             type="button"
-            onClick={async () => {
-              if (!tplSchedName.trim() || !tplSchedTemplateId) return;
-              await api.createTemplateSchedule({
-                name: tplSchedName.trim(),
-                template_id: tplSchedTemplateId,
-                target_device_ids: tplSchedDeviceId ? [tplSchedDeviceId] : [],
-                start_hhmm: tplSchedStart,
-                end_hhmm: tplSchedEnd,
-                priority: 5,
-                enabled: true,
-              });
-              setTplSchedName('');
-              await onRefresh();
-              onNotify('Cambio template programmato salvato!');
-            }}
+            onClick={() => void handleSaveTemplateSchedule()}
             className="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3 py-2 font-semibold text-white"
           >
-            Aggiungi Fascia
+            {editingTplSchedId ? 'Salva Modifiche' : 'Aggiungi Fascia'}
           </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <span className="text-slate-400 mr-1">Giorni attivi (vuoto = tutti):</span>
+          {WEEKDAY_OPTIONS.map((d) => {
+            const active = tplSchedDays.includes(d.val);
+            return (
+              <button
+                key={d.val}
+                type="button"
+                onClick={() =>
+                  setTplSchedDays((cur) =>
+                    active ? cur.filter((x) => x !== d.val) : [...cur, d.val]
+                  )
+                }
+                className={`rounded px-2 py-0.5 text-[11px] font-semibold border ${
+                  active
+                    ? 'bg-emerald-600 text-white border-emerald-500'
+                    : 'bg-slate-950 text-slate-300 border-slate-700'
+                }`}
+              >
+                {d.label}
+              </button>
+            );
+          })}
         </div>
 
         <div className="space-y-2">
           {templateSchedules.map((ts) => (
             <div
               key={ts.id}
-              className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-xs"
+              className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-xs"
             >
-              <div>
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
                 <span className="font-semibold text-white">{ts.name}</span>
-                <span className="ml-2 text-slate-400 font-mono">
+                {renderTimeModeBadge(ts.time_mode)}
+                {!ts.enabled && (
+                  <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
+                    Disattivato
+                  </span>
+                )}
+                <span className="text-slate-400 font-mono">
                   Template: {ts.template_id} • {ts.start_hhmm}–{ts.end_hhmm}
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={async () => {
-                  await api.deleteTemplateSchedule(ts.id);
-                  await onRefresh();
-                }}
-                className="text-rose-400"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  aria-label={`Stato fascia ${ts.name}`}
+                  onClick={async () => {
+                    await api.updateTemplateSchedule(ts.id, { ...ts, enabled: !ts.enabled });
+                    await onRefresh();
+                    onNotify(ts.enabled ? 'Fascia template disattivata' : 'Fascia template attivata');
+                  }}
+                  className={`rounded-lg border p-1.5 ${
+                    ts.enabled
+                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                      : 'border-slate-700 bg-slate-900 text-slate-400'
+                  }`}
+                >
+                  <Power className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Modifica fascia ${ts.name}`}
+                  onClick={() => {
+                    setEditingTplSchedId(ts.id);
+                    setTplSchedName(ts.name);
+                    setTplSchedTemplateId(ts.template_id);
+                    setTplSchedDeviceId(ts.target_device_ids?.[0] || '');
+                    setTplSchedStart(ts.start_hhmm || '08:00');
+                    setTplSchedEnd(ts.end_hhmm || '12:00');
+                    setTplSchedDays(ts.days_of_week || []);
+                    setTplSchedTimeMode(ts.time_mode === 'local' ? 'local' : 'utc');
+                  }}
+                  className="rounded-lg border border-slate-700 bg-slate-900 p-1.5 text-slate-300 hover:text-white"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Elimina fascia ${ts.name}`}
+                  onClick={async () => {
+                    await api.deleteTemplateSchedule(ts.id);
+                    await onRefresh();
+                  }}
+                  className="text-rose-400 p-1.5"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           ))}
         </div>

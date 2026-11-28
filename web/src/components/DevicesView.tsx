@@ -31,12 +31,44 @@ import type {
   EnrollmentTokenInfo,
   LiveFrameEvent,
   PowerSchedule,
+  ScheduleTimeMode,
   ScreenshotUpdateEvent,
   Template,
   Workspace,
 } from '../types';
 import { AssignmentConfirmModal, extractCityFromLocation } from './AssignmentConfirmModal';
 import { LiveScreenModal } from './LiveScreenModal';
+
+const POWER_WEEKDAYS = [
+  { val: 1, label: 'Lun' },
+  { val: 2, label: 'Mar' },
+  { val: 3, label: 'Mer' },
+  { val: 4, label: 'Gio' },
+  { val: 5, label: 'Ven' },
+  { val: 6, label: 'Sab' },
+  { val: 0, label: 'Dom' },
+];
+
+function formatDeviceTimezoneBadge(telemetryJson?: string): string | null {
+  if (!telemetryJson) return null;
+  try {
+    const parsed = JSON.parse(telemetryJson) as {
+      timezone_name?: string;
+      utc_offset_min?: number;
+    };
+    const tzName = (parsed.timezone_name || '').trim();
+    if (!tzName && typeof parsed.utc_offset_min !== 'number') return null;
+    const min = parsed.utc_offset_min ?? 0;
+    const sign = min >= 0 ? '+' : '-';
+    const absMin = Math.abs(min);
+    const hrs = Math.floor(absMin / 60);
+    const rem = absMin % 60;
+    const offsetStr = rem === 0 ? `UTC${sign}${hrs}` : `UTC${sign}${hrs}:${String(rem).padStart(2, '0')}`;
+    return tzName ? `${tzName} (${offsetStr})` : offsetStr;
+  } catch {
+    return null;
+  }
+}
 
 const EMERGENCY_ARROW_OPTIONS: Array<{
   dir: EmergencyArrowDirection;
@@ -102,6 +134,8 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
     on_hhmm: '08:00',
     off_hhmm: '20:00',
     days: [1, 2, 3, 4, 5],
+    time_mode: 'local',
+    default_input: 'HDMI1',
     enabled: false,
   });
   const [previewsByDevice, setPreviewsByDevice] = useState<Record<string, { image_b64: string; captured_at: string }>>({});
@@ -544,6 +578,14 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                             <Lock className="w-3 h-3" /> Bloccato
                           </span>
                         )}
+                        {(() => {
+                          const tzBadge = formatDeviceTimezoneBadge(d.telemetry_json);
+                          return tzBadge ? (
+                            <span className="rounded-full border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 text-[10px] font-mono text-sky-300">
+                              {tzBadge}
+                            </span>
+                          ) : null;
+                        })()}
                       </div>
                       <div className="text-xs text-slate-400 mt-1 ws-kpi-num">
                         {d.os_type} • {d.resolution} • {extractCityFromLocation(d.location_label, d.lat, d.lng)} • ID: <span className="font-mono text-slate-300">{d.id}</span>
@@ -673,11 +715,20 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                 on_hhmm: '08:00',
                                 off_hhmm: '20:00',
                                 days: [1, 2, 3, 4, 5],
+                                time_mode: 'local' as ScheduleTimeMode,
+                                default_input: 'HDMI1',
                                 enabled: false,
                               })),
                             ]);
                             setCfgDraft(loaded);
-                            setPowerDraft(pwr);
+                            setPowerDraft({
+                              on_hhmm: pwr.on_hhmm || '08:00',
+                              off_hhmm: pwr.off_hhmm || '20:00',
+                              days: Array.isArray(pwr.days) && pwr.days.length > 0 ? pwr.days : [1, 2, 3, 4, 5],
+                              time_mode: pwr.time_mode === 'utc' ? 'utc' : 'local',
+                              default_input: pwr.default_input || 'HDMI1',
+                              enabled: Boolean(pwr.enabled),
+                            });
                             setDeviceKioskPasswordDraft('');
                             setClearDeviceKioskPassword(false);
                             setEditingCfgDeviceId(d.id);
@@ -1082,13 +1133,32 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                         </div>
                       </div>
 
-                      <div className="pt-2 border-t border-slate-800 space-y-2">
+                      <div className="pt-2 border-t border-slate-800 space-y-2.5">
                         <p className="text-[11px] text-slate-400">
                           Controllo del solo schermo (il player resta attivo in background): usa comandi hardware HDMI-CEC / DDC-CI dove supportato; sugli altri display/PC imposta automaticamente il player in Standby nero con audio muto.
                         </p>
-                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+                        <div className="grid grid-cols-1 sm:grid-cols-5 gap-3 items-end">
                           <label className="block">
-                            <span className="text-slate-400">Accensione HDMI-CEC / DDC</span>
+                            <span className="text-slate-400">Fuso Orario Power</span>
+                            <select
+                              aria-label="Fuso Orario Power Schedule"
+                              value={powerDraft.time_mode === 'utc' ? 'utc' : 'local'}
+                              onChange={(e) =>
+                                setPowerDraft({
+                                  ...powerDraft,
+                                  time_mode: e.target.value as ScheduleTimeMode,
+                                })
+                              }
+                              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+                            >
+                              <option value="local">Orario Locale Display</option>
+                              <option value="utc">Orario Assoluto UTC</option>
+                            </select>
+                          </label>
+                          <label className="block">
+                            <span className="text-slate-400">
+                              Accensione ({powerDraft.time_mode === 'utc' ? 'UTC' : 'Locale'})
+                            </span>
                             <input
                               aria-label="Accensione Schermo"
                               type="time"
@@ -1098,7 +1168,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                             />
                           </label>
                           <label className="block">
-                            <span className="text-slate-400">Spegnimento HDMI-CEC / DDC</span>
+                            <span className="text-slate-400">
+                              Spegnimento ({powerDraft.time_mode === 'utc' ? 'UTC' : 'Locale'})
+                            </span>
                             <input
                               aria-label="Spegnimento Schermo"
                               type="time"
@@ -1107,14 +1179,53 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                               className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
                             />
                           </label>
+                          <label className="block">
+                            <span className="text-slate-400">Ingresso HDMI-CEC</span>
+                            <input
+                              aria-label="Ingresso HDMI-CEC"
+                              value={powerDraft.default_input || 'HDMI1'}
+                              onChange={(e) => setPowerDraft({ ...powerDraft, default_input: e.target.value })}
+                              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white font-mono"
+                            />
+                          </label>
                           <label className="flex items-center gap-2 text-slate-300 pb-1.5">
                             <input
                               type="checkbox"
                               checked={powerDraft.enabled}
                               onChange={(e) => setPowerDraft({ ...powerDraft, enabled: e.target.checked })}
+                              className="accent-sky-400"
                             />
                             Power Schedule Attivo
                           </label>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="text-[11px] text-slate-400 mr-1">Giorni attivi:</span>
+                            {POWER_WEEKDAYS.map((wd) => {
+                              const active = (powerDraft.days || []).includes(wd.val);
+                              return (
+                                <button
+                                  key={wd.val}
+                                  type="button"
+                                  aria-label={`Power giorno ${wd.label}`}
+                                  onClick={() => {
+                                    const cur = powerDraft.days || [];
+                                    const next = active
+                                      ? cur.filter((x) => x !== wd.val)
+                                      : [...cur, wd.val];
+                                    setPowerDraft({ ...powerDraft, days: next });
+                                  }}
+                                  className={`rounded px-2 py-0.5 text-[10px] font-semibold border ${
+                                    active
+                                      ? 'bg-sky-600 text-white border-sky-500'
+                                      : 'bg-slate-900 text-slate-300 border-slate-700'
+                                  }`}
+                                >
+                                  {wd.label}
+                                </button>
+                              );
+                            })}
+                          </div>
                           <button
                             onClick={async () => {
                               if (!clearDeviceKioskPassword && deviceKioskPasswordDraft.length > 0 && deviceKioskPasswordDraft.length < 4) {

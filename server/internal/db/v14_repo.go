@@ -7,6 +7,7 @@ import (
 	"errors"
 
 	"github.com/google/uuid"
+	"github.com/whysignage/whysignage-core/pkg/protocol"
 )
 
 // TemplateSchedule defines recurring Dayparting/date rules for switching a screen's active Template.
@@ -21,6 +22,7 @@ type TemplateSchedule struct {
 	DaysOfWeek      []int    `json:"days_of_week,omitempty"`
 	StartHHMM       string   `json:"start_hhmm,omitempty"`
 	EndHHMM         string   `json:"end_hhmm,omitempty"`
+	TimeMode        string   `json:"time_mode,omitempty"`
 	Priority        int      `json:"priority"`
 	Enabled         bool     `json:"enabled"`
 	CreatedAt       string   `json:"created_at"`
@@ -39,7 +41,7 @@ func (r *Repository) ListTemplateSchedules(ctx context.Context, workspaceID stri
 	rows, err := r.db.Query(ctx, `
 		SELECT id, workspace_id, name, template_id, target_device_ids_json,
 		       start_date, end_date, days_of_week_json, start_hhmm, end_hhmm,
-		       priority, enabled, created_at
+		       COALESCE(NULLIF(time_mode, ''), 'utc'), priority, enabled, created_at
 		FROM template_schedules WHERE workspace_id = ? ORDER BY priority ASC, created_at ASC`, workspaceID)
 	if err != nil {
 		return nil, err
@@ -53,7 +55,7 @@ func (r *Repository) ListTemplateSchedules(ctx context.Context, workspaceID stri
 		if err := rows.Scan(
 			&ts.ID, &ts.WorkspaceID, &ts.Name, &ts.TemplateID, &devJSON,
 			&ts.StartDate, &ts.EndDate, &daysJSON, &ts.StartHHMM, &ts.EndHHMM,
-			&ts.Priority, &enabledInt, &ts.CreatedAt,
+			&ts.TimeMode, &ts.Priority, &enabledInt, &ts.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -75,35 +77,76 @@ func (r *Repository) SaveTemplateSchedule(ctx context.Context, ts *TemplateSched
 	if ts.Priority <= 0 {
 		ts.Priority = 4
 	}
-	ts.CreatedAt = nowRFC3339()
+	ts.TimeMode = protocol.NormalizeTimeMode(ts.TimeMode)
 	devRaw, _ := json.Marshal(ts.TargetDeviceIDs)
 	daysRaw, _ := json.Marshal(ts.DaysOfWeek)
 	enabledInt := 0
 	if ts.Enabled {
 		enabledInt = 1
 	}
+	var count int
+	_ = r.db.QueryRow(ctx, `SELECT COUNT(1) FROM template_schedules WHERE id = ?`, ts.ID).Scan(&count)
+	if count == 0 {
+		ts.CreatedAt = nowRFC3339()
+		_, err := r.db.Exec(ctx, `
+			INSERT INTO template_schedules (
+				id, workspace_id, name, template_id, target_device_ids_json,
+				start_date, end_date, days_of_week_json, start_hhmm, end_hhmm,
+				time_mode, priority, enabled, created_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			ts.ID, ts.WorkspaceID, ts.Name, ts.TemplateID, string(devRaw),
+			ts.StartDate, ts.EndDate, string(daysRaw), ts.StartHHMM, ts.EndHHMM,
+			ts.TimeMode, ts.Priority, enabledInt, ts.CreatedAt,
+		)
+		return err
+	}
 	_, err := r.db.Exec(ctx, `
-		INSERT INTO template_schedules (
-			id, workspace_id, name, template_id, target_device_ids_json,
-			start_date, end_date, days_of_week_json, start_hhmm, end_hhmm,
-			priority, enabled, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET
-			name = excluded.name,
-			template_id = excluded.template_id,
-			target_device_ids_json = excluded.target_device_ids_json,
-			start_date = excluded.start_date,
-			end_date = excluded.end_date,
-			days_of_week_json = excluded.days_of_week_json,
-			start_hhmm = excluded.start_hhmm,
-			end_hhmm = excluded.end_hhmm,
-			priority = excluded.priority,
-			enabled = excluded.enabled`,
-		ts.ID, ts.WorkspaceID, ts.Name, ts.TemplateID, string(devRaw),
+		UPDATE template_schedules SET
+			name = ?,
+			template_id = ?,
+			target_device_ids_json = ?,
+			start_date = ?,
+			end_date = ?,
+			days_of_week_json = ?,
+			start_hhmm = ?,
+			end_hhmm = ?,
+			time_mode = ?,
+			priority = ?,
+			enabled = ?
+		WHERE id = ?`,
+		ts.Name, ts.TemplateID, string(devRaw),
 		ts.StartDate, ts.EndDate, string(daysRaw), ts.StartHHMM, ts.EndHHMM,
-		ts.Priority, enabledInt, ts.CreatedAt,
+		ts.TimeMode, ts.Priority, enabledInt, ts.ID,
 	)
 	return err
+}
+
+func (r *Repository) GetTemplateSchedule(ctx context.Context, id string) (*TemplateSchedule, error) {
+	row := r.db.QueryRow(ctx, `
+		SELECT id, workspace_id, name, template_id, target_device_ids_json,
+		       start_date, end_date, days_of_week_json, start_hhmm, end_hhmm,
+		       COALESCE(NULLIF(time_mode, ''), 'utc'), priority, enabled, created_at
+		FROM template_schedules WHERE id = ?`, id)
+	var ts TemplateSchedule
+	var devJSON, daysJSON string
+	var enabledInt int
+	if err := row.Scan(
+		&ts.ID, &ts.WorkspaceID, &ts.Name, &ts.TemplateID, &devJSON,
+		&ts.StartDate, &ts.EndDate, &daysJSON, &ts.StartHHMM, &ts.EndHHMM,
+		&ts.TimeMode, &ts.Priority, &enabledInt, &ts.CreatedAt,
+	); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	_ = json.Unmarshal([]byte(devJSON), &ts.TargetDeviceIDs)
+	_ = json.Unmarshal([]byte(daysJSON), &ts.DaysOfWeek)
+	if ts.TargetDeviceIDs == nil {
+		ts.TargetDeviceIDs = []string{}
+	}
+	ts.Enabled = enabledInt != 0
+	return &ts, nil
 }
 
 func (r *Repository) DeleteTemplateSchedule(ctx context.Context, id string) error {
