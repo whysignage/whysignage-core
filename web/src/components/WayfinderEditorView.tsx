@@ -47,7 +47,7 @@ export const WayfinderEditorView: React.FC = () => {
   const [newNodeKind, setNewNodeKind] = useState<WayfinderNode['kind']>('corridor');
   const [newNodeAccessible, setNewNodeAccessible] = useState<boolean>(true);
   const [connectFromId, setConnectFromId] = useState<string | null>(null);
-  const [floorSvgBg, setFloorSvgBg] = useState<string>('');
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
 
   const [fromNodeId, setFromNodeId] = useState<string>('kiosk');
   const [toPoiId, setToPoiId] = useState<string>('');
@@ -89,6 +89,7 @@ export const WayfinderEditorView: React.FC = () => {
       setActiveFloorId(match.graph.floors[0]?.id ?? 'f0');
       setFromNodeId(match.graph.nodes[0]?.id ?? '');
       setToPoiId(match.graph.pois[0]?.id ?? '');
+      setSelectedNodeId(null);
       setRoute(null);
     }
   };
@@ -147,11 +148,47 @@ export const WayfinderEditorView: React.FC = () => {
   };
 
   const activeFloor = graph?.floors.find((f) => f.id === activeFloorId) ?? graph?.floors[0];
+  const floorSvgBg = activeFloor?.svg_data || '';
   const scaleX = activeFloor ? STAGE_W / activeFloor.width_m : 10;
   const scaleY = activeFloor ? STAGE_H / activeFloor.height_m : 10;
   const floorNodes = (graph?.nodes ?? []).filter((n) => n.floor_id === activeFloor?.id);
   const nodeById = new Map((graph?.nodes ?? []).map((n) => [n.id, n]));
+  const selectedNode = selectedNodeId ? nodeById.get(selectedNodeId) ?? null : null;
   const routeNodeSet = new Set(route?.node_ids ?? []);
+
+  const handleAddFloor = () => {
+    if (!graph) return;
+    const maxLevel = graph.floors.reduce((m, f) => Math.max(m, f.level), 0);
+    const nextLevel = maxLevel + 1;
+    const nextId = `f${nextLevel}-${Date.now().toString(36).slice(-3)}`;
+    const nextFloor = {
+      id: nextId,
+      level: nextLevel,
+      label: `Piano ${nextLevel}`,
+      width_m: activeFloor?.width_m ?? 60,
+      height_m: activeFloor?.height_m ?? 40,
+    };
+    setDraftGraph({ ...graph, floors: [...graph.floors, nextFloor] });
+    setActiveFloorId(nextId);
+    setSelectedNodeId(null);
+    setStatusMsg(`Piano "${nextFloor.label}" aggiunto.`);
+  };
+
+  const handleDeleteActiveFloor = () => {
+    if (!graph || !activeFloor || graph.floors.length <= 1) return;
+    const removedNodeIds = new Set(graph.nodes.filter((n) => n.floor_id === activeFloor.id).map((n) => n.id));
+    const nextFloors = graph.floors.filter((f) => f.id !== activeFloor.id);
+    setDraftGraph({
+      ...graph,
+      floors: nextFloors,
+      nodes: graph.nodes.filter((n) => n.floor_id !== activeFloor.id),
+      edges: graph.edges.filter((e) => !removedNodeIds.has(e.from_node_id) && !removedNodeIds.has(e.to_node_id)),
+      pois: graph.pois.filter((p) => p.floor_id !== activeFloor.id && !removedNodeIds.has(p.node_id)),
+    });
+    setActiveFloorId(nextFloors[0].id);
+    setSelectedNodeId(null);
+    setStatusMsg(`Piano "${activeFloor.label}" rimosso.`);
+  };
 
   const handleStageClick = (ev: { target: { getStage: () => { getPointerPosition: () => { x: number; y: number } | null } | null } }) => {
     if (tool !== 'add_node' || !graph || !activeFloor) return;
@@ -174,10 +211,15 @@ export const WayfinderEditorView: React.FC = () => {
         ? [...graph.pois, { id: `poi-${id}`, node_id: id, floor_id: activeFloor.id, name: nextNode.label || id, category: 'custom' }]
         : graph.pois;
     setDraftGraph({ ...graph, nodes: [...graph.nodes, nextNode], pois: nextPois });
+    setSelectedNodeId(id);
     setStatusMsg(`Nodo ${id} aggiunto su ${activeFloor.label}. Ricorda di salvare.`);
   };
 
   const handleNodeClick = (node: WayfinderNode) => {
+    if (tool === 'select') {
+      setSelectedNodeId(node.id);
+      return;
+    }
     if (tool !== 'connect_edge' || !graph) return;
     if (!connectFromId) {
       setConnectFromId(node.id);
@@ -280,11 +322,15 @@ export const WayfinderEditorView: React.FC = () => {
                 )}
               </div>
 
-              <div className="flex gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {(graph?.floors ?? []).map((f) => (
                   <button
                     key={f.id}
-                    onClick={() => setActiveFloorId(f.id)}
+                    type="button"
+                    onClick={() => {
+                      setActiveFloorId(f.id);
+                      setSelectedNodeId(null);
+                    }}
                     className={`px-3 py-1 rounded-lg text-xs font-medium ${
                       activeFloor?.id === f.id ? 'bg-sky-600 text-white' : 'bg-slate-800 text-slate-300'
                     }`}
@@ -292,6 +338,22 @@ export const WayfinderEditorView: React.FC = () => {
                     {f.label} (L{f.level})
                   </button>
                 ))}
+                <button
+                  type="button"
+                  onClick={handleAddFloor}
+                  className="px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-sky-300"
+                >
+                  + Piano
+                </button>
+                {(graph?.floors.length ?? 0) > 1 && (
+                  <button
+                    type="button"
+                    onClick={handleDeleteActiveFloor}
+                    className="px-2 py-1 rounded-lg text-xs font-medium bg-slate-800 hover:bg-rose-700 text-rose-300 hover:text-white"
+                  >
+                    Elimina Piano
+                  </button>
+                )}
               </div>
             </div>
 
@@ -355,19 +417,46 @@ export const WayfinderEditorView: React.FC = () => {
               <label className="ml-auto cursor-pointer px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">
                 Carica SVG Planimetria
                 <input
+                  aria-label="Carica SVG Planimetria"
                   type="file"
                   accept=".svg,image/svg+xml"
                   className="hidden"
                   onChange={(e) => {
                     const f = e.target.files?.[0];
-                    if (f) {
+                    if (f && graph && activeFloor) {
                       const reader = new FileReader();
-                      reader.onload = () => setFloorSvgBg(String(reader.result ?? ''));
+                      reader.onload = () => {
+                        const svgDataUrl = String(reader.result ?? '');
+                        setDraftGraph({
+                          ...graph,
+                          floors: graph.floors.map((fl) =>
+                            fl.id === activeFloor.id ? { ...fl, svg_data: svgDataUrl } : fl
+                          ),
+                        });
+                        setStatusMsg(`Planimetria SVG caricata su ${activeFloor.label}. Ricorda di salvare.`);
+                      };
                       reader.readAsDataURL(f);
                     }
                   }}
                 />
               </label>
+              {floorSvgBg && graph && activeFloor && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraftGraph({
+                      ...graph,
+                      floors: graph.floors.map((fl) =>
+                        fl.id === activeFloor.id ? { ...fl, svg_data: '' } : fl
+                      ),
+                    });
+                    setStatusMsg(`Planimetria rimossa da ${activeFloor.label}.`);
+                  }}
+                  className="px-2 py-1 rounded bg-slate-800 hover:bg-rose-700 text-rose-300 hover:text-white"
+                >
+                  Rimuovi SVG
+                </button>
+              )}
             </div>
 
             {activeFloor && (
@@ -423,7 +512,7 @@ export const WayfinderEditorView: React.FC = () => {
                                 ? '#f59e0b'
                                 : '#38bdf8'
                             }
-                            stroke={isFrom ? '#ffffff' : undefined}
+                            stroke={isFrom || selectedNodeId === n.id ? '#ffffff' : undefined}
                             strokeWidth={2}
                             onClick={() => handleNodeClick(n)}
                             onDragEnd={(e) => {
@@ -450,6 +539,127 @@ export const WayfinderEditorView: React.FC = () => {
                     })}
                   </Layer>
                 </Stage>
+              </div>
+            )}
+
+            {selectedNode && graph && (
+              <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3 space-y-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-sky-300">Nodo Selezionato: {selectedNode.id}</span>
+                  <input
+                    aria-label="Etichetta Nodo Selezionato"
+                    value={selectedNode.label ?? ''}
+                    onChange={(e) => {
+                      const nextLabel = e.target.value;
+                      setDraftGraph({
+                        ...graph,
+                        nodes: graph.nodes.map((n) =>
+                          n.id === selectedNode.id ? { ...n, label: nextLabel } : n
+                        ),
+                        pois: graph.pois.map((p) =>
+                          p.node_id === selectedNode.id ? { ...p, name: nextLabel || p.name } : p
+                        ),
+                      });
+                    }}
+                    placeholder="Nome nodo / POI"
+                    className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-white"
+                  />
+                  <select
+                    aria-label="Tipo Nodo Selezionato"
+                    value={selectedNode.kind}
+                    onChange={(e) => {
+                      const nextKind = e.target.value as WayfinderNode['kind'];
+                      const hadPoi = graph.pois.some((p) => p.node_id === selectedNode.id);
+                      const nextPois =
+                        nextKind === 'poi' && !hadPoi
+                          ? [
+                              ...graph.pois,
+                              {
+                                id: `poi-${selectedNode.id}`,
+                                node_id: selectedNode.id,
+                                floor_id: selectedNode.floor_id,
+                                name: selectedNode.label || selectedNode.id,
+                                category: 'custom',
+                              },
+                            ]
+                          : graph.pois;
+                      setDraftGraph({
+                        ...graph,
+                        nodes: graph.nodes.map((n) =>
+                          n.id === selectedNode.id ? { ...n, kind: nextKind } : n
+                        ),
+                        pois: nextPois,
+                      });
+                    }}
+                    className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-white"
+                  >
+                    <option value="corridor">Corridoio</option>
+                    <option value="poi">POI</option>
+                    <option value="kiosk">Kiosk</option>
+                    <option value="elevator">Ascensore</option>
+                    <option value="stairs">Scale</option>
+                  </select>
+                  <label className="flex items-center gap-1.5 text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={selectedNode.accessible}
+                      onChange={(e) => {
+                        const acc = e.target.checked;
+                        setDraftGraph({
+                          ...graph,
+                          nodes: graph.nodes.map((n) =>
+                            n.id === selectedNode.id ? { ...n, accessible: acc } : n
+                          ),
+                        });
+                      }}
+                      className="accent-sky-500"
+                    />
+                    PMR
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraftGraph({
+                        ...graph,
+                        nodes: graph.nodes.filter((n) => n.id !== selectedNode.id),
+                        edges: graph.edges.filter(
+                          (ed) => ed.from_node_id !== selectedNode.id && ed.to_node_id !== selectedNode.id
+                        ),
+                        pois: graph.pois.filter((p) => p.node_id !== selectedNode.id),
+                      });
+                      setSelectedNodeId(null);
+                      setStatusMsg(`Nodo ${selectedNode.id} eliminato.`);
+                    }}
+                    className="ml-auto px-2.5 py-1 rounded bg-rose-600/20 border border-rose-500/40 text-rose-300 font-semibold"
+                  >
+                    Elimina Nodo
+                  </button>
+                </div>
+                {(() => {
+                  const incidentEdges = graph.edges.filter(
+                    (ed) => ed.from_node_id === selectedNode.id || ed.to_node_id === selectedNode.id
+                  );
+                  if (incidentEdges.length === 0) return null;
+                  return (
+                    <div className="flex flex-wrap gap-1.5 pt-1 border-t border-slate-800/80">
+                      {incidentEdges.map((ed) => (
+                        <button
+                          key={ed.id}
+                          type="button"
+                          onClick={() =>
+                            setDraftGraph({
+                              ...graph,
+                              edges: graph.edges.filter((x) => x.id !== ed.id),
+                            })
+                          }
+                          className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-300 hover:border-rose-500/60 hover:text-rose-300"
+                        >
+                          Rimuovi Arco {ed.from_node_id} ↔ {ed.to_node_id} ({ed.distance_m}m) ×
+                        </button>
+                      ))}
+                    </div>
+                  );
+                })()}
               </div>
             )}
           </div>

@@ -54,6 +54,12 @@ export const TriggersIntegrationsView: React.FC = () => {
   const [intKind, setIntKind] = useState<'wordpress' | 'nextcloud' | 'caldav' | 'grafana' | 'home_assistant' | 'n8n'>('wordpress');
   const [intName, setIntName] = useState('Blog Aziendale');
   const [intUrl, setIntUrl] = useState('https://blog.example.local');
+  const [intUser, setIntUser] = useState('');
+  const [intPass, setIntPass] = useState('');
+  const [intDashboardUid, setIntDashboardUid] = useState('main');
+  const [intTheme, setIntTheme] = useState<'dark' | 'light'>('dark');
+  const [intRefresh, setIntRefresh] = useState('30s');
+  const [intDeviceId, setIntDeviceId] = useState('');
   const [feedback, setFeedback] = useState('');
 
   const loadAll = async () => {
@@ -130,7 +136,33 @@ export const TriggersIntegrationsView: React.FC = () => {
 
   const handleCreateIntegration = async (e: React.FormEvent) => {
     e.preventDefault();
-    await api.createIntegration({ kind: intKind, name: intName, base_url: intUrl });
+    const config: Record<string, unknown> = {};
+    if (intKind === 'nextcloud' || intKind === 'caldav') {
+      if (intUser.trim()) config.username = intUser.trim();
+      if (intPass) config.password = intPass;
+    } else if (intKind === 'grafana') {
+      config.dashboard_uid = intDashboardUid.trim() || 'main';
+      config.theme = intTheme;
+      config.refresh = intRefresh.trim() || '30s';
+    } else if (intKind === 'home_assistant') {
+      if (intUser.trim()) config.username = intUser.trim();
+      if (intPass) config.password = intPass;
+      if (intDeviceId.trim()) config.device_id = intDeviceId.trim();
+    } else if (intKind === 'n8n' && intPass.trim()) {
+      config.webhook_token = intPass.trim();
+    }
+    await api.createIntegration({ kind: intKind, name: intName, base_url: intUrl, config });
+    setFeedback(`Integrazione "${intName}" (${intKind}) aggiunta.`);
+    await loadAll();
+  };
+
+  const handleSyncToDataBound = async (item: IntegrationRecord) => {
+    try {
+      const res = await api.syncIntegrationToDataBound(item.id);
+      setFeedback(`Sincronizzati ${res.count} record in sorgente DataBound "${res.source.name}".`);
+    } catch (err) {
+      setFeedback(`Errore sync DataBound: ${(err as Error).message}`);
+    }
     await loadAll();
   };
 
@@ -356,37 +388,157 @@ export const TriggersIntegrationsView: React.FC = () => {
           <h3 className="font-semibold text-white flex items-center gap-2">
             <Plug className="w-4 h-4 text-emerald-400" /> Connettori Open-Source
           </h3>
-          <form onSubmit={handleCreateIntegration} className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-            <select
-              value={intKind}
-              onChange={(e) => setIntKind(e.target.value as typeof intKind)}
-              className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-sm text-white"
-            >
-              <option value="wordpress">WordPress REST</option>
-              <option value="nextcloud">Nextcloud WebDAV</option>
-              <option value="caldav">CalDAV / ICS</option>
-              <option value="grafana">Grafana Kiosk</option>
-              <option value="home_assistant">Home Assistant MQTT</option>
-              <option value="n8n">n8n / Node-RED</option>
-            </select>
-            <input value={intName} onChange={(e) => setIntName(e.target.value)} className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-sm text-white" />
-            <input value={intUrl} onChange={(e) => setIntUrl(e.target.value)} className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-sm text-white" />
-            <button type="submit" className="bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg px-3 py-1.5 text-sm font-medium">
-              Aggiungi
-            </button>
+          <form onSubmit={handleCreateIntegration} className="space-y-2">
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+              <select
+                aria-label="Tipo Integrazione"
+                value={intKind}
+                onChange={(e) => setIntKind(e.target.value as typeof intKind)}
+                className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-sm text-white"
+              >
+                <option value="wordpress">WordPress REST</option>
+                <option value="nextcloud">Nextcloud WebDAV</option>
+                <option value="caldav">CalDAV / ICS</option>
+                <option value="grafana">Grafana Kiosk</option>
+                <option value="home_assistant">Home Assistant MQTT</option>
+                <option value="n8n">n8n / Node-RED</option>
+              </select>
+              <input value={intName} onChange={(e) => setIntName(e.target.value)} className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-sm text-white" />
+              <input value={intUrl} onChange={(e) => setIntUrl(e.target.value)} className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-sm text-white" />
+              <button type="submit" className="bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg px-3 py-1.5 text-sm font-medium">
+                Aggiungi
+              </button>
+            </div>
+            {(intKind === 'nextcloud' || intKind === 'caldav') && (
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <input
+                  aria-label="Username Connettore"
+                  value={intUser}
+                  onChange={(e) => setIntUser(e.target.value)}
+                  placeholder="Username / App User"
+                  className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white"
+                />
+                <input
+                  aria-label="Password Connettore"
+                  type="password"
+                  value={intPass}
+                  onChange={(e) => setIntPass(e.target.value)}
+                  placeholder="Password / App Token"
+                  className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white"
+                />
+              </div>
+            )}
+            {intKind === 'grafana' && (
+              <div className="grid grid-cols-3 gap-2 text-xs">
+                <input
+                  aria-label="Grafana Dashboard UID"
+                  value={intDashboardUid}
+                  onChange={(e) => setIntDashboardUid(e.target.value)}
+                  placeholder="Dashboard UID"
+                  className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white"
+                />
+                <select
+                  aria-label="Grafana Theme"
+                  value={intTheme}
+                  onChange={(e) => setIntTheme(e.target.value as 'dark' | 'light')}
+                  className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white"
+                >
+                  <option value="dark">Tema Dark</option>
+                  <option value="light">Tema Light</option>
+                </select>
+                <input
+                  aria-label="Grafana Refresh"
+                  value={intRefresh}
+                  onChange={(e) => setIntRefresh(e.target.value)}
+                  placeholder="Refresh (es. 30s)"
+                  className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white"
+                />
+              </div>
+            )}
+            {intKind === 'home_assistant' && (
+              <div className="grid grid-cols-3 gap-2 text-xs">
+                <input
+                  aria-label="MQTT Username"
+                  value={intUser}
+                  onChange={(e) => setIntUser(e.target.value)}
+                  placeholder="MQTT Username"
+                  className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white"
+                />
+                <input
+                  aria-label="MQTT Password"
+                  type="password"
+                  value={intPass}
+                  onChange={(e) => setIntPass(e.target.value)}
+                  placeholder="MQTT Password"
+                  className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white"
+                />
+                <input
+                  aria-label="HA Device ID"
+                  value={intDeviceId}
+                  onChange={(e) => setIntDeviceId(e.target.value)}
+                  placeholder="Device ID Target"
+                  className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white"
+                />
+              </div>
+            )}
+            {intKind === 'n8n' && (
+              <div className="text-xs">
+                <input
+                  aria-label="n8n Token Webhook"
+                  value={intPass}
+                  onChange={(e) => setIntPass(e.target.value)}
+                  placeholder="Bearer / API Token (opzionale)"
+                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white"
+                />
+              </div>
+            )}
           </form>
           <div className="space-y-2 max-h-48 overflow-auto">
             {integrations.map((item) => (
-              <div key={item.id} className="flex items-center justify-between p-2.5 rounded-lg bg-slate-950 border border-slate-800 text-xs">
-                <div>
-                  <div className="font-semibold text-white">{item.name} · <span className="uppercase text-emerald-400">{item.kind}</span></div>
-                  <div className="text-slate-400">{item.base_url} · Stato: {item.last_status}</div>
+              <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-950 border border-slate-800 text-xs">
+                <div className="min-w-0">
+                  <div className="font-semibold text-white flex items-center gap-1.5">
+                    <span>{item.name}</span>
+                    <span className="uppercase text-emerald-400">{item.kind}</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                        item.last_status === 'ok'
+                          ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                          : item.last_status === 'error'
+                          ? 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
+                          : 'bg-slate-800 text-slate-300 border border-slate-700'
+                      }`}
+                    >
+                      {item.last_status || 'pending'}
+                    </span>
+                  </div>
+                  <div className="text-slate-400 truncate">
+                    {item.base_url}
+                    {item.last_error ? ` · Errore: ${item.last_error}` : ''}
+                  </div>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <button onClick={() => void handleTestIntegration(item.id)} className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => void handleTestIntegration(item.id)}
+                    className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center gap-1"
+                  >
                     <RefreshCw className="w-3 h-3" /> Test
                   </button>
-                  <button onClick={() => void api.deleteIntegration(item.id).then(loadAll)} className="text-slate-400 hover:text-rose-400 p-1">
+                  {['wordpress', 'caldav', 'nextcloud', 'grafana'].includes(item.kind) && (
+                    <button
+                      type="button"
+                      onClick={() => void handleSyncToDataBound(item)}
+                      className="px-2 py-1 rounded bg-indigo-600/20 border border-indigo-500/40 hover:bg-indigo-600/30 text-indigo-300 font-semibold"
+                    >
+                      Importa in DataBound
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void api.deleteIntegration(item.id).then(loadAll)}
+                    className="text-slate-400 hover:text-rose-400 p-1"
+                  >
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>

@@ -381,6 +381,22 @@ export const api = {
     if (meta.release_notes) fd.append('release_notes', meta.release_notes);
     return request<OTARelease>('/api/v1/ota/releases', { method: 'POST', body: fd });
   },
+  rolloutOTARelease: (id: string, deviceIds?: string[]) =>
+    request<{
+      release_id: string;
+      version: string;
+      channel: string;
+      targeted_count: number;
+      dispatched_count: number;
+    }>(`/api/v1/ota/releases/${id}/rollout`, {
+      method: 'POST',
+      body: JSON.stringify(deviceIds && deviceIds.length > 0 ? { device_ids: deviceIds } : {}),
+    }),
+  promoteOTARelease: (id: string, channel?: string) =>
+    request<OTARelease>(`/api/v1/ota/releases/${id}/promote`, {
+      method: 'POST',
+      body: JSON.stringify(channel ? { channel } : {}),
+    }),
   deleteOTARelease: (id: string) => request<void>(`/api/v1/ota/releases/${id}`, { method: 'DELETE' }),
 
   // Phase 3: Wayfinder, Triggers, CAP 1.2, Integrations, Bandwidth Policy
@@ -435,6 +451,11 @@ export const api = {
     request<import('./types').IntegrationRecord>('/api/v1/integrations', { method: 'POST', body: JSON.stringify(body) }),
   deleteIntegration: (id: string) => request<void>(`/api/v1/integrations/${id}`, { method: 'DELETE' }),
   testIntegration: (id: string) => request<{ status: string; result?: unknown; error?: string }>(`/api/v1/integrations/${id}/test`, { method: 'POST', body: '{}' }),
+  syncIntegrationToDataBound: (id: string) =>
+    request<{ source: import('./types').DataBoundSourceRecord; count: number }>(
+      `/api/v1/integrations/${id}/sync-databound`,
+      { method: 'POST', body: '{}' }
+    ),
 
   getBandwidthPolicy: () => request<import('./types').BandwidthPolicy>('/api/v1/bandwidth/policy'),
   updateBandwidthPolicy: (pol: import('./types').BandwidthPolicy) =>
@@ -467,6 +488,28 @@ export const api = {
   createSsoProvider: (body: { kind: string; name: string; config?: Record<string, unknown> }) =>
     request<import('./types').SSOProviderRecord>('/api/v1/enterprise/sso/providers', { method: 'POST', body: JSON.stringify(body) }),
   deleteSsoProvider: (id: string) => request<void>(`/api/v1/enterprise/sso/providers/${id}`, { method: 'DELETE' }),
+  startOidcLogin: (providerId: string) =>
+    request<{ authorize_url: string; state: string; code_verifier: string }>(
+      `/api/v1/auth/sso/oidc/${encodeURIComponent(providerId)}/start`
+    ),
+  completeOidcCallback: (
+    providerId: string,
+    payload: { code: string; state: string; code_verifier: string }
+  ) =>
+    request<{ token: string; user: User }>(
+      `/api/v1/auth/sso/oidc/${encodeURIComponent(providerId)}/callback`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  loginWithLdap: (providerId: string, payload: { username: string; password: string }) =>
+    request<{ token: string; user: User }>(
+      `/api/v1/auth/sso/ldap/${encodeURIComponent(providerId)}/login`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  loginWithSaml: (providerId: string, samlResponse: string) =>
+    request<{ token: string; user: User }>(
+      `/api/v1/auth/sso/saml/${encodeURIComponent(providerId)}/acs`,
+      { method: 'POST', body: JSON.stringify({ saml_response: samlResponse }) }
+    ),
 
   getEdgeAiSummary: () => request<import('./types').EdgeAISummary>('/api/v1/analytics/edge-ai'),
 

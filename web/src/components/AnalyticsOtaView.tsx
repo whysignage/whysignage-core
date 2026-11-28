@@ -34,6 +34,7 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
   const [version, setVersion] = useState('0.2.0');
   const [osType, setOsType] = useState('linux');
   const [arch, setArch] = useState('amd64');
+  const [releaseNotes, setReleaseNotes] = useState('');
   const [filterDeviceId, setFilterDeviceId] = useState('');
   const [filterMediaId, setFilterMediaId] = useState('');
   const [filterFrom, setFilterFrom] = useState('');
@@ -100,9 +101,29 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
 
   const handleUploadOTA = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
-    await api.uploadOTARelease(files[0], { channel, version, os_type: osType, arch });
+    await api.uploadOTARelease(files[0], {
+      channel,
+      version,
+      os_type: osType,
+      arch,
+      release_notes: releaseNotes.trim() || undefined,
+    });
+    setReleaseNotes('');
     await onRefresh();
     onNotify(`Rilascio OTA ${version} (${channel}) firmato Ed25519!`);
+  };
+
+  const handleRolloutOTA = async (rel: OTARelease) => {
+    const res = await api.rolloutOTARelease(rel.id);
+    onNotify(
+      `Rollout v${res.version} (${res.channel}): inviato a ${res.dispatched_count}/${res.targeted_count} display compatibili.`
+    );
+  };
+
+  const handlePromoteOTA = async (rel: OTARelease, targetChannel: string) => {
+    await api.promoteOTARelease(rel.id, targetChannel);
+    await onRefresh();
+    onNotify(`Release v${rel.version} impostata come attiva su canale ${targetChannel}.`);
   };
 
   return (
@@ -368,29 +389,74 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
           </label>
         </div>
 
+        <input
+          aria-label="Note rilascio OTA"
+          value={releaseNotes}
+          onChange={(e) => setReleaseNotes(e.target.value)}
+          placeholder="Note di rilascio (es. Fix HDMI-CEC standby e patch sicurezza)"
+          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
+        />
+
         <div className="space-y-2">
           {otaReleases.map((rel) => (
             <div
               key={rel.id}
-              className="flex items-center justify-between rounded-lg bg-slate-950/70 px-3 py-2 text-xs"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-950/70 px-3 py-2 text-xs"
             >
-              <div>
-                <span className="font-semibold text-white">
-                  v{rel.version} ({rel.channel})
-                </span>
-                <span className="ml-2 text-slate-400">
-                  {rel.os_type}/{rel.arch} • SHA-256: {rel.binary_sha256.slice(0, 12)}...
-                </span>
+              <div className="space-y-0.5 min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-white">
+                    v{rel.version} ({rel.channel})
+                  </span>
+                  <span className="text-slate-400">
+                    {rel.os_type}/{rel.arch} • {(rel.size_bytes / (1024 * 1024)).toFixed(2)} MB • SHA-256: {rel.binary_sha256.slice(0, 12)}...
+                  </span>
+                  {rel.signature_b64 && (
+                    <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                      Ed25519
+                    </span>
+                  )}
+                </div>
+                {rel.release_notes && (
+                  <div className="text-[11px] text-slate-400 truncate">{rel.release_notes}</div>
+                )}
               </div>
-              <button
-                onClick={async () => {
-                  await api.deleteOTARelease(rel.id);
-                  await onRefresh();
-                }}
-                className="text-rose-400"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleRolloutOTA(rel)}
+                  className="rounded bg-indigo-600 hover:bg-indigo-500 px-2.5 py-1 text-[11px] font-semibold text-white"
+                >
+                  Distribuisci
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handlePromoteOTA(rel, rel.channel)}
+                  className="rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2 py-1 text-[11px] font-semibold text-slate-200"
+                >
+                  Attiva / Rollback
+                </button>
+                {rel.channel !== 'stable' && (
+                  <button
+                    type="button"
+                    onClick={() => void handlePromoteOTA(rel, 'stable')}
+                    className="rounded bg-emerald-600/20 border border-emerald-500/40 hover:bg-emerald-600/30 px-2 py-1 text-[11px] font-semibold text-emerald-300"
+                  >
+                    Promuovi a Stable
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await api.deleteOTARelease(rel.id);
+                    await onRefresh();
+                  }}
+                  className="text-rose-400 p-1"
+                  title="Elimina release OTA"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
           ))}
         </div>

@@ -145,6 +145,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
   const [groupPasswordDrafts, setGroupPasswordDrafts] = useState<Record<string, string>>({});
   const [deviceKioskPasswordDraft, setDeviceKioskPasswordDraft] = useState('');
   const [clearDeviceKioskPassword, setClearDeviceKioskPassword] = useState(false);
+  const [otaChannelDraft, setOtaChannelDraft] = useState<'stable' | 'beta' | 'canary'>('stable');
   const [pendingTemplateAssign, setPendingTemplateAssign] = useState<{
     device: Device;
     templateId: string;
@@ -731,6 +732,11 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                             });
                             setDeviceKioskPasswordDraft('');
                             setClearDeviceKioskPassword(false);
+                            setOtaChannelDraft(
+                              d.ota_channel === 'beta' || d.ota_channel === 'canary'
+                                ? d.ota_channel
+                                : 'stable'
+                            );
                             setEditingCfgDeviceId(d.id);
                           }}
                           className="inline-flex items-center gap-1 rounded-lg border border-sky-500/30 bg-sky-500/10 hover:bg-sky-500/20 px-2.5 py-1.5 text-xs font-semibold text-sky-300"
@@ -882,6 +888,33 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                             placeholder="pool.ntp.org"
                             value={cfgDraft.ntp_server ?? ''}
                             onChange={(e) => setCfgDraft({ ...cfgDraft, ntp_server: e.target.value })}
+                            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white font-mono"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="text-slate-400">Canale OTA Display</span>
+                          <select
+                            aria-label="Canale OTA Display"
+                            value={otaChannelDraft}
+                            onChange={(e) =>
+                              setOtaChannelDraft(e.target.value as 'stable' | 'beta' | 'canary')
+                            }
+                            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+                          >
+                            <option value="stable">Stable</option>
+                            <option value="beta">Beta</option>
+                            <option value="canary">Canary</option>
+                          </select>
+                        </label>
+                        <label className="block">
+                          <span className="text-slate-400">LAN Edge Cache Proxy URL</span>
+                          <input
+                            aria-label="LAN Edge Cache Proxy URL"
+                            placeholder="http://192.168.1.10:8095"
+                            value={cfgDraft.edge_cache_url ?? ''}
+                            onChange={(e) =>
+                              setCfgDraft({ ...cfgDraft, edge_cache_url: e.target.value })
+                            }
                             className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white font-mono"
                           />
                         </label>
@@ -1250,12 +1283,18 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                 ...(cfgDraft.emergency_arrow_direction !== undefined
                                   ? { emergency_arrow_direction: cfgDraft.emergency_arrow_direction }
                                   : {}),
+                                ...(cfgDraft.edge_cache_url !== undefined
+                                  ? { edge_cache_url: cfgDraft.edge_cache_url }
+                                  : {}),
                                 ...(clearDeviceKioskPassword
                                   ? { kiosk_unlock_password: '' }
                                   : deviceKioskPasswordDraft.length > 0
                                     ? { kiosk_unlock_password: deviceKioskPasswordDraft }
                                     : {}),
                               });
+                              if ((d.ota_channel || 'stable') !== otaChannelDraft) {
+                                await api.updateDeviceLocation(d.id, { ota_channel: otaChannelDraft });
+                              }
                               await api.updateDevicePowerSchedule(d.id, powerDraft);
                               setDeviceKioskPasswordDraft('');
                               setClearDeviceKioskPassword(false);

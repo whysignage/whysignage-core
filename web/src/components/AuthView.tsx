@@ -19,12 +19,117 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
   const [busy, setBusy] = useState(false);
   const [branding, setBranding] = useState<TenantBranding | null>(null);
   const [ssoProviders, setSsoProviders] = useState<PublicSSOProvider[]>([]);
+  const [activeSsoPanel, setActiveSsoPanel] = useState<{
+    id: string;
+    kind: 'ldap' | 'saml';
+    name: string;
+  } | null>(null);
+  const [ldapUser, setLdapUser] = useState('');
+  const [ldapPass, setLdapPass] = useState('');
+  const [samlResponse, setSamlResponse] = useState('');
 
   useEffect(() => {
     const host = typeof window !== 'undefined' ? window.location.hostname : '';
     api.getPublicBranding(host).then(setBranding).catch(() => {});
     api.listPublicSsoProviders().then(setSsoProviders).catch(() => {});
+
+    if (typeof window !== 'undefined') {
+      const qs = new URLSearchParams(window.location.search);
+      const code = qs.get('code');
+      const state = qs.get('state');
+      const pendingRaw = sessionStorage.getItem('whysignage_oidc_pending');
+      if (code && state && pendingRaw) {
+        try {
+          const pending = JSON.parse(pendingRaw) as {
+            providerId: string;
+            state: string;
+            codeVerifier: string;
+          };
+          if (pending.providerId && pending.state === state) {
+            setBusy(true);
+            api
+              .completeOidcCallback(pending.providerId, {
+                code,
+                state,
+                code_verifier: pending.codeVerifier,
+              })
+              .then((res) => {
+                sessionStorage.removeItem('whysignage_oidc_pending');
+                window.history.replaceState({}, document.title, window.location.pathname);
+                setStoredToken(res.token);
+                onAuthenticated();
+              })
+              .catch((err) => {
+                setError(err instanceof Error ? err.message : 'Callback OIDC fallita');
+              })
+              .finally(() => setBusy(false));
+          }
+        } catch {
+          sessionStorage.removeItem('whysignage_oidc_pending');
+        }
+      }
+    }
   }, []);
+
+  const handleOidcClick = async (prov: PublicSSOProvider) => {
+    setError('');
+    setBusy(true);
+    try {
+      const res = await api.startOidcLogin(prov.id);
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.setItem(
+          'whysignage_oidc_pending',
+          JSON.stringify({
+            providerId: prov.id,
+            state: res.state,
+            codeVerifier: res.code_verifier,
+          })
+        );
+      }
+      if (res.authorize_url && typeof window !== 'undefined') {
+        window.location.assign(res.authorize_url);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Avvio OIDC fallito');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleLdapSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeSsoPanel || activeSsoPanel.kind !== 'ldap') return;
+    setError('');
+    setBusy(true);
+    try {
+      const res = await api.loginWithLdap(activeSsoPanel.id, {
+        username: ldapUser.trim(),
+        password: ldapPass,
+      });
+      setStoredToken(res.token);
+      onAuthenticated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Autenticazione LDAP fallita');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSamlSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeSsoPanel || activeSsoPanel.kind !== 'saml') return;
+    setError('');
+    setBusy(true);
+    try {
+      const res = await api.loginWithSaml(activeSsoPanel.id, samlResponse.trim());
+      setStoredToken(res.token);
+      onAuthenticated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Verifica SAML fallita');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -197,16 +302,90 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
         {!needsSetup && ssoProviders.length > 0 && (
           <div className="mt-6 pt-5 border-t border-slate-800 space-y-2.5">
             <div className="text-xs text-slate-400 text-center">Enterprise Single Sign-On</div>
-            {ssoProviders.map((prov) => (
-              <a
-                key={prov.id}
-                href={`/api/v1/auth/sso/oidc/${encodeURIComponent(prov.id)}/start`}
-                className="w-full flex items-center justify-center gap-2 rounded-lg border border-slate-700 bg-[var(--ws-recessed)] hover:border-blue-500 px-3 py-2 text-xs font-medium text-slate-200 transition-colors"
+            {ssoProviders.map((prov) => {
+              const kind = prov.kind.toLowerCase();
+              return (
+                <button
+                  key={prov.id}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    if (kind === 'oidc') {
+                      void handleOidcClick(prov);
+                    } else if (kind === 'ldap' || kind === 'saml') {
+                      setActiveSsoPanel((cur) =>
+                        cur?.id === prov.id ? null : { id: prov.id, kind, name: prov.name }
+                      );
+                    }
+                  }}
+                  className="w-full flex items-center justify-center gap-2 rounded-lg border border-slate-700 bg-[var(--ws-recessed)] hover:border-blue-500 px-3 py-2 text-xs font-medium text-slate-200 transition-colors"
+                >
+                  <KeyRound className="w-3.5 h-3.5 text-blue-400" />
+                  Accedi con {prov.name} ({prov.kind.toUpperCase()})
+                </button>
+              );
+            })}
+
+            {activeSsoPanel?.kind === 'ldap' && (
+              <form
+                onSubmit={handleLdapSubmit}
+                className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2 text-xs"
               >
-                <KeyRound className="w-3.5 h-3.5 text-blue-400" />
-                Accedi con {prov.name} ({prov.kind.toUpperCase()})
-              </a>
-            ))}
+                <div className="font-semibold text-white">Login LDAP — {activeSsoPanel.name}</div>
+                <input
+                  aria-label="Username LDAP"
+                  required
+                  value={ldapUser}
+                  onChange={(e) => setLdapUser(e.target.value)}
+                  placeholder="uid / username aziendale"
+                  className="w-full rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-3 py-1.5 text-white"
+                />
+                <input
+                  aria-label="Password LDAP"
+                  type="password"
+                  required
+                  value={ldapPass}
+                  onChange={(e) => setLdapPass(e.target.value)}
+                  placeholder="Password LDAP"
+                  className="w-full rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-3 py-1.5 text-white"
+                />
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="w-full rounded-lg bg-indigo-600 hover:bg-indigo-500 py-1.5 font-semibold text-white"
+                >
+                  Accedi con LDAP
+                </button>
+              </form>
+            )}
+
+            {activeSsoPanel?.kind === 'saml' && (
+              <form
+                onSubmit={handleSamlSubmit}
+                className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2 text-xs"
+              >
+                <div className="font-semibold text-white">Asserzione SAML 2.0 — {activeSsoPanel.name}</div>
+                <div className="font-mono text-[11px] text-slate-400">
+                  ACS: /api/v1/auth/sso/saml/{activeSsoPanel.id}/acs
+                </div>
+                <textarea
+                  aria-label="SAMLResponse XML/Base64"
+                  rows={3}
+                  required
+                  value={samlResponse}
+                  onChange={(e) => setSamlResponse(e.target.value)}
+                  placeholder="Incolla SAMLResponse (XML o Base64)"
+                  className="w-full rounded-lg border border-slate-700 bg-[var(--ws-recessed)] p-2 font-mono text-white"
+                />
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="w-full rounded-lg bg-amber-600 hover:bg-amber-500 py-1.5 font-semibold text-white"
+                >
+                  Verifica Asserzione SAML
+                </button>
+              </form>
+            )}
           </div>
         )}
       </div>

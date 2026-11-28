@@ -1777,6 +1777,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 			LetterboxColor:          devCfg.LetterboxColor,
 			KioskUnlockPasswordHash: effectiveKioskHash,
 			EmergencyArrowDirection: devCfg.EmergencyArrowDirection,
+			EdgeCacheURL:            devCfg.EdgeCacheURL,
 		}
 	}
 

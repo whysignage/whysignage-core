@@ -365,6 +365,8 @@ export interface WayfinderFloor {
   id: string;
   level: number;
   label: string;
+  svg_asset_sha256?: string;
+  svg_data?: string;
   width_m: number;
   height_m: number;
 }
@@ -656,6 +658,7 @@ export interface DeviceConfig {
   letterbox_color?: string;
   kiosk_password_set?: boolean;
   emergency_arrow_direction?: EmergencyArrowDirection;
+  edge_cache_url?: string;
   updated_at?: string;
 }
 

@@ -18,6 +18,7 @@ type Floor struct {
 	Level          int     `json:"level"`
 	Label          string  `json:"label"`
 	SVGAssetSHA256 string  `json:"svg_asset_sha256,omitempty"`
+	SVGData        string  `json:"svg_data,omitempty"`
 	WidthM         float64 `json:"width_m"`
 	HeightM        float64 `json:"height_m"`
 }

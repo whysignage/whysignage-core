@@ -1,12 +1,14 @@
 package api
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -50,6 +52,7 @@ func (s *Server) registerPhase3Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/integrations", s.requirePermission(rbac.PermPluginsManage, s.handleCreateIntegration))
 	mux.HandleFunc("DELETE /api/v1/integrations/{id}", s.requirePermission(rbac.PermPluginsManage, s.handleDeleteIntegration))
 	mux.HandleFunc("POST /api/v1/integrations/{id}/test", s.requirePermission(rbac.PermPluginsManage, s.handleTestIntegration))
+	mux.HandleFunc("POST /api/v1/integrations/{id}/sync-databound", s.requirePermission(rbac.PermPluginsManage, s.handleSyncIntegrationToDataBound))
 
 	// Power Schedule & Bandwidth Policy
 	mux.HandleFunc("GET /api/v1/devices/{id}/power-schedule", s.requirePermission(rbac.PermDevicesRead, s.handleGetDevicePowerSchedule))
@@ -75,6 +78,45 @@ func (s *Server) handleListWayfinderBuildings(w http.ResponseWriter, r *http.Req
 	writeJSON(w, http.StatusOK, list)
 }
 
+var (
+	svgDangerousTagsRe  = regexp.MustCompile(`(?is)<\s*(script|iframe|object|embed)\b[^>]*>.*?<\s*/\s*(script|iframe|object|embed)\s*>|<\s*(script|iframe|object|embed)\b[^>]*/>`)
+	svgEventAttrRe      = regexp.MustCompile(`(?is)\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)`)
+	svgJavascriptURIRe  = regexp.MustCompile(`(?is)javascript\s*:`)
+)
+
+func sanitizeFloorSVG(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || len(trimmed) > 524288 {
+		return ""
+	}
+	const b64Prefix = "data:image/svg+xml;base64,"
+	isDataURI := strings.HasPrefix(strings.ToLower(trimmed), b64Prefix)
+	xmlStr := trimmed
+	if isDataURI {
+		decoded, err := base64.StdEncoding.DecodeString(trimmed[len(b64Prefix):])
+		if err != nil {
+			return ""
+		}
+		xmlStr = string(decoded)
+	}
+	if !strings.Contains(strings.ToLower(xmlStr), "<svg") {
+		return ""
+	}
+	cleaned := svgDangerousTagsRe.ReplaceAllString(xmlStr, "")
+	cleaned = svgEventAttrRe.ReplaceAllString(cleaned, "")
+	cleaned = svgJavascriptURIRe.ReplaceAllString(cleaned, "blocked:")
+	if isDataURI {
+		return b64Prefix + base64.StdEncoding.EncodeToString([]byte(cleaned))
+	}
+	return cleaned
+}
+
+func sanitizeBuildingFloors(graph *wayfinder.Building) {
+	for i := range graph.Floors {
+		graph.Floors[i].SVGData = sanitizeFloorSVG(graph.Floors[i].SVGData)
+	}
+}
+
 func (s *Server) handleSaveWayfinderBuilding(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	var graph wayfinder.Building
@@ -86,6 +128,7 @@ func (s *Server) handleSaveWayfinderBuilding(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "name, floors, and nodes required")
 		return
 	}
+	sanitizeBuildingFloors(&graph)
 	rec := &db.WayfinderBuildingRecord{
 		ID:            graph.ID,
 		WorkspaceID:   claims.WorkspaceID,
@@ -129,6 +172,7 @@ func (s *Server) handleUpdateWayfinderBuilding(w http.ResponseWriter, r *http.Re
 		return
 	}
 	graph.ID = r.PathValue("id")
+	sanitizeBuildingFloors(&graph)
 	rec := &db.WayfinderBuildingRecord{
 		ID:            graph.ID,
 		WorkspaceID:   claims.WorkspaceID,
@@ -241,6 +285,11 @@ func (s *Server) handleWayfinderPWA(w http.ResponseWriter, r *http.Request) {
     button{background:#2563eb;border:none;font-weight:600;cursor:pointer}
     ol{padding-inline-start:20px;line-height:1.6}
     .badge{display:inline-block;padding:2px 8px;border-radius:999px;background:#0ea5e9;font-size:12px;margin-inline-end:6px}
+    .map-wrap{position:relative;width:100%%;aspect-ratio:16/10;background:#020617;border:1px solid #334155;border-radius:10px;overflow:hidden;margin-top:10px}
+    .map-wrap img,.map-wrap svg{position:absolute;inset:0;width:100%%;height:100%%;object-fit:contain}
+    .floor-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+    .floor-tab{width:auto;padding:6px 10px;margin-top:0;font-size:12px;background:#0f172a;border:1px solid #475569}
+    .floor-tab.active{background:#0284c7;border-color:#38bdf8}
   </style>
 </head>
 <body>
@@ -260,6 +309,11 @@ func (s *Server) handleWayfinderPWA(w http.ResponseWriter, r *http.Request) {
       <input type="checkbox" id="accChk" style="width:auto" %s /> <span id="lblAcc">Percorso accessibile PMR / ascensori</span>
     </label>
     <button id="btnCompute" onclick="computeRoute()">Calcola Percorso</button>
+    <div id="floorTabs" class="floor-tabs"></div>
+    <div id="mapWrap" class="map-wrap">
+      <img id="floorImg" alt="" style="display:none;opacity:0.72" />
+      <svg id="routeOverlay" viewBox="0 0 60 40" preserveAspectRatio="none"></svg>
+    </div>
   </div>
   <div id="result" class="card">Seleziona partenza e destinazione.</div>
   <script>
@@ -270,10 +324,63 @@ func (s *Server) handleWayfinderPWA(w http.ResponseWriter, r *http.Request) {
       ar: { from: 'نقطة البداية:', to: 'الوجهة:', acc: 'مسار ميسر لذوي الهمم', btn: 'حساب المسار', empty: 'اختر نقطة البداية والوجهة.', dist: 'المسافة:', err: 'لا يوجد مسار متاح' }
     };
     let activeLocale = %q;
+    let activeFloorId = (building.floors && building.floors[0] && building.floors[0].id) || '';
+    let lastRouteNodes = [];
     const locSel = document.getElementById('locSel');
     const fromSel = document.getElementById('fromSel');
     const toSel = document.getElementById('toSel');
     locSel.value = activeLocale;
+
+    function renderFloorMap() {
+      const floor = (building.floors || []).find(f => f.id === activeFloorId) || (building.floors || [])[0];
+      if (!floor) return;
+      const tabsEl = document.getElementById('floorTabs');
+      tabsEl.innerHTML = '';
+      for (const f of (building.floors || [])) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'floor-tab' + (f.id === floor.id ? ' active' : '');
+        b.textContent = f.label || f.id;
+        b.onclick = () => { activeFloorId = f.id; renderFloorMap(); };
+        tabsEl.appendChild(b);
+      }
+      const imgEl = document.getElementById('floorImg');
+      if (floor.svg_data) {
+        const src = floor.svg_data.trim().startsWith('data:')
+          ? floor.svg_data
+          : 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(floor.svg_data);
+        imgEl.src = src;
+        imgEl.style.display = 'block';
+      } else {
+        imgEl.style.display = 'none';
+      }
+      const svgEl = document.getElementById('routeOverlay');
+      svgEl.setAttribute('viewBox', '0 0 ' + (floor.width_m || 60) + ' ' + (floor.height_m || 40));
+      const nodesMap = new Map((building.nodes || []).map(n => [n.id, n]));
+      const routeSet = new Set(lastRouteNodes);
+      const ns = 'http://www.w3.org/2000/svg';
+      svgEl.innerHTML = '';
+      for (const e of (building.edges || [])) {
+        const u = nodesMap.get(e.from_node_id);
+        const v = nodesMap.get(e.to_node_id);
+        if (!u || !v || u.floor_id !== floor.id || v.floor_id !== floor.id) continue;
+        const onRoute = routeSet.has(u.id) && routeSet.has(v.id);
+        const ln = document.createElementNS(ns, 'line');
+        ln.setAttribute('x1', u.x); ln.setAttribute('y1', u.y);
+        ln.setAttribute('x2', v.x); ln.setAttribute('y2', v.y);
+        ln.setAttribute('stroke', onRoute ? '#38bdf8' : '#475569');
+        ln.setAttribute('stroke-width', onRoute ? '0.9' : '0.4');
+        svgEl.appendChild(ln);
+      }
+      for (const n of (building.nodes || [])) {
+        if (n.floor_id !== floor.id) continue;
+        const c = document.createElementNS(ns, 'circle');
+        c.setAttribute('cx', n.x); c.setAttribute('cy', n.y);
+        c.setAttribute('r', routeSet.has(n.id) ? '1.3' : '0.95');
+        c.setAttribute('fill', n.kind === 'kiosk' ? '#22c55e' : n.kind === 'elevator' ? '#a855f7' : '#38bdf8');
+        svgEl.appendChild(c);
+      }
+    }
 
     function populateSelectors() {
       const prevFrom = fromSel.value;
@@ -302,6 +409,7 @@ func (s *Server) handleWayfinderPWA(w http.ResponseWriter, r *http.Request) {
       document.getElementById('btnCompute').textContent = dict.btn;
       document.getElementById('result').textContent = dict.empty;
       populateSelectors();
+      renderFloorMap();
     }
 
     locSel.addEventListener('change', () => {
@@ -322,6 +430,11 @@ func (s *Server) handleWayfinderPWA(w http.ResponseWriter, r *http.Request) {
       const data = await resp.json();
       const box = document.getElementById('result');
       if (!resp.ok) { box.textContent = data.error || dict.err; return; }
+      lastRouteNodes = data.node_ids || [];
+      if (data.floors_traversed && data.floors_traversed.length > 0) {
+        activeFloorId = data.floors_traversed[0];
+      }
+      renderFloorMap();
       box.innerHTML = '<strong>' + dict.dist + ' ' + data.total_distance_m + 'm (~' + data.estimated_walk_sec + 's)</strong><ol>' +
         data.steps.map(s => '<li>' + s.instruction + '</li>').join('') + '</ol>';
     }
@@ -749,6 +862,134 @@ func (s *Server) handleTestIntegration(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.repo.UpdateIntegrationSyncStatus(r.Context(), rec.ID, "ok", "")
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "result": result})
+}
+
+func (s *Server) handleSyncIntegrationToDataBound(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	rec, err := s.repo.GetIntegration(r.Context(), r.PathValue("id"))
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "integration not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if rec.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+
+	strCfg := func(k string) string {
+		if v, ok := rec.Config[k].(string); ok {
+			return v
+		}
+		return ""
+	}
+
+	var rows []map[string]any
+	var syncErr error
+	switch rec.Kind {
+	case "wordpress":
+		posts, err := integrations.FetchWordPressPosts(r.Context(), nil, rec.BaseURL, 20)
+		syncErr = err
+		for _, p := range posts {
+			rows = append(rows, map[string]any{
+				"title":   p.Title,
+				"excerpt": p.Excerpt,
+				"date":    p.Date,
+				"link":    p.Link,
+			})
+		}
+	case "caldav":
+		events, err := integrations.FetchCalDAVEvents(r.Context(), nil, rec.BaseURL, strCfg("username"), strCfg("password"))
+		syncErr = err
+		for _, ev := range events {
+			rows = append(rows, map[string]any{
+				"summary":  ev.Summary,
+				"start":    ev.Start,
+				"end":      ev.End,
+				"location": ev.Location,
+			})
+		}
+	case "nextcloud":
+		files, err := integrations.ListNextcloudWebDAV(r.Context(), nil, rec.BaseURL, strCfg("username"), strCfg("password"))
+		syncErr = err
+		for _, f := range files {
+			rows = append(rows, map[string]any{
+				"href":           f.Href,
+				"content_type":   f.ContentType,
+				"content_length": f.ContentLength,
+				"etag":           f.ETag,
+			})
+		}
+	case "grafana":
+		uid := strCfg("dashboard_uid")
+		if uid == "" {
+			uid = "main"
+		}
+		var kioskURL string
+		kioskURL, syncErr = integrations.BuildGrafanaKioskURL(rec.BaseURL, uid, strCfg("theme"), strCfg("refresh"))
+		if syncErr == nil {
+			rows = append(rows, map[string]any{
+				"name":      rec.Name,
+				"kiosk_url": kioskURL,
+			})
+		}
+	default:
+		writeError(w, http.StatusBadRequest, "integration kind does not support databound sync")
+		return
+	}
+
+	if syncErr != nil {
+		_ = s.repo.UpdateIntegrationSyncStatus(r.Context(), rec.ID, "error", syncErr.Error())
+		writeJSON(w, http.StatusBadGateway, map[string]any{"status": "error", "error": syncErr.Error()})
+		return
+	}
+	if rows == nil {
+		rows = []map[string]any{}
+	}
+	rowsRaw, _ := json.Marshal(rows)
+
+	targetName := "Sync: " + rec.Name
+	existingSources, _ := s.repo.ListDataBoundSources(r.Context(), claims.WorkspaceID)
+	var src *db.DataBoundSourceRecord
+	for i := range existingSources {
+		if existingSources[i].Name == targetName {
+			sCopy := existingSources[i]
+			src = &sCopy
+			break
+		}
+	}
+	if src == nil {
+		src = &db.DataBoundSourceRecord{
+			WorkspaceID:    claims.WorkspaceID,
+			Name:           targetName,
+			Kind:           "manual",
+			URL:            rec.BaseURL,
+			CachedRowsJSON: string(rowsRaw),
+			LastSyncAt:     time.Now().UTC().Format(time.RFC3339),
+		}
+		if err := s.repo.SaveDataBoundSource(r.Context(), src); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	} else {
+		if err := s.repo.UpdateDataBoundCache(r.Context(), src.ID, string(rowsRaw), ""); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		src.CachedRowsJSON = string(rowsRaw)
+	}
+
+	_ = s.repo.UpdateIntegrationSyncStatus(r.Context(), rec.ID, "ok", "")
+	s.notifyOverrideDevices(r.Context(), claims.WorkspaceID, nil, src.ID)
+	s.hub.BroadcastDashboard("databound_updated", src)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"source": src,
+		"count":  len(rows),
+		"rows":   rows,
+	})
 }
 
 func (s *Server) handleGetDevicePowerSchedule(w http.ResponseWriter, r *http.Request) {

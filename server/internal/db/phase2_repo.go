@@ -677,6 +677,33 @@ func (r *Repository) LatestOTARelease(ctx context.Context, workspaceID, channel,
 	return &rel, err
 }
 
+func (r *Repository) GetOTARelease(ctx context.Context, id string) (*OTARelease, error) {
+	row := r.db.QueryRow(ctx, `
+		SELECT id, workspace_id, channel, version, os_type, arch, binary_sha256, size_bytes, release_notes, signature_b64, created_at
+		FROM ota_releases WHERE id = ?`, id)
+	var rel OTARelease
+	err := row.Scan(&rel.ID, &rel.WorkspaceID, &rel.Channel, &rel.Version, &rel.OSType, &rel.Arch,
+		&rel.BinarySHA256, &rel.SizeBytes, &rel.ReleaseNotes, &rel.SignatureB64, &rel.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return &rel, err
+}
+
+func (r *Repository) PromoteOTARelease(ctx context.Context, id, targetChannel string) (*OTARelease, error) {
+	now := nowRFC3339()
+	if targetChannel != "" {
+		if _, err := r.db.Exec(ctx, `UPDATE ota_releases SET channel = ?, created_at = ? WHERE id = ?`, targetChannel, now, id); err != nil {
+			return nil, err
+		}
+	} else {
+		if _, err := r.db.Exec(ctx, `UPDATE ota_releases SET created_at = ? WHERE id = ?`, now, id); err != nil {
+			return nil, err
+		}
+	}
+	return r.GetOTARelease(ctx, id)
+}
+
 func (r *Repository) DeleteOTARelease(ctx context.Context, id string) error {
 	_, err := r.db.Exec(ctx, `DELETE FROM ota_releases WHERE id = ?`, id)
 	return err

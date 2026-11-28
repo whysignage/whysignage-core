@@ -81,6 +81,8 @@ func (s *Server) registerPhase2Routes(mux *http.ServeMux) {
 	// OTA Releases
 	mux.HandleFunc("GET /api/v1/ota/releases", s.requirePermission(rbac.PermOTAManage, s.handleListOTAReleases))
 	mux.HandleFunc("POST /api/v1/ota/releases", s.requirePermission(rbac.PermOTAManage, s.handleUploadOTARelease))
+	mux.HandleFunc("POST /api/v1/ota/releases/{id}/rollout", s.requirePermission(rbac.PermOTAManage, s.handleRolloutOTARelease))
+	mux.HandleFunc("POST /api/v1/ota/releases/{id}/promote", s.requirePermission(rbac.PermOTAManage, s.handlePromoteOTARelease))
 	mux.HandleFunc("DELETE /api/v1/ota/releases/{id}", s.requirePermission(rbac.PermOTAManage, s.handleDeleteOTARelease))
 
 	// Device-authenticated Phase 2 ingest & OTA endpoints
@@ -1436,6 +1438,112 @@ func (s *Server) handleDeleteOTARelease(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleRolloutOTARelease(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	rel, err := s.repo.GetOTARelease(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "ota release not found")
+		return
+	}
+	if rel.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	var req struct {
+		DeviceIDs []string `json:"device_ids"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+
+	devs, err := s.repo.ListDevices(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	explicitSet := map[string]bool{}
+	for _, id := range req.DeviceIDs {
+		if strings.TrimSpace(id) != "" {
+			explicitSet[strings.TrimSpace(id)] = true
+		}
+	}
+
+	targeted := 0
+	dispatched := 0
+	relOS := normalizeOTAOS(rel.OSType)
+	for _, d := range devs {
+		if d.PairingStatus != "approved" {
+			continue
+		}
+		if len(explicitSet) > 0 {
+			if !explicitSet[d.ID] {
+				continue
+			}
+		} else {
+			devCh := d.OTAChannel
+			if devCh == "" {
+				devCh = "stable"
+			}
+			if !strings.EqualFold(devCh, rel.Channel) || normalizeOTAOS(d.OSType) != relOS {
+				continue
+			}
+		}
+		targeted++
+		if s.hub.SendToDevice(d.ID, "command", map[string]string{"action": "check_ota"}) {
+			dispatched++
+		}
+	}
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: claims.WorkspaceID,
+		ActorID:     claims.UserID,
+		Action:      "OTA_ROLLOUT_TRIGGERED",
+		TargetType:  "ota_release",
+		TargetID:    rel.ID,
+		DetailsJSON: fmt.Sprintf(`{"version":%q,"channel":%q,"targeted":%d,"dispatched":%d}`, rel.Version, rel.Channel, targeted, dispatched),
+	})
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"release_id":       rel.ID,
+		"version":          rel.Version,
+		"channel":          rel.Channel,
+		"targeted_count":   targeted,
+		"dispatched_count": dispatched,
+	})
+}
+
+func (s *Server) handlePromoteOTARelease(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	rel, err := s.repo.GetOTARelease(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "ota release not found")
+		return
+	}
+	if rel.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	var req struct {
+		Channel string `json:"channel"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	targetChannel := strings.ToLower(strings.TrimSpace(req.Channel))
+	if targetChannel != "" && targetChannel != "stable" && targetChannel != "beta" && targetChannel != "canary" {
+		writeError(w, http.StatusBadRequest, "channel must be stable, beta, or canary")
+		return
+	}
+	updated, err := s.repo.PromoteOTARelease(r.Context(), rel.ID, targetChannel)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: claims.WorkspaceID,
+		ActorID:     claims.UserID,
+		Action:      "OTA_RELEASE_PROMOTED",
+		TargetType:  "ota_release",
+		TargetID:    updated.ID,
+		DetailsJSON: fmt.Sprintf(`{"version":%q,"channel":%q}`, updated.Version, updated.Channel),
+	})
+	writeJSON(w, http.StatusOK, updated)
 }
 
 func (s *Server) handleDeviceLatestOTA(w http.ResponseWriter, r *http.Request) {

@@ -92,6 +92,7 @@ func (s *Server) handleUpdateDeviceConfig(w http.ResponseWriter, r *http.Request
 		LetterboxColor          *string `json:"letterbox_color"`
 		KioskUnlockPassword     *string `json:"kiosk_unlock_password"`
 		EmergencyArrowDirection *string `json:"emergency_arrow_direction"`
+		EdgeCacheURL            *string `json:"edge_cache_url"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -122,6 +123,7 @@ func (s *Server) handleUpdateDeviceConfig(w http.ResponseWriter, r *http.Request
 	letterboxColor := "#000000"
 	kioskPasswordHash := ""
 	emergencyArrowDir := ""
+	edgeCacheURL := ""
 	if existing, err := s.repo.GetDeviceConfig(r.Context(), id); err == nil {
 		intervalSec = existing.ScreenshotIntervalSec
 		resolution = existing.Resolution
@@ -140,6 +142,7 @@ func (s *Server) handleUpdateDeviceConfig(w http.ResponseWriter, r *http.Request
 		}
 		kioskPasswordHash = existing.KioskUnlockPasswordHash
 		emergencyArrowDir = existing.EmergencyArrowDirection
+		edgeCacheURL = existing.EdgeCacheURL
 	}
 	if req.ScreenshotIntervalSec != nil {
 		iv := *req.ScreenshotIntervalSec
@@ -215,6 +218,14 @@ func (s *Server) handleUpdateDeviceConfig(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
+	if req.EdgeCacheURL != nil {
+		trimmedCache := strings.TrimRight(strings.TrimSpace(*req.EdgeCacheURL), "/")
+		if trimmedCache != "" && !strings.HasPrefix(trimmedCache, "http://") && !strings.HasPrefix(trimmedCache, "https://") {
+			writeError(w, http.StatusBadRequest, "edge_cache_url must start with http:// or https://")
+			return
+		}
+		edgeCacheURL = trimmedCache
+	}
 	cfg := &db.DeviceConfig{
 		DeviceID:                id,
 		RotationDegrees:         req.RotationDegrees,
@@ -231,6 +242,7 @@ func (s *Server) handleUpdateDeviceConfig(w http.ResponseWriter, r *http.Request
 		LetterboxColor:          letterboxColor,
 		KioskUnlockPasswordHash: kioskPasswordHash,
 		EmergencyArrowDirection: emergencyArrowDir,
+		EdgeCacheURL:            edgeCacheURL,
 	}
 	if err := s.repo.UpsertDeviceConfig(r.Context(), cfg); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
