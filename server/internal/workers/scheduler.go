@@ -84,6 +84,7 @@ func (s *Scheduler) Start(ctx context.Context) {
 				return
 			case <-ticker.C:
 				s.SyncDataBoundAll(ctx)
+				s.SyncIntegrationsAll(ctx)
 				s.SyncTriggerFeedsAll(ctx)
 				s.CheckOfflineDevicesAll(ctx)
 			}
@@ -139,6 +140,96 @@ func (s *Scheduler) SyncDataBoundAll(ctx context.Context) int {
 				}
 			}
 			synced++
+		}
+	}
+	return synced
+}
+
+// SyncIntegrationsAll periodically refreshes WordPress and CalDAV integrations that have a linked "Sync: <name>" DataBound source.
+func (s *Scheduler) SyncIntegrationsAll(ctx context.Context) int {
+	tenants, err := s.repo.ListTenantWorkspaces(ctx)
+	if err != nil {
+		return 0
+	}
+	synced := 0
+	for _, t := range tenants {
+		list, err := s.repo.ListIntegrations(ctx, t.ID)
+		if err != nil || len(list) == 0 {
+			continue
+		}
+		sources, err := s.repo.ListDataBoundSources(ctx, t.ID)
+		if err != nil || len(sources) == 0 {
+			continue
+		}
+		sourceByName := make(map[string]db.DataBoundSourceRecord, len(sources))
+		for _, src := range sources {
+			sourceByName[src.Name] = src
+		}
+		strCfg := func(cfg map[string]any, k string) string {
+			if v, ok := cfg[k].(string); ok {
+				return v
+			}
+			return ""
+		}
+
+		for _, rec := range list {
+			if !rec.Enabled {
+				continue
+			}
+			linked, hasLinked := sourceByName["Sync: "+rec.Name]
+			if !hasLinked {
+				continue
+			}
+			var rows []map[string]any
+			var syncErr error
+			switch strings.ToLower(strings.TrimSpace(rec.Kind)) {
+			case "wordpress":
+				posts, fetchErr := integrations.FetchWordPressPosts(ctx, nil, rec.BaseURL, 20)
+				syncErr = fetchErr
+				for _, p := range posts {
+					rows = append(rows, map[string]any{
+						"title":   p.Title,
+						"excerpt": p.Excerpt,
+						"date":    p.Date,
+						"link":    p.Link,
+					})
+				}
+			case "caldav":
+				events, fetchErr := integrations.FetchCalDAVEvents(ctx, nil, rec.BaseURL, strCfg(rec.Config, "username"), strCfg(rec.Config, "password"))
+				syncErr = fetchErr
+				for _, ev := range events {
+					rows = append(rows, map[string]any{
+						"summary":  ev.Summary,
+						"start":    ev.Start,
+						"end":      ev.End,
+						"location": ev.Location,
+					})
+				}
+			default:
+				continue
+			}
+
+			if syncErr != nil {
+				_ = s.repo.UpdateIntegrationSyncStatus(ctx, rec.ID, "error", syncErr.Error())
+				continue
+			}
+			if rows == nil {
+				rows = []map[string]any{}
+			}
+			rowsRaw, _ := json.Marshal(rows)
+			_ = s.repo.UpdateIntegrationSyncStatus(ctx, rec.ID, "ok", "")
+			if err := s.repo.UpdateDataBoundCache(ctx, linked.ID, string(rowsRaw), ""); err == nil {
+				if string(rowsRaw) != linked.CachedRowsJSON {
+					s.notifyDevices(ctx, t.ID, nil, map[string]string{"databound_source_id": linked.ID})
+					if s.hub != nil {
+						s.hub.BroadcastWorkspace(t.ID, "databound_updated", map[string]any{
+							"source_id": linked.ID,
+							"count":     len(rows),
+						})
+					}
+				}
+				synced++
+			}
 		}
 	}
 	return synced

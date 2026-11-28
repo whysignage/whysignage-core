@@ -773,3 +773,16 @@ export interface HTML5ZipUploadResponse {
   device_entrypoint_url: string;
   files_count: number;
 }
+
+export interface ScopedAPIKey {
+  id: string;
+  workspace_id: string;
+  name: string;
+  key_prefix: string;
+  allowed_device_ids: string[];
+  allowed_zone_ids: string[];
+  expires_at?: string;
+  last_used_at?: string;
+  revoked: boolean;
+  created_at: string;
+}

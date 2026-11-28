@@ -15,7 +15,15 @@ import {
   Zap,
 } from 'lucide-react';
 import { api } from '../api';
-import { BandwidthPolicy, CAPAlertRecord, IntegrationRecord, ScheduleTimeMode, TriggerRule } from '../types';
+import {
+  BandwidthPolicy,
+  CAPAlertRecord,
+  Device,
+  IntegrationRecord,
+  ScheduleTimeMode,
+  ScopedAPIKey,
+  TriggerRule,
+} from '../types';
 
 const SAMPLE_CAP_XML = `<alert xmlns="urn:oasis:names:tc:emergency:cap:1.2">
   <identifier>CAP-DEMO-01</identifier>
@@ -30,10 +38,25 @@ const SAMPLE_CAP_XML = `<alert xmlns="urn:oasis:names:tc:emergency:cap:1.2">
   </info>
 </alert>`;
 
-export const TriggersIntegrationsView: React.FC = () => {
+interface TriggersIntegrationsViewProps {
+  devices?: Device[];
+}
+
+export const TriggersIntegrationsView: React.FC<TriggersIntegrationsViewProps> = ({
+  devices = [],
+}) => {
   const [triggers, setTriggers] = useState<TriggerRule[]>([]);
   const [capAlerts, setCapAlerts] = useState<CAPAlertRecord[]>([]);
   const [integrations, setIntegrations] = useState<IntegrationRecord[]>([]);
+  const [apiKeys, setApiKeys] = useState<ScopedAPIKey[]>([]);
+  const [apiKeyName, setApiKeyName] = useState('');
+  const [apiKeyZones, setApiKeyZones] = useState('main');
+  const [apiKeyDevices, setApiKeyDevices] = useState('');
+  const [apiKeyExpiry, setApiKeyExpiry] = useState('');
+  const [createdKeyReveal, setCreatedKeyReveal] = useState<{
+    plaintext_key: string;
+    hmac_secret: string;
+  } | null>(null);
   const [policy, setPolicy] = useState<BandwidthPolicy>({
     window_start_hhmm: '22:00',
     window_end_hhmm: '06:00',
@@ -65,16 +88,18 @@ export const TriggersIntegrationsView: React.FC = () => {
 
   const loadAll = async () => {
     try {
-      const [t, c, i, p] = await Promise.all([
+      const [t, c, i, p, keys] = await Promise.all([
         api.listTriggers(),
         api.listCapAlerts(),
         api.listIntegrations(),
         api.getBandwidthPolicy(),
+        api.listApiKeys().catch(() => [] as ScopedAPIKey[]),
       ]);
       setTriggers(t);
       setCapAlerts(c);
       setIntegrations(i);
       setPolicy(p);
+      setApiKeys(keys);
     } catch (e) {
       setFeedback((e as Error).message);
     }
@@ -166,6 +191,55 @@ export const TriggersIntegrationsView: React.FC = () => {
       setFeedback(`Errore sync DataBound: ${(err as Error).message}`);
     }
     await loadAll();
+  };
+
+  const handleSyncNextcloudMedia = async (item: IntegrationRecord) => {
+    try {
+      const res = await api.syncIntegrationMedia(item.id);
+      setFeedback(
+        `Sync Media Nextcloud "${item.name}": ${res.imported_count} importati, ${res.skipped_count} già presenti (dedup SHA-256).`
+      );
+    } catch (err) {
+      setFeedback(`Errore sync media: ${(err as Error).message}`);
+    }
+    await loadAll();
+  };
+
+  const handleCreateApiKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!apiKeyName.trim()) return;
+    try {
+      const splitCSV = (raw: string) =>
+        raw
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+      const res = await api.createApiKey({
+        name: apiKeyName.trim(),
+        allowed_zone_ids: splitCSV(apiKeyZones),
+        allowed_device_ids: splitCSV(apiKeyDevices),
+        expires_at: apiKeyExpiry.trim() || undefined,
+      });
+      setCreatedKeyReveal({
+        plaintext_key: res.plaintext_key,
+        hmac_secret: res.hmac_secret,
+      });
+      setApiKeyName('');
+      setFeedback(`API Key scoped "${res.api_key.name}" generata.`);
+      await loadAll();
+    } catch (err) {
+      setFeedback(`Errore creazione API Key: ${(err as Error).message}`);
+    }
+  };
+
+  const handleDeleteApiKey = async (id: string) => {
+    try {
+      await api.deleteApiKey(id);
+      setFeedback('API Key revocata.');
+      await loadAll();
+    } catch (err) {
+      setFeedback(`Errore revoca API Key: ${(err as Error).message}`);
+    }
   };
 
   const handleTestIntegration = async (id: string) => {
@@ -555,6 +629,15 @@ export const TriggersIntegrationsView: React.FC = () => {
                       Importa in DataBound
                     </button>
                   )}
+                  {item.kind === 'nextcloud' && (
+                    <button
+                      type="button"
+                      onClick={() => void handleSyncNextcloudMedia(item)}
+                      className="px-2 py-1 rounded bg-emerald-600/20 border border-emerald-500/40 hover:bg-emerald-600/30 text-emerald-300 font-semibold"
+                    >
+                      Sincronizza Media
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => void api.deleteIntegration(item.id).then(loadAll)}
@@ -658,6 +741,123 @@ export const TriggersIntegrationsView: React.FC = () => {
               Salva Bandwidth Policy
             </button>
           </form>
+        </section>
+
+        {/* Scoped Trigger API Keys */}
+        <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-4 lg:col-span-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-semibold text-white flex items-center gap-2">
+              <Zap className="w-4 h-4 text-indigo-400" /> API Key Trigger con Scope Limitato
+            </h3>
+            <span className="text-[11px] font-mono text-slate-400">POST /api/v1/triggers/webhook</span>
+          </div>
+          <form onSubmit={handleCreateApiKey} className="grid grid-cols-1 sm:grid-cols-5 gap-2 text-xs">
+            <input
+              aria-label="Nome API Key"
+              value={apiKeyName}
+              onChange={(e) => setApiKeyName(e.target.value)}
+              placeholder="Nome integrazione esterna"
+              className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white"
+            />
+            <input
+              aria-label="Zone Consentite API Key"
+              value={apiKeyZones}
+              onChange={(e) => setApiKeyZones(e.target.value)}
+              placeholder="Zone consentite (es. promo,main)"
+              className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono"
+            />
+            <div className="flex gap-1">
+              <input
+                aria-label="Dispositivi Consentiti API Key"
+                value={apiKeyDevices}
+                onChange={(e) => setApiKeyDevices(e.target.value)}
+                placeholder="Device ID (opzionale, CSV)"
+                className="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono"
+              />
+              {devices.length > 0 && (
+                <select
+                  aria-label="Aggiungi Display Scope API Key"
+                  value=""
+                  onChange={(e) => {
+                    const picked = e.target.value;
+                    if (!picked) return;
+                    const existing = apiKeyDevices
+                      .split(',')
+                      .map((s) => s.trim())
+                      .filter(Boolean);
+                    if (!existing.includes(picked)) {
+                      setApiKeyDevices([...existing, picked].join(', '));
+                    }
+                  }}
+                  className="bg-slate-950 border border-slate-700 rounded-lg px-1.5 py-1.5 text-white max-w-[110px]"
+                >
+                  <option value="">+ Display</option>
+                  {devices.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name || d.id}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+            <input
+              aria-label="Scadenza API Key"
+              value={apiKeyExpiry}
+              onChange={(e) => setApiKeyExpiry(e.target.value)}
+              placeholder="Scadenza RFC3339 (opz.)"
+              className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono"
+            />
+            <button
+              type="submit"
+              className="inline-flex items-center justify-center gap-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 font-semibold text-white"
+            >
+              <Plus className="w-3.5 h-3.5" /> Genera API Key
+            </button>
+          </form>
+
+          {createdKeyReveal && (
+            <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3 text-xs space-y-1">
+              <div className="font-semibold text-emerald-300">
+                Credenziali generate (copia ora, non verranno mostrate nuovamente):
+              </div>
+              <div className="font-mono text-slate-200 break-all">
+                X-WhySignage-API-Key: {createdKeyReveal.plaintext_key}
+              </div>
+              <div className="font-mono text-slate-200 break-all">
+                HMAC-SHA256 Secret: {createdKeyReveal.hmac_secret}
+              </div>
+            </div>
+          )}
+
+          {apiKeys.length > 0 && (
+            <div className="space-y-1.5 max-h-48 overflow-auto">
+              {apiKeys.map((k) => (
+                <div
+                  key={k.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-xs"
+                >
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="font-semibold text-white flex items-center gap-2">
+                      <span>{k.name}</span>
+                      <span className="font-mono text-[11px] text-indigo-300">{k.key_prefix}...</span>
+                    </div>
+                    <div className="text-[11px] text-slate-400 font-mono">
+                      zone: {k.allowed_zone_ids.length > 0 ? k.allowed_zone_ids.join(', ') : '*'} · device:{' '}
+                      {k.allowed_device_ids.length > 0 ? k.allowed_device_ids.join(', ') : '*'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={`Revoca API Key ${k.name}`}
+                    onClick={() => void handleDeleteApiKey(k.id)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-600/20 px-2.5 py-1 text-[11px] font-semibold text-rose-300 hover:bg-rose-600/30"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Revoca
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
       </div>
     </div>

@@ -685,7 +685,7 @@ const AppInner: React.FC = () => {
             />
           )}
           {tab === 'wayfinder' && <WayfinderEditorView />}
-          {tab === 'triggers' && <TriggersIntegrationsView />}
+          {tab === 'triggers' && <TriggersIntegrationsView devices={devices} />}
           {tab === 'videowall' && (
             <VideowallView
               devices={devices}

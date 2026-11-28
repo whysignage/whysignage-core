@@ -30,9 +30,14 @@ func (s *Server) registerPhase3Routes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v1/wayfinder/buildings/{id}", s.requirePermission(rbac.PermTemplatesWrite, s.handleDeleteWayfinderBuilding))
 	mux.HandleFunc("POST /api/v1/wayfinder/buildings/{id}/route", s.requirePermission(rbac.PermTemplatesRead, s.handleComputeWayfinderRoute))
 
-	// Public Mobile Wayfinder PWA handoff (QR scan from kiosk)
+	// Public Mobile Wayfinder PWA handoff (QR scan from kiosk) + offline manifest & SW
 	mux.HandleFunc("GET /wayfinder/pwa/{building_id}", s.handleWayfinderPWA)
+	mux.HandleFunc("GET /wayfinder/pwa/{building_id}/manifest.webmanifest", s.handleWayfinderPWAManifest)
+	mux.HandleFunc("GET /wayfinder/pwa/sw.js", s.handleWayfinderPWASW)
 	mux.HandleFunc("POST /wayfinder/pwa/{building_id}/route", s.handleComputeWayfinderRoute)
+
+	// Scoped Trigger API Keys (v2.16) + public scoped HMAC webhook endpoint
+	s.registerV216Routes(mux)
 
 	// Triggers (HMAC-SHA256 replay-protected webhooks, HID local events, OASIS CAP 1.2)
 	mux.HandleFunc("GET /api/v1/triggers", s.requirePermission(rbac.PermPlaylistsRead, s.handleListTriggerRules))
@@ -53,6 +58,7 @@ func (s *Server) registerPhase3Routes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v1/integrations/{id}", s.requirePermission(rbac.PermPluginsManage, s.handleDeleteIntegration))
 	mux.HandleFunc("POST /api/v1/integrations/{id}/test", s.requirePermission(rbac.PermPluginsManage, s.handleTestIntegration))
 	mux.HandleFunc("POST /api/v1/integrations/{id}/sync-databound", s.requirePermission(rbac.PermPluginsManage, s.handleSyncIntegrationToDataBound))
+	mux.HandleFunc("POST /api/v1/integrations/{id}/sync-media", s.requirePermission(rbac.PermMediaWrite, s.handleSyncNextcloudMedia))
 
 	// Power Schedule & Bandwidth Policy
 	mux.HandleFunc("GET /api/v1/devices/{id}/power-schedule", s.requirePermission(rbac.PermDevicesRead, s.handleGetDevicePowerSchedule))
@@ -317,6 +323,8 @@ func (s *Server) handleWayfinderPWA(w http.ResponseWriter, r *http.Request) {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="theme-color" content="#0284c7" />
+  <link rel="manifest" href="/wayfinder/pwa/%s/manifest.webmanifest" />
   <title>%s - WhySignage Wayfinder</title>
   <style>
     body{font-family:system-ui,sans-serif;background:#0f172a;color:#f8fafc;margin:0;padding:16px}
@@ -464,21 +472,112 @@ func (s *Server) handleWayfinderPWA(w http.ResponseWriter, r *http.Request) {
     if (%q) toSel.value = %q;
     async function computeRoute() {
       const dict = I18N[activeLocale] || I18N.it;
-      const resp = await fetch('/wayfinder/pwa/' + encodeURIComponent(building.id) + '/route', {
-        method: 'POST',
-        headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({from_node_id: fromSel.value, to_node_id: toSel.value, accessible_only: document.getElementById('accChk').checked, locale: activeLocale})
-      });
-      const data = await resp.json();
+      const accessibleOnly = document.getElementById('accChk').checked;
+      let data = null;
+      let offlineMode = false;
+      try {
+        const resp = await fetch('/wayfinder/pwa/' + encodeURIComponent(building.id) + '/route', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({from_node_id: fromSel.value, to_node_id: toSel.value, accessible_only: accessibleOnly, locale: activeLocale})
+        });
+        if (resp.ok) {
+          data = await resp.json();
+        } else {
+          const errData = await resp.json().catch(() => ({}));
+          document.getElementById('result').textContent = errData.error || dict.err;
+          return;
+        }
+      } catch (_) {
+        data = computeRouteOffline(fromSel.value, toSel.value, accessibleOnly);
+        offlineMode = true;
+      }
       const box = document.getElementById('result');
-      if (!resp.ok) { box.textContent = data.error || dict.err; return; }
+      if (!data) { box.textContent = dict.err; return; }
       lastRouteNodes = data.node_ids || [];
       if (data.floors_traversed && data.floors_traversed.length > 0) {
         activeFloorId = data.floors_traversed[0];
       }
       renderFloorMap();
-      box.innerHTML = '<strong>' + dict.dist + ' ' + data.total_distance_m + 'm (~' + data.estimated_walk_sec + 's)</strong><ol>' +
+      const modeTag = offlineMode ? ' <span class="badge">Offline</span>' : '';
+      box.innerHTML = '<strong>' + dict.dist + ' ' + data.total_distance_m + 'm (~' + data.estimated_walk_sec + 's)</strong>' + modeTag + '<ol>' +
         data.steps.map(s => '<li>' + s.instruction + '</li>').join('') + '</ol>';
+    }
+    function computeRouteOffline(fromId, toId, accessibleOnly) {
+      const nodes = building.nodes || [];
+      const edges = building.edges || [];
+      const nodeMap = new Map(nodes.map(n => [n.id, n]));
+      if (!nodeMap.has(fromId) || !nodeMap.has(toId)) return null;
+      const adj = new Map();
+      for (const e of edges) {
+        if (accessibleOnly && !e.accessible) continue;
+        if (!adj.has(e.from_node_id)) adj.set(e.from_node_id, []);
+        adj.get(e.from_node_id).push({ to: e.to_node_id, w: e.distance_m || 1 });
+        if (e.bidirectional) {
+          if (!adj.has(e.to_node_id)) adj.set(e.to_node_id, []);
+          adj.get(e.to_node_id).push({ to: e.from_node_id, w: e.distance_m || 1 });
+        }
+      }
+      const heur = (aId, bId) => {
+        const a = nodeMap.get(aId);
+        const b = nodeMap.get(bId);
+        if (!a || !b) return 0;
+        return Math.hypot((a.x || 0) - (b.x || 0), (a.y || 0) - (b.y || 0));
+      };
+      const open = new Set([fromId]);
+      const cameFrom = new Map();
+      const gScore = new Map([[fromId, 0]]);
+      const fScore = new Map([[fromId, heur(fromId, toId)]]);
+      while (open.size > 0) {
+        let cur = null;
+        let bestF = Infinity;
+        for (const id of open) {
+          const f = fScore.get(id) ?? Infinity;
+          if (f < bestF) { bestF = f; cur = id; }
+        }
+        if (cur === toId) {
+          const path = [cur];
+          while (cameFrom.has(cur)) {
+            cur = cameFrom.get(cur);
+            path.unshift(cur);
+          }
+          const floors = [];
+          const steps = [];
+          for (let i = 0; i < path.length; i++) {
+            const nd = nodeMap.get(path[i]);
+            if (nd && nd.floor_id && !floors.includes(nd.floor_id)) floors.push(nd.floor_id);
+            if (i > 0) {
+              const prev = nodeMap.get(path[i - 1]);
+              const label = (nd && (nd.label || nd.id)) || path[i];
+              const verb = prev && nd && prev.floor_id !== nd.floor_id ? '-> Piano ' + nd.floor_id + ': ' : '-> ';
+              steps.push({ instruction: verb + label });
+            }
+          }
+          const dist = Math.round((gScore.get(toId) || 0) * 10) / 10;
+          return {
+            node_ids: path,
+            floors_traversed: floors,
+            total_distance_m: dist,
+            estimated_walk_sec: Math.ceil(dist / 1.2),
+            steps: steps
+          };
+        }
+        open.delete(cur);
+        for (const edge of (adj.get(cur) || [])) {
+          if (accessibleOnly && nodeMap.get(edge.to) && !nodeMap.get(edge.to).accessible) continue;
+          const tentative = (gScore.get(cur) ?? Infinity) + edge.w;
+          if (tentative < (gScore.get(edge.to) ?? Infinity)) {
+            cameFrom.set(edge.to, cur);
+            gScore.set(edge.to, tentative);
+            fScore.set(edge.to, tentative + heur(edge.to, toId));
+            open.add(edge.to);
+          }
+        }
+      }
+      return null;
+    }
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/wayfinder/pwa/sw.js').catch(() => {});
     }
     if (%q && %q) computeRoute();
   </script>
@@ -486,6 +585,7 @@ func (s *Server) handleWayfinderPWA(w http.ResponseWriter, r *http.Request) {
 </html>`,
 		html.EscapeString(loc),
 		html.EscapeString(dir),
+		html.EscapeString(rec.ID),
 		html.EscapeString(rec.Name),
 		html.EscapeString(rec.Name),
 		map[bool]string{true: "checked", false: ""}[accParam],
@@ -633,6 +733,12 @@ func (s *Server) handleTestFireTriggerRule(w http.ResponseWriter, r *http.Reques
 	})
 	s.notifyOverrideDevices(r.Context(), rule.WorkspaceID, ov.TargetDeviceIDs, ov.ID)
 	s.hub.BroadcastWorkspace(rule.WorkspaceID, "override_updated", ov)
+	s.hub.BroadcastWorkspace(rule.WorkspaceID, "trigger_fired", map[string]any{
+		"rule_id":     rule.ID,
+		"name":        rule.Name,
+		"source":      "manual_test",
+		"override_id": ov.ID,
+	})
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"status":      "triggered",
 		"override_id": ov.ID,
@@ -701,6 +807,12 @@ func (s *Server) handleFireWebhookTrigger(w http.ResponseWriter, r *http.Request
 	}
 	s.notifyOverrideDevices(r.Context(), rule.WorkspaceID, ov.TargetDeviceIDs, ov.ID)
 	s.hub.BroadcastWorkspace(rule.WorkspaceID, "override_updated", ov)
+	s.hub.BroadcastWorkspace(rule.WorkspaceID, "trigger_fired", map[string]any{
+		"rule_id":     rule.ID,
+		"name":        rule.Name,
+		"source":      "webhook",
+		"override_id": ov.ID,
+	})
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"status":      "triggered",
 		"override_id": ov.ID,
@@ -746,6 +858,13 @@ func (s *Server) handleDeviceHIDTrigger(w http.ResponseWriter, r *http.Request) 
 			}
 			s.notifyOverrideDevices(r.Context(), dev.WorkspaceID, ov.TargetDeviceIDs, ov.ID)
 			s.hub.BroadcastWorkspace(dev.WorkspaceID, "override_updated", ov)
+			s.hub.BroadcastWorkspace(dev.WorkspaceID, "trigger_fired", map[string]any{
+				"rule_id":     rule.ID,
+				"name":        rule.Name,
+				"source":      "hid",
+				"device_id":   dev.ID,
+				"override_id": ov.ID,
+			})
 			writeJSON(w, http.StatusAccepted, map[string]any{"matched": true, "override_id": ov.ID})
 			return
 		}
@@ -789,6 +908,7 @@ func (s *Server) handleIngestCAPAlert(w http.ResponseWriter, r *http.Request) {
 		_ = s.repo.DeactivateCAPAndOverrides(r.Context(), claims.WorkspaceID, alert.Identifier)
 		s.notifyOverrideDevices(r.Context(), claims.WorkspaceID, nil, alert.Identifier)
 		s.hub.BroadcastWorkspace(claims.WorkspaceID, "override_updated", map[string]string{"cancelled_identifier": alert.Identifier})
+		s.hub.BroadcastWorkspace(claims.WorkspaceID, "emergency_cleared", map[string]any{"identifier": alert.Identifier})
 	} else if alert.IsEmergency() {
 		now := time.Now().UTC()
 		ov := &db.ZoneOverride{
@@ -806,6 +926,12 @@ func (s *Server) handleIngestCAPAlert(w http.ResponseWriter, r *http.Request) {
 			ovID = ov.ID
 			s.notifyOverrideDevices(r.Context(), claims.WorkspaceID, nil, ov.ID)
 			s.hub.BroadcastWorkspace(claims.WorkspaceID, "override_updated", ov)
+			s.hub.BroadcastWorkspace(claims.WorkspaceID, "emergency_alert", map[string]any{
+				"identifier":  alert.Identifier,
+				"headline":    alert.Headline,
+				"severity":    alert.Severity,
+				"override_id": ov.ID,
+			})
 			s.dispatchNotifications(claims.WorkspaceID, "emergency", map[string]any{
 				"identifier":  alert.Identifier,
 				"headline":    alert.Headline,
@@ -830,6 +956,7 @@ func (s *Server) handleResetTriggersAndCAP(w http.ResponseWriter, r *http.Reques
 	}
 	s.notifyOverrideDevices(r.Context(), claims.WorkspaceID, nil, "cap-reset")
 	s.hub.BroadcastWorkspace(claims.WorkspaceID, "override_updated", map[string]string{"reset": "true"})
+	s.hub.BroadcastWorkspace(claims.WorkspaceID, "emergency_cleared", map[string]any{"reset": true})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "reset"})
 }
 

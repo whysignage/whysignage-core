@@ -739,4 +739,28 @@ export const api = {
     request<import('./types').GeocodeResult>(`/api/v1/fleet/geocode?q=${encodeURIComponent(q)}`),
   listDeviceEvents: (deviceId: string) =>
     request<AuditLog[]>(`/api/v1/devices/${deviceId}/events`),
+
+  // v2.16: Scoped Trigger API Keys & Nextcloud Folder-to-Media Sync
+  listApiKeys: () => request<import('./types').ScopedAPIKey[]>('/api/v1/api-keys'),
+  createApiKey: (payload: {
+    name: string;
+    allowed_device_ids?: string[];
+    allowed_zone_ids?: string[];
+    expires_at?: string;
+  }) =>
+    request<{
+      api_key: import('./types').ScopedAPIKey;
+      plaintext_key: string;
+      hmac_secret: string;
+    }>('/api/v1/api-keys', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteApiKey: (id: string) =>
+    request<void>(`/api/v1/api-keys/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  syncIntegrationMedia: (id: string) =>
+    request<{ imported_count: number; skipped_count: number; imported_asset_ids?: string[] }>(
+      `/api/v1/integrations/${encodeURIComponent(id)}/sync-media`,
+      { method: 'POST' }
+    ),
 };

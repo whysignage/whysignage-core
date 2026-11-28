@@ -6,8 +6,12 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"io"
+	"mime"
 	"net/http"
 	"net/url"
+	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -239,4 +243,88 @@ func SyncHomeAssistantMQTT(ctx context.Context, brokerAddr, username, password, 
 
 func cleanHTML(s string) string {
 	return strings.TrimSpace(htmlTagRe.ReplaceAllString(s, ""))
+}
+
+// IsSupportedSignageMedia checks whether a remote WebDAV filename or MIME type is supported by WhySignage CAS.
+func IsSupportedSignageMedia(filename, contentType string) bool {
+	ct := strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
+	if strings.HasPrefix(ct, "image/") ||
+		strings.HasPrefix(ct, "video/") ||
+		strings.HasPrefix(ct, "audio/") ||
+		ct == "application/pdf" {
+		return true
+	}
+	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(filename)))
+	switch ext {
+	case ".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif",
+		".mp4", ".webm", ".mkv", ".mov",
+		".mp3", ".aac", ".ogg", ".flac",
+		".pdf":
+		return true
+	default:
+		return false
+	}
+}
+
+// DownloadWebDAVFile downloads a single WebDAV file href relative to baseURL with optional Basic Auth.
+func DownloadWebDAVFile(
+	ctx context.Context,
+	client *http.Client,
+	baseURL, href, username, password string,
+	maxBytes int64,
+) (filename string, mimeType string, data []byte, err error) {
+	if client == nil {
+		client = &http.Client{Timeout: 30 * time.Second}
+	}
+	if maxBytes <= 0 {
+		maxBytes = 32 << 20
+	}
+	base, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil {
+		return "", "", nil, err
+	}
+	ref, err := url.Parse(strings.TrimSpace(href))
+	if err != nil {
+		return "", "", nil, err
+	}
+	target := base.ResolveReference(ref)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+	if err != nil {
+		return "", "", nil, err
+	}
+	if username != "" {
+		req.SetBasicAuth(username, password)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", "", nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", "", nil, fmt.Errorf("webdav file get returned status %d", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		return "", "", nil, err
+	}
+	if int64(len(raw)) > maxBytes {
+		return "", "", nil, fmt.Errorf("webdav file exceeds %d bytes limit", maxBytes)
+	}
+	filename = path.Base(target.Path)
+	if decodedName, decErr := url.PathUnescape(filename); decErr == nil && decodedName != "" {
+		filename = decodedName
+	}
+	if filename == "" || filename == "/" || filename == "." {
+		filename = "nextcloud-asset.bin"
+	}
+	mimeType = strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0])
+	if mimeType == "" || mimeType == "application/octet-stream" {
+		if inferred := mime.TypeByExtension(strings.ToLower(filepath.Ext(filename))); inferred != "" {
+			mimeType = strings.TrimSpace(strings.Split(inferred, ";")[0])
+		}
+	}
+	if mimeType == "" {
+		mimeType = "application/octet-stream"
+	}
+	return filename, mimeType, raw, nil
 }
