@@ -28,6 +28,9 @@ func (s *Server) registerV12Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/device/plugins/{id}/assets/{path...}", s.requireDevice(false, s.handleDevicePluginAsset))
 	mux.HandleFunc("POST /api/v1/plugins/registry/verify", s.requirePermission(rbac.PermPluginsManage, s.handleVerifyPluginRegistry))
 	mux.HandleFunc("POST /api/v1/plugins/{id}/invoke", s.requirePermission(rbac.PermPluginsManage, s.handleInvokePluginWASM))
+	mux.HandleFunc("GET /api/v1/plugins/{id}/kv", s.requirePermission(rbac.PermPluginsManage, s.handleGetPluginKV))
+	mux.HandleFunc("PUT /api/v1/plugins/{id}/kv", s.requirePermission(rbac.PermPluginsManage, s.handleUpdatePluginKV))
+	mux.HandleFunc("DELETE /api/v1/plugins/{id}/kv/{key}", s.requirePermission(rbac.PermPluginsManage, s.handleDeletePluginKV))
 
 	// Commercial reseller quotas & billing portal
 	mux.HandleFunc("GET /api/v1/enterprise/tenants/{id}/quota", s.requirePermission(rbac.PermWorkspaceManage, s.handleGetTenantQuota))
@@ -47,7 +50,18 @@ func (s *Server) checkTenantBillingActive(ctx context.Context, workspaceID strin
 }
 
 func (s *Server) handleGetDeviceConfig(w http.ResponseWriter, r *http.Request) {
-	cfg, err := s.repo.GetDeviceConfig(r.Context(), r.PathValue("id"))
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	dev, err := s.repo.GetDevice(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "device not found")
+		return
+	}
+	if dev.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	cfg, err := s.repo.GetDeviceConfig(r.Context(), id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -90,7 +104,17 @@ func isValidLetterboxColor(raw string) (string, bool) {
 }
 
 func (s *Server) handleUpdateDeviceConfig(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	id := r.PathValue("id")
+	dev, err := s.repo.GetDevice(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "device not found")
+		return
+	}
+	if dev.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
 	var req struct {
 		RotationDegrees         int     `json:"rotation_degrees"`
 		MasterVolume            int     `json:"master_volume"`
@@ -286,7 +310,7 @@ func (s *Server) handleDeviceTelemetry(w http.ResponseWriter, r *http.Request) {
 	if cleanRes != "" && cleanRes != dev.Resolution && isValidResolutionString(cleanRes) {
 		_ = s.repo.UpdateDeviceResolution(r.Context(), dev.ID, cleanRes)
 	}
-	s.hub.BroadcastDashboard("device_telemetry", map[string]any{
+	s.hub.BroadcastWorkspace(dev.WorkspaceID, "device_telemetry", map[string]any{
 		"device_id": dev.ID,
 		"telemetry": tel,
 	})
@@ -430,6 +454,11 @@ func (s *Server) handleInvokePluginWASM(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 	}
+	if persistedKV, kvErr := s.repo.ListPluginKV(r.Context(), claims.WorkspaceID, target.ID); kvErr == nil {
+		for k, v := range persistedKV {
+			kvSeed[k] = v
+		}
+	}
 	for k, v := range req.KV {
 		kvSeed[k] = v
 	}
@@ -445,6 +474,35 @@ func (s *Server) handleInvokePluginWASM(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	finalKV := rt.KVNamespace(target.ID)
+	for k, v := range finalKV {
+		if strings.TrimSpace(k) != "" {
+			_ = s.repo.UpsertPluginKV(r.Context(), claims.WorkspaceID, target.ID, k, v)
+		}
+	}
+
+	events := rt.Events()
+	for _, ev := range events {
+		detBytes, _ := json.Marshal(map[string]string{
+			"plugin_id":  target.ID,
+			"event_name": ev.Name,
+			"payload":    ev.Payload,
+		})
+		_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+			WorkspaceID: claims.WorkspaceID,
+			ActorID:     claims.UserID,
+			Action:      "PLUGIN_EVENT_EMITTED",
+			TargetType:  "plugin",
+			TargetID:    target.ID,
+			DetailsJSON: string(detBytes),
+		})
+		s.hub.BroadcastWorkspace(claims.WorkspaceID, "plugin_event", map[string]any{
+			"plugin_id": target.ID,
+			"name":      ev.Name,
+			"payload":   ev.Payload,
+		})
+	}
+
 	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
 		WorkspaceID: claims.WorkspaceID,
 		ActorID:     claims.UserID,
@@ -457,9 +515,91 @@ func (s *Server) handleInvokePluginWASM(w http.ResponseWriter, r *http.Request) 
 		"plugin_id": target.ID,
 		"exit_code": exitCode,
 		"logs":      rt.Logs(),
-		"events":    rt.Events(),
-		"kv":        rt.KVNamespace(target.ID),
+		"events":    events,
+		"kv":        finalKV,
 	})
+}
+
+func (s *Server) handleGetPluginKV(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	if _, err := s.repo.GetInstalledPlugin(r.Context(), claims.WorkspaceID, id); err != nil {
+		writeError(w, http.StatusNotFound, "plugin not installed")
+		return
+	}
+	kv, err := s.repo.ListPluginKV(r.Context(), claims.WorkspaceID, id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"plugin_id": id,
+		"kv":        kv,
+	})
+}
+
+func (s *Server) handleUpdatePluginKV(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	if _, err := s.repo.GetInstalledPlugin(r.Context(), claims.WorkspaceID, id); err != nil {
+		writeError(w, http.StatusNotFound, "plugin not installed")
+		return
+	}
+	var req struct {
+		KV         map[string]string `json:"kv"`
+		DeleteKeys []string          `json:"delete_keys"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	for _, dk := range req.DeleteKeys {
+		cleanKey := strings.TrimSpace(dk)
+		if cleanKey != "" {
+			if err := s.repo.DeletePluginKV(r.Context(), claims.WorkspaceID, id, cleanKey); err != nil {
+				writeError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+		}
+	}
+	for k, v := range req.KV {
+		cleanKey := strings.TrimSpace(k)
+		if cleanKey == "" {
+			continue
+		}
+		if err := s.repo.UpsertPluginKV(r.Context(), claims.WorkspaceID, id, cleanKey, v); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	updated, err := s.repo.ListPluginKV(r.Context(), claims.WorkspaceID, id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"plugin_id": id,
+		"kv":        updated,
+	})
+}
+
+func (s *Server) handleDeletePluginKV(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	key := strings.TrimSpace(r.PathValue("key"))
+	if _, err := s.repo.GetInstalledPlugin(r.Context(), claims.WorkspaceID, id); err != nil {
+		writeError(w, http.StatusNotFound, "plugin not installed")
+		return
+	}
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "kv key required")
+		return
+	}
+	if err := s.repo.DeletePluginKV(r.Context(), claims.WorkspaceID, id, key); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func stringifyScalar(v any) string {

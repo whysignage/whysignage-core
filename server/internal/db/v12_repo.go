@@ -279,3 +279,45 @@ func (r *Repository) DeletePluginAssets(ctx context.Context, workspaceID, plugin
 	_, err := r.db.Exec(ctx, `DELETE FROM plugin_assets WHERE workspace_id = ? AND plugin_id = ?`, workspaceID, pluginID)
 	return err
 }
+
+func (r *Repository) ListPluginKV(ctx context.Context, workspaceID, pluginID string) (map[string]string, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT k, v FROM plugin_kv WHERE workspace_id = ? AND plugin_id = ? ORDER BY k ASC`,
+		workspaceID, pluginID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]string)
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			return nil, err
+		}
+		out[k] = v
+	}
+	return out, rows.Err()
+}
+
+func (r *Repository) UpsertPluginKV(ctx context.Context, workspaceID, pluginID, key, value string) error {
+	_, err := r.db.Exec(ctx, `
+		INSERT INTO plugin_kv (workspace_id, plugin_id, k, v, updated_at)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(workspace_id, plugin_id, k) DO UPDATE SET
+			v = excluded.v,
+			updated_at = excluded.updated_at`,
+		workspaceID, pluginID, key, value, nowRFC3339(),
+	)
+	return err
+}
+
+func (r *Repository) DeletePluginKV(ctx context.Context, workspaceID, pluginID, key string) error {
+	_, err := r.db.Exec(ctx, `DELETE FROM plugin_kv WHERE workspace_id = ? AND plugin_id = ? AND k = ?`, workspaceID, pluginID, key)
+	return err
+}
+
+func (r *Repository) DeleteAllPluginKV(ctx context.Context, workspaceID, pluginID string) error {
+	_, err := r.db.Exec(ctx, `DELETE FROM plugin_kv WHERE workspace_id = ? AND plugin_id = ?`, workspaceID, pluginID)
+	return err
+}

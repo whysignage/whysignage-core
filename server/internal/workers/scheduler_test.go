@@ -242,3 +242,110 @@ func TestSchedulerOfflineWatchdogDeduplicatesAndRecovers(t *testing.T) {
 		t.Fatalf("expected 1 alert after recovery & repeat outage, got %d", alerted)
 	}
 }
+
+func TestV213SchedulerDataBoundSkipsManualAndCAPDispatchesEmergencyWebhook(t *testing.T) {
+	ctx := context.Background()
+	database, err := db.Open(ctx, "sqlite://"+filepath.Join(t.TempDir(), "v213-sched.db"))
+	if err != nil {
+		t.Fatalf("db.Open: %v", err)
+	}
+	defer database.Close()
+
+	repo := db.NewRepository(database)
+	wsModel, err := repo.EnsureDefaultWorkspace(ctx)
+	if err != nil {
+		t.Fatalf("EnsureDefaultWorkspace: %v", err)
+	}
+
+	// 1. Manual DataBound source with no URL should be skipped cleanly; JSON feed should sync & broadcast
+	_ = repo.SaveDataBoundSource(ctx, &db.DataBoundSourceRecord{
+		WorkspaceID:    wsModel.ID,
+		Name:           "Manual Menu",
+		Kind:           "manual",
+		CachedRowsJSON: `[{"item":"Coffee"}]`,
+	})
+	remoteFeed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"item":"Espresso","price":"1.50"}]`))
+	}))
+	defer remoteFeed.Close()
+
+	_ = repo.SaveDataBoundSource(ctx, &db.DataBoundSourceRecord{
+		WorkspaceID:    wsModel.ID,
+		Name:           "Remote Prices",
+		Kind:           "json_rest",
+		URL:            remoteFeed.URL,
+		CachedRowsJSON: `[]`,
+	})
+
+	// 2. CAP emergency feed should trigger emergency webhook
+	var hookEvent string
+	var hookCalls int
+	hookSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hookCalls++
+		raw, _ := io.ReadAll(r.Body)
+		var m map[string]any
+		_ = json.Unmarshal(raw, &m)
+		if ev, ok := m["event"].(string); ok {
+			hookEvent = ev
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer hookSrv.Close()
+
+	_ = repo.CreateWebhook(ctx, &db.NotificationWebhook{
+		WorkspaceID: wsModel.ID,
+		Name:        "EmergencyHook",
+		URL:         hookSrv.URL,
+		Events:      []string{"emergency"},
+		Enabled:     true,
+	})
+
+	capSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/xml")
+		_, _ = w.Write([]byte(`<alert xmlns="urn:oasis:names:tc:emergency:cap:1.2">
+			<identifier>cap-v213-1</identifier>
+			<msgType>Alert</msgType>
+			<info>
+				<severity>Extreme</severity>
+				<urgency>Immediate</urgency>
+				<headline>Evacuazione immediata test</headline>
+			</info>
+		</alert>`))
+	}))
+	defer capSrv.Close()
+
+	_ = repo.SaveTriggerRule(ctx, &db.TriggerRule{
+		WorkspaceID: wsModel.ID,
+		Name:        "CAP Feed",
+		SourceType:  "cap",
+		URL:         capSrv.URL,
+		ZoneID:      "*",
+		MediaType:   "emergency",
+		DurationSec: 120,
+		Enabled:     true,
+	})
+
+	sched := NewScheduler(repo, nil, nil)
+	sched.SetNotifier(notify.NewDispatcher(nil))
+
+	if synced := sched.SyncDataBoundAll(ctx); synced != 1 {
+		t.Fatalf("expected 1 synced remote databound source (skipping manual), got %d", synced)
+	}
+	sources, _ := repo.ListDataBoundSources(ctx, wsModel.ID)
+	for _, s := range sources {
+		if s.Name == "Manual Menu" && s.LastError != "" {
+			t.Fatalf("expected manual source to have no sync error, got %q", s.LastError)
+		}
+		if s.Name == "Remote Prices" && !strings.Contains(s.CachedRowsJSON, "Espresso") {
+			t.Fatalf("expected remote feed cached rows updated, got %s", s.CachedRowsJSON)
+		}
+	}
+
+	if fired := sched.SyncTriggerFeedsAll(ctx); fired != 1 {
+		t.Fatalf("expected 1 CAP trigger fired, got %d", fired)
+	}
+	if hookCalls != 1 || hookEvent != "emergency" {
+		t.Fatalf("expected 1 emergency webhook dispatch, calls=%d event=%s", hookCalls, hookEvent)
+	}
+}

@@ -114,6 +114,9 @@ func (s *Scheduler) SyncDataBoundAll(ctx context.Context) int {
 			continue
 		}
 		for _, src := range sources {
+			if strings.EqualFold(strings.TrimSpace(src.Kind), "manual") || strings.TrimSpace(src.URL) == "" {
+				continue
+			}
 			rows, fetchErr := databound.FetchAndParse(ctx, nil, databound.SourceSpec{
 				Kind:     src.Kind,
 				URL:      src.URL,
@@ -126,6 +129,15 @@ func (s *Scheduler) SyncDataBoundAll(ctx context.Context) int {
 			}
 			raw, _ := json.Marshal(rows)
 			_ = s.repo.UpdateDataBoundCache(ctx, src.ID, string(raw), "")
+			if string(raw) != src.CachedRowsJSON {
+				s.notifyDevices(ctx, t.ID, nil, map[string]string{"databound_source_id": src.ID})
+				if s.hub != nil {
+					s.hub.BroadcastWorkspace(t.ID, "databound_updated", map[string]any{
+						"source_id": src.ID,
+						"count":     len(rows),
+					})
+				}
+			}
 			synced++
 		}
 	}
@@ -170,7 +182,7 @@ func (s *Scheduler) ProcessMQTTMessage(ctx context.Context, topic string, payloa
 				fired++
 				s.notifyDevices(ctx, rule.WorkspaceID, rule.TargetDeviceIDs, map[string]string{"trigger_id": rule.ID, "override_id": ov.ID})
 				if s.hub != nil {
-					s.hub.BroadcastDashboard("trigger_fired", map[string]any{"rule_id": rule.ID, "source": "mqtt", "topic": topic})
+					s.hub.BroadcastWorkspace(rule.WorkspaceID, "trigger_fired", map[string]any{"rule_id": rule.ID, "source": "mqtt", "topic": topic})
 				}
 			}
 		}
@@ -240,7 +252,7 @@ func (s *Scheduler) SyncTriggerFeedsAll(ctx context.Context) int {
 						fired++
 						s.notifyDevices(ctx, rule.WorkspaceID, rule.TargetDeviceIDs, map[string]string{"trigger_id": rule.ID, "override_id": ov.ID})
 						if s.hub != nil {
-							s.hub.BroadcastDashboard("trigger_fired", map[string]any{"rule_id": rule.ID, "source": srcType, "summary": ev.Summary})
+							s.hub.BroadcastWorkspace(rule.WorkspaceID, "trigger_fired", map[string]any{"rule_id": rule.ID, "source": srcType, "summary": ev.Summary})
 						}
 					}
 				}
@@ -288,8 +300,15 @@ func (s *Scheduler) SyncTriggerFeedsAll(ctx context.Context) int {
 					fired++
 					s.notifyDevices(ctx, rule.WorkspaceID, rule.TargetDeviceIDs, map[string]string{"trigger_id": rule.ID, "override_id": ov.ID})
 					if s.hub != nil {
-						s.hub.BroadcastDashboard("emergency_alert", map[string]any{"rule_id": rule.ID, "identifier": alert.Identifier, "headline": alert.Headline})
+						s.hub.BroadcastWorkspace(rule.WorkspaceID, "emergency_alert", map[string]any{"rule_id": rule.ID, "identifier": alert.Identifier, "headline": alert.Headline})
 					}
+					s.dispatchWorkspaceWebhooks(ctx, rule.WorkspaceID, "emergency", map[string]any{
+						"rule_id":     rule.ID,
+						"identifier":  alert.Identifier,
+						"headline":    alert.Headline,
+						"severity":    alert.Severity,
+						"override_id": ov.ID,
+					})
 				}
 			case "json", "rss", "xml", "weather":
 				kind := srcType
@@ -344,7 +363,7 @@ func (s *Scheduler) SyncTriggerFeedsAll(ctx context.Context) int {
 					fired++
 					s.notifyDevices(ctx, rule.WorkspaceID, rule.TargetDeviceIDs, map[string]string{"trigger_id": rule.ID, "override_id": ov.ID})
 					if s.hub != nil {
-						s.hub.BroadcastDashboard("trigger_fired", map[string]any{
+						s.hub.BroadcastWorkspace(rule.WorkspaceID, "trigger_fired", map[string]any{
 							"rule_id":     rule.ID,
 							"source":      srcType,
 							"condition":   rule.ConditionExpr,
@@ -393,8 +412,6 @@ func (s *Scheduler) CheckOfflineDevicesAll(ctx context.Context) int {
 		if err != nil {
 			continue
 		}
-		var hooks []db.NotificationWebhook
-		hooksLoaded := false
 
 		for _, dev := range devs {
 			if dev.PairingStatus != "approved" || strings.TrimSpace(dev.LastHeartbeat) == "" {
@@ -434,34 +451,17 @@ func (s *Scheduler) CheckOfflineDevicesAll(ctx context.Context) int {
 					DetailsJSON: string(details),
 				})
 				if s.hub != nil {
-					s.hub.BroadcastDashboard("device_offline", map[string]any{
+					s.hub.BroadcastWorkspace(t.ID, "device_offline", map[string]any{
 						"device_id":      dev.ID,
 						"device_name":    dev.Name,
 						"last_heartbeat": dev.LastHeartbeat,
 					})
 				}
-				if s.notifier != nil {
-					if !hooksLoaded {
-						hooks, _ = s.repo.ListWebhooks(ctx, t.ID)
-						hooksLoaded = true
-					}
-					var targets []notify.WebhookTarget
-					for _, h := range hooks {
-						if !h.Enabled {
-							continue
-						}
-						if len(h.Events) == 0 || hasString(h.Events, "device_offline") || hasString(h.Events, "*") {
-							targets = append(targets, notify.WebhookTarget{Name: h.Name, URL: h.URL})
-						}
-					}
-					if len(targets) > 0 {
-						s.notifier.Send(ctx, targets, "device_offline", map[string]any{
-							"device_id":      dev.ID,
-							"device_name":    dev.Name,
-							"last_heartbeat": dev.LastHeartbeat,
-						})
-					}
-				}
+				s.dispatchWorkspaceWebhooks(ctx, t.ID, "device_offline", map[string]any{
+					"device_id":      dev.ID,
+					"device_name":    dev.Name,
+					"last_heartbeat": dev.LastHeartbeat,
+				})
 			} else {
 				s.mu.Lock()
 				delete(s.alertedOffline, dev.ID)
@@ -470,6 +470,28 @@ func (s *Scheduler) CheckOfflineDevicesAll(ctx context.Context) int {
 		}
 	}
 	return alerted
+}
+
+func (s *Scheduler) dispatchWorkspaceWebhooks(ctx context.Context, workspaceID, event string, payload map[string]any) {
+	if s.notifier == nil {
+		return
+	}
+	hooks, err := s.repo.ListWebhooks(ctx, workspaceID)
+	if err != nil || len(hooks) == 0 {
+		return
+	}
+	var targets []notify.WebhookTarget
+	for _, h := range hooks {
+		if !h.Enabled {
+			continue
+		}
+		if len(h.Events) == 0 || hasString(h.Events, event) || hasString(h.Events, "*") {
+			targets = append(targets, notify.WebhookTarget{Name: h.Name, URL: h.URL})
+		}
+	}
+	if len(targets) > 0 {
+		s.notifier.Send(ctx, targets, event, payload)
+	}
 }
 
 func hasString(list []string, target string) bool {

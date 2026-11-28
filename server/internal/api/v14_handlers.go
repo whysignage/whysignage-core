@@ -63,7 +63,7 @@ func (s *Server) handleCreateTemplateSchedule(w http.ResponseWriter, r *http.Req
 		return
 	}
 	s.notifyOverrideDevices(r.Context(), claims.WorkspaceID, req.TargetDeviceIDs, req.ID)
-	s.hub.BroadcastDashboard("template_schedule_updated", req)
+	s.hub.BroadcastWorkspace(claims.WorkspaceID, "template_schedule_updated", req)
 	writeJSON(w, http.StatusCreated, req)
 }
 
@@ -73,6 +73,10 @@ func (s *Server) handleUpdateTemplateSchedule(w http.ResponseWriter, r *http.Req
 	prev, err := s.repo.GetTemplateSchedule(r.Context(), id)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "template schedule not found")
+		return
+	}
+	if prev.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
 		return
 	}
 	var req db.TemplateSchedule
@@ -100,24 +104,28 @@ func (s *Server) handleUpdateTemplateSchedule(w http.ResponseWriter, r *http.Req
 		notifyTargets = append(notifyTargets, req.TargetDeviceIDs...)
 	}
 	s.notifyOverrideDevices(r.Context(), claims.WorkspaceID, notifyTargets, req.ID)
-	s.hub.BroadcastDashboard("template_schedule_updated", req)
+	s.hub.BroadcastWorkspace(claims.WorkspaceID, "template_schedule_updated", req)
 	writeJSON(w, http.StatusOK, req)
 }
 
 func (s *Server) handleDeleteTemplateSchedule(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	id := r.PathValue("id")
-	prev, _ := s.repo.GetTemplateSchedule(r.Context(), id)
+	prev, err := s.repo.GetTemplateSchedule(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "template schedule not found")
+		return
+	}
+	if prev.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
 	if err := s.repo.DeleteTemplateSchedule(r.Context(), id); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	var targets []string
-	if prev != nil {
-		targets = prev.TargetDeviceIDs
-	}
-	s.notifyOverrideDevices(r.Context(), claims.WorkspaceID, targets, id)
-	s.hub.BroadcastDashboard("template_schedule_updated", map[string]string{"deleted_id": id})
+	s.notifyOverrideDevices(r.Context(), claims.WorkspaceID, prev.TargetDeviceIDs, id)
+	s.hub.BroadcastWorkspace(claims.WorkspaceID, "template_schedule_updated", map[string]string{"deleted_id": id})
 	w.WriteHeader(http.StatusNoContent)
 }
 

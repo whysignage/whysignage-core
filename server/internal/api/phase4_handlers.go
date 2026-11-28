@@ -184,7 +184,7 @@ func (s *Server) handleUpdateBranding(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	s.hub.BroadcastDashboard("branding_updated", b)
+	s.hub.BroadcastWorkspace(claims.WorkspaceID, "branding_updated", b)
 	writeJSON(w, http.StatusOK, b)
 }
 
@@ -286,7 +286,22 @@ func (s *Server) handleCreateSSOProvider(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleDeleteSSOProvider(w http.ResponseWriter, r *http.Request) {
-	if err := s.repo.DeleteSSOProvider(r.Context(), r.PathValue("id")); err != nil {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	rec, err := s.repo.GetSSOProvider(r.Context(), id)
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "sso provider not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if rec.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	if err := s.repo.DeleteSSOProvider(r.Context(), id); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -654,7 +669,7 @@ func (s *Server) handleCreateDataBoundSource(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.hub.BroadcastDashboard("databound_updated", src)
+	s.hub.BroadcastWorkspace(claims.WorkspaceID, "databound_updated", src)
 	writeJSON(w, http.StatusCreated, src)
 }
 
@@ -667,6 +682,10 @@ func (s *Server) handleUpdateDataBoundRows(w http.ResponseWriter, r *http.Reques
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if src.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
 		return
 	}
 	var req struct {
@@ -696,7 +715,7 @@ func (s *Server) handleUpdateDataBoundRows(w http.ResponseWriter, r *http.Reques
 	}
 	updated, _ := s.repo.GetDataBoundSource(r.Context(), src.ID)
 	s.notifyDataBoundDevices(r.Context(), claims.WorkspaceID, src.ID)
-	s.hub.BroadcastDashboard("databound_updated", map[string]any{"source_id": src.ID, "count": len(rows)})
+	s.hub.BroadcastWorkspace(claims.WorkspaceID, "databound_updated", map[string]any{"source_id": src.ID, "count": len(rows)})
 	writeJSON(w, http.StatusOK, map[string]any{"source": updated, "rows": rows, "count": len(rows)})
 }
 
@@ -753,6 +772,7 @@ func (s *Server) notifyDataBoundDevices(ctx context.Context, workspaceID, source
 }
 
 func (s *Server) handleSyncDataBoundSource(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	src, err := s.repo.GetDataBoundSource(r.Context(), r.PathValue("id"))
 	if errors.Is(err, db.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "databound source not found")
@@ -760,6 +780,10 @@ func (s *Server) handleSyncDataBoundSource(w http.ResponseWriter, r *http.Reques
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if src.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
 		return
 	}
 	rows, syncErr := databound.FetchAndParse(r.Context(), nil, databound.SourceSpec{
@@ -779,11 +803,12 @@ func (s *Server) handleSyncDataBoundSource(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	s.notifyDataBoundDevices(r.Context(), src.WorkspaceID, src.ID)
-	s.hub.BroadcastDashboard("databound_updated", map[string]any{"source_id": src.ID, "count": len(rows)})
+	s.hub.BroadcastWorkspace(src.WorkspaceID, "databound_updated", map[string]any{"source_id": src.ID, "count": len(rows)})
 	writeJSON(w, http.StatusOK, map[string]any{"rows": rows, "count": len(rows)})
 }
 
 func (s *Server) handleGetDataBoundData(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	src, err := s.repo.GetDataBoundSource(r.Context(), r.PathValue("id"))
 	if errors.Is(err, db.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "databound source not found")
@@ -793,12 +818,31 @@ func (s *Server) handleGetDataBoundData(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if src.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write([]byte(src.CachedRowsJSON))
 }
 
 func (s *Server) handleDeleteDataBoundSource(w http.ResponseWriter, r *http.Request) {
-	if err := s.repo.DeleteDataBoundSource(r.Context(), r.PathValue("id")); err != nil {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	src, err := s.repo.GetDataBoundSource(r.Context(), id)
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "databound source not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if src.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	if err := s.repo.DeleteDataBoundSource(r.Context(), id); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -881,13 +925,16 @@ func (s *Server) handleCreateVideowall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for devID := range nextSet {
-		s.hub.SendToDevice(devID, "manifest_update", map[string]string{"videowall_id": wall.ID})
+		if dev, err := s.repo.GetDevice(r.Context(), devID); err == nil && dev.WorkspaceID == claims.WorkspaceID {
+			s.hub.SendToDevice(devID, "manifest_update", map[string]string{"videowall_id": wall.ID})
+		}
 	}
-	s.hub.BroadcastDashboard("videowall_updated", wall)
+	s.hub.BroadcastWorkspace(claims.WorkspaceID, "videowall_updated", wall)
 	writeJSON(w, http.StatusCreated, wall)
 }
 
 func (s *Server) handleGetVideowallTiles(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	wall, err := s.repo.GetVideowall(r.Context(), r.PathValue("id"))
 	if errors.Is(err, db.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "videowall not found")
@@ -895,6 +942,10 @@ func (s *Server) handleGetVideowallTiles(w http.ResponseWriter, r *http.Request)
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if wall.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
 		return
 	}
 	tiles, err := videowall.ComputeAllTiles(*wall)
@@ -915,6 +966,10 @@ func (s *Server) handleUpdateVideowall(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if prev.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
 		return
 	}
 	var wall videowall.WallLayout
@@ -967,15 +1022,30 @@ func (s *Server) handleUpdateVideowall(w http.ResponseWriter, r *http.Request) {
 		affected[devID] = struct{}{}
 	}
 	for devID := range affected {
-		s.hub.SendToDevice(devID, "manifest_update", map[string]string{"videowall_id": wall.ID})
+		if dev, err := s.repo.GetDevice(r.Context(), devID); err == nil && dev.WorkspaceID == claims.WorkspaceID {
+			s.hub.SendToDevice(devID, "manifest_update", map[string]string{"videowall_id": wall.ID})
+		}
 	}
-	s.hub.BroadcastDashboard("videowall_updated", wall)
+	s.hub.BroadcastWorkspace(claims.WorkspaceID, "videowall_updated", wall)
 	writeJSON(w, http.StatusOK, map[string]any{"wall": wall, "tiles": tiles})
 }
 
 func (s *Server) handleDeleteVideowall(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	id := r.PathValue("id")
-	prev, _ := s.repo.GetVideowall(r.Context(), id)
+	prev, err := s.repo.GetVideowall(r.Context(), id)
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "videowall not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if prev.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
 	if err := s.repo.DeleteVideowall(r.Context(), id); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

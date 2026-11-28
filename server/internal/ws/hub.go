@@ -118,7 +118,7 @@ func (h *Hub) RegisterDevice(ctx context.Context, dev *db.Device, conn *websocke
 	h.mu.Unlock()
 
 	_ = h.repo.UpdateDeviceStatus(ctx, dev.ID, "online", "")
-	h.BroadcastDashboard("device_online", map[string]any{"device_id": dev.ID, "name": dev.Name})
+	h.BroadcastWorkspace(dev.WorkspaceID, "device_online", map[string]any{"device_id": dev.ID, "name": dev.Name})
 
 	defer func() {
 		h.mu.Lock()
@@ -132,7 +132,7 @@ func (h *Hub) RegisterDevice(ctx context.Context, dev *db.Device, conn *websocke
 			h.BroadcastDashboardPermission(dev.WorkspaceID, rbac.PermDevicesStream, "live_stream_stopped", map[string]string{"device_id": dev.ID, "reason": "device_disconnected"})
 		}
 		_ = h.repo.UpdateDeviceStatus(context.Background(), dev.ID, "offline", "")
-		h.BroadcastDashboard("device_offline", map[string]any{"device_id": dev.ID})
+		h.BroadcastWorkspace(dev.WorkspaceID, "device_offline", map[string]any{"device_id": dev.ID})
 		_ = conn.Close()
 	}()
 
@@ -146,7 +146,7 @@ func (h *Hub) RegisterDevice(ctx context.Context, dev *db.Device, conn *websocke
 			_ = h.repo.UpdateDeviceStatus(ctx, dev.ID, "online", "")
 		case "telemetry":
 			_ = h.repo.UpdateDeviceStatus(ctx, dev.ID, "online", string(msg.Payload))
-			h.BroadcastDashboard("device_telemetry", map[string]any{
+			h.BroadcastWorkspace(dev.WorkspaceID, "device_telemetry", map[string]any{
 				"device_id": dev.ID,
 				"telemetry": json.RawMessage(msg.Payload),
 			})
@@ -168,7 +168,7 @@ func (h *Hub) RegisterDevice(ctx context.Context, dev *db.Device, conn *websocke
 				Severity:    "critical",
 				DetailsJSON: fmt.Sprintf(`{"expected_sha256":%q,"actual_sha256":%q,"quarantined_at":%q}`, alert.ExpectedSHA256, alert.ActualSHA256, alert.QuarantinedAt),
 			})
-			h.BroadcastDashboard("tamper_alert", map[string]any{
+			h.BroadcastWorkspace(dev.WorkspaceID, "tamper_alert", map[string]any{
 				"device_id": dev.ID,
 				"alert":     alert,
 			})
@@ -333,6 +333,11 @@ func (h *Hub) BroadcastDashboard(msgType string, payload any) {
 	h.BroadcastDashboardPermission("", "", msgType, payload)
 }
 
+// BroadcastWorkspace pushes a real-time event exclusively to dashboard browsers connected to workspaceID.
+func (h *Hub) BroadcastWorkspace(workspaceID, msgType string, payload any) {
+	h.BroadcastDashboardPermission(workspaceID, "", msgType, payload)
+}
+
 // BroadcastDashboardPermission pushes a real-time event only to dashboards matching workspaceID and requiredPerm.
 func (h *Hub) BroadcastDashboardPermission(workspaceID, requiredPerm, msgType string, payload any) {
 	raw, _ := json.Marshal(payload)
@@ -344,7 +349,7 @@ func (h *Hub) BroadcastDashboardPermission(workspaceID, requiredPerm, msgType st
 	h.mu.RLock()
 	targets := make([]*clientConn, 0, len(h.dashboards))
 	for cc := range h.dashboards {
-		if workspaceID != "" && cc.workspaceID != "" && cc.workspaceID != workspaceID {
+		if workspaceID != "" && cc.workspaceID != workspaceID {
 			continue
 		}
 		if requiredPerm != "" && !rbac.HasPermission(cc.permissions, requiredPerm) {

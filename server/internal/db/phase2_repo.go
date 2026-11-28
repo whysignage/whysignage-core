@@ -452,6 +452,27 @@ func (r *Repository) ListZoneOverrides(ctx context.Context, workspaceID string) 
 	return out, rows.Err()
 }
 
+func (r *Repository) GetZoneOverride(ctx context.Context, id string) (*ZoneOverride, error) {
+	row := r.db.QueryRow(ctx, `
+		SELECT id, workspace_id, name, zone_id, template_id, target_device_ids_json,
+		       media_id, media_type, url, start_time_utc, end_time_utc,
+		       recurrence_rule, daily_start_hhmm, daily_end_hhmm, COALESCE(NULLIF(time_mode, ''), 'utc'), priority, enabled, created_at
+		FROM zone_overrides WHERE id = ?`, id)
+	var ov ZoneOverride
+	var targetsRaw string
+	err := row.Scan(&ov.ID, &ov.WorkspaceID, &ov.Name, &ov.ZoneID, &ov.TemplateID, &targetsRaw,
+		&ov.MediaID, &ov.MediaType, &ov.URL, &ov.StartTimeUTC, &ov.EndTimeUTC,
+		&ov.RecurrenceRule, &ov.DailyStartHHMM, &ov.DailyEndHHMM, &ov.TimeMode, &ov.Priority, &ov.Enabled, &ov.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	_ = json.Unmarshal([]byte(targetsRaw), &ov.TargetDeviceIDs)
+	return &ov, nil
+}
+
 func (r *Repository) DeleteZoneOverride(ctx context.Context, id string) error {
 	_, err := r.db.Exec(ctx, `DELETE FROM zone_overrides WHERE id = ?`, id)
 	return err
@@ -611,6 +632,23 @@ func (r *Repository) ListInstalledPlugins(ctx context.Context, workspaceID strin
 		out = append(out, p)
 	}
 	return out, rows.Err()
+}
+
+func (r *Repository) GetInstalledPlugin(ctx context.Context, workspaceID, id string) (*InstalledPlugin, error) {
+	row := r.db.QueryRow(ctx, `
+		SELECT id, workspace_id, name, version, author, license, verified_official,
+		       enabled, manifest_json, config_json, wasm_sha256, installed_at, updated_at
+		FROM installed_plugins WHERE workspace_id = ? AND id = ?`, workspaceID, id)
+	var p InstalledPlugin
+	err := row.Scan(&p.ID, &p.WorkspaceID, &p.Name, &p.Version, &p.Author, &p.License, &p.VerifiedOfficial,
+		&p.Enabled, &p.ManifestJSON, &p.ConfigJSON, &p.WASMSHA256, &p.InstalledAt, &p.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
 }
 
 func (r *Repository) UpdatePluginConfig(ctx context.Context, id, configJSON string) error {

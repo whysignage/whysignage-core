@@ -621,6 +621,23 @@ export const api = {
         body: JSON.stringify({ envelope, trusted_public_key_b64 }),
       }
     ),
+  getPluginKv: (id: string) =>
+    request<{ plugin_id: string; kv: Record<string, string> }>(
+      `/api/v1/plugins/${encodeURIComponent(id)}/kv`
+    ),
+  updatePluginKv: (id: string, kv: Record<string, string>, delete_keys?: string[]) =>
+    request<{ plugin_id: string; kv: Record<string, string> }>(
+      `/api/v1/plugins/${encodeURIComponent(id)}/kv`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ kv, delete_keys }),
+      }
+    ),
+  deletePluginKvKey: (id: string, key: string) =>
+    request<void>(
+      `/api/v1/plugins/${encodeURIComponent(id)}/kv/${encodeURIComponent(key)}`,
+      { method: 'DELETE' }
+    ),
   getTenantQuota: (id: string) =>
     request<import('./types').TenantQuota>(`/api/v1/enterprise/tenants/${id}/quota`),
   updateTenantQuota: (id: string, quota: Partial<import('./types').TenantQuota>) =>

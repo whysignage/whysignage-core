@@ -140,10 +140,15 @@ func (s *Server) handleCreateRole(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateRole(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	id := r.PathValue("id")
 	role, err := s.repo.GetRole(r.Context(), id)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "role not found")
+		return
+	}
+	if role.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
 		return
 	}
 	var req struct {
@@ -171,7 +176,15 @@ func (s *Server) handleDeleteRole(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	id := r.PathValue("id")
 	role, err := s.repo.GetRole(r.Context(), id)
-	if err == nil && role.IsSystem {
+	if err != nil {
+		writeError(w, http.StatusNotFound, "role not found")
+		return
+	}
+	if role.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	if role.IsSystem {
 		writeError(w, http.StatusBadRequest, "cannot delete system role")
 		return
 	}
@@ -263,6 +276,15 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	id := r.PathValue("id")
+	targetUser, err := s.repo.GetUserByID(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "user not found")
+		return
+	}
+	if targetUser.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
 	var req struct {
 		Name   string `json:"name"`
 		Role   string `json:"role"`
@@ -300,7 +322,18 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
-	if err := s.repo.DeleteUser(r.Context(), r.PathValue("id")); err != nil {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	targetUser, err := s.repo.GetUserByID(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "user not found")
+		return
+	}
+	if targetUser.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	if err := s.repo.DeleteUser(r.Context(), id); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -379,7 +412,7 @@ func (s *Server) handleCreateApproval(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.hub.BroadcastDashboard("approval_created", ar)
+	s.hub.BroadcastWorkspace(claims.WorkspaceID, "approval_created", ar)
 	s.dispatchNotifications(claims.WorkspaceID, "approval", map[string]any{
 		"request_id": ar.ID, "resource_type": ar.ResourceType, "resource_id": ar.ResourceID, "status": ar.Status,
 	})
@@ -387,9 +420,14 @@ func (s *Server) handleCreateApproval(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetApproval(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	ar, err := s.repo.GetApprovalRequest(r.Context(), r.PathValue("id"))
 	if err != nil {
 		writeError(w, http.StatusNotFound, "approval request not found")
+		return
+	}
+	if ar.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
 		return
 	}
 	writeJSON(w, http.StatusOK, ar)
@@ -429,6 +467,10 @@ func (s *Server) handleReviewApproval(w http.ResponseWriter, r *http.Request) {
 	ar, err := s.repo.GetApprovalRequest(r.Context(), id)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "approval request not found")
+		return
+	}
+	if ar.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
 		return
 	}
 	if ar.Status != "pending_approval" {
@@ -488,7 +530,7 @@ func (s *Server) handleReviewApproval(w http.ResponseWriter, r *http.Request) {
 		TargetType:  "approval_request",
 		TargetID:    ar.ID,
 	})
-	s.hub.BroadcastDashboard("approval_updated", finalReq)
+	s.hub.BroadcastWorkspace(claims.WorkspaceID, "approval_updated", finalReq)
 	s.dispatchNotifications(claims.WorkspaceID, "approval", map[string]any{
 		"request_id": finalReq.ID, "status": finalReq.Status, "decision": req.Decision, "reviewer": claims.Email,
 	})
@@ -585,7 +627,18 @@ func (s *Server) handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteWebhook(w http.ResponseWriter, r *http.Request) {
-	if err := s.repo.DeleteWebhook(r.Context(), r.PathValue("id")); err != nil {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	hook, err := s.repo.GetWebhook(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "webhook not found")
+		return
+	}
+	if hook.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	if err := s.repo.DeleteWebhook(r.Context(), id); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -692,18 +745,28 @@ func (s *Server) handleCreateOverride(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	s.notifyOverrideDevices(r.Context(), claims.WorkspaceID, ov.TargetDeviceIDs, ov.ID)
-	s.hub.BroadcastDashboard("override_updated", ov)
+	s.hub.BroadcastWorkspace(claims.WorkspaceID, "override_updated", ov)
 	writeJSON(w, http.StatusCreated, ov)
 }
 
 func (s *Server) handleUpdateOverride(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	prev, err := s.repo.GetZoneOverride(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "override not found")
+		return
+	}
+	if prev.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
 	var ov db.ZoneOverride
 	if err := json.NewDecoder(r.Body).Decode(&ov); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	ov.ID = r.PathValue("id")
+	ov.ID = id
 	ov.WorkspaceID = claims.WorkspaceID
 	ov.TimeMode = protocol.NormalizeTimeMode(ov.TimeMode)
 	if err := s.repo.SaveZoneOverride(r.Context(), &ov); err != nil {
@@ -711,19 +774,28 @@ func (s *Server) handleUpdateOverride(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.notifyOverrideDevices(r.Context(), claims.WorkspaceID, ov.TargetDeviceIDs, ov.ID)
-	s.hub.BroadcastDashboard("override_updated", ov)
+	s.hub.BroadcastWorkspace(claims.WorkspaceID, "override_updated", ov)
 	writeJSON(w, http.StatusOK, ov)
 }
 
 func (s *Server) handleDeleteOverride(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	id := r.PathValue("id")
+	prev, err := s.repo.GetZoneOverride(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "override not found")
+		return
+	}
+	if prev.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
 	if err := s.repo.DeleteZoneOverride(r.Context(), id); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	s.notifyOverrideDevices(r.Context(), claims.WorkspaceID, nil, id)
-	s.hub.BroadcastDashboard("override_updated", map[string]string{"deleted_id": id})
+	s.hub.BroadcastWorkspace(claims.WorkspaceID, "override_updated", map[string]string{"deleted_id": id})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -804,7 +876,17 @@ func (s *Server) handleFleetMap(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateDeviceLocation(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	id := r.PathValue("id")
+	existingDev, err := s.repo.GetDevice(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "device not found")
+		return
+	}
+	if existingDev.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
 	var req struct {
 		Lat           *float64 `json:"lat"`
 		Lng           *float64 `json:"lng"`
@@ -828,13 +910,33 @@ func (s *Server) handleUpdateDeviceLocation(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleRequestDeviceScreenshot(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	id := r.PathValue("id")
+	existingDev, err := s.repo.GetDevice(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "device not found")
+		return
+	}
+	if existingDev.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
 	sent := s.hub.SendToDevice(id, "command", map[string]string{"action": "screenshot_request"})
 	writeJSON(w, http.StatusAccepted, map[string]any{"device_id": id, "dispatched_ws": sent})
 }
 
 func (s *Server) handleGetDeviceScreenshot(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	id := r.PathValue("id")
+	existingDev, err := s.repo.GetDevice(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "device not found")
+		return
+	}
+	if existingDev.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
 	b64, ts, err := s.repo.GetDeviceScreenshot(r.Context(), id)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "device not found")
@@ -897,7 +999,17 @@ func isPreciseLocation(lat, lng *float64, accuracyMeters float64) bool {
 }
 
 func (s *Server) handleDeviceCommand(w http.ResponseWriter, r *http.Request) {
+	claims, _ := r.Context().Value(ctxUserClaims).(*UserClaims)
 	id := r.PathValue("id")
+	existingDev, err := s.repo.GetDevice(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "device not found")
+		return
+	}
+	if claims != nil && existingDev.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
 	var req struct {
 		Action string `json:"action"`
 	}
@@ -1044,7 +1156,7 @@ func (s *Server) handleDeviceReportLocation(w http.ResponseWriter, r *http.Reque
 			default:
 				msg = fmt.Sprintf("Geolocalizzazione automatica non disponibile su %s", displayName)
 			}
-			s.hub.BroadcastDashboard("device_location_result", map[string]any{
+			s.hub.BroadcastWorkspace(dev.WorkspaceID, "device_location_result", map[string]any{
 				"device_id": dev.ID,
 				"status":    status,
 				"message":   msg,
@@ -1063,7 +1175,7 @@ func (s *Server) handleDeviceReportLocation(w http.ResponseWriter, r *http.Reque
 			if req.AccuracyMeters > 0 {
 				msg = fmt.Sprintf("Posizione su %s non abbastanza precisa (±%.0fm, soglia %.0fm): coordinate non aggiornate", displayName, req.AccuracyMeters, MaxPreciseLocationAccuracyMeters)
 			}
-			s.hub.BroadcastDashboard("device_location_result", map[string]any{
+			s.hub.BroadcastWorkspace(dev.WorkspaceID, "device_location_result", map[string]any{
 				"device_id":       dev.ID,
 				"status":          "imprecise",
 				"accuracy_meters": req.AccuracyMeters,
@@ -1110,7 +1222,7 @@ func (s *Server) handleDeviceReportLocation(w http.ResponseWriter, r *http.Reque
 		Severity:    "info",
 		DetailsJSON: string(detailsBytes),
 	})
-	s.hub.BroadcastDashboard("device_location_updated", map[string]any{
+	s.hub.BroadcastWorkspace(dev.WorkspaceID, "device_location_updated", map[string]any{
 		"device_id":       dev.ID,
 		"lat":             *req.Lat,
 		"lng":             *req.Lng,
@@ -1395,7 +1507,12 @@ func (s *Server) handleInstallPlugin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdatePluginConfig(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	id := r.PathValue("id")
+	if _, err := s.repo.GetInstalledPlugin(r.Context(), claims.WorkspaceID, id); err != nil {
+		writeError(w, http.StatusNotFound, "plugin not installed")
+		return
+	}
 	var req struct {
 		Config json.RawMessage `json:"config"`
 	}
@@ -1411,7 +1528,12 @@ func (s *Server) handleUpdatePluginConfig(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleTogglePlugin(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	id := r.PathValue("id")
+	if _, err := s.repo.GetInstalledPlugin(r.Context(), claims.WorkspaceID, id); err != nil {
+		writeError(w, http.StatusNotFound, "plugin not installed")
+		return
+	}
 	var req struct {
 		Enabled bool `json:"enabled"`
 	}
@@ -1429,7 +1551,12 @@ func (s *Server) handleTogglePlugin(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleUninstallPlugin(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	id := r.PathValue("id")
+	if _, err := s.repo.GetInstalledPlugin(r.Context(), claims.WorkspaceID, id); err != nil {
+		writeError(w, http.StatusNotFound, "plugin not installed")
+		return
+	}
 	_ = s.repo.DeletePluginAssets(r.Context(), claims.WorkspaceID, id)
+	_ = s.repo.DeleteAllPluginKV(r.Context(), claims.WorkspaceID, id)
 	if err := s.repo.DeleteInstalledPlugin(r.Context(), id); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1524,7 +1651,18 @@ func (s *Server) handleUploadOTARelease(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleDeleteOTARelease(w http.ResponseWriter, r *http.Request) {
-	if err := s.repo.DeleteOTARelease(r.Context(), r.PathValue("id")); err != nil {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	rel, err := s.repo.GetOTARelease(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "ota release not found")
+		return
+	}
+	if rel.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	if err := s.repo.DeleteOTARelease(r.Context(), id); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

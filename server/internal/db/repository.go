@@ -584,6 +584,18 @@ func (r *Repository) ListEnrollmentTokens(ctx context.Context, workspaceID strin
 	return out, rows.Err()
 }
 
+func (r *Repository) GetEnrollmentToken(ctx context.Context, id string) (*EnrollmentToken, error) {
+	row := r.db.QueryRow(ctx, `
+		SELECT id, workspace_id, token_hash, COALESCE(target_group_id, ''), max_uses, used_count, expires_at, require_manual_approval, created_at
+		FROM enrollment_tokens WHERE id = ?`, id)
+	var t EnrollmentToken
+	err := row.Scan(&t.ID, &t.WorkspaceID, &t.TokenHash, &t.TargetGroupID, &t.MaxUses, &t.UsedCount, &t.ExpiresAt, &t.RequireManualApproval, &t.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return &t, err
+}
+
 func (r *Repository) DeleteEnrollmentToken(ctx context.Context, id string) error {
 	_, err := r.db.Exec(ctx, `DELETE FROM enrollment_tokens WHERE id = ?`, id)
 	return err

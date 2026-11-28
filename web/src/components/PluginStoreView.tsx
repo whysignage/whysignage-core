@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BadgeCheck, Download, Package, Play, Search, Settings, ShieldCheck, Trash2, X } from 'lucide-react';
+import { BadgeCheck, Database, Download, Package, Play, Search, Settings, ShieldCheck, Trash2, X } from 'lucide-react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import type { CatalogPlugin, InstalledPlugin } from '../types';
@@ -64,6 +64,25 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
       }
     >
   >({});
+  const [kvPlugin, setKvPlugin] = useState<InstalledPlugin | null>(null);
+  const [kvEntries, setKvEntries] = useState<Record<string, string>>({});
+  const [kvNewKey, setKvNewKey] = useState('');
+  const [kvNewVal, setKvNewVal] = useState('');
+  const [kvError, setKvError] = useState('');
+
+  const openKvModal = async (plugin: InstalledPlugin) => {
+    setKvPlugin(plugin);
+    setKvError('');
+    setKvNewKey('');
+    setKvNewVal('');
+    try {
+      const res = await api.getPluginKv(plugin.id);
+      setKvEntries(res.kv || {});
+    } catch (err) {
+      setKvEntries({});
+      setKvError((err as Error).message);
+    }
+  };
 
   useEffect(() => {
     if (!configPlugin) return;
@@ -364,6 +383,15 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                       Testa WASM
                     </button>
                   )}
+                  <button
+                    type="button"
+                    aria-label={`Storage KV ${p.id}`}
+                    onClick={() => openKvModal(p)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-0.5 text-[11px] font-semibold text-slate-200 hover:border-indigo-500"
+                  >
+                    <Database className="w-3 h-3 text-indigo-400" />
+                    Storage KV
+                  </button>
                   {dashLayer && (
                     <button
                       onClick={() =>
@@ -499,6 +527,121 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
               style={{ height: `${configPlugin.heightPx}px` }}
               className="w-full rounded-xl border border-slate-800 bg-slate-950"
             />
+          </div>
+        </div>
+      )}
+
+      {kvPlugin && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Storage KV Plugin"
+        >
+          <div className="w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-900 p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <div>
+                <h4 className="font-semibold text-white text-sm flex items-center gap-2">
+                  <Database className="w-4 h-4 text-indigo-400" />
+                  Storage KV — {kvPlugin.name}
+                </h4>
+                <p className="text-[11px] font-mono text-slate-400">plugin_{kvPlugin.id}_*</p>
+              </div>
+              <button
+                type="button"
+                aria-label="Chiudi Storage KV Plugin"
+                onClick={() => setKvPlugin(null)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {kvError && (
+              <div className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs text-rose-300">
+                {kvError}
+              </div>
+            )}
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!kvNewKey.trim()) return;
+                setKvError('');
+                try {
+                  const res = await api.updatePluginKv(kvPlugin.id, {
+                    [kvNewKey.trim()]: kvNewVal,
+                  });
+                  setKvEntries(res.kv || {});
+                  setKvNewKey('');
+                  setKvNewVal('');
+                  onNotify(`Chiave KV salvata su ${kvPlugin.name}`);
+                } catch (err) {
+                  setKvError((err as Error).message);
+                }
+              }}
+              className="flex flex-col sm:flex-row gap-2 text-xs"
+            >
+              <input
+                aria-label="Chiave KV"
+                placeholder="Chiave"
+                value={kvNewKey}
+                onChange={(e) => setKvNewKey(e.target.value)}
+                className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-white"
+              />
+              <input
+                aria-label="Valore KV"
+                placeholder="Valore"
+                value={kvNewVal}
+                onChange={(e) => setKvNewVal(e.target.value)}
+                className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+              />
+              <button
+                type="submit"
+                className="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 font-semibold text-white shrink-0"
+              >
+                Salva chiave
+              </button>
+            </form>
+
+            <div className="space-y-1.5 max-h-64 overflow-y-auto">
+              {Object.keys(kvEntries).length === 0 ? (
+                <p className="text-xs text-slate-400">Nessuna chiave KV salvata.</p>
+              ) : (
+                Object.entries(kvEntries).map(([k, v]) => (
+                  <div
+                    key={k}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-1.5 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <span className="font-mono font-semibold text-indigo-300">{k}</span>
+                      <span className="mx-1.5 text-slate-500">=</span>
+                      <span className="text-slate-200 break-all">{v}</span>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label={`Elimina chiave ${k}`}
+                      onClick={async () => {
+                        setKvError('');
+                        try {
+                          await api.deletePluginKvKey(kvPlugin.id, k);
+                          setKvEntries((prev) => {
+                            const next = { ...prev };
+                            delete next[k];
+                            return next;
+                          });
+                        } catch (err) {
+                          setKvError((err as Error).message);
+                        }
+                      }}
+                      className="text-slate-400 hover:text-rose-400 shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
           </div>
         </div>
       )}

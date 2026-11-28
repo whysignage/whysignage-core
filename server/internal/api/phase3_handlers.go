@@ -147,11 +147,12 @@ func (s *Server) handleSaveWayfinderBuilding(w http.ResponseWriter, r *http.Requ
 			}
 		}
 	}
-	s.hub.BroadcastDashboard("wayfinder_updated", rec)
+	s.hub.BroadcastWorkspace(claims.WorkspaceID, "wayfinder_updated", rec)
 	writeJSON(w, http.StatusCreated, rec)
 }
 
 func (s *Server) handleGetWayfinderBuilding(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	rec, err := s.repo.GetWayfinderBuilding(r.Context(), r.PathValue("id"))
 	if errors.Is(err, db.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "building not found")
@@ -161,17 +162,35 @@ func (s *Server) handleGetWayfinderBuilding(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if rec.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
 	writeJSON(w, http.StatusOK, rec)
 }
 
 func (s *Server) handleUpdateWayfinderBuilding(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	prev, err := s.repo.GetWayfinderBuilding(r.Context(), id)
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "building not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if prev.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
 	var graph wayfinder.Building
 	if err := json.NewDecoder(r.Body).Decode(&graph); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	graph.ID = r.PathValue("id")
+	graph.ID = id
 	sanitizeBuildingFloors(&graph)
 	rec := &db.WayfinderBuildingRecord{
 		ID:            graph.ID,
@@ -191,12 +210,27 @@ func (s *Server) handleUpdateWayfinderBuilding(w http.ResponseWriter, r *http.Re
 			}
 		}
 	}
-	s.hub.BroadcastDashboard("wayfinder_updated", rec)
+	s.hub.BroadcastWorkspace(claims.WorkspaceID, "wayfinder_updated", rec)
 	writeJSON(w, http.StatusOK, rec)
 }
 
 func (s *Server) handleDeleteWayfinderBuilding(w http.ResponseWriter, r *http.Request) {
-	if err := s.repo.DeleteWayfinderBuilding(r.Context(), r.PathValue("id")); err != nil {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	rec, err := s.repo.GetWayfinderBuilding(r.Context(), id)
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "building not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if rec.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	if err := s.repo.DeleteWayfinderBuilding(r.Context(), id); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -216,6 +250,12 @@ func (s *Server) handleComputeWayfinderRoute(w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if claims, ok := r.Context().Value(ctxUserClaims).(*UserClaims); ok && claims != nil {
+		if rec.WorkspaceID != claims.WorkspaceID {
+			writeError(w, http.StatusForbidden, "forbidden workspace")
+			return
+		}
 	}
 	var req wayfinder.RouteRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -485,7 +525,22 @@ func (s *Server) handleCreateTriggerRule(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleDeleteTriggerRule(w http.ResponseWriter, r *http.Request) {
-	if err := s.repo.DeleteTriggerRule(r.Context(), r.PathValue("id")); err != nil {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	rule, err := s.repo.GetTriggerRule(r.Context(), id)
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "trigger rule not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if rule.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	if err := s.repo.DeleteTriggerRule(r.Context(), id); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -577,7 +632,7 @@ func (s *Server) handleTestFireTriggerRule(w http.ResponseWriter, r *http.Reques
 		DetailsJSON: fmt.Sprintf(`{"override_id":%q,"source_type":%q}`, ov.ID, rule.SourceType),
 	})
 	s.notifyOverrideDevices(r.Context(), rule.WorkspaceID, ov.TargetDeviceIDs, ov.ID)
-	s.hub.BroadcastDashboard("override_updated", ov)
+	s.hub.BroadcastWorkspace(rule.WorkspaceID, "override_updated", ov)
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"status":      "triggered",
 		"override_id": ov.ID,
@@ -645,7 +700,7 @@ func (s *Server) handleFireWebhookTrigger(w http.ResponseWriter, r *http.Request
 		return
 	}
 	s.notifyOverrideDevices(r.Context(), rule.WorkspaceID, ov.TargetDeviceIDs, ov.ID)
-	s.hub.BroadcastDashboard("override_updated", ov)
+	s.hub.BroadcastWorkspace(rule.WorkspaceID, "override_updated", ov)
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"status":      "triggered",
 		"override_id": ov.ID,
@@ -690,7 +745,7 @@ func (s *Server) handleDeviceHIDTrigger(w http.ResponseWriter, r *http.Request) 
 				return
 			}
 			s.notifyOverrideDevices(r.Context(), dev.WorkspaceID, ov.TargetDeviceIDs, ov.ID)
-			s.hub.BroadcastDashboard("override_updated", ov)
+			s.hub.BroadcastWorkspace(dev.WorkspaceID, "override_updated", ov)
 			writeJSON(w, http.StatusAccepted, map[string]any{"matched": true, "override_id": ov.ID})
 			return
 		}
@@ -733,7 +788,7 @@ func (s *Server) handleIngestCAPAlert(w http.ResponseWriter, r *http.Request) {
 	if strings.EqualFold(alert.MsgType, "Cancel") {
 		_ = s.repo.DeactivateCAPAndOverrides(r.Context(), claims.WorkspaceID, alert.Identifier)
 		s.notifyOverrideDevices(r.Context(), claims.WorkspaceID, nil, alert.Identifier)
-		s.hub.BroadcastDashboard("override_updated", map[string]string{"cancelled_identifier": alert.Identifier})
+		s.hub.BroadcastWorkspace(claims.WorkspaceID, "override_updated", map[string]string{"cancelled_identifier": alert.Identifier})
 	} else if alert.IsEmergency() {
 		now := time.Now().UTC()
 		ov := &db.ZoneOverride{
@@ -750,7 +805,7 @@ func (s *Server) handleIngestCAPAlert(w http.ResponseWriter, r *http.Request) {
 		if err := s.repo.SaveZoneOverride(r.Context(), ov); err == nil {
 			ovID = ov.ID
 			s.notifyOverrideDevices(r.Context(), claims.WorkspaceID, nil, ov.ID)
-			s.hub.BroadcastDashboard("override_updated", ov)
+			s.hub.BroadcastWorkspace(claims.WorkspaceID, "override_updated", ov)
 			s.dispatchNotifications(claims.WorkspaceID, "emergency", map[string]any{
 				"identifier":  alert.Identifier,
 				"headline":    alert.Headline,
@@ -774,7 +829,7 @@ func (s *Server) handleResetTriggersAndCAP(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	s.notifyOverrideDevices(r.Context(), claims.WorkspaceID, nil, "cap-reset")
-	s.hub.BroadcastDashboard("override_updated", map[string]string{"reset": "true"})
+	s.hub.BroadcastWorkspace(claims.WorkspaceID, "override_updated", map[string]string{"reset": "true"})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "reset"})
 }
 
@@ -808,7 +863,22 @@ func (s *Server) handleCreateIntegration(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleDeleteIntegration(w http.ResponseWriter, r *http.Request) {
-	if err := s.repo.DeleteIntegration(r.Context(), r.PathValue("id")); err != nil {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	rec, err := s.repo.GetIntegration(r.Context(), id)
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "integration not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if rec.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	if err := s.repo.DeleteIntegration(r.Context(), id); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -816,6 +886,7 @@ func (s *Server) handleDeleteIntegration(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleTestIntegration(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	rec, err := s.repo.GetIntegration(r.Context(), r.PathValue("id"))
 	if errors.Is(err, db.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "integration not found")
@@ -823,6 +894,10 @@ func (s *Server) handleTestIntegration(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if rec.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
 		return
 	}
 
@@ -986,7 +1061,7 @@ func (s *Server) handleSyncIntegrationToDataBound(w http.ResponseWriter, r *http
 
 	_ = s.repo.UpdateIntegrationSyncStatus(r.Context(), rec.ID, "ok", "")
 	s.notifyOverrideDevices(r.Context(), claims.WorkspaceID, nil, src.ID)
-	s.hub.BroadcastDashboard("databound_updated", src)
+	s.hub.BroadcastWorkspace(claims.WorkspaceID, "databound_updated", src)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"source": src,
 		"count":  len(rows),
@@ -995,7 +1070,22 @@ func (s *Server) handleSyncIntegrationToDataBound(w http.ResponseWriter, r *http
 }
 
 func (s *Server) handleGetDevicePowerSchedule(w http.ResponseWriter, r *http.Request) {
-	raw, err := s.repo.GetDevicePowerSchedule(r.Context(), r.PathValue("id"))
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	devID := r.PathValue("id")
+	dev, err := s.repo.GetDevice(r.Context(), devID)
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "device not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if dev.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	raw, err := s.repo.GetDevicePowerSchedule(r.Context(), devID)
 	if errors.Is(err, db.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "device not found")
 		return
@@ -1009,7 +1099,21 @@ func (s *Server) handleGetDevicePowerSchedule(w http.ResponseWriter, r *http.Req
 }
 
 func (s *Server) handleUpdateDevicePowerSchedule(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	id := r.PathValue("id")
+	dev, err := s.repo.GetDevice(r.Context(), id)
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "device not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if dev.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 64*1024))
 	if err != nil || !json.Valid(raw) {
 		writeError(w, http.StatusBadRequest, "invalid schedule json")

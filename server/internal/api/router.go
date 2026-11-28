@@ -333,7 +333,7 @@ func (s *Server) handlePairRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if dev != nil {
-		s.hub.BroadcastDashboard("device_pending", dev)
+		s.hub.BroadcastWorkspace(dev.WorkspaceID, "device_pending", dev)
 	}
 	writeJSON(w, http.StatusAccepted, resp)
 }
@@ -426,6 +426,13 @@ func (s *Server) handleUpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.DefaultLocale == "" {
 		req.DefaultLocale = wsModel.DefaultLocale
+	} else {
+		loc := strings.ToLower(strings.TrimSpace(req.DefaultLocale))
+		if loc != "it" && loc != "en" && loc != "ar" && loc != "he" {
+			writeError(w, http.StatusBadRequest, "default_locale must be it, en, ar, or he")
+			return
+		}
+		req.DefaultLocale = loc
 	}
 	if req.MaxPendingDevices <= 0 {
 		req.MaxPendingDevices = wsModel.MaxPendingDevices
@@ -529,6 +536,19 @@ func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleApproveDevice(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	id := r.PathValue("id")
+	existingDev, err := s.repo.GetDevice(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "device not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if existingDev.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
 	var req protocol.ApproveDeviceRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -555,23 +575,37 @@ func (s *Server) handleApproveDevice(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	s.hub.BroadcastDashboard("device_approved", dev)
+	s.hub.BroadcastWorkspace(dev.WorkspaceID, "device_approved", dev)
 	writeJSON(w, http.StatusOK, dev)
 }
 
 func (s *Server) handleRevokeDevice(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	id := r.PathValue("id")
+	existingDev, err := s.repo.GetDevice(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "device not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if existingDev.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
 	if err := s.pairing.RevokeDevice(r.Context(), claims.UserID, id); err != nil {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
 	}
 	s.hub.KickDevice(id)
-	s.hub.BroadcastDashboard("device_revoked", map[string]string{"device_id": id})
+	s.hub.BroadcastWorkspace(claims.WorkspaceID, "device_revoked", map[string]string{"device_id": id})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "revoked"})
 }
 
 func (s *Server) handlePatchDevice(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	id := r.PathValue("id")
 	existing, err := s.repo.GetDevice(r.Context(), id)
 	if err != nil {
@@ -580,6 +614,10 @@ func (s *Server) handlePatchDevice(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if existing.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
 		return
 	}
 	var req struct {
@@ -631,7 +669,21 @@ func (s *Server) handlePatchDevice(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteDevice(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	id := r.PathValue("id")
+	existing, err := s.repo.GetDevice(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "device not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if existing.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
 	s.hub.KickDevice(id)
 	if err := s.repo.DeleteDevice(r.Context(), id); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -810,6 +862,10 @@ func (s *Server) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if existing.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
 	var req struct {
 		Name                *string `json:"name"`
 		Description         *string `json:"description"`
@@ -864,6 +920,19 @@ func (s *Server) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	id := r.PathValue("id")
+	existing, err := s.repo.GetGroup(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "group not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if existing.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
 	var affectedIDs []string
 	if devs, listErr := s.repo.ListDevices(r.Context(), claims.WorkspaceID); listErr == nil {
 		for _, d := range devs {
@@ -943,7 +1012,22 @@ func (s *Server) handleCreateEnrollmentToken(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleDeleteEnrollmentToken(w http.ResponseWriter, r *http.Request) {
-	if err := s.repo.DeleteEnrollmentToken(r.Context(), r.PathValue("id")); err != nil {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	tok, err := s.repo.GetEnrollmentToken(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "enrollment token not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if tok.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	if err := s.repo.DeleteEnrollmentToken(r.Context(), id); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -1079,6 +1163,10 @@ func (s *Server) handleUpdateMedia(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "media asset not found")
 		return
 	}
+	if existing.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
 
 	var req struct {
 		Tags       *[]string               `json:"tags"`
@@ -1106,7 +1194,7 @@ func (s *Server) handleUpdateMedia(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.hub.BroadcastDashboard("media_updated", existing)
+	s.hub.BroadcastWorkspace(claims.WorkspaceID, "media_updated", existing)
 	s.notifyMediaDevices(r.Context(), claims.WorkspaceID, existing.ID)
 	writeJSON(w, http.StatusOK, existing)
 }
@@ -1211,9 +1299,14 @@ func guessMimeFromFilename(name string) string {
 }
 
 func (s *Server) handleMediaContent(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	asset, err := s.repo.GetMediaAsset(r.Context(), r.PathValue("id"))
 	if err != nil {
 		writeError(w, http.StatusNotFound, "media asset not found")
+		return
+	}
+	if asset.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
 		return
 	}
 	rc, _, err := s.cas.Open(r.Context(), asset.SHA256Hash)
@@ -1230,7 +1323,15 @@ func (s *Server) handleMediaContent(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDeleteMedia(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	id := r.PathValue("id")
-	asset, _ := s.repo.GetMediaAsset(r.Context(), id)
+	asset, err := s.repo.GetMediaAsset(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "media asset not found")
+		return
+	}
+	if asset.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
 	if err := s.repo.DeleteMediaAsset(r.Context(), id); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1252,7 +1353,7 @@ func (s *Server) handleDeleteMedia(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		s.notifyMediaDevices(r.Context(), claims.WorkspaceID, asset.ID)
-		s.hub.BroadcastDashboard("media_deleted", map[string]string{
+		s.hub.BroadcastWorkspace(claims.WorkspaceID, "media_deleted", map[string]string{
 			"id":          asset.ID,
 			"sha256_hash": asset.SHA256Hash,
 		})
@@ -1296,9 +1397,14 @@ func (s *Server) handleCreateTemplate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetTemplate(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	t, err := s.repo.GetTemplate(r.Context(), r.PathValue("id"))
 	if err != nil {
 		writeError(w, http.StatusNotFound, "template not found")
+		return
+	}
+	if t.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
 		return
 	}
 	writeJSON(w, http.StatusOK, t)
@@ -1362,6 +1468,10 @@ func (s *Server) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 	userRoleID := s.resolveUserRoleID(r.Context(), claims)
 	prev, prevErr := s.repo.GetTemplate(r.Context(), id)
 	if prevErr == nil {
+		if prev.WorkspaceID != claims.WorkspaceID {
+			writeError(w, http.StatusForbidden, "forbidden workspace")
+			return
+		}
 		if err := rbac.ValidateZoneOwnership(userRoleID, isAdmin, prev.Zones, t.Zones); err != nil {
 			writeError(w, http.StatusForbidden, err.Error())
 			return
@@ -1395,7 +1505,7 @@ func (s *Server) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusInternalServerError, err.Error())
 				return
 			}
-			s.hub.BroadcastDashboard("approval_created", ar)
+			s.hub.BroadcastWorkspace(claims.WorkspaceID, "approval_created", ar)
 			s.dispatchNotifications(claims.WorkspaceID, "approval", map[string]any{
 				"request_id":    ar.ID,
 				"resource_type": ar.ResourceType,
@@ -1466,7 +1576,18 @@ func (s *Server) notifyTemplateDevices(ctx context.Context, workspaceID string, 
 }
 
 func (s *Server) handleDeleteTemplate(w http.ResponseWriter, r *http.Request) {
-	if err := s.repo.DeleteTemplate(r.Context(), r.PathValue("id")); err != nil {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	tpl, err := s.repo.GetTemplate(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "template not found")
+		return
+	}
+	if tpl.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	if err := s.repo.DeleteTemplate(r.Context(), id); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -1506,9 +1627,14 @@ func (s *Server) handleCreatePlaylist(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetPlaylist(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	p, err := s.repo.GetPlaylist(r.Context(), r.PathValue("id"))
 	if err != nil {
 		writeError(w, http.StatusNotFound, "playlist not found")
+		return
+	}
+	if p.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
 		return
 	}
 	writeJSON(w, http.StatusOK, p)
@@ -1529,6 +1655,10 @@ func (s *Server) handleUpdatePlaylist(w http.ResponseWriter, r *http.Request) {
 	}
 
 	prev, prevErr := s.repo.GetPlaylist(r.Context(), id)
+	if prevErr == nil && prev.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
 	isAdmin := s.isAdminUser(r, claims)
 	if !isAdmin {
 		userRoleID := s.resolveUserRoleID(r.Context(), claims)
@@ -1569,7 +1699,7 @@ func (s *Server) handleUpdatePlaylist(w http.ResponseWriter, r *http.Request) {
 					writeError(w, http.StatusInternalServerError, err.Error())
 					return
 				}
-				s.hub.BroadcastDashboard("approval_created", ar)
+				s.hub.BroadcastWorkspace(claims.WorkspaceID, "approval_created", ar)
 				s.dispatchNotifications(claims.WorkspaceID, "approval", map[string]any{
 					"request_id":    ar.ID,
 					"resource_type": ar.ResourceType,
@@ -1607,12 +1737,23 @@ func (s *Server) handleUpdatePlaylist(w http.ResponseWriter, r *http.Request) {
 		}
 		s.notifyTemplateDevices(r.Context(), claims.WorkspaceID, affected, map[string]string{"playlist_id": p.ID})
 	}
-	s.hub.BroadcastDashboard("playlist_updated", p)
+	s.hub.BroadcastWorkspace(claims.WorkspaceID, "playlist_updated", p)
 	writeJSON(w, http.StatusOK, p)
 }
 
 func (s *Server) handleDeletePlaylist(w http.ResponseWriter, r *http.Request) {
-	if err := s.repo.DeletePlaylist(r.Context(), r.PathValue("id")); err != nil {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	pl, err := s.repo.GetPlaylist(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "playlist not found")
+		return
+	}
+	if pl.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	if err := s.repo.DeletePlaylist(r.Context(), id); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -1630,8 +1771,13 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "template_id is required")
 		return
 	}
-	if _, err := s.repo.GetTemplate(r.Context(), req.TemplateID); err != nil {
+	tpl, err := s.repo.GetTemplate(r.Context(), req.TemplateID)
+	if err != nil {
 		writeError(w, http.StatusNotFound, "template not found")
+		return
+	}
+	if tpl.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
 		return
 	}
 
@@ -1655,7 +1801,11 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 	var updated []string
 	var skippedLocked []string
 	for devID := range targetSet {
-		if dev, err := s.repo.GetDevice(r.Context(), devID); err == nil && dev.AssignmentLocked {
+		dev, err := s.repo.GetDevice(r.Context(), devID)
+		if err != nil || dev.WorkspaceID != claims.WorkspaceID {
+			continue
+		}
+		if dev.AssignmentLocked {
 			if dev.TemplateID != req.TemplateID {
 				skippedLocked = append(skippedLocked, devID)
 				continue
@@ -1682,7 +1832,7 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 		TargetID:    req.TemplateID,
 		DetailsJSON: fmt.Sprintf(`{"device_count":%d}`, len(updated)),
 	})
-	s.hub.BroadcastDashboard("manifest_published", map[string]any{
+	s.hub.BroadcastWorkspace(claims.WorkspaceID, "manifest_published", map[string]any{
 		"template_id": req.TemplateID,
 		"device_ids":  updated,
 	})
@@ -2277,7 +2427,7 @@ func (s *Server) handleDeviceTamperAlert(w http.ResponseWriter, r *http.Request)
 		Severity:    "critical",
 		DetailsJSON: fmt.Sprintf(`{"expected_sha256":%q,"actual_sha256":%q,"quarantined_at":%q}`, alert.ExpectedSHA256, alert.ActualSHA256, alert.QuarantinedAt),
 	})
-	s.hub.BroadcastDashboard("tamper_alert", map[string]any{
+	s.hub.BroadcastWorkspace(dev.WorkspaceID, "tamper_alert", map[string]any{
 		"device_id": dev.ID,
 		"alert":     alert,
 	})

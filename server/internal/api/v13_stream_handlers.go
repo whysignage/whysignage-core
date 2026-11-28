@@ -73,9 +73,9 @@ func (s *Server) handleUpdateAuthMe(w http.ResponseWriter, r *http.Request) {
 		newHash = hashed
 	}
 	cleanName := strings.TrimSpace(req.Name)
-	cleanLocale := strings.TrimSpace(req.Locale)
-	if cleanLocale != "" && cleanLocale != "it" && cleanLocale != "en" && cleanLocale != "ar" {
-		writeError(w, http.StatusBadRequest, "locale must be it, en, or ar")
+	cleanLocale := strings.ToLower(strings.TrimSpace(req.Locale))
+	if cleanLocale != "" && cleanLocale != "it" && cleanLocale != "en" && cleanLocale != "ar" && cleanLocale != "he" {
+		writeError(w, http.StatusBadRequest, "locale must be it, en, ar, or he")
 		return
 	}
 	if err := s.repo.UpdateUserProfile(r.Context(), u.ID, cleanName, cleanLocale, newHash); err != nil {
@@ -112,6 +112,10 @@ func (s *Server) handleStartLiveStream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "device not found")
 		return
 	}
+	if dev.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
 
 	var req struct {
 		FPS            int    `json:"fps"`
@@ -137,6 +141,15 @@ func (s *Server) handleStartLiveStream(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleStopLiveStream(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	id := r.PathValue("id")
+	dev, err := s.repo.GetDevice(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "device not found")
+		return
+	}
+	if dev.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
 	sess, dispatched := s.hub.StopLiveStream(id)
 	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
 		WorkspaceID: claims.WorkspaceID,
@@ -153,7 +166,17 @@ func (s *Server) handleStopLiveStream(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetLiveStreamStatus(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	id := r.PathValue("id")
+	dev, err := s.repo.GetDevice(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "device not found")
+		return
+	}
+	if dev.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
 	sess := s.hub.GetLiveStream(id)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"active":  sess != nil,
