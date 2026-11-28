@@ -1007,22 +1007,80 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
                       Avvisi: {selected.properties.warnings.join(', ')}
                     </div>
                   )}
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await api.createOverride({
-                        name: `Override Rapido ${selected.properties.name}`,
-                        zone_id: 'main',
-                        target_device_ids: [selected.properties.device_id],
-                        priority: 99,
-                        enabled: true,
-                      });
-                      onNotify(`Override immediato inviato a ${selected.properties.name}`);
-                    }}
-                    className="w-full rounded-lg bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 py-1.5 text-xs font-semibold text-amber-300"
-                  >
-                    Attiva Override Immediato
-                  </button>
+                  <div className="space-y-1.5 pt-2 border-t border-slate-800/80">
+                    <div className="text-[11px] font-semibold text-amber-300">
+                      Override Rapido Immediato
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                      <input
+                        aria-label="Titolo Override Rapido"
+                        placeholder="Titolo override"
+                        defaultValue="Avviso Rapido"
+                        id={`qov-title-${selected.properties.device_id}`}
+                        className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-white"
+                      />
+                      <select
+                        aria-label="Priorità Override Rapido"
+                        defaultValue="2"
+                        id={`qov-prio-${selected.properties.device_id}`}
+                        className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-white"
+                      >
+                        <option value="1">P1 — Emergenza</option>
+                        <option value="2">P2 — Trigger Esterno</option>
+                        <option value="3">P3 — Slot Zona</option>
+                      </select>
+                      <input
+                        aria-label="Contenuto o URL Override Rapido"
+                        placeholder="URL o testo (es. https://...)"
+                        id={`qov-url-${selected.properties.device_id}`}
+                        className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-white"
+                      />
+                      <input
+                        aria-label="Durata Override Minuti"
+                        type="number"
+                        min={1}
+                        max={1440}
+                        defaultValue={15}
+                        id={`qov-min-${selected.properties.device_id}`}
+                        className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-white"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const devId = selected.properties.device_id;
+                        const titleEl = document.getElementById(`qov-title-${devId}`) as HTMLInputElement | null;
+                        const prioEl = document.getElementById(`qov-prio-${devId}`) as HTMLSelectElement | null;
+                        const urlEl = document.getElementById(`qov-url-${devId}`) as HTMLInputElement | null;
+                        const minEl = document.getElementById(`qov-min-${devId}`) as HTMLInputElement | null;
+                        const prio = Number(prioEl?.value || '2') || 2;
+                        const rawTarget = (urlEl?.value || '').trim();
+                        const mins = Math.max(1, Number(minEl?.value || '15') || 15);
+                        const startMs = Date.now();
+                        const endMs = startMs + mins * 60 * 1000;
+                        const isEmergency = prio === 1;
+                        const resolvedUrl =
+                          isEmergency && !rawTarget.startsWith('emergency://')
+                            ? `emergency://warning?body=${encodeURIComponent(rawTarget || titleEl?.value || 'Avviso urgente')}`
+                            : rawTarget || 'https://whysignage.local/override';
+                        await api.createOverride({
+                          name: (titleEl?.value || '').trim() || `Override Rapido ${selected.properties.name}`,
+                          zone_id: isEmergency ? '*' : 'main',
+                          target_device_ids: [devId],
+                          media_type: isEmergency ? 'emergency' : 'web',
+                          url: resolvedUrl,
+                          start_time_utc: new Date(startMs).toISOString(),
+                          end_time_utc: new Date(endMs).toISOString(),
+                          priority: prio,
+                          enabled: true,
+                        });
+                        onNotify(`Override P${prio} immediato (${mins}m) inviato a ${selected.properties.name}`);
+                      }}
+                      className="w-full rounded-lg bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 py-1.5 text-xs font-semibold text-amber-300"
+                    >
+                      Attiva Override Immediato
+                    </button>
+                  </div>
                 </div>
 
                 <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 space-y-1.5 text-xs">

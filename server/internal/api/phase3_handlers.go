@@ -256,14 +256,14 @@ func (s *Server) handleWayfinderPWA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	loc := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("locale")))
-	if loc != "it" && loc != "en" && loc != "ar" {
+	if loc != "it" && loc != "en" && loc != "ar" && loc != "he" {
 		loc = strings.ToLower(strings.TrimSpace(rec.DefaultLocale))
 	}
-	if loc != "it" && loc != "en" && loc != "ar" {
+	if loc != "it" && loc != "en" && loc != "ar" && loc != "he" {
 		loc = "it"
 	}
 	dir := "ltr"
-	if loc == "ar" {
+	if loc == "ar" || loc == "he" {
 		dir = "rtl"
 	}
 	fromParam := r.URL.Query().Get("from")
@@ -300,6 +300,7 @@ func (s *Server) handleWayfinderPWA(w http.ResponseWriter, r *http.Request) {
         <option value="it">Italiano</option>
         <option value="en">English</option>
         <option value="ar">العربية</option>
+        <option value="he">עברית</option>
       </select>
     </div>
     <span class="badge" style="margin-top:8px">WhySignage Mobile Wayfinder PWA</span>
@@ -321,7 +322,8 @@ func (s *Server) handleWayfinderPWA(w http.ResponseWriter, r *http.Request) {
     const I18N = {
       it: { from: 'Partenza:', to: 'Destinazione:', acc: 'Percorso accessibile PMR / ascensori', btn: 'Calcola Percorso', empty: 'Seleziona partenza e destinazione.', dist: 'Distanza:', err: 'Nessun percorso disponibile' },
       en: { from: 'Start:', to: 'Destination:', acc: 'Accessible route (elevators/ramps)', btn: 'Find Route', empty: 'Select start and destination.', dist: 'Distance:', err: 'No route available' },
-      ar: { from: 'نقطة البداية:', to: 'الوجهة:', acc: 'مسار ميسر لذوي الهمم', btn: 'حساب المسار', empty: 'اختر نقطة البداية والوجهة.', dist: 'المسافة:', err: 'لا يوجد مسار متاح' }
+      ar: { from: 'نقطة البداية:', to: 'الوجهة:', acc: 'مسار ميسر لذوي الهمم', btn: 'حساب المسار', empty: 'اختر نقطة البداية والوجهة.', dist: 'المسافة:', err: 'لا يوجد مسار متاح' },
+      he: { from: 'מוצא:', to: 'יעד:', acc: 'מסלול נגיש (מעליות ורמפות)', btn: 'חשב מסלול', empty: 'בחר מוצא ויעד.', dist: 'מרחק:', err: 'לא נמצא מסלול זמין' }
     };
     let activeLocale = %q;
     let activeFloorId = (building.floors && building.floors[0] && building.floors[0].id) || '';
@@ -402,7 +404,7 @@ func (s *Server) handleWayfinderPWA(w http.ResponseWriter, r *http.Request) {
       activeLocale = I18N[nextLoc] ? nextLoc : 'it';
       const dict = I18N[activeLocale];
       document.documentElement.lang = activeLocale;
-      document.documentElement.dir = activeLocale === 'ar' ? 'rtl' : 'ltr';
+      document.documentElement.dir = (activeLocale === 'ar' || activeLocale === 'he') ? 'rtl' : 'ltr';
       document.getElementById('lblFrom').textContent = dict.from;
       document.getElementById('lblTo').textContent = dict.to;
       document.getElementById('lblAcc').textContent = dict.acc;

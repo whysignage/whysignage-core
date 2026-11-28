@@ -557,6 +557,7 @@ export const api = {
     kind: string;
     url?: string;
     root_path?: string;
+    headers?: Record<string, string>;
     rows?: Array<Record<string, unknown>>;
     csv_text?: string;
   }) =>

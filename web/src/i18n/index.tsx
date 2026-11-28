@@ -1,11 +1,12 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import ar from './ar.json';
 import en from './en.json';
+import he from './he.json';
 import it from './it.json';
 
-export type LocaleCode = 'it' | 'en' | 'ar';
+export type LocaleCode = 'it' | 'en' | 'ar' | 'he';
 
-const DICTS: Record<LocaleCode, Record<string, string>> = { it, en, ar };
+const DICTS: Record<LocaleCode, Record<string, string>> = { it, en, ar, he };
 
 interface I18nContextValue {
   locale: LocaleCode;
@@ -26,7 +27,7 @@ export const I18nProvider: React.FC<{ initialLocale?: LocaleCode; children: Reac
   children,
 }) => {
   const [locale, setLocale] = useState<LocaleCode>(initialLocale);
-  const dir: 'ltr' | 'rtl' = locale === 'ar' ? 'rtl' : 'ltr';
+  const dir: 'ltr' | 'rtl' = locale === 'ar' || locale === 'he' ? 'rtl' : 'ltr';
 
   useEffect(() => {
     document.documentElement.lang = locale;

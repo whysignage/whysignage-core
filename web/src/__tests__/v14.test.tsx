@@ -225,7 +225,7 @@ describe('v1.4.0 complete specification web UI workflows', () => {
       expect(api.createOverride).toHaveBeenCalledWith(
         expect.objectContaining({
           target_device_ids: ['dev-1'],
-          priority: 99,
+          priority: 2,
         })
       )
     );

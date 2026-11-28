@@ -571,9 +571,10 @@ export interface EdgeAISummary {
 export interface DataBoundSourceRecord {
   id: string;
   name: string;
-  kind: 'json_rest' | 'csv' | 'rss' | 'manual';
+  kind: 'json_rest' | 'csv' | 'rss' | 'manual' | 'google_sheets';
   url: string;
   root_path: string;
+  headers?: Record<string, string>;
   cached_rows_json: string;
   last_sync_at: string;
   last_error: string;

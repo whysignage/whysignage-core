@@ -916,6 +916,23 @@ func (s *Server) handleDeviceCommand(w http.ResponseWriter, r *http.Request) {
 		} else {
 			resp["message"] = "Schermo OFF inviato (HDMI-CEC/DDC se supportato + standby nero software sul player)."
 		}
+	case "reboot":
+		if claims, ok := r.Context().Value(ctxUserClaims).(*UserClaims); ok && claims != nil {
+			_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+				WorkspaceID: claims.WorkspaceID,
+				ActorID:     claims.UserID,
+				Action:      "DEVICE_REBOOT_REQUESTED",
+				TargetType:  "device",
+				TargetID:    id,
+				Severity:    "warning",
+				DetailsJSON: fmt.Sprintf(`{"dispatched_ws":%v}`, sent),
+			})
+		}
+		if !sent {
+			resp["message"] = "Dispositivo offline: comando di riavvio non recapitato."
+		} else {
+			resp["message"] = "Comando di riavvio remoto inviato al player/supervisor."
+		}
 	}
 
 	writeJSON(w, http.StatusAccepted, resp)

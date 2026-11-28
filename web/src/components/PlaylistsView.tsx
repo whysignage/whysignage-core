@@ -19,6 +19,7 @@ import {
   Pencil,
   Plus,
   Puzzle,
+  Radio,
   Search,
   Sparkles,
   Tag,
@@ -112,6 +113,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   const [durationDrafts, setDurationDrafts] = useState<Record<string, string>>({});
   const [durationError, setDurationError] = useState('');
   const [webUrl, setWebUrl] = useState('');
+  const [streamUrl, setStreamUrl] = useState('');
   const [daypartStart, setDaypartStart] = useState('');
   const [daypartEnd, setDaypartEnd] = useState('');
   const [daypartTimeMode, setDaypartTimeMode] = useState<ScheduleTimeMode>('utc');
@@ -387,6 +389,29 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
     setDurationDrafts((prev) => ({ ...prev, [newId]: '15' }));
     setDurationError('');
     setWebUrl('');
+  };
+
+  const addStreamItem = () => {
+    if (!streamUrl.trim()) return;
+    const newId = `it-${Date.now()}-${items.length}`;
+    setItems((prev) => [
+      ...prev,
+      {
+        id: newId,
+        type: 'stream',
+        url: streamUrl.trim(),
+        duration_ms: 60000,
+        audio_enabled: true,
+        order: prev.length,
+        transition: defaultTransition,
+        transition_direction: defaultDirection,
+        transition_override: false,
+        schedule_rule: buildScheduleRule(),
+      },
+    ]);
+    setDurationDrafts((prev) => ({ ...prev, [newId]: '60' }));
+    setDurationError('');
+    setStreamUrl('');
   };
 
   const addDataBoundItem = (src: DataBoundSourceRecord) => {
@@ -1067,6 +1092,10 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                         <div className="w-8 h-8 rounded bg-amber-500/15 border border-amber-500/30 flex items-center justify-center shrink-0">
                           <Clock className="w-4 h-4 text-amber-300" />
                         </div>
+                      ) : it.type === 'stream' ? (
+                        <div className="w-8 h-8 rounded bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center shrink-0">
+                          <Radio className="w-4 h-4 text-cyan-400" />
+                        </div>
                       ) : null}
                       <div className="min-w-0">
                         <div className="text-slate-200 font-medium truncate">
@@ -1625,6 +1654,24 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                 className="rounded-lg bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs font-semibold text-white"
               >
                 + Web
+              </button>
+            </div>
+
+            <div className="flex gap-2">
+              <input
+                type="text"
+                aria-label="URL Streaming Live"
+                value={streamUrl}
+                onChange={(e) => setStreamUrl(e.target.value)}
+                placeholder="rtsp://... o https://.../live.m3u8 (Stream Live)"
+                className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
+              />
+              <button
+                type="button"
+                onClick={addStreamItem}
+                className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 hover:bg-cyan-500/25 px-3 py-1.5 text-xs font-semibold text-cyan-300"
+              >
+                + Stream
               </button>
             </div>
 

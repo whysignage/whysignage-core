@@ -45,4 +45,26 @@ func TestFetchAndParseJSONCSVRSSAndTemplate(t *testing.T) {
 	if err != nil || len(rssRows) != 1 || rssRows[0]["title"] != "Apertura" {
 		t.Fatalf("RSS fetch unexpected: rows=%+v err=%v", rssRows, err)
 	}
+
+	gsRows, err := FetchAndParse(ctx, srv.Client(), SourceSpec{Kind: "google_sheets", URL: srv.URL + "/prices.csv"})
+	if err != nil || len(gsRows) != 2 || gsRows[1]["sku"] != "TEA" {
+		t.Fatalf("google_sheets fetch unexpected: rows=%+v err=%v", gsRows, err)
+	}
+}
+
+func TestNormalizeGoogleSheetsCSVURL(t *testing.T) {
+	u1, ok1 := NormalizeGoogleSheetsCSVURL("https://docs.google.com/spreadsheets/d/abc123_XYZ/edit#gid=456")
+	if !ok1 || u1 != "https://docs.google.com/spreadsheets/d/abc123_XYZ/export?format=csv&gid=456" {
+		t.Fatalf("unexpected normalized google sheets url with fragment gid: ok=%v url=%q", ok1, u1)
+	}
+
+	u2, ok2 := NormalizeGoogleSheetsCSVURL("https://docs.google.com/spreadsheets/d/sheet99/view?gid=7&usp=sharing")
+	if !ok2 || u2 != "https://docs.google.com/spreadsheets/d/sheet99/export?format=csv&gid=7" {
+		t.Fatalf("unexpected normalized google sheets url with query gid: ok=%v url=%q", ok2, u2)
+	}
+
+	u3, ok3 := NormalizeGoogleSheetsCSVURL("https://example.com/menu.csv")
+	if ok3 || u3 != "https://example.com/menu.csv" {
+		t.Fatalf("expected non-google url unchanged, got ok=%v url=%q", ok3, u3)
+	}
 }

@@ -279,6 +279,17 @@ func formatInstruction(locale string, from, to NavNode, edge adjEdge, floorLabel
 			return fmt.Sprintf("انتقل إلى %s (%.0fم)", toFloor, edge.distanceM)
 		}
 		return fmt.Sprintf("تابع السير %.1fم نحو %s", edge.distanceM, targetName)
+	case strings.HasPrefix(locale, "he"):
+		if from.FloorID != to.FloorID {
+			if edge.kind == "elevator" {
+				return fmt.Sprintf("עלה במעלית אל %s (%.0fמ׳)", toFloor, edge.distanceM)
+			}
+			if edge.kind == "stairs" {
+				return fmt.Sprintf("עלה במדרגות אל %s (%.0fמ׳)", toFloor, edge.distanceM)
+			}
+			return fmt.Sprintf("עבור אל %s (%.0fמ׳)", toFloor, edge.distanceM)
+		}
+		return fmt.Sprintf("המשך %.1fמ׳ אל %s", edge.distanceM, targetName)
 	default:
 		if from.FloorID != to.FloorID {
 			if edge.kind == "elevator" {

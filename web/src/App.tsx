@@ -441,6 +441,7 @@ const AppInner: React.FC = () => {
               <option value="it">IT</option>
               <option value="en">EN</option>
               <option value="ar">AR (RTL)</option>
+              <option value="he">HE (RTL)</option>
             </select>
 
             <button

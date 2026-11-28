@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/exec"
 	"runtime"
 	"strconv"
 	"strings"
@@ -46,6 +47,7 @@ type CacheServer struct {
 	lastNTP     *ntp.Sample
 	tamperLog   []TamperRecord
 	httpClient  *http.Client
+	rebootHook  func(mode string) error
 }
 
 // NewCacheServer initializes the Supervisor local cache & telemetry HTTP server.
@@ -117,7 +119,81 @@ func (cs *CacheServer) Handler() http.Handler {
 	mux.HandleFunc("POST /api/power/state", cs.handlePowerSet)
 	mux.HandleFunc("PUT /api/power/schedule", cs.handlePowerSchedule)
 	mux.HandleFunc("PUT /api/cache/policy", cs.handleCachePolicy)
+	mux.HandleFunc("POST /api/system/reboot", cs.handleSystemReboot)
+	mux.HandleFunc("POST /local/v1/system/reboot", cs.handleSystemReboot)
 	return mux
+}
+
+// SetRebootHook installs a custom reboot handler for testing without restarting the host OS.
+func (cs *CacheServer) SetRebootHook(fn func(mode string) error) {
+	cs.mu.Lock()
+	cs.rebootHook = fn
+	cs.mu.Unlock()
+}
+
+func (cs *CacheServer) handleSystemReboot(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Mode string `json:"mode"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req)
+	}
+	mode := strings.ToLower(strings.TrimSpace(req.Mode))
+	if mode == "" {
+		mode = "os"
+	}
+	if mode != "os" && mode != "player" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "mode must be 'os' or 'player'"})
+		return
+	}
+
+	cs.mu.RLock()
+	hook := cs.rebootHook
+	cs.mu.RUnlock()
+
+	if hook != nil {
+		if err := hook(mode); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		cs.logger.Info("system reboot hook invoked", "mode", mode)
+		writeJSON(w, http.StatusAccepted, map[string]any{
+			"status":   "reboot_scheduled",
+			"mode":     mode,
+			"executed": true,
+			"message":  fmt.Sprintf("Riavvio %s eseguito tramite supervisor hook", mode),
+		})
+		return
+	}
+
+	if mode == "os" && os.Getenv("WHYSIGNAGE_ALLOW_OS_REBOOT") == "1" {
+		var cmd *exec.Cmd
+		switch runtime.GOOS {
+		case "windows":
+			cmd = exec.Command("shutdown", "/r", "/t", "2")
+		default:
+			cmd = exec.Command("shutdown", "-r", "now")
+		}
+		if err := cmd.Start(); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		cs.logger.Info("system OS reboot triggered", "os", runtime.GOOS)
+		writeJSON(w, http.StatusAccepted, map[string]any{
+			"status":   "reboot_scheduled",
+			"mode":     mode,
+			"executed": true,
+			"message":  "Comando riavvio OS inviato",
+		})
+		return
+	}
+
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"status":   "reboot_scheduled",
+		"mode":     mode,
+		"executed": false,
+		"message":  "Riavvio registrato (WHYSIGNAGE_ALLOW_OS_REBOOT=1 richiesto per reboot OS hardware)",
+	})
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

@@ -51,6 +51,9 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
   const [dailyStart, setDailyStart] = useState('12:00');
   const [dailyEnd, setDailyEnd] = useState('12:05');
   const [ovTimeMode, setOvTimeMode] = useState<ScheduleTimeMode>('utc');
+  const [targetDeviceId, setTargetDeviceId] = useState('');
+  const [singleStartIso, setSingleStartIso] = useState('');
+  const [singleEndIso, setSingleEndIso] = useState('');
 
   const [editingTplSchedId, setEditingTplSchedId] = useState<string | null>(null);
   const [tplSchedName, setTplSchedName] = useState('');
@@ -72,6 +75,9 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
     setDailyStart('12:00');
     setDailyEnd('12:05');
     setOvTimeMode('utc');
+    setTargetDeviceId('');
+    setSingleStartIso('');
+    setSingleEndIso('');
   };
 
   const resetTplSchedForm = () => {
@@ -85,18 +91,57 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
     setTplSchedTimeMode('utc');
   };
 
+  const inferOverrideMediaType = (chosenMediaId: string, rawUrl: string): string => {
+    const asset = media.find((m) => m.id === chosenMediaId);
+    if (asset) {
+      if (asset.mime_type.startsWith('video/')) return 'video';
+      if (asset.mime_type.startsWith('audio/')) return 'audio';
+      if (asset.mime_type === 'application/pdf') return 'pdf';
+      if (asset.mime_type === 'application/vnd.whysignage.html5+zip') return 'web';
+      if (asset.mime_type.startsWith('image/')) return 'image';
+    }
+    const cleanUrl = rawUrl.trim().toLowerCase();
+    if (cleanUrl) {
+      if (
+        cleanUrl.startsWith('rtsp://') ||
+        cleanUrl.startsWith('rtmp://') ||
+        cleanUrl.includes('.m3u8') ||
+        cleanUrl.includes('.mpd')
+      ) {
+        return 'stream';
+      }
+      if (priority === 1 && cleanUrl.startsWith('emergency://')) {
+        return 'emergency';
+      }
+      return 'web';
+    }
+    return priority === 1 ? 'emergency' : 'image';
+  };
+
+  const toUtcIsoIfSet = (localVal: string): string | undefined => {
+    if (!localVal.trim()) return undefined;
+    const d = new Date(localVal);
+    return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
+  };
+
   const handleSaveOverride = async (e: React.FormEvent) => {
     e.preventDefault();
+    const resolvedType = inferOverrideMediaType(mediaId, url);
+    const startTimeUtc = recurrence === '' ? toUtcIsoIfSet(singleStartIso) : undefined;
+    const endTimeUtc = recurrence === '' ? toUtcIsoIfSet(singleEndIso) : undefined;
     const payload: Partial<ZoneOverride> = {
       name: name || 'Slot Programmato',
       zone_id: zoneId,
+      target_device_ids: targetDeviceId ? [targetDeviceId] : [],
       priority,
       media_id: mediaId,
-      media_type: url ? 'web' : 'image',
+      media_type: resolvedType,
       url,
       recurrence_rule: recurrence,
       daily_start_hhmm: dailyStart,
       daily_end_hhmm: dailyEnd,
+      ...(startTimeUtc ? { start_time_utc: startTimeUtc } : {}),
+      ...(endTimeUtc ? { end_time_utc: endTimeUtc } : {}),
       time_mode: ovTimeMode,
       enabled: true,
     };
@@ -268,7 +313,52 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
             : 'Assoluto UTC sincronizzato via NTP: scatta nello stesso istante in tutto il mondo.'}
         </p>
 
+        {recurrence === '' && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <label className="block text-slate-400">
+              Inizio finestra singola
+              <input
+                aria-label="Inizio finestra singola"
+                type="datetime-local"
+                value={singleStartIso}
+                onChange={(e) => setSingleStartIso(e.target.value)}
+                className="w-full mt-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+              />
+            </label>
+            <label className="block text-slate-400">
+              Fine finestra singola
+              <input
+                aria-label="Fine finestra singola"
+                type="datetime-local"
+                value={singleEndIso}
+                onChange={(e) => setSingleEndIso(e.target.value)}
+                className="w-full mt-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+              />
+            </label>
+          </div>
+        )}
+
+        <div>
+          <label className="text-slate-400">Dispositivo Target</label>
+          <select
+            aria-label="Dispositivo Target Override"
+            value={targetDeviceId}
+            onChange={(e) => setTargetDeviceId(e.target.value)}
+            className="w-full mt-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
+          >
+            <option value="">Tutti gli schermi del workspace</option>
+            {devices
+              .filter((d) => d.pairing_status === 'approved')
+              .map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name || d.hostname} ({d.os_type})
+                </option>
+              ))}
+          </select>
+        </div>
+
         <select
+          aria-label="Seleziona Media Override"
           value={mediaId}
           onChange={(e) => setMediaId(e.target.value)}
           className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
@@ -354,6 +444,9 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
                   setDailyStart(ov.daily_start_hhmm || '12:00');
                   setDailyEnd(ov.daily_end_hhmm || '12:05');
                   setOvTimeMode(ov.time_mode === 'local' ? 'local' : 'utc');
+                  setTargetDeviceId(ov.target_device_ids?.[0] || '');
+                  setSingleStartIso(ov.start_time_utc ? ov.start_time_utc.slice(0, 16) : '');
+                  setSingleEndIso(ov.end_time_utc ? ov.end_time_utc.slice(0, 16) : '');
                 }}
                 className="rounded-lg border border-slate-700 bg-slate-900 p-1.5 text-slate-300 hover:text-white"
               >

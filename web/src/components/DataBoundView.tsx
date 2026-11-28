@@ -47,8 +47,10 @@ export const DataBoundView: React.FC<{
   const [previewRows, setPreviewRows] = useState<Array<Record<string, unknown>>>([]);
 
   const [srcName, setSrcName] = useState('Listino Bar CSV');
-  const [srcKind, setSrcKind] = useState<'manual' | 'json_rest' | 'csv' | 'rss'>('manual');
+  const [srcKind, setSrcKind] = useState<'manual' | 'json_rest' | 'csv' | 'rss' | 'google_sheets'>('manual');
   const [srcUrl, setSrcUrl] = useState('');
+  const [srcRootPath, setSrcRootPath] = useState('');
+  const [srcHeaderLine, setSrcHeaderLine] = useState('');
 
   const loadSources = async () => {
     const db = await api.listDataBoundSources().catch(() => []);
@@ -91,10 +93,21 @@ export const DataBoundView: React.FC<{
 
   const handleCreateSource = async (e: React.FormEvent) => {
     e.preventDefault();
+    const parsedHeaders: Record<string, string> = {};
+    if (srcHeaderLine.trim()) {
+      const idx = srcHeaderLine.indexOf(':');
+      if (idx > 0) {
+        const hk = srcHeaderLine.slice(0, idx).trim();
+        const hv = srcHeaderLine.slice(idx + 1).trim();
+        if (hk && hv) parsedHeaders[hk] = hv;
+      }
+    }
     const created = await api.createDataBoundSource({
       name: srcName,
       kind: srcKind,
       url: srcUrl,
+      ...(srcKind === 'json_rest' && srcRootPath.trim() ? { root_path: srcRootPath.trim() } : {}),
+      ...(Object.keys(parsedHeaders).length > 0 ? { headers: parsedHeaders } : {}),
       ...(srcKind === 'manual' && csvDraft.trim() ? { csv_text: csvDraft } : {}),
     });
     setSelectedSourceId(created.id);
@@ -150,6 +163,7 @@ export const DataBoundView: React.FC<{
           >
             <option value="manual">Dataset Locale</option>
             <option value="csv">CSV URL</option>
+            <option value="google_sheets">Google Sheets (URL)</option>
             <option value="json_rest">JSON REST</option>
             <option value="rss">RSS / Atom</option>
           </select>
@@ -157,12 +171,36 @@ export const DataBoundView: React.FC<{
             aria-label="URL fonte dati"
             value={srcUrl}
             onChange={(e) => setSrcUrl(e.target.value)}
-            placeholder={srcKind === 'manual' ? 'Opzionale (locale)' : 'https://...'}
+            placeholder={
+              srcKind === 'manual'
+                ? 'Opzionale (locale)'
+                : srcKind === 'google_sheets'
+                ? 'https://docs.google.com/spreadsheets/d/...'
+                : 'https://...'
+            }
             className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-white"
           />
           <button type="submit" className="bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg px-3 py-1.5 font-medium">
             Aggiungi
           </button>
+          {srcKind === 'json_rest' && (
+            <input
+              aria-label="Root Path JSON"
+              value={srcRootPath}
+              onChange={(e) => setSrcRootPath(e.target.value)}
+              placeholder="Root path JSON (es. data.items)"
+              className="sm:col-span-2 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-white"
+            />
+          )}
+          {srcKind !== 'manual' && (
+            <input
+              aria-label="Header HTTP Data-Bound"
+              value={srcHeaderLine}
+              onChange={(e) => setSrcHeaderLine(e.target.value)}
+              placeholder="Header HTTP opzionale (es. Authorization: Bearer ...)"
+              className={`${srcKind === 'json_rest' ? 'sm:col-span-2' : 'sm:col-span-4'} bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-white`}
+            />
+          )}
         </form>
 
         <div className="space-y-2 max-h-52 overflow-auto">

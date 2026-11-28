@@ -69,3 +69,41 @@ func TestSupervisorCacheAndPrePlaybackTamperGate(t *testing.T) {
 		t.Fatalf("expected quarantined file to exist: %v", err)
 	}
 }
+
+func TestSupervisorSystemRebootEndpoint(t *testing.T) {
+	cs, err := NewCacheServer(t.TempDir(), "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calledMode string
+	cs.SetRebootHook(func(mode string) error {
+		calledMode = mode
+		return nil
+	})
+	h := cs.Handler()
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/local/v1/system/reboot", bytes.NewReader([]byte(`{"mode":"os"}`)))
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("expected 202 on reboot, got %d %s", rec.Code, rec.Body.String())
+	}
+	if calledMode != "os" {
+		t.Fatalf("expected hook called with mode=os, got %q", calledMode)
+	}
+	var out struct {
+		Status   string `json:"status"`
+		Mode     string `json:"mode"`
+		Executed bool   `json:"executed"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if out.Status != "reboot_scheduled" || out.Mode != "os" || !out.Executed {
+		t.Fatalf("unexpected reboot response: %+v", out)
+	}
+
+	badRec := httptest.NewRecorder()
+	h.ServeHTTP(badRec, httptest.NewRequest(http.MethodPost, "/local/v1/system/reboot", bytes.NewReader([]byte(`{"mode":"invalid"}`))))
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid reboot mode, got %d", badRec.Code)
+	}
+}

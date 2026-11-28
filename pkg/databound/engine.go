@@ -9,12 +9,44 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
 )
 
-var placeholderRe = regexp.MustCompile(`\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}`)
+var (
+	placeholderRe  = regexp.MustCompile(`\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}`)
+	googleSheetRe  = regexp.MustCompile(`^/spreadsheets/d/([a-zA-Z0-9_-]+)`)
+)
+
+// NormalizeGoogleSheetsCSVURL rewrites a standard Google Sheets browser URL
+// into its public CSV export endpoint while preserving any gid sheet selector.
+func NormalizeGoogleSheetsCSVURL(rawURL string) (string, bool) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return rawURL, false
+	}
+	if !strings.EqualFold(u.Host, "docs.google.com") {
+		return rawURL, false
+	}
+	m := googleSheetRe.FindStringSubmatch(u.Path)
+	if len(m) != 2 {
+		return rawURL, false
+	}
+	sheetID := m[1]
+	gid := u.Query().Get("gid")
+	if gid == "" && strings.Contains(u.Fragment, "gid=") {
+		if fragVals, fErr := url.ParseQuery(strings.ReplaceAll(u.Fragment, "&", "&")); fErr == nil {
+			gid = fragVals.Get("gid")
+		}
+	}
+	out := "https://docs.google.com/spreadsheets/d/" + sheetID + "/export?format=csv"
+	if gid != "" {
+		out += "&gid=" + url.QueryEscape(gid)
+	}
+	return out, true
+}
 
 // SourceSpec configures a dynamic external data source for Data-Bound signage widgets.
 type SourceSpec struct {
@@ -32,7 +64,13 @@ func FetchAndParse(ctx context.Context, client *http.Client, spec SourceSpec) ([
 	if strings.TrimSpace(spec.URL) == "" {
 		return nil, fmt.Errorf("databound source URL is required")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, spec.URL, nil)
+	targetURL := spec.URL
+	if strings.EqualFold(spec.Kind, "google_sheets") || strings.EqualFold(spec.Kind, "csv") {
+		if norm, ok := NormalizeGoogleSheetsCSVURL(targetURL); ok {
+			targetURL = norm
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -54,10 +92,10 @@ func FetchAndParse(ctx context.Context, client *http.Client, spec SourceSpec) ([
 	return ParseBytes(spec.Kind, spec.RootPath, raw)
 }
 
-// ParseBytes decodes JSON, CSV, or RSS/Atom XML bytes into normalized map rows.
+// ParseBytes decodes JSON, CSV (or Google Sheets CSV), or RSS/Atom XML bytes into normalized map rows.
 func ParseBytes(kind, rootPath string, raw []byte) ([]map[string]any, error) {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
-	case "csv":
+	case "csv", "google_sheets":
 		return parseCSV(raw)
 	case "rss":
 		return parseRSS(raw)
