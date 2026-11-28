@@ -64,28 +64,24 @@ func (s *Service) HandlePairRequest(ctx context.Context, clientIP string, req pr
 
 	decoy := uniformQueuedResponse(decoyDeviceID(req.DevicePubEd25519))
 
-	ws, err := s.repo.GetDefaultWorkspace(ctx)
+	ws, err := s.repo.GetWorkspaceByServerID(ctx, strings.TrimSpace(req.ServerID))
 	if err != nil {
-		return decoy, nil, nil
-	}
-
-	// Zero-Information Disclosure: wrong Server ID silently returns indistinguishable queued response.
-	if !strings.EqualFold(strings.TrimSpace(req.ServerID), ws.ServerID) {
 		return decoy, nil, nil
 	}
 
 	// Check optional mass-deploy enrollment token first.
 	var tokenAutoApprove bool
 	var targetGroupID string
+	var matchedTokenID string
 	if strings.TrimSpace(req.EnrollmentToken) != "" {
 		tokenHash := wscrypto.HashToken(req.EnrollmentToken)
 		etk, err := s.repo.GetEnrollmentTokenByHash(ctx, tokenHash)
-		if err == nil {
+		if err == nil && etk.WorkspaceID == ws.ID {
 			exp, parseErr := time.Parse(time.RFC3339, etk.ExpiresAt)
 			if parseErr == nil && now.Before(exp) && etk.UsedCount < etk.MaxUses {
-				_ = s.repo.IncrementEnrollmentTokenUse(ctx, etk.ID)
 				targetGroupID = etk.TargetGroupID
 				tokenAutoApprove = !etk.RequireManualApproval
+				matchedTokenID = etk.ID
 			} else {
 				return decoy, nil, nil
 			}
@@ -103,10 +99,27 @@ func (s *Service) HandlePairRequest(ctx context.Context, clientIP string, req pr
 		}
 	}
 
+	// Enforce billing status & device quota when auto-approving via enrollment token.
+	if tokenAutoApprove {
+		if q, qErr := s.repo.GetTenantQuota(ctx, ws.ID); qErr == nil {
+			if strings.EqualFold(strings.TrimSpace(q.BillingStatus), "suspended") {
+				return decoy, nil, nil
+			}
+			if q.MaxDevices > 0 {
+				if approvedCount, cntErr := s.repo.CountApprovedDevices(ctx, ws.ID); cntErr == nil && approvedCount >= q.MaxDevices {
+					return decoy, nil, nil
+				}
+			}
+		}
+	}
+
 	// Enforce max pending queue cap to prevent dashboard flooding.
 	pendingCount, err := s.repo.CountPendingDevices(ctx, ws.ID)
 	if err == nil && pendingCount >= ws.MaxPendingDevices && !tokenAutoApprove {
 		return decoy, nil, nil
+	}
+	if matchedTokenID != "" {
+		_ = s.repo.IncrementEnrollmentTokenUse(ctx, matchedTokenID)
 	}
 
 	sas := wscrypto.ComputeSAS(ws.ServerPubEd25519, req.DevicePubEd25519)

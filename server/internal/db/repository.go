@@ -318,10 +318,10 @@ func (r *Repository) UpsertPendingDevice(ctx context.Context, d *Device) error {
 		d.ID = existing.ID
 		_, err = r.db.Exec(ctx, `
 			UPDATE devices
-			SET hostname = ?, os_type = ?, resolution = ?, app_version = ?, pub_x25519 = ?,
+			SET workspace_id = ?, hostname = ?, os_type = ?, resolution = ?, app_version = ?, pub_x25519 = ?,
 			    code_commitment = ?, code_expires_at = ?, sas = ?, pairing_status = ?, group_id = COALESCE(NULLIF(?, ''), group_id)
 			WHERE id = ?`,
-			d.Hostname, d.OSType, d.Resolution, d.AppVersion, d.PubX25519,
+			d.WorkspaceID, d.Hostname, d.OSType, d.Resolution, d.AppVersion, d.PubX25519,
 			d.CodeCommitment, d.CodeExpiresAt, d.SAS, d.PairingStatus, d.GroupID, existing.ID,
 		)
 		return err
@@ -453,6 +453,11 @@ func (r *Repository) UpdateDeviceStatus(ctx context.Context, id, status, telemet
 		return err
 	}
 	_, err := r.db.Exec(ctx, `UPDATE devices SET status = ?, last_heartbeat = ?, telemetry_json = ? WHERE id = ?`, status, nowRFC3339(), telemetryJSON, id)
+	return err
+}
+
+func (r *Repository) MarkDeviceOffline(ctx context.Context, id string) error {
+	_, err := r.db.Exec(ctx, `UPDATE devices SET status = 'offline' WHERE id = ? AND status = 'online'`, id)
 	return err
 }
 

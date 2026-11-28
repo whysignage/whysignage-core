@@ -507,8 +507,17 @@ export const api = {
   switchTenant: (id: string) =>
     request<{ token: string; workspace: Workspace }>(`/api/v1/enterprise/tenants/${id}/switch`, { method: 'POST', body: '{}' }),
 
-  getPublicBranding: (domain?: string) =>
-    request<import('./types').TenantBranding>(`/api/v1/branding${domain ? `?domain=${encodeURIComponent(domain)}` : ''}`),
+  getPublicBranding: (domainOrOpts?: string | { domain?: string; workspaceId?: string }) => {
+    const params = new URLSearchParams();
+    if (typeof domainOrOpts === 'string' && domainOrOpts.trim()) {
+      params.set('domain', domainOrOpts.trim());
+    } else if (domainOrOpts && typeof domainOrOpts === 'object') {
+      if (domainOrOpts.domain?.trim()) params.set('domain', domainOrOpts.domain.trim());
+      if (domainOrOpts.workspaceId?.trim()) params.set('workspace_id', domainOrOpts.workspaceId.trim());
+    }
+    const qs = params.toString();
+    return request<import('./types').TenantBranding>(`/api/v1/branding${qs ? `?${qs}` : ''}`);
+  },
   updateBranding: (body: Partial<import('./types').TenantBranding>) =>
     request<import('./types').TenantBranding>('/api/v1/enterprise/branding', { method: 'PUT', body: JSON.stringify(body) }),
   getEnterpriseLicense: () => request<import('./types').EnterpriseLicenseRecord>('/api/v1/enterprise/license'),

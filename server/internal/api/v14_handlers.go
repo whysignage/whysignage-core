@@ -139,7 +139,10 @@ func (s *Server) handleUploadHTML5Zip(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "failed reading html5 zip")
 		return
 	}
-	if q, qErr := s.repo.GetTenantQuota(r.Context(), claims.WorkspaceID); qErr == nil && q.MaxStorageMB > 0 {
+	if q, active := s.checkTenantBillingActive(r.Context(), claims.WorkspaceID); !active {
+		writeError(w, http.StatusPaymentRequired, "BILLING_SUSPENDED: tenant billing account is suspended")
+		return
+	} else if q != nil && q.MaxStorageMB > 0 {
 		if usedBytes, uErr := s.repo.GetWorkspaceStorageBytes(r.Context(), claims.WorkspaceID); uErr == nil {
 			if usedBytes+int64(len(zipBytes)) > int64(q.MaxStorageMB)*1024*1024 {
 				writeError(w, http.StatusPaymentRequired, "QUOTA_EXCEEDED: max_storage_mb limit reached")

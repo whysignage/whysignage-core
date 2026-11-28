@@ -12,11 +12,16 @@ import type {
 import { WhySignageLogo } from './WhySignageLogo';
 
 interface EnterpriseViewProps {
+  activeWorkspaceId?: string;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
 
-export const EnterpriseView: React.FC<EnterpriseViewProps> = ({ onRefresh, onNotify }) => {
+export const EnterpriseView: React.FC<EnterpriseViewProps> = ({
+  activeWorkspaceId,
+  onRefresh,
+  onNotify,
+}) => {
   const [tenants, setTenants] = useState<TenantSummary[]>([]);
   const [branding, setBranding] = useState<TenantBranding>({
     workspace_id: 'ws-default',
@@ -68,7 +73,10 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({ onRefresh, onNot
   const loadAll = async () => {
     const [t, b, p, l, ai, bill] = await Promise.all([
       api.listTenants().catch(() => []),
-      api.getPublicBranding().catch(() => null),
+      (activeWorkspaceId
+        ? api.getPublicBranding({ workspaceId: activeWorkspaceId })
+        : api.getPublicBranding()
+      ).catch(() => null),
       api.listSsoProviders().catch(() => []),
       api.getEnterpriseLicense().catch(() => null),
       api.getEdgeAiSummary().catch(() => null),
@@ -106,7 +114,7 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({ onRefresh, onNot
 
   useEffect(() => {
     void loadAll();
-  }, []);
+  }, [activeWorkspaceId]);
 
   useEffect(() => {
     if (!quotaTenantId || !billing?.tenants) return;
@@ -252,22 +260,38 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({ onRefresh, onNot
             </button>
           </form>
           <div className="space-y-2 max-h-56 overflow-auto">
-            {tenants.map((t) => (
-              <div key={t.id} className="flex items-center justify-between p-2.5 rounded-lg bg-slate-950 border border-slate-800 text-xs">
-                <div>
-                  <div className="font-semibold text-white">{t.name}</div>
-                  <div className="text-slate-400">
-                    {t.server_id} · {t.device_count} schermi · {t.user_count} utenti
+            {tenants.map((t) => {
+              const isCurrent = Boolean(activeWorkspaceId && t.id === activeWorkspaceId);
+              return (
+                <div key={t.id} className="flex items-center justify-between p-2.5 rounded-lg bg-slate-950 border border-slate-800 text-xs">
+                  <div>
+                    <div className="font-semibold text-white flex items-center gap-2">
+                      <span>{t.name}</span>
+                      {isCurrent && (
+                        <span className="bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 px-2 py-0.5 rounded-full text-[10px] font-semibold">
+                          Attivo
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-slate-400">
+                      {t.server_id} · {t.device_count} schermi · {t.user_count} utenti
+                    </div>
                   </div>
+                  <button
+                    type="button"
+                    disabled={isCurrent}
+                    onClick={() => void handleSwitchTenant(t.id)}
+                    className={`px-2.5 py-1 rounded font-medium ${
+                      isCurrent
+                        ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-500/40 cursor-default'
+                        : 'bg-slate-800 hover:bg-indigo-600 hover:text-white text-slate-200'
+                    }`}
+                  >
+                    {isCurrent ? 'Attivo' : 'Gestisci Tenant'}
+                  </button>
                 </div>
-                <button
-                  onClick={() => void handleSwitchTenant(t.id)}
-                  className="px-2.5 py-1 rounded bg-slate-800 hover:bg-indigo-600 hover:text-white text-slate-200 font-medium"
-                >
-                  Gestisci Tenant
-                </button>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
 

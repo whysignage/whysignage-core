@@ -207,8 +207,9 @@ func TestSchedulerOfflineWatchdogDeduplicatesAndRecovers(t *testing.T) {
 	if err := repo.ApproveDevice(ctx, dev.ID, "Totem Ingresso", "", ""); err != nil {
 		t.Fatalf("ApproveDevice: %v", err)
 	}
-	_, _ = database.Exec(ctx, `UPDATE devices SET last_heartbeat = ? WHERE id = ?`,
-		time.Now().UTC().Add(-10*time.Minute).Format(time.RFC3339), dev.ID)
+	staleHB := time.Now().UTC().Add(-10 * time.Minute).Format(time.RFC3339)
+	_, _ = database.Exec(ctx, `UPDATE devices SET status = 'online', last_heartbeat = ? WHERE id = ?`,
+		staleHB, dev.ID)
 
 	sched := NewScheduler(repo, nil, nil)
 	sched.SetNotifier(notify.NewDispatcher(nil))
@@ -216,6 +217,9 @@ func TestSchedulerOfflineWatchdogDeduplicatesAndRecovers(t *testing.T) {
 
 	if alerted := sched.CheckOfflineDevicesAll(ctx); alerted != 1 {
 		t.Fatalf("expected 1 offline alert, got %d", alerted)
+	}
+	if curDev, err := repo.GetDevice(ctx, dev.ID); err != nil || curDev.Status != "offline" || curDev.LastHeartbeat != staleHB {
+		t.Fatalf("expected device status='offline' with preserved last_heartbeat %s, got %+v (err=%v)", staleHB, curDev, err)
 	}
 	if webhookCalls != 1 || lastEvent != "device_offline" {
 		t.Fatalf("expected 1 webhook dispatch with device_offline, calls=%d ev=%s", webhookCalls, lastEvent)

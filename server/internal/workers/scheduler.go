@@ -418,6 +418,7 @@ func (s *Scheduler) CheckOfflineDevicesAll(ctx context.Context) int {
 					continue
 				}
 				alerted++
+				_ = s.repo.MarkDeviceOffline(ctx, dev.ID)
 				details, _ := json.Marshal(map[string]any{
 					"device_id":      dev.ID,
 					"device_name":    dev.Name,

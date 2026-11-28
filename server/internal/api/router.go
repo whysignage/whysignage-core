@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -70,6 +71,16 @@ func NewServer(repo *db.Repository, cas storage.CASStore, jwtSecret []byte, logg
 			CheckOrigin: func(r *http.Request) bool { return true },
 		},
 	}
+	s.hub.SetOnTamperAlert(func(workspaceID, deviceID, deviceName string, alert protocol.TamperAlertPayload) {
+		s.dispatchNotifications(workspaceID, "tamper", map[string]any{
+			"device_id":       deviceID,
+			"device_name":     deviceName,
+			"asset_id":        alert.AssetID,
+			"expected_sha256": alert.ExpectedSHA256,
+			"actual_sha256":   alert.ActualSHA256,
+			"quarantined_at":  alert.QuarantinedAt,
+		})
+	})
 	s.backfillVideoMetadata(context.Background())
 	return s
 }
@@ -361,7 +372,7 @@ func (s *Server) handlePairStatus(w http.ResponseWriter, r *http.Request) {
 		DeviceID: dev.ID,
 	}
 	if dev.PairingStatus == "approved" {
-		wsModel, err := s.repo.GetDefaultWorkspace(r.Context())
+		wsModel, err := s.repo.GetWorkspaceByID(r.Context(), dev.WorkspaceID)
 		if err == nil {
 			out.ServerPublicKey = wsModel.ServerPubEd25519
 			out.ServerX25519Key = wsModel.ServerPubX25519
@@ -373,8 +384,15 @@ func (s *Server) handlePairStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+func (s *Server) activeWorkspaceID(r *http.Request) string {
+	if claims, ok := r.Context().Value(ctxUserClaims).(*UserClaims); ok && claims != nil && claims.WorkspaceID != "" {
+		return claims.WorkspaceID
+	}
+	return "ws-default"
+}
+
 func (s *Server) handleGetWorkspace(w http.ResponseWriter, r *http.Request) {
-	wsModel, err := s.repo.GetDefaultWorkspace(r.Context())
+	wsModel, err := s.repo.GetWorkspaceByID(r.Context(), s.activeWorkspaceID(r))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -383,7 +401,8 @@ func (s *Server) handleGetWorkspace(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateWorkspace(w http.ResponseWriter, r *http.Request) {
-	wsModel, err := s.repo.GetDefaultWorkspace(r.Context())
+	wsID := s.activeWorkspaceID(r)
+	wsModel, err := s.repo.GetWorkspaceByID(r.Context(), wsID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -453,12 +472,13 @@ func (s *Server) handleUpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	updated, _ := s.repo.GetDefaultWorkspace(r.Context())
+	updated, _ := s.repo.GetWorkspaceByID(r.Context(), wsModel.ID)
 	writeJSON(w, http.StatusOK, updated)
 }
 
 func (s *Server) handleSetPairingWindow(w http.ResponseWriter, r *http.Request) {
-	wsModel, err := s.repo.GetDefaultWorkspace(r.Context())
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	wsModel, err := s.repo.GetWorkspaceByID(r.Context(), claims.WorkspaceID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -481,7 +501,6 @@ func (s *Server) handleSetPairingWindow(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
 		WorkspaceID: wsModel.ID,
 		ActorID:     claims.UserID,
@@ -490,7 +509,7 @@ func (s *Server) handleSetPairingWindow(w http.ResponseWriter, r *http.Request) 
 		TargetID:    wsModel.ID,
 		DetailsJSON: fmt.Sprintf(`{"open_minutes":%d,"until":%q}`, req.OpenMinutes, until),
 	})
-	updated, _ := s.repo.GetDefaultWorkspace(r.Context())
+	updated, _ := s.repo.GetWorkspaceByID(r.Context(), wsModel.ID)
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -515,7 +534,10 @@ func (s *Server) handleApproveDevice(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	if q, err := s.repo.GetTenantQuota(r.Context(), claims.WorkspaceID); err == nil && q.MaxDevices > 0 {
+	if q, active := s.checkTenantBillingActive(r.Context(), claims.WorkspaceID); !active {
+		writeError(w, http.StatusPaymentRequired, "BILLING_SUSPENDED: tenant billing account is suspended")
+		return
+	} else if q != nil && q.MaxDevices > 0 {
 		if approvedCount, cntErr := s.repo.CountApprovedDevices(r.Context(), claims.WorkspaceID); cntErr == nil && approvedCount >= q.MaxDevices {
 			writeError(w, http.StatusPaymentRequired, "QUOTA_EXCEEDED: max_devices limit reached")
 			return
@@ -908,7 +930,7 @@ func (s *Server) handleCreateEnrollmentToken(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	wsModel, _ := s.repo.GetDefaultWorkspace(r.Context())
+	wsModel, _ := s.repo.GetWorkspaceByID(r.Context(), claims.WorkspaceID)
 	serverID := ""
 	if wsModel != nil {
 		serverID = wsModel.ServerID
@@ -991,7 +1013,10 @@ func (s *Server) handleUploadMedia(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if q, err := s.repo.GetTenantQuota(r.Context(), claims.WorkspaceID); err == nil && q.MaxStorageMB > 0 {
+	if q, active := s.checkTenantBillingActive(r.Context(), claims.WorkspaceID); !active {
+		writeError(w, http.StatusPaymentRequired, "BILLING_SUSPENDED: tenant billing account is suspended")
+		return
+	} else if q != nil && q.MaxStorageMB > 0 {
 		if usedBytes, usedErr := s.repo.GetWorkspaceStorageBytes(r.Context(), claims.WorkspaceID); usedErr == nil {
 			if usedBytes+blobMeta.SizeBytes > int64(q.MaxStorageMB)*1024*1024 {
 				writeError(w, http.StatusPaymentRequired, "QUOTA_EXCEEDED: max_storage_mb limit reached")
@@ -1120,38 +1145,40 @@ func (s *Server) notifyMediaDevices(ctx context.Context, workspaceID, mediaID st
 }
 
 func (s *Server) backfillVideoMetadata(ctx context.Context) {
-	wsModel, err := s.repo.GetDefaultWorkspace(ctx)
+	tenants, err := s.repo.ListTenantWorkspaces(ctx)
 	if err != nil {
 		return
 	}
-	assets, err := s.repo.ListMediaAssets(ctx, wsModel.ID)
-	if err != nil {
-		return
-	}
-	for i := range assets {
-		a := assets[i]
-		if !strings.HasPrefix(a.MimeType, "video/") && !strings.HasPrefix(a.MimeType, "audio/") {
+	for _, tenant := range tenants {
+		assets, err := s.repo.ListMediaAssets(ctx, tenant.ID)
+		if err != nil {
 			continue
 		}
-		if a.DurationMs != 10000 || a.HasAudio {
-			continue
-		}
-		durMs, hasAudio, ok := probeMediaCAS(ctx, s.cas, a.SHA256Hash, a.MimeType)
-		if !ok {
-			continue
-		}
-		changed := false
-		if durMs > 0 && durMs != a.DurationMs {
-			a.DurationMs = durMs
-			changed = true
-		}
-		if hasAudio && !a.HasAudio {
-			a.HasAudio = true
-			changed = true
-		}
-		if changed {
-			if updErr := s.repo.UpdateMediaAsset(ctx, &a); updErr == nil {
-				s.logger.Info("backfilled media metadata", "media_id", a.ID, "duration_ms", a.DurationMs, "has_audio", a.HasAudio)
+		for i := range assets {
+			a := assets[i]
+			if !strings.HasPrefix(a.MimeType, "video/") && !strings.HasPrefix(a.MimeType, "audio/") {
+				continue
+			}
+			if a.DurationMs != 10000 || a.HasAudio {
+				continue
+			}
+			durMs, hasAudio, ok := probeMediaCAS(ctx, s.cas, a.SHA256Hash, a.MimeType)
+			if !ok {
+				continue
+			}
+			changed := false
+			if durMs > 0 && durMs != a.DurationMs {
+				a.DurationMs = durMs
+				changed = true
+			}
+			if hasAudio && !a.HasAudio {
+				a.HasAudio = true
+				changed = true
+			}
+			if changed {
+				if updErr := s.repo.UpdateMediaAsset(ctx, &a); updErr == nil {
+					s.logger.Info("backfilled media metadata", "media_id", a.ID, "duration_ms", a.DurationMs, "has_audio", a.HasAudio)
+				}
 			}
 		}
 	}
@@ -1726,9 +1753,39 @@ func (s *Server) handleListAuditLogs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, filtered)
 }
 
+func extractDevicePluginID(rawURL string) string {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return ""
+	}
+	pathStr := trimmed
+	if strings.HasPrefix(trimmed, "http://") || strings.HasPrefix(trimmed, "https://") {
+		parsed, err := url.Parse(trimmed)
+		if err != nil {
+			return ""
+		}
+		pathStr = parsed.Path
+	}
+	const prefix = "/api/v1/device/plugins/"
+	idx := strings.Index(pathStr, prefix)
+	if idx < 0 {
+		return ""
+	}
+	rest := pathStr[idx+len(prefix):]
+	parts := strings.Split(rest, "/")
+	if len(parts) < 3 || parts[1] != "assets" || strings.TrimSpace(parts[0]) == "" {
+		return ""
+	}
+	unescaped, err := url.PathUnescape(parts[0])
+	if err != nil || strings.TrimSpace(unescaped) == "" {
+		return parts[0]
+	}
+	return unescaped
+}
+
 func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 	dev := r.Context().Value(ctxDevice).(*db.Device)
-	wsModel, err := s.repo.GetDefaultWorkspace(r.Context())
+	wsModel, err := s.repo.GetWorkspaceByID(r.Context(), dev.WorkspaceID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1746,8 +1803,36 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 	plSeen := make(map[string]bool)
 	var dataSources []protocol.DataSourceSnapshotSpec
 	dsSeen := make(map[string]bool)
+	pluginSeen := make(map[string]bool)
+
+	collectPluginWidgetAssets := func(rawURL string) {
+		pluginID := extractDevicePluginID(rawURL)
+		if pluginID == "" || pluginSeen[pluginID] {
+			return
+		}
+		pluginSeen[pluginID] = true
+		pAssets, pErr := s.repo.ListPluginAssets(r.Context(), wsModel.ID, pluginID)
+		if pErr != nil {
+			return
+		}
+		for _, pa := range pAssets {
+			key := "plugin-asset:" + pluginID + ":" + pa.AssetPath
+			if _, exists := assetMap[key]; exists {
+				continue
+			}
+			assetMap[key] = protocol.AssetSpec{
+				ID:           key,
+				Filename:     pa.AssetPath,
+				MimeType:     pa.MimeType,
+				SHA256Hash:   pa.SHA256,
+				DownloadPath: "/api/v1/device/blobs/" + pa.SHA256,
+				Tags:         []string{"plugin_asset", "plugin:" + pluginID},
+			}
+		}
+	}
 
 	collectItemAssets := func(item protocol.PlaylistItemSpec) {
+		collectPluginWidgetAssets(item.URL)
 		if item.DataSourceID != "" && !dsSeen[item.DataSourceID] {
 			dsSeen[item.DataSourceID] = true
 			if src, dsErr := s.repo.GetDataBoundSource(r.Context(), item.DataSourceID); dsErr == nil {
@@ -1980,6 +2065,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 				Priority:       ov.Priority,
 				Enabled:        ov.Enabled,
 			})
+			collectPluginWidgetAssets(ov.URL)
 			if ov.MediaID != "" {
 				if _, exists := assetMap[ov.MediaID]; !exists {
 					if asset, err := s.repo.GetMediaAsset(r.Context(), ov.MediaID); err == nil {
@@ -2194,6 +2280,14 @@ func (s *Server) handleDeviceTamperAlert(w http.ResponseWriter, r *http.Request)
 	s.hub.BroadcastDashboard("tamper_alert", map[string]any{
 		"device_id": dev.ID,
 		"alert":     alert,
+	})
+	s.dispatchNotifications(dev.WorkspaceID, "tamper", map[string]any{
+		"device_id":       dev.ID,
+		"device_name":     dev.Name,
+		"asset_id":        alert.AssetID,
+		"expected_sha256": alert.ExpectedSHA256,
+		"actual_sha256":   alert.ActualSHA256,
+		"quarantined_at":  alert.QuarantinedAt,
 	})
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "recorded"})
 }

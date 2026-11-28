@@ -368,6 +368,15 @@ func (s *Server) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 func (s *Server) jitProvisionSSOUser(w http.ResponseWriter, r *http.Request, workspaceID string, id enterprise.SSOIdentity) {
 	u, err := s.repo.GetUserByEmail(r.Context(), id.Email)
 	if errors.Is(err, db.ErrNotFound) {
+		if q, active := s.checkTenantBillingActive(r.Context(), workspaceID); !active {
+			writeError(w, http.StatusPaymentRequired, "BILLING_SUSPENDED: tenant billing account is suspended")
+			return
+		} else if q != nil && q.MaxUsers > 0 {
+			if userCount, cntErr := s.repo.CountUsersByWorkspace(r.Context(), workspaceID); cntErr == nil && userCount >= q.MaxUsers {
+				writeError(w, http.StatusPaymentRequired, "QUOTA_EXCEEDED: max_users limit reached")
+				return
+			}
+		}
 		pwHash, _ := wscrypto.HashPassword(uuid.NewString())
 		u = &db.User{
 			WorkspaceID:  workspaceID,

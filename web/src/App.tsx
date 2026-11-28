@@ -195,7 +195,7 @@ const AppInner: React.FC = () => {
       api.listProofOfPlay().catch(() => []),
       api.getInteractionAnalytics().catch(() => null),
       api.listOTAReleases().catch(() => []),
-      api.getPublicBranding().catch(() => null),
+      api.getPublicBranding({ workspaceId: ws.id }).catch(() => null),
       api.listDataBoundSources().catch(() => []),
       api.listWayfinderBuildings().catch(() => []),
       api.listTemplateSchedules().catch(() => []).then(setTemplateSchedules),
@@ -290,7 +290,7 @@ const AppInner: React.FC = () => {
       }
     };
     return () => ws.close();
-  }, [authenticated, notify, refreshAll]);
+  }, [authenticated, workspace?.id, notify, refreshAll]);
 
   const toggleUIMode = async () => {
     if (!workspace) return;
@@ -672,7 +672,13 @@ const AppInner: React.FC = () => {
             />
           )}
           {tab === 'databound' && <DataBoundView onNotify={notify} onRefresh={refreshAll} />}
-          {tab === 'enterprise' && <EnterpriseView onRefresh={refreshAll} onNotify={notify} />}
+          {tab === 'enterprise' && (
+            <EnterpriseView
+              activeWorkspaceId={workspace?.id}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
+          )}
         </main>
       </div>
 

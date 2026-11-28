@@ -35,6 +35,17 @@ func (s *Server) registerV12Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/enterprise/billing/summary", s.requirePermission(rbac.PermWorkspaceManage, s.handleBillingSummary))
 }
 
+func (s *Server) checkTenantBillingActive(ctx context.Context, workspaceID string) (*db.TenantQuota, bool) {
+	q, err := s.repo.GetTenantQuota(ctx, workspaceID)
+	if err != nil {
+		return nil, true
+	}
+	if strings.EqualFold(strings.TrimSpace(q.BillingStatus), "suspended") {
+		return q, false
+	}
+	return q, true
+}
+
 func (s *Server) handleGetDeviceConfig(w http.ResponseWriter, r *http.Request) {
 	cfg, err := s.repo.GetDeviceConfig(r.Context(), r.PathValue("id"))
 	if err != nil {

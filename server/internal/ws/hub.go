@@ -52,6 +52,14 @@ type Hub struct {
 	devices    map[string]*clientConn
 	dashboards map[*clientConn]struct{}
 	streams    map[string]*LiveStreamSession
+	onTamper   func(workspaceID, deviceID, deviceName string, alert protocol.TamperAlertPayload)
+}
+
+// SetOnTamperAlert registers a callback invoked whenever a connected device emits a tamper_alert frame.
+func (h *Hub) SetOnTamperAlert(fn func(workspaceID, deviceID, deviceName string, alert protocol.TamperAlertPayload)) {
+	h.mu.Lock()
+	h.onTamper = fn
+	h.mu.Unlock()
 }
 
 // NewHub initializes a WebSocket hub backed by repo.
@@ -164,6 +172,12 @@ func (h *Hub) RegisterDevice(ctx context.Context, dev *db.Device, conn *websocke
 				"device_id": dev.ID,
 				"alert":     alert,
 			})
+			h.mu.RLock()
+			onTamper := h.onTamper
+			h.mu.RUnlock()
+			if onTamper != nil {
+				onTamper(dev.WorkspaceID, dev.ID, dev.Name, alert)
+			}
 		}
 	}
 }

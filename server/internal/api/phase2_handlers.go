@@ -213,6 +213,15 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "valid email and password (>=8 chars) required")
 		return
 	}
+	if q, active := s.checkTenantBillingActive(r.Context(), claims.WorkspaceID); !active {
+		writeError(w, http.StatusPaymentRequired, "BILLING_SUSPENDED: tenant billing account is suspended")
+		return
+	} else if q != nil && q.MaxUsers > 0 {
+		if userCount, cntErr := s.repo.CountUsersByWorkspace(r.Context(), claims.WorkspaceID); cntErr == nil && userCount >= q.MaxUsers {
+			writeError(w, http.StatusPaymentRequired, "QUOTA_EXCEEDED: max_users limit reached")
+			return
+		}
+	}
 	hash, err := wscrypto.HashPassword(req.Password)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -1472,7 +1481,7 @@ func (s *Server) handleUploadOTARelease(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	wsModel, err := s.repo.GetDefaultWorkspace(r.Context())
+	wsModel, err := s.repo.GetWorkspaceByID(r.Context(), claims.WorkspaceID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1630,7 +1639,7 @@ func (s *Server) handlePromoteOTARelease(w http.ResponseWriter, r *http.Request)
 
 func (s *Server) handleDeviceLatestOTA(w http.ResponseWriter, r *http.Request) {
 	dev := r.Context().Value(ctxDevice).(*db.Device)
-	wsModel, err := s.repo.GetDefaultWorkspace(r.Context())
+	wsModel, err := s.repo.GetWorkspaceByID(r.Context(), dev.WorkspaceID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
