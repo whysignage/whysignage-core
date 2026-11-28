@@ -43,11 +43,12 @@ type CacheServer struct {
 	startedAt time.Time
 	logger    *slog.Logger
 
-	mu          sync.RWMutex
-	lastNTP     *ntp.Sample
-	tamperLog   []TamperRecord
-	httpClient  *http.Client
-	rebootHook  func(mode string) error
+	mu             sync.RWMutex
+	lastNTP        *ntp.Sample
+	tamperLog      []TamperRecord
+	httpClient     *http.Client
+	rebootHook     func(mode string) error
+	otaHealthCheck func(ctx context.Context, binPath string) error
 }
 
 // NewCacheServer initializes the Supervisor local cache & telemetry HTTP server.
@@ -76,6 +77,13 @@ func NewCacheServer(dataDir, ntpServer string, logger *slog.Logger) (*CacheServe
 		logger:     logger,
 		httpClient: &http.Client{Timeout: 60 * time.Second},
 	}, nil
+}
+
+// SetOTAHealthCheck configures the post-swap A/B health check executed after staging an OTA binary.
+func (cs *CacheServer) SetOTAHealthCheck(fn func(ctx context.Context, binPath string) error) {
+	cs.mu.Lock()
+	cs.otaHealthCheck = fn
+	cs.mu.Unlock()
 }
 
 // RefreshNTP queries the configured SNTP server and caches the latest clock offset sample.
@@ -477,7 +485,11 @@ func (cs *CacheServer) handleOTAApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := cs.ota.ApplyUpdate(r.Context(), req.Envelope, ed25519.PublicKey(pubBytes), binBytes, nil)
+	cs.mu.RLock()
+	hc := cs.otaHealthCheck
+	cs.mu.RUnlock()
+
+	res, err := cs.ota.ApplyUpdate(r.Context(), req.Envelope, ed25519.PublicKey(pubBytes), binBytes, hc)
 	if err != nil {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
 		return

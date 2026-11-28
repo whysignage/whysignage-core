@@ -99,6 +99,12 @@ func (s *Server) handleCreateTenant(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.onTenantCreatedMu.RLock()
+	cb := s.onTenantCreated
+	s.onTenantCreatedMu.RUnlock()
+	if cb != nil {
+		cb(ws)
+	}
 	writeJSON(w, http.StatusCreated, ws)
 }
 
@@ -239,7 +245,15 @@ func (s *Server) handleUpdateLicense(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePublicSSOProviders(w http.ResponseWriter, r *http.Request) {
-	list, err := s.repo.ListSSOProviders(r.Context(), "", true)
+	wsID := strings.TrimSpace(r.URL.Query().Get("workspace_id"))
+	domain := strings.TrimSpace(r.URL.Query().Get("domain"))
+	if wsID == "" && domain != "" {
+		if b, err := s.repo.GetBrandingByDomain(r.Context(), domain); err == nil &&
+			strings.EqualFold(strings.TrimSpace(b.Domain), domain) {
+			wsID = b.WorkspaceID
+		}
+	}
+	list, err := s.repo.ListSSOProviders(r.Context(), wsID, true)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

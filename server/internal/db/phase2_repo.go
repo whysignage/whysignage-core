@@ -589,16 +589,16 @@ func (r *Repository) UpsertInstalledPlugin(ctx context.Context, p *InstalledPlug
 		p.ConfigJSON = "{}"
 	}
 	var count int
-	_ = r.db.QueryRow(ctx, `SELECT COUNT(*) FROM installed_plugins WHERE id = ?`, p.ID).Scan(&count)
+	_ = r.db.QueryRow(ctx, `SELECT COUNT(*) FROM installed_plugins WHERE workspace_id = ? AND id = ?`, p.WorkspaceID, p.ID).Scan(&count)
 	if count > 0 {
 		p.UpdatedAt = now
 		_, err := r.db.Exec(ctx, `
 			UPDATE installed_plugins
 			SET name = ?, version = ?, author = ?, license = ?, verified_official = ?,
 			    enabled = ?, manifest_json = ?, config_json = ?, wasm_sha256 = ?, updated_at = ?
-			WHERE id = ?`,
+			WHERE workspace_id = ? AND id = ?`,
 			p.Name, p.Version, p.Author, p.License, p.VerifiedOfficial,
-			p.Enabled, p.ManifestJSON, p.ConfigJSON, p.WASMSHA256, p.UpdatedAt, p.ID)
+			p.Enabled, p.ManifestJSON, p.ConfigJSON, p.WASMSHA256, p.UpdatedAt, p.WorkspaceID, p.ID)
 		return err
 	}
 	p.InstalledAt = now
@@ -651,18 +651,18 @@ func (r *Repository) GetInstalledPlugin(ctx context.Context, workspaceID, id str
 	return &p, nil
 }
 
-func (r *Repository) UpdatePluginConfig(ctx context.Context, id, configJSON string) error {
-	_, err := r.db.Exec(ctx, `UPDATE installed_plugins SET config_json = ?, updated_at = ? WHERE id = ?`, configJSON, nowRFC3339(), id)
+func (r *Repository) UpdatePluginConfig(ctx context.Context, workspaceID, id, configJSON string) error {
+	_, err := r.db.Exec(ctx, `UPDATE installed_plugins SET config_json = ?, updated_at = ? WHERE workspace_id = ? AND id = ?`, configJSON, nowRFC3339(), workspaceID, id)
 	return err
 }
 
-func (r *Repository) TogglePlugin(ctx context.Context, id string, enabled bool) error {
-	_, err := r.db.Exec(ctx, `UPDATE installed_plugins SET enabled = ?, updated_at = ? WHERE id = ?`, enabled, nowRFC3339(), id)
+func (r *Repository) TogglePlugin(ctx context.Context, workspaceID, id string, enabled bool) error {
+	_, err := r.db.Exec(ctx, `UPDATE installed_plugins SET enabled = ?, updated_at = ? WHERE workspace_id = ? AND id = ?`, enabled, nowRFC3339(), workspaceID, id)
 	return err
 }
 
-func (r *Repository) DeleteInstalledPlugin(ctx context.Context, id string) error {
-	_, err := r.db.Exec(ctx, `DELETE FROM installed_plugins WHERE id = ?`, id)
+func (r *Repository) DeleteInstalledPlugin(ctx context.Context, workspaceID, id string) error {
+	_, err := r.db.Exec(ctx, `DELETE FROM installed_plugins WHERE workspace_id = ? AND id = ?`, workspaceID, id)
 	return err
 }
 

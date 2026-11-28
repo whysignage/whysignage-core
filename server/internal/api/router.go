@@ -41,10 +41,12 @@ type Server struct {
 	jwtSecret      []byte
 	loginLimiter   *ipRateLimiter
 	geocodeBaseURL string
-	pendingLocMu   sync.Mutex
-	pendingLocReq  map[string]time.Time
-	logger         *slog.Logger
-	upgrader       websocket.Upgrader
+	pendingLocMu      sync.Mutex
+	pendingLocReq     map[string]time.Time
+	onTenantCreatedMu sync.RWMutex
+	onTenantCreated   func(*db.Workspace)
+	logger            *slog.Logger
+	upgrader          websocket.Upgrader
 }
 
 // NewServer constructs an API Server instance.
@@ -88,6 +90,13 @@ func NewServer(repo *db.Repository, cas storage.CASStore, jwtSecret []byte, logg
 // SetGeocodeBaseURL overrides the geocoding upstream URL (primarily for unit tests).
 func (s *Server) SetGeocodeBaseURL(u string) {
 	s.geocodeBaseURL = strings.TrimRight(strings.TrimSpace(u), "/")
+}
+
+// SetOnTenantCreated registers a hook invoked whenever a new tenant workspace is created.
+func (s *Server) SetOnTenantCreated(fn func(*db.Workspace)) {
+	s.onTenantCreatedMu.Lock()
+	s.onTenantCreated = fn
+	s.onTenantCreatedMu.Unlock()
 }
 
 // Hub exposes the internal WebSocket hub to background workers.

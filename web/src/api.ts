@@ -531,7 +531,17 @@ export const api = {
       { method: 'PUT', body: JSON.stringify(body) }
     ),
 
-  listPublicSsoProviders: () => request<import('./types').PublicSSOProvider[]>('/api/v1/sso/providers/public'),
+  listPublicSsoProviders: (domainOrOpts?: string | { domain?: string; workspaceId?: string }) => {
+    const params = new URLSearchParams();
+    if (typeof domainOrOpts === 'string' && domainOrOpts.trim()) {
+      params.set('domain', domainOrOpts.trim());
+    } else if (domainOrOpts && typeof domainOrOpts === 'object') {
+      if (domainOrOpts.domain?.trim()) params.set('domain', domainOrOpts.domain.trim());
+      if (domainOrOpts.workspaceId?.trim()) params.set('workspace_id', domainOrOpts.workspaceId.trim());
+    }
+    const qs = params.toString();
+    return request<import('./types').PublicSSOProvider[]>(`/api/v1/sso/providers/public${qs ? `?${qs}` : ''}`);
+  },
   listSsoProviders: () => request<import('./types').SSOProviderRecord[]>('/api/v1/enterprise/sso/providers'),
   createSsoProvider: (body: { kind: string; name: string; config?: Record<string, unknown> }) =>
     request<import('./types').SSOProviderRecord>('/api/v1/enterprise/sso/providers', { method: 'POST', body: JSON.stringify(body) }),

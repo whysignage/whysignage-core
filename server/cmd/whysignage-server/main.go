@@ -115,18 +115,33 @@ func main() {
 	}
 
 	if relayURL != "" {
-		conn, err := tunnel.NewConnector(relayURL, tunnel.Identity{
-			ServerID:       wsModel.ServerID,
-			PubEd25519B64:  wsModel.ServerPubEd25519,
-			PrivEd25519B64: wsModel.ServerPrivEd25519,
-			PubX25519B64:   wsModel.ServerPubX25519,
-			PrivX25519B64:  wsModel.ServerPrivX25519,
-		}, handler, logger)
-		if err != nil {
-			logger.Error("failed to initialize relay connector", "err", err)
-		} else {
-			go conn.Run(ctx)
+		tunnelMgr := tunnel.NewManager(relayURL, handler, logger)
+		registerTenantTunnel := func(w *db.Workspace) {
+			if w == nil || strings.TrimSpace(w.ServerID) == "" {
+				return
+			}
+			if regErr := tunnelMgr.EnsureIdentity(ctx, tunnel.Identity{
+				ServerID:       w.ServerID,
+				PubEd25519B64:  w.ServerPubEd25519,
+				PrivEd25519B64: w.ServerPrivEd25519,
+				PubX25519B64:   w.ServerPubX25519,
+				PrivX25519B64:  w.ServerPrivX25519,
+			}); regErr != nil {
+				logger.Error("failed to initialize relay connector", "server_id", w.ServerID, "err", regErr)
+			}
 		}
+		registerTenantTunnel(wsModel)
+		if tenants, listErr := repo.ListTenantWorkspaces(ctx); listErr == nil {
+			for _, t := range tenants {
+				if t.ID == wsModel.ID {
+					continue
+				}
+				if tenantWS, getErr := repo.GetWorkspaceByID(ctx, t.ID); getErr == nil {
+					registerTenantTunnel(tenantWS)
+				}
+			}
+		}
+		srv.SetOnTenantCreated(registerTenantTunnel)
 	}
 
 	httpSrv := &http.Server{

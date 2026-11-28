@@ -1520,7 +1520,7 @@ func (s *Server) handleUpdatePluginConfig(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "config json required")
 		return
 	}
-	if err := s.repo.UpdatePluginConfig(r.Context(), id, string(req.Config)); err != nil {
+	if err := s.repo.UpdatePluginConfig(r.Context(), claims.WorkspaceID, id, string(req.Config)); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -1541,7 +1541,7 @@ func (s *Server) handleTogglePlugin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	if err := s.repo.TogglePlugin(r.Context(), id, req.Enabled); err != nil {
+	if err := s.repo.TogglePlugin(r.Context(), claims.WorkspaceID, id, req.Enabled); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -1557,7 +1557,7 @@ func (s *Server) handleUninstallPlugin(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.repo.DeletePluginAssets(r.Context(), claims.WorkspaceID, id)
 	_ = s.repo.DeleteAllPluginKV(r.Context(), claims.WorkspaceID, id)
-	if err := s.repo.DeleteInstalledPlugin(r.Context(), id); err != nil {
+	if err := s.repo.DeleteInstalledPlugin(r.Context(), claims.WorkspaceID, id); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

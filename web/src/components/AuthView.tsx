@@ -31,7 +31,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
   useEffect(() => {
     const host = typeof window !== 'undefined' ? window.location.hostname : '';
     api.getPublicBranding(host).then(setBranding).catch(() => {});
-    api.listPublicSsoProviders().then(setSsoProviders).catch(() => {});
+    api.listPublicSsoProviders(host).then(setSsoProviders).catch(() => {});
 
     if (typeof window !== 'undefined') {
       const qs = new URLSearchParams(window.location.search);

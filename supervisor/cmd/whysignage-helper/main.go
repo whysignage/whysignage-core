@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -21,6 +23,7 @@ func main() {
 	ntpServer := flag.String("ntp-server", "pool.ntp.org:123", "SNTP server host:port")
 	playerBin := flag.String("player-bin", "", "Optional path to whysignage-player binary to supervise")
 	playerArgs := flag.String("player-args", "", "Space-separated arguments passed to player-bin")
+	otaHealthCmd := flag.String("ota-health-cmd", os.Getenv("OTA_HEALTH_CMD"), "Optional shell command executed with new OTA binary path as $1 and WHYSIGNAGE_OTA_BIN; non-zero exit triggers automatic A/B rollback")
 	flag.Parse()
 
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
@@ -31,6 +34,17 @@ func main() {
 	if err != nil {
 		logger.Error("failed to initialize supervisor cache server", "err", err)
 		os.Exit(1)
+	}
+	if cmdStr := strings.TrimSpace(*otaHealthCmd); cmdStr != "" {
+		cs.SetOTAHealthCheck(func(hcCtx context.Context, binPath string) error {
+			c := exec.CommandContext(hcCtx, "sh", "-c", cmdStr, "whysignage-ota-health", binPath)
+			c.Env = append(os.Environ(), "WHYSIGNAGE_OTA_BIN="+binPath)
+			out, runErr := c.CombinedOutput()
+			if runErr != nil {
+				return fmt.Errorf("%w: %s", runErr, strings.TrimSpace(string(out)))
+			}
+			return nil
+		})
 	}
 
 	// Periodic SNTP sync check every 60s

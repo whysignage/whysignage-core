@@ -128,6 +128,7 @@ const AppInner: React.FC = () => {
 
   const [tab, setTab] = useState<Tab>('easy');
   const initializedTabRef = useRef(false);
+  const syncedUserLocaleRef = useRef<string | null>(null);
   const [toast, setToast] = useState<string>('');
   const [wsLive, setWsLive] = useState(false);
 
@@ -200,7 +201,17 @@ const AppInner: React.FC = () => {
       api.listWayfinderBuildings().catch(() => []),
       api.listTemplateSchedules().catch(() => []).then(setTemplateSchedules),
     ]);
-    if (rMe?.user) setCurrentUser(rMe.user);
+    if (rMe?.user) {
+      setCurrentUser(rMe.user);
+      const loc = rMe.user.locale;
+      if (
+        (loc === 'it' || loc === 'en' || loc === 'ar' || loc === 'he') &&
+        syncedUserLocaleRef.current !== rMe.user.id
+      ) {
+        syncedUserLocaleRef.current = rMe.user.id;
+        setLocale(loc);
+      }
+    }
     if (rMe?.permissions) setCurrentPermissions(rMe.permissions);
     if (rAllPerms.length > 0) setAllPermissions(rAllPerms);
     setBranding(rBrand);
@@ -217,7 +228,7 @@ const AppInner: React.FC = () => {
     setPopRecords(rPop);
     setInteractions(rInt);
     setOtaReleases(rOta);
-  }, []);
+  }, [setLocale]);
 
   useEffect(() => {
     (async () => {
@@ -277,6 +288,18 @@ const AppInner: React.FC = () => {
         }
         if (msg.type === 'device_location_updated') {
           notify(String(msg.payload?.message || 'Posizione display aggiornata automaticamente'));
+        } else if (msg.type === 'emergency_alert') {
+          notify(`EMERGENZA CAP: ${String(msg.payload?.headline || msg.payload?.title || 'Allerta attiva')}`);
+        } else if (msg.type === 'emergency_cleared') {
+          notify('Allerta di emergenza terminata');
+        } else if (msg.type === 'device_offline') {
+          notify(`Dispositivo offline: ${String(msg.payload?.name || msg.payload?.device_id || 'Display')}`);
+        } else if (msg.type === 'plugin_event') {
+          const pluginId = String(msg.payload?.plugin_id || '').trim();
+          const evtName = String(msg.payload?.event || msg.payload?.type || 'aggiornamento');
+          notify(`Evento plugin${pluginId ? ` ${pluginId}` : ''}: ${evtName}`);
+        } else if (msg.type === 'trigger_fired') {
+          notify(`Trigger attivato: ${String(msg.payload?.name || msg.payload?.rule_id || 'regola')}`);
         } else if (msg.type === 'tamper_alert') {
           notify('ALLARME INTEGRITÀ: Rilevata manomissione file su un dispositivo!');
         } else if (msg.type === 'device_pending') {
@@ -470,6 +493,7 @@ const AppInner: React.FC = () => {
             <button
               onClick={() => {
                 initializedTabRef.current = false;
+                syncedUserLocaleRef.current = null;
                 setStoredToken(null);
                 setAuthenticated(false);
               }}

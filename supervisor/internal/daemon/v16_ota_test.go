@@ -2,8 +2,10 @@ package daemon
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -75,5 +77,56 @@ func TestSupervisorOTAApplyEndpoint(t *testing.T) {
 	_ = json.Unmarshal(stRec.Body.Bytes(), &st)
 	if st["active_slot"] != "slot_b" || st["active_version"] != "1.6.0" {
 		t.Fatalf("expected slot_b / 1.6.0 after OTA apply, got %+v", st)
+	}
+}
+
+func TestOTAApplyHTTPHealthCheckRollback(t *testing.T) {
+	cs, err := NewCacheServer(t.TempDir(), "127.0.0.1:0", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var checkedBin string
+	cs.SetOTAHealthCheck(func(_ context.Context, binPath string) error {
+		checkedBin = binPath
+		return errors.New("boot check failed: exit status 1")
+	})
+
+	h := cs.Handler()
+	pub, priv, err := wscrypto.GenerateEd25519KeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := []byte("bad-v214-ota-binary")
+	env, err := protocol.SignOTAManifest(protocol.OTAReleaseManifest{
+		ReleaseID:    "rel-bad-214",
+		Channel:      "stable",
+		Version:      "2.14.0",
+		OSType:       "linux",
+		Arch:         "amd64",
+		BinarySHA256: wscrypto.SHA256Bytes(bin),
+		SizeBytes:    int64(len(bin)),
+	}, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	body, _ := json.Marshal(map[string]any{
+		"envelope":              env,
+		"pinned_server_pub_b64": wscrypto.EncodeBase64(pub),
+		"binary_b64":            base64.StdEncoding.EncodeToString(bin),
+	})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/local/v1/ota/apply", bytes.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 with rollback metadata, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	var res map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &res)
+	if checkedBin == "" {
+		t.Fatal("expected OTA health check hook to be invoked with staged binary path")
+	}
+	if res["rolled_back"] != true || res["active_slot"] != "slot_a" {
+		t.Fatalf("expected rolled_back=true and active_slot=slot_a, got %+v", res)
 	}
 }
