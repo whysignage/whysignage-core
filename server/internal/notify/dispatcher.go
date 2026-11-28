@@ -164,6 +164,11 @@ func (d *Dispatcher) SetSMTP(cfg SMTPConfig) {
 	d.smtp = cfg
 }
 
+// EnvSMTP returns the environment/default SMTP configuration loaded by this dispatcher.
+func (d *Dispatcher) EnvSMTP() SMTPConfig {
+	return d.smtp
+}
+
 // SendOne delivers a formatted alert payload to a single webhook target.
 func (d *Dispatcher) SendOne(ctx context.Context, target WebhookTarget, event string, payload map[string]any) (string, int, error) {
 	postURL, body, channel, err := BuildWebhookPayload(target, event, payload)
@@ -189,15 +194,31 @@ func (d *Dispatcher) SendOne(ctx context.Context, target WebhookTarget, event st
 
 // Send dispatches event payload to all webhook targets and optional configured SMTP recipient.
 func (d *Dispatcher) Send(ctx context.Context, targets []WebhookTarget, event string, payload map[string]any) {
-	summary := formatSummary(event, payload)
-	if d.smtp.Host != "" && d.smtp.From != "" && d.smtp.To != "" {
-		_ = SendEmail(ctx, d.smtp, "[WhySignage] "+event, summary)
+	d.SendWithSMTP(ctx, targets, nil, event, payload)
+}
+
+// SendWithSMTP dispatches event payload using an optional per-workspace SMTP override before falling back to dispatcher SMTP.
+func (d *Dispatcher) SendWithSMTP(ctx context.Context, targets []WebhookTarget, smtpOverride *SMTPConfig, event string, payload map[string]any) {
+	summary := FormatSummary(event, payload)
+	cfg := d.smtp
+	if smtpOverride != nil && strings.TrimSpace(smtpOverride.Host) != "" {
+		cfg = *smtpOverride
+	}
+	if strings.TrimSpace(cfg.Host) != "" && strings.TrimSpace(cfg.From) != "" && strings.TrimSpace(cfg.To) != "" {
+		if err := SendEmail(ctx, cfg, "[WhySignage] "+event, summary); err != nil {
+			d.logger.Warn("smtp email dispatch failed", "event", event, "host", cfg.Host, "err", err)
+		}
 	}
 	for _, t := range targets {
 		if _, _, err := d.SendOne(ctx, t, event, payload); err != nil {
 			d.logger.Warn("webhook dispatch failed", "webhook", t.Name, "err", err)
 		}
 	}
+}
+
+// FormatSummary serializes a concise readable summary for webhook/email alerts.
+func FormatSummary(event string, payload map[string]any) string {
+	return formatSummary(event, payload)
 }
 
 // SendEmail delivers a plain-text alert email via stdlib net/smtp.

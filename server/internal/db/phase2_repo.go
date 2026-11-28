@@ -557,6 +557,22 @@ func (r *Repository) ListProofOfPlayFiltered(ctx context.Context, workspaceID, d
 	return out, rows.Err()
 }
 
+func toNullNorm(v *float64) sql.NullFloat64 {
+	if v == nil {
+		return sql.NullFloat64{}
+	}
+	val := *v
+	if !(val >= -1e9 && val <= 1e9) {
+		return sql.NullFloat64{}
+	}
+	if val < 0 {
+		val = 0
+	} else if val > 1 {
+		val = 1
+	}
+	return sql.NullFloat64{Float64: val, Valid: true}
+}
+
 func (r *Repository) InsertTouchInteractionsBatch(ctx context.Context, workspaceID string, records []protocol.TouchInteractionRecord) error {
 	for _, rec := range records {
 		id := rec.ID
@@ -568,9 +584,10 @@ func (r *Repository) InsertTouchInteractionsBatch(ctx context.Context, workspace
 			ts = nowRFC3339()
 		}
 		if _, err := r.db.Exec(ctx, `
-			INSERT INTO touch_interactions (id, workspace_id, device_id, zone_id, content_id, event_type, deeplink_uri, session_duration_ms, occurred_at_utc)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			id, workspaceID, rec.DeviceID, rec.ZoneID, rec.ContentID, rec.EventType, rec.DeeplinkURI, rec.SessionDurationMs, ts); err != nil {
+			INSERT INTO touch_interactions (id, workspace_id, device_id, zone_id, content_id, event_type, deeplink_uri, session_duration_ms, x_norm, y_norm, occurred_at_utc)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, workspaceID, rec.DeviceID, rec.ZoneID, rec.ContentID, rec.EventType, rec.DeeplinkURI, rec.SessionDurationMs,
+			toNullNorm(rec.XNorm), toNullNorm(rec.YNorm), ts); err != nil {
 			return err
 		}
 	}
@@ -582,7 +599,7 @@ func (r *Repository) ListTouchInteractions(ctx context.Context, workspaceID stri
 		limit = 250
 	}
 	rows, err := r.db.Query(ctx, `
-		SELECT id, device_id, zone_id, content_id, event_type, deeplink_uri, session_duration_ms, occurred_at_utc
+		SELECT id, device_id, zone_id, content_id, event_type, deeplink_uri, session_duration_ms, x_norm, y_norm, occurred_at_utc
 		FROM touch_interactions WHERE workspace_id = ? ORDER BY occurred_at_utc DESC LIMIT ?`, workspaceID, limit)
 	if err != nil {
 		return nil, err
@@ -591,8 +608,17 @@ func (r *Repository) ListTouchInteractions(ctx context.Context, workspaceID stri
 	var out []protocol.TouchInteractionRecord
 	for rows.Next() {
 		var t protocol.TouchInteractionRecord
-		if err := rows.Scan(&t.ID, &t.DeviceID, &t.ZoneID, &t.ContentID, &t.EventType, &t.DeeplinkURI, &t.SessionDurationMs, &t.OccurredAtUTC); err != nil {
+		var xNull, yNull sql.NullFloat64
+		if err := rows.Scan(&t.ID, &t.DeviceID, &t.ZoneID, &t.ContentID, &t.EventType, &t.DeeplinkURI, &t.SessionDurationMs, &xNull, &yNull, &t.OccurredAtUTC); err != nil {
 			return nil, err
+		}
+		if xNull.Valid {
+			v := xNull.Float64
+			t.XNorm = &v
+		}
+		if yNull.Valid {
+			v := yNull.Float64
+			t.YNorm = &v
 		}
 		out = append(out, t)
 	}

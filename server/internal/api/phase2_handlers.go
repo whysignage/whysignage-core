@@ -91,6 +91,7 @@ func (s *Server) registerPhase2Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/device/screenshot", s.requireDevice(false, s.handleDeviceScreenshotUpload))
 	mux.HandleFunc("POST /api/v1/device/location", s.requireDevice(false, s.handleDeviceReportLocation))
 	mux.HandleFunc("GET /api/v1/device/ota/latest", s.requireDevice(false, s.handleDeviceLatestOTA))
+	s.registerV218Routes(mux)
 }
 
 func (s *Server) handleListRoles(w http.ResponseWriter, r *http.Request) {
@@ -347,21 +348,43 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) dispatchNotifications(workspaceID, event string, payload map[string]any) {
-	hooks, err := s.repo.ListWebhooks(context.Background(), workspaceID)
-	if err != nil {
-		return
-	}
+	ctx := context.Background()
 	var targets []notify.WebhookTarget
-	for _, h := range hooks {
-		if !h.Enabled {
-			continue
-		}
-		if len(h.Events) == 0 || containsStr(h.Events, event) || containsStr(h.Events, "*") {
-			targets = append(targets, notify.WebhookTarget{Name: h.Name, URL: h.URL})
+	if hooks, err := s.repo.ListWebhooks(ctx, workspaceID); err == nil {
+		for _, h := range hooks {
+			if !h.Enabled {
+				continue
+			}
+			if len(h.Events) == 0 || containsStr(h.Events, event) || containsStr(h.Events, "*") {
+				targets = append(targets, notify.WebhookTarget{Name: h.Name, URL: h.URL})
+			}
 		}
 	}
-	if len(targets) > 0 {
-		go s.notifier.Send(context.Background(), targets, event, payload)
+
+	var smtpOverride *notify.SMTPConfig
+	if wsSMTP, err := s.repo.GetWorkspaceSMTPConfig(ctx, workspaceID); err == nil && wsSMTP != nil && wsSMTP.Enabled &&
+		strings.TrimSpace(wsSMTP.Host) != "" && strings.TrimSpace(wsSMTP.FromAddr) != "" {
+		toAddrs := strings.TrimSpace(wsSMTP.ToAddrs)
+		if toAddrs == "" && event == "approval" {
+			toAddrs = s.resolveApprovalRecipientEmails(ctx, workspaceID)
+		}
+		if toAddrs != "" {
+			cfg := notify.SMTPConfig{
+				Host: strings.TrimSpace(wsSMTP.Host),
+				Port: strings.TrimSpace(wsSMTP.Port),
+				User: strings.TrimSpace(wsSMTP.Username),
+				Pass: wsSMTP.Password,
+				From: strings.TrimSpace(wsSMTP.FromAddr),
+				To:   toAddrs,
+			}
+			smtpOverride = &cfg
+		}
+	}
+
+	envSMTP := s.notifier.EnvSMTP()
+	hasEnvSMTP := strings.TrimSpace(envSMTP.Host) != "" && strings.TrimSpace(envSMTP.From) != "" && strings.TrimSpace(envSMTP.To) != ""
+	if len(targets) > 0 || smtpOverride != nil || hasEnvSMTP {
+		go s.notifier.SendWithSMTP(ctx, targets, smtpOverride, event, payload)
 	}
 }
 
@@ -1444,6 +1467,15 @@ func (s *Server) handleInteractionAnalytics(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	const gridCols = 8
+	const gridRows = 6
+	cells := make([][]int, gridRows)
+	for row := 0; row < gridRows; row++ {
+		cells[row] = make([]int, gridCols)
+	}
+	maxCell := 0
+	spatialPoints := 0
+
 	byZone := map[string]int{}
 	byDeeplink := map[string]int{}
 	var sessionTotal, sessionCount int64
@@ -1456,17 +1488,43 @@ func (s *Server) handleInteractionAnalytics(w http.ResponseWriter, r *http.Reque
 			sessionTotal += it.SessionDurationMs
 			sessionCount++
 		}
+		if it.XNorm != nil && it.YNorm != nil {
+			x := *it.XNorm
+			y := *it.YNorm
+			if x >= 0 && x <= 1 && y >= 0 && y <= 1 {
+				col := int(x * gridCols)
+				if col >= gridCols {
+					col = gridCols - 1
+				}
+				row := int(y * gridRows)
+				if row >= gridRows {
+					row = gridRows - 1
+				}
+				cells[row][col]++
+				if cells[row][col] > maxCell {
+					maxCell = cells[row][col]
+				}
+				spatialPoints++
+			}
+		}
 	}
 	var avgSessionMs int64
 	if sessionCount > 0 {
 		avgSessionMs = sessionTotal / sessionCount
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"total_events":       len(items),
-		"avg_session_ms":     avgSessionMs,
-		"by_zone":            byZone,
-		"by_deeplink":        byDeeplink,
-		"recent_events":      items,
+		"total_events":   len(items),
+		"avg_session_ms": avgSessionMs,
+		"by_zone":        byZone,
+		"by_deeplink":    byDeeplink,
+		"recent_events":  items,
+		"heatmap_grid": map[string]any{
+			"cols":           gridCols,
+			"rows":           gridRows,
+			"max":            maxCell,
+			"spatial_points": spatialPoints,
+			"cells":          cells,
+		},
 	})
 }
 

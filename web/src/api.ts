@@ -775,4 +775,30 @@ export const api = {
       `/api/v1/integrations/${encodeURIComponent(id)}/sync-media`,
       { method: 'POST' }
     ),
+
+  // v2.18: Per-workspace SMTP Email Notifications
+  getSmtpConfig: () =>
+    request<import('./types').WorkspaceSMTPConfig>('/api/v1/notifications/smtp'),
+  updateSmtpConfig: (payload: {
+    host: string;
+    port?: string;
+    username?: string;
+    password?: string;
+    clear_password?: boolean;
+    from_addr: string;
+    to_addrs?: string;
+    enabled: boolean;
+  }) =>
+    request<import('./types').WorkspaceSMTPConfig>('/api/v1/notifications/smtp', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  testSmtpConfig: (payload?: { to?: string }) =>
+    request<{ status: string; to: string; host: string; port: string }>(
+      '/api/v1/notifications/smtp/test',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload ?? {}),
+      }
+    ),
 };

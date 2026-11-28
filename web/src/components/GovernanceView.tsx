@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
-import { Bell, CheckCircle, Eye, Play, Shield, Trash2, UserPlus, XCircle } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Bell, CheckCircle, Eye, Mail, Play, Shield, Trash2, UserPlus, XCircle } from 'lucide-react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
-import type { ApprovalRequest, DeviceGroup, NotificationWebhook, Role, User, ZoneSpec } from '../types';
+import type { ApprovalRequest, DeviceGroup, NotificationWebhook, Role, User, WorkspaceSMTPConfig, ZoneSpec } from '../types';
 
 const WEBHOOK_EVENT_OPTIONS: Array<{ id: string; label: string }> = [
   { id: 'approval', label: 'Approvazioni' },
@@ -73,6 +73,28 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
   const [newRoleGroups, setNewRoleGroups] = useState<string[]>([]);
   const [comments, setComments] = useState<Record<string, string>>({});
   const [expandedPreview, setExpandedPreview] = useState<Record<string, boolean>>({});
+  const [smtpCfg, setSmtpCfg] = useState<WorkspaceSMTPConfig>({
+    workspace_id: '',
+    host: '',
+    port: '587',
+    username: '',
+    password_set: false,
+    from_addr: '',
+    to_addrs: '',
+    enabled: false,
+  });
+  const [smtpPassword, setSmtpPassword] = useState('');
+  const [smtpTestTo, setSmtpTestTo] = useState('');
+
+  useEffect(() => {
+    if (typeof api.getSmtpConfig !== 'function') return;
+    api
+      .getSmtpConfig()
+      .then((cfg) => {
+        if (cfg) setSmtpCfg(cfg);
+      })
+      .catch(() => undefined);
+  }, []);
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -715,6 +737,115 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
                 </div>
               </div>
             ))}
+          </div>
+
+          <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
+            <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+              <Mail className="w-4 h-4 text-sky-400" />
+              Notifiche Email (SMTP)
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <input
+                aria-label="Host SMTP"
+                placeholder="Host SMTP (es. smtp.azienda.it)"
+                value={smtpCfg.host}
+                onChange={(e) => setSmtpCfg({ ...smtpCfg, host: e.target.value })}
+                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+              />
+              <input
+                aria-label="Porta SMTP"
+                placeholder="Porta (587)"
+                value={smtpCfg.port}
+                onChange={(e) => setSmtpCfg({ ...smtpCfg, port: e.target.value })}
+                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+              />
+              <input
+                aria-label="Utente SMTP"
+                placeholder="Utente SMTP (opzionale)"
+                value={smtpCfg.username}
+                onChange={(e) => setSmtpCfg({ ...smtpCfg, username: e.target.value })}
+                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+              />
+              <input
+                type="password"
+                aria-label="Password SMTP"
+                placeholder={
+                  smtpCfg.password_set ? 'Password salvata (lascia vuoto per mantenere)' : 'Password SMTP'
+                }
+                value={smtpPassword}
+                onChange={(e) => setSmtpPassword(e.target.value)}
+                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+              />
+              <input
+                aria-label="Mittente SMTP"
+                placeholder="Mittente (noreply@azienda.it)"
+                value={smtpCfg.from_addr}
+                onChange={(e) => setSmtpCfg({ ...smtpCfg, from_addr: e.target.value })}
+                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+              />
+              <input
+                aria-label="Destinatari SMTP"
+                placeholder="Destinatari CSV (vuoto = revisori)"
+                value={smtpCfg.to_addrs}
+                onChange={(e) => setSmtpCfg({ ...smtpCfg, to_addrs: e.target.value })}
+                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+              />
+            </div>
+            <label className="flex items-center gap-2 text-xs text-slate-300">
+              <input
+                type="checkbox"
+                checked={smtpCfg.enabled}
+                onChange={(e) => setSmtpCfg({ ...smtpCfg, enabled: e.target.checked })}
+              />
+              Abilita notifiche email SMTP (approvazioni, tamper, offline, CAP)
+            </label>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const saved = await api.updateSmtpConfig({
+                      host: smtpCfg.host,
+                      port: smtpCfg.port,
+                      username: smtpCfg.username,
+                      password: smtpPassword || undefined,
+                      from_addr: smtpCfg.from_addr,
+                      to_addrs: smtpCfg.to_addrs,
+                      enabled: smtpCfg.enabled,
+                    });
+                    setSmtpCfg(saved);
+                    setSmtpPassword('');
+                    onNotify('Configurazione SMTP salvata');
+                  } catch (err) {
+                    onNotify(err instanceof Error ? err.message : 'Errore salvataggio SMTP');
+                  }
+                }}
+                className="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 font-semibold text-white"
+              >
+                Salva SMTP
+              </button>
+              <input
+                aria-label="Email destinatario test SMTP"
+                placeholder="Destinatario test (opz.)"
+                value={smtpTestTo}
+                onChange={(e) => setSmtpTestTo(e.target.value)}
+                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const res = await api.testSmtpConfig(smtpTestTo.trim() ? { to: smtpTestTo.trim() } : {});
+                    onNotify(`Email test SMTP inviata a ${res.to}`);
+                  } catch (err) {
+                    onNotify(err instanceof Error ? err.message : 'Test SMTP fallito');
+                  }
+                }}
+                className="inline-flex items-center gap-1 rounded-lg bg-sky-600/20 border border-sky-500/40 px-3 py-1.5 font-semibold text-sky-300 hover:bg-sky-600/30"
+              >
+                <Play className="w-3 h-3" /> Prova SMTP
+              </button>
+            </div>
           </div>
         </div>
       </div>

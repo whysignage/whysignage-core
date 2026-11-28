@@ -14,12 +14,14 @@ type ProofOfPlayRecord struct {
 
 // TouchInteractionRecord captures anonymized interactive touch/deeplink events from a player.
 type TouchInteractionRecord struct {
-	ID                string `json:"id,omitempty"`
-	DeviceID          string `json:"device_id"`
-	ZoneID            string `json:"zone_id"`
-	ContentID         string `json:"content_id,omitempty"`
-	EventType         string `json:"event_type"` // tap, deeplink, locale_change, session_end
-	DeeplinkURI       string `json:"deeplink_uri,omitempty"`
-	SessionDurationMs int64  `json:"session_duration_ms,omitempty"`
-	OccurredAtUTC     string `json:"occurred_at_utc"`
+	ID                string   `json:"id,omitempty"`
+	DeviceID          string   `json:"device_id"`
+	ZoneID            string   `json:"zone_id"`
+	ContentID         string   `json:"content_id,omitempty"`
+	EventType         string   `json:"event_type"` // tap, deeplink, locale_change, session_end
+	DeeplinkURI       string   `json:"deeplink_uri,omitempty"`
+	SessionDurationMs int64    `json:"session_duration_ms,omitempty"`
+	XNorm             *float64 `json:"x_norm,omitempty"`
+	YNorm             *float64 `json:"y_norm,omitempty"`
+	OccurredAtUTC     string   `json:"occurred_at_utc"`
 }

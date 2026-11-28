@@ -8,39 +8,96 @@ import (
 	"github.com/whysignage/whysignage-core/pkg/protocol"
 )
 
-// RenderProofOfPlayPDF builds a compact, valid single-page PDF 1.4 Proof-of-Play audit report.
+// RenderProofOfPlayPDF builds a paginated, valid PDF 1.4 Proof-of-Play audit report.
 func RenderProofOfPlayPDF(workspaceName string, records []protocol.ProofOfPlayRecord) []byte {
-	var stream bytes.Buffer
-	stream.WriteString("BT\n/F1 12 Tf\n40 760 Td\n")
-	stream.WriteString(fmt.Sprintf("(%s) Tj\n0 -18 Td\n/F1 9 Tf\n", pdfEscape("WhySignage Proof-of-Play Audit Report - "+workspaceName)))
-	stream.WriteString("(Device | Zone | Media | Started | PlayedMs) Tj\n0 -14 Td\n")
+	const rowsPerPage = 42
 
-	maxRows := 42
-	if len(records) < maxRows {
-		maxRows = len(records)
-	}
-	for i := 0; i < maxRows; i++ {
-		r := records[i]
-		name := r.Filename
-		if name == "" {
-			name = r.MediaID
+	var totalPlayedMs int64
+	devSet := make(map[string]struct{})
+	mediaSet := make(map[string]struct{})
+	for _, r := range records {
+		totalPlayedMs += r.PlayedMs
+		if r.DeviceID != "" {
+			devSet[r.DeviceID] = struct{}{}
 		}
-		line := fmt.Sprintf("%s | %s | %s | %s | %dms", r.DeviceID, r.ZoneID, name, r.StartedAtUTC, r.PlayedMs)
-		stream.WriteString(fmt.Sprintf("(%s) Tj\n0 -14 Td\n", pdfEscape(line)))
+		key := r.MediaID
+		if key == "" {
+			key = r.Filename
+		}
+		if key != "" {
+			mediaSet[key] = struct{}{}
+		}
 	}
-	if len(records) == 0 {
-		stream.WriteString("(No Proof-of-Play records found.) Tj\n")
-	}
-	stream.WriteString("ET\n")
 
-	contentBytes := stream.Bytes()
-	objs := []string{
-		"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
-		"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
-		"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n",
-		fmt.Sprintf("4 0 obj\n<< /Length %d >>\nstream\n%sendstream\nendobj\n", len(contentBytes), contentBytes),
-		"5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+	totalPages := 1
+	if len(records) > rowsPerPage {
+		totalPages = (len(records) + rowsPerPage - 1) / rowsPerPage
 	}
+
+	pageStreams := make([][]byte, 0, totalPages)
+	for pageIdx := 0; pageIdx < totalPages; pageIdx++ {
+		var stream bytes.Buffer
+		stream.WriteString("BT\n/F1 12 Tf\n40 760 Td\n")
+		title := "WhySignage Proof-of-Play Audit Report - " + workspaceName
+		if pageIdx > 0 {
+			title += " (cont.)"
+		}
+		stream.WriteString(fmt.Sprintf("(%s) Tj\n0 -16 Td\n/F1 9 Tf\n", pdfEscape(title)))
+
+		if pageIdx == 0 {
+			summary := fmt.Sprintf(
+				"Total Plays: %d | Total Duration: %.1fs | Devices: %d | Media: %d",
+				len(records), float64(totalPlayedMs)/1000.0, len(devSet), len(mediaSet),
+			)
+			stream.WriteString(fmt.Sprintf("(%s) Tj\n0 -15 Td\n", pdfEscape(summary)))
+		}
+		stream.WriteString("(Device | Zone | Media | Started | PlayedMs) Tj\n0 -14 Td\n")
+
+		start := pageIdx * rowsPerPage
+		end := start + rowsPerPage
+		if end > len(records) {
+			end = len(records)
+		}
+		if len(records) == 0 && pageIdx == 0 {
+			stream.WriteString("(No Proof-of-Play records found.) Tj\n")
+		} else {
+			for i := start; i < end; i++ {
+				r := records[i]
+				name := r.Filename
+				if name == "" {
+					name = r.MediaID
+				}
+				line := fmt.Sprintf("%s | %s | %s | %s | %dms", r.DeviceID, r.ZoneID, name, r.StartedAtUTC, r.PlayedMs)
+				stream.WriteString(fmt.Sprintf("(%s) Tj\n0 -13 Td\n", pdfEscape(line)))
+			}
+		}
+		stream.WriteString("ET\n")
+		stream.WriteString(fmt.Sprintf("BT\n/F1 9 Tf\n40 36 Td\n(%s) Tj\nET\n",
+			pdfEscape(fmt.Sprintf("Page %d / %d", pageIdx+1, totalPages))))
+		pageStreams = append(pageStreams, stream.Bytes())
+	}
+
+	kidsRefs := make([]string, 0, totalPages)
+	pageObjs := make([]string, 0, totalPages*2)
+	for i, contentBytes := range pageStreams {
+		pageObjID := 4 + i*2
+		contentObjID := 5 + i*2
+		kidsRefs = append(kidsRefs, fmt.Sprintf("%d 0 R", pageObjID))
+		pageObjs = append(pageObjs,
+			fmt.Sprintf("%d 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents %d 0 R /Resources << /Font << /F1 3 0 R >> >> >>\nendobj\n",
+				pageObjID, contentObjID),
+			fmt.Sprintf("%d 0 obj\n<< /Length %d >>\nstream\n%sendstream\nendobj\n",
+				contentObjID, len(contentBytes), contentBytes),
+		)
+	}
+
+	objs := make([]string, 0, 3+len(pageObjs))
+	objs = append(objs,
+		"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+		fmt.Sprintf("2 0 obj\n<< /Type /Pages /Kids [%s] /Count %d >>\nendobj\n", strings.Join(kidsRefs, " "), totalPages),
+		"3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+	)
+	objs = append(objs, pageObjs...)
 
 	var pdf bytes.Buffer
 	pdf.WriteString("%PDF-1.4\n")

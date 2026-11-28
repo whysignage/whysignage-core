@@ -2,7 +2,6 @@ package proxy
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -211,7 +210,7 @@ func (ec *EdgeCache) handleMediaContentMiss(w http.ResponseWriter, r *http.Reque
 }
 
 func (ec *EdgeCache) handleCachedBlob(w http.ResponseWriter, r *http.Request, digest string) {
-	if ec.serveFromCAS(w, r.Context(), digest, true) {
+	if ec.serveFromCAS(w, r, digest, true) {
 		return
 	}
 
@@ -221,7 +220,7 @@ func (ec *EdgeCache) handleCachedBlob(w http.ResponseWriter, r *http.Request, di
 		ec.deduped.Add(1)
 		ec.inflightMu.Unlock()
 		<-call.done
-		if call.err == nil && ec.serveFromCAS(w, r.Context(), digest, true) {
+		if call.err == nil && ec.serveFromCAS(w, r, digest, true) {
 			return
 		}
 		if call.code != 0 {
@@ -306,7 +305,8 @@ func (ec *EdgeCache) handleCachedBlob(w http.ResponseWriter, r *http.Request, di
 	_, _ = w.Write(payload)
 }
 
-func (ec *EdgeCache) serveFromCAS(w http.ResponseWriter, ctx context.Context, digest string, countHit bool) bool {
+func (ec *EdgeCache) serveFromCAS(w http.ResponseWriter, r *http.Request, digest string, countHit bool) bool {
+	ctx := r.Context()
 	if ok, err := ec.cas.Verify(ctx, digest); err != nil || !ok {
 		return false
 	}
@@ -320,13 +320,21 @@ func (ec *EdgeCache) serveFromCAS(w http.ResponseWriter, ctx context.Context, di
 	}
 	defer f.Close()
 
+	modTime := time.Unix(0, 0).UTC()
+	if fi, statErr := f.Stat(); statErr == nil {
+		modTime = fi.ModTime().UTC()
+	}
+
 	if countHit {
 		ec.hits.Add(1)
 		ec.bytesHit.Add(meta.SizeBytes)
 	}
 	w.Header().Set("X-WhySignage-Cache", "HIT")
 	w.Header().Set("X-Content-SHA256", digest)
+	w.Header().Set("ETag", `"`+digest+`"`)
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("Content-Type", "application/octet-stream")
-	_, _ = io.Copy(w, f)
+	http.ServeContent(w, r, digest, modTime, f)
 	return true
 }

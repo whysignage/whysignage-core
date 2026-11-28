@@ -261,6 +261,25 @@ export interface InteractionAnalytics {
   avg_session_ms: number;
   by_zone: Record<string, number>;
   by_deeplink: Record<string, number>;
+  heatmap_grid?: {
+    cols: number;
+    rows: number;
+    max: number;
+    spatial_points: number;
+    cells: number[][];
+  };
+}
+
+export interface WorkspaceSMTPConfig {
+  workspace_id: string;
+  host: string;
+  port: string;
+  username: string;
+  password_set: boolean;
+  from_addr: string;
+  to_addrs: string;
+  enabled: boolean;
+  updated_at?: string;
 }
 
 export interface OTARelease {

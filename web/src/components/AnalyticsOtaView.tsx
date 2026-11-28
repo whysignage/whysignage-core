@@ -178,6 +178,42 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
               })()}
             </div>
           )}
+          {interactions?.heatmap_grid && interactions.heatmap_grid.spatial_points > 0 && (
+            <div className="pt-3 border-t border-slate-800/80 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] text-slate-400">
+                <span>Mappa Spaziale 2D Schermo</span>
+                <span className="font-mono">{interactions.heatmap_grid.spatial_points} tocchi</span>
+              </div>
+              <div
+                data-testid="touch-spatial-heatmap"
+                className="grid grid-cols-8 gap-1 aspect-video rounded-lg border border-slate-800 bg-slate-950 p-1.5"
+              >
+                {interactions.heatmap_grid.cells.flatMap((row, rIdx) =>
+                  row.map((val, cIdx) => {
+                    const maxCell = Math.max(1, interactions.heatmap_grid?.max ?? 1);
+                    const ratio = val / maxCell;
+                    const bgClass =
+                      val === 0
+                        ? 'bg-slate-900/70'
+                        : ratio >= 0.75
+                        ? 'bg-rose-500/85'
+                        : ratio >= 0.4
+                        ? 'bg-amber-500/75'
+                        : 'bg-sky-500/60';
+                    return (
+                      <div
+                        key={`${rIdx}-${cIdx}`}
+                        title={`Cella (${cIdx},${rIdx}): ${val} tocchi`}
+                        className={`rounded-sm flex items-center justify-center text-[10px] font-mono text-white/90 ${bgClass}`}
+                      >
+                        {val > 0 ? val : ''}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-2.5">
