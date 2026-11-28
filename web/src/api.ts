@@ -132,7 +132,8 @@ export const api = {
       | 'display_on'
       | 'display_off'
       | 'check_ota'
-      | 'reload_manifest';
+      | 'reload_manifest'
+      | 'reboot';
     template_id?: string;
     group_id?: string;
   }) =>

@@ -35,10 +35,13 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({ onRefresh, onNot
   const [planTier, setPlanTier] = useState('pro');
   const [maxDevices, setMaxDevices] = useState(25);
   const [maxStorageMb, setMaxStorageMb] = useState(10240);
+  const [maxUsers, setMaxUsers] = useState(10);
   const [priceCents, setPriceCents] = useState(4900);
   const [billingEmail, setBillingEmail] = useState('');
+  const [billingStatus, setBillingStatus] = useState<'active' | 'trial' | 'past_due' | 'suspended'>('active');
 
   const [tenantName, setTenantName] = useState('');
+  const [tenantLocale, setTenantLocale] = useState<'it' | 'en' | 'ar' | 'he'>('it');
   const [ssoKind, setSsoKind] = useState<'oidc' | 'saml' | 'ldap'>('oidc');
   const [ssoName, setSsoName] = useState('Keycloak Enterprise');
   const [ssoAuthUrl, setSsoAuthUrl] = useState('https://idp.example.local/authorize');
@@ -80,14 +83,40 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({ onRefresh, onNot
     if (t.length > 0 && !quotaTenantId) setQuotaTenantId(t[0].id);
   };
 
+  const hydrateQuotaRow = (
+    tenantId: string,
+    summary: BillingSummary | null,
+    includeCoreDefaults: boolean
+  ) => {
+    const row = summary?.tenants?.find((t) => t.workspace_id === tenantId);
+    if (!row) return;
+    if (includeCoreDefaults) {
+      if (row.plan_tier) setPlanTier(row.plan_tier);
+      if (typeof row.max_devices === 'number') setMaxDevices(row.max_devices);
+      if (typeof row.max_storage_mb === 'number') setMaxStorageMb(row.max_storage_mb);
+      if (typeof row.monthly_price_cents === 'number') setPriceCents(row.monthly_price_cents);
+    }
+    if (typeof row.max_users === 'number' && row.max_users > 0) setMaxUsers(row.max_users);
+    if (row.billing_email) setBillingEmail(row.billing_email);
+    const st = row.billing_status;
+    setBillingStatus(
+      st === 'trial' || st === 'past_due' || st === 'suspended' ? st : 'active'
+    );
+  };
+
   useEffect(() => {
     void loadAll();
   }, []);
 
+  useEffect(() => {
+    if (!quotaTenantId || !billing?.tenants) return;
+    hydrateQuotaRow(quotaTenantId, billing, false);
+  }, [quotaTenantId, billing]);
+
   const handleCreateTenant = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!tenantName.trim()) return;
-    await api.createTenant({ name: tenantName.trim(), locale: 'it' });
+    await api.createTenant({ name: tenantName.trim(), locale: tenantLocale });
     setTenantName('');
     onNotify('Nuovo tenant multi-organizzazione creato.');
     await loadAll();
@@ -200,13 +229,24 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({ onRefresh, onNot
           <h3 className="font-semibold text-white flex items-center gap-2">
             <Building2 className="w-4 h-4 text-sky-400" /> Portale Multi-Tenant Cloud
           </h3>
-          <form onSubmit={handleCreateTenant} className="flex gap-2">
+          <form onSubmit={handleCreateTenant} className="flex flex-wrap gap-2">
             <input
               value={tenantName}
               onChange={(e) => setTenantName(e.target.value)}
               placeholder="Nuova organizzazione tenant..."
-              className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-white"
+              className="flex-1 min-w-[10rem] bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-white"
             />
+            <select
+              aria-label="Lingua Tenant"
+              value={tenantLocale}
+              onChange={(e) => setTenantLocale(e.target.value as typeof tenantLocale)}
+              className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-sm text-white"
+            >
+              <option value="it">IT</option>
+              <option value="en">EN</option>
+              <option value="ar">AR (RTL)</option>
+              <option value="he">HE (RTL)</option>
+            </select>
             <button type="submit" className="bg-sky-600 hover:bg-sky-500 text-white px-3 py-1.5 rounded-lg text-sm font-medium flex items-center gap-1">
               <Plus className="w-4 h-4" /> Provision Tenant
             </button>
@@ -581,18 +621,24 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({ onRefresh, onNot
               plan_tier: planTier,
               max_devices: maxDevices,
               max_storage_mb: maxStorageMb,
+              max_users: maxUsers,
               monthly_price_cents: priceCents,
               billing_email: billingEmail,
+              billing_status: billingStatus,
             });
             onNotify('Quota commerciale e piano di fatturazione aggiornati');
             await loadAll();
           }}
-          className="grid grid-cols-1 sm:grid-cols-6 gap-2 text-xs items-end"
+          className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-4 gap-2 text-xs items-end"
         >
           <select
             aria-label="Tenant Quota Target"
             value={quotaTenantId}
-            onChange={(e) => setQuotaTenantId(e.target.value)}
+            onChange={(e) => {
+              const nextId = e.target.value;
+              setQuotaTenantId(nextId);
+              hydrateQuotaRow(nextId, billing, true);
+            }}
             className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white"
           >
             {tenants.map((t) => (
@@ -630,6 +676,15 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({ onRefresh, onNot
             className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white"
           />
           <input
+            aria-label="Max Utenti"
+            type="number"
+            min={0}
+            value={maxUsers}
+            onChange={(e) => setMaxUsers(Number(e.target.value))}
+            placeholder="Max utenti"
+            className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white"
+          />
+          <input
             aria-label="Canone Mensile Cent"
             type="number"
             min={0}
@@ -638,12 +693,33 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({ onRefresh, onNot
             placeholder="Cent/mese"
             className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white"
           />
-          <button
-            type="submit"
-            className="bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg px-3 py-1.5 font-semibold"
-          >
-            Salva Quota & Piano
-          </button>
+          <input
+            aria-label="Email Fatturazione"
+            type="email"
+            value={billingEmail}
+            onChange={(e) => setBillingEmail(e.target.value)}
+            placeholder="billing@cliente.it"
+            className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white"
+          />
+          <div className="flex gap-2">
+            <select
+              aria-label="Stato Fatturazione"
+              value={billingStatus}
+              onChange={(e) => setBillingStatus(e.target.value as typeof billingStatus)}
+              className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white"
+            >
+              <option value="active">Attivo</option>
+              <option value="trial">Trial</option>
+              <option value="past_due">Scaduto</option>
+              <option value="suspended">Sospeso</option>
+            </select>
+            <button
+              type="submit"
+              className="bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg px-3 py-1.5 font-semibold shrink-0"
+            >
+              Salva Quota & Piano
+            </button>
+          </div>
         </form>
 
         {billing && (billing.tenants?.length ?? 0) > 0 && (
@@ -654,12 +730,19 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({ onRefresh, onNot
                 className="flex items-center justify-between rounded-lg bg-slate-950 border border-slate-800 px-3 py-2"
               >
                 <div>
-                  <div className="font-semibold text-white">
-                    {row.name} · <span className="uppercase text-indigo-400">{row.plan_tier}</span>
+                  <div className="font-semibold text-white flex flex-wrap items-center gap-1.5">
+                    <span>{row.name}</span>
+                    <span className="uppercase text-indigo-400">· {row.plan_tier}</span>
+                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                      {row.billing_status}
+                    </span>
                   </div>
                   <div className="text-slate-400">
-                    Schermi: {row.device_count}/{row.max_devices || '∞'} · Storage: {row.storage_used_mb}/{row.max_storage_mb || '∞'} MB
+                    Schermi: {row.device_count}/{row.max_devices || '∞'} · Utenti: {row.user_count}/{row.max_users || '∞'} · Storage: {row.storage_used_mb}/{row.max_storage_mb || '∞'} MB
                   </div>
+                  {row.billing_email && (
+                    <div className="text-[11px] font-mono text-slate-400">{row.billing_email}</div>
+                  )}
                 </div>
                 <div className="text-right font-semibold text-emerald-300">
                   €{(row.monthly_price_cents / 100).toFixed(2)}/m

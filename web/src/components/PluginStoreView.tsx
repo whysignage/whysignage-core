@@ -99,7 +99,11 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
     return { entrypoint, heightPx };
   };
 
-  const installedIds = new Set(installed.map((p) => p.id));
+  const installedById = new Map(installed.map((p) => [p.id, p]));
+  const buildInstallPayload = (entry: CatalogPlugin) =>
+    entry.manifest
+      ? { plugin_id: entry.id, manifest: entry.manifest }
+      : { plugin_id: entry.id };
 
   const mergedCatalogMap = new Map<string, CatalogPlugin & { fromExternalRegistry?: boolean }>();
   for (const c of catalog) {
@@ -201,7 +205,14 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {filtered.map((entry) => {
-          const isInstalled = installedIds.has(entry.id);
+          const existing = installedById.get(entry.id);
+          const isInstalled = Boolean(existing);
+          const hasUpdate = Boolean(
+            existing &&
+              entry.version &&
+              existing.version &&
+              existing.version !== entry.version
+          );
           return (
             <div
               key={entry.id}
@@ -232,23 +243,39 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                 <p className="text-[11px] text-slate-500 mt-1">{entry.changelog}</p>
               </div>
 
-              <div className="flex items-center justify-between pt-2 border-t border-slate-800">
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800">
                 <span className="text-[11px] text-slate-400">{entry.license}</span>
                 {isInstalled ? (
-                  <button
-                    onClick={async () => {
-                      await api.uninstallPlugin(entry.id);
-                      await onRefresh();
-                      onNotify(`Plugin ${entry.name} disinstallato`);
-                    }}
-                    className="inline-flex items-center gap-1 rounded-lg bg-rose-600/20 border border-rose-500/40 px-3 py-1.5 text-xs font-semibold text-rose-300"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" /> Rimuovi
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    {hasUpdate && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await api.installPlugin(buildInstallPayload(entry));
+                          await onRefresh();
+                          onNotify(`Plugin ${entry.name} aggiornato a v${entry.version}!`);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg bg-sky-600 hover:bg-sky-500 px-2.5 py-1.5 text-xs font-semibold text-white"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        Aggiorna a v{entry.version}
+                      </button>
+                    )}
+                    <button
+                      onClick={async () => {
+                        await api.uninstallPlugin(entry.id);
+                        await onRefresh();
+                        onNotify(`Plugin ${entry.name} disinstallato`);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg bg-rose-600/20 border border-rose-500/40 px-3 py-1.5 text-xs font-semibold text-rose-300"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Rimuovi
+                    </button>
+                  </div>
                 ) : (
                   <button
                     onClick={async () => {
-                      await api.installPlugin({ plugin_id: entry.id });
+                      await api.installPlugin(buildInstallPayload(entry));
                       await onRefresh();
                       onNotify(`Plugin ${entry.name} installato!`);
                     }}

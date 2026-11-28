@@ -1308,7 +1308,12 @@ func (s *Server) handleInstallPlugin(w http.ResponseWriter, r *http.Request) {
 	}
 	var man plugin.Manifest
 	verifiedOfficial := false
-	if req.PluginID != "" {
+	if req.Manifest != nil {
+		man = *req.Manifest
+		if entry, ok := pluginstore.FindByID(man.ID); ok && entry.VerifiedOfficial {
+			verifiedOfficial = true
+		}
+	} else if req.PluginID != "" {
 		entry, ok := pluginstore.FindByID(req.PluginID)
 		if !ok {
 			writeError(w, http.StatusNotFound, "plugin not found in store")
@@ -1316,8 +1321,6 @@ func (s *Server) handleInstallPlugin(w http.ResponseWriter, r *http.Request) {
 		}
 		man = entry.Manifest
 		verifiedOfficial = entry.VerifiedOfficial
-	} else if req.Manifest != nil {
-		man = *req.Manifest
 	} else {
 		writeError(w, http.StatusBadRequest, "plugin_id or manifest required")
 		return
@@ -1331,6 +1334,29 @@ func (s *Server) handleInstallPlugin(w http.ResponseWriter, r *http.Request) {
 	if man.Layers.BackendWASM != nil {
 		wasmSHA = man.Layers.BackendWASM.SHA256
 	}
+
+	configJSON := "{}"
+	enabled := true
+	action := "PLUGIN_INSTALLED"
+	detailsJSON := ""
+	if existingList, listErr := s.repo.ListInstalledPlugins(r.Context(), claims.WorkspaceID); listErr == nil {
+		for _, prev := range existingList {
+			if prev.ID == man.ID {
+				if strings.TrimSpace(prev.ConfigJSON) != "" {
+					configJSON = prev.ConfigJSON
+				}
+				enabled = prev.Enabled
+				action = "PLUGIN_UPDATED"
+				detailsBytes, _ := json.Marshal(map[string]string{
+					"previous_version": prev.Version,
+					"version":          man.Version,
+				})
+				detailsJSON = string(detailsBytes)
+				break
+			}
+		}
+	}
+
 	installed := &db.InstalledPlugin{
 		ID:               man.ID,
 		WorkspaceID:      claims.WorkspaceID,
@@ -1339,9 +1365,9 @@ func (s *Server) handleInstallPlugin(w http.ResponseWriter, r *http.Request) {
 		Author:           man.Author,
 		License:          man.License,
 		VerifiedOfficial: verifiedOfficial,
-		Enabled:          true,
+		Enabled:          enabled,
 		ManifestJSON:     string(manRaw),
-		ConfigJSON:       "{}",
+		ConfigJSON:       configJSON,
 		WASMSHA256:       wasmSHA,
 	}
 	if err := s.repo.UpsertInstalledPlugin(r.Context(), installed); err != nil {
@@ -1351,9 +1377,10 @@ func (s *Server) handleInstallPlugin(w http.ResponseWriter, r *http.Request) {
 	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
 		WorkspaceID: claims.WorkspaceID,
 		ActorID:     claims.UserID,
-		Action:      "PLUGIN_INSTALLED",
+		Action:      action,
 		TargetType:  "plugin",
 		TargetID:    installed.ID,
+		DetailsJSON: detailsJSON,
 	})
 	writeJSON(w, http.StatusCreated, installed)
 }

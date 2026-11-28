@@ -124,6 +124,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 <option value="it">Italiano (it)</option>
                 <option value="en">English (en)</option>
                 <option value="ar">العربية (ar)</option>
+                <option value="he">עברית (he)</option>
               </select>
             </label>
           </div>

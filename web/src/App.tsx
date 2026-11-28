@@ -708,7 +708,7 @@ const AppInner: React.FC = () => {
           onClose={() => setProfileOpen(false)}
           onUpdated={(u) => {
             setCurrentUser(u);
-            if (u.locale === 'it' || u.locale === 'en' || u.locale === 'ar') {
+            if (u.locale === 'it' || u.locale === 'en' || u.locale === 'ar' || u.locale === 'he') {
               setLocale(u.locale);
             }
           }}

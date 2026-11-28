@@ -635,7 +635,7 @@ func (s *Server) handleBulkDevices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch req.Action {
-	case "assign_template", "assign_group", "display_on", "display_off", "check_ota", "reload_manifest":
+	case "assign_template", "assign_group", "display_on", "display_off", "check_ota", "reload_manifest", "reboot":
 	default:
 		writeError(w, http.StatusBadRequest, "unsupported bulk action")
 		return
@@ -690,7 +690,7 @@ func (s *Server) handleBulkDevices(w http.ResponseWriter, r *http.Request) {
 				dispatchedWS++
 			}
 			updated = append(updated, dev.ID)
-		case "display_on", "display_off", "check_ota":
+		case "display_on", "display_off", "check_ota", "reboot":
 			if s.hub.SendToDevice(dev.ID, "command", map[string]string{"action": req.Action}) {
 				dispatchedWS++
 			}

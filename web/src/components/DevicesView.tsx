@@ -18,6 +18,7 @@ import {
   LockOpen,
   QrCode,
   Radio,
+  RotateCw,
   ShieldCheck,
   SlidersHorizontal,
   Trash2,
@@ -284,7 +285,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
     .map((d) => d.id);
 
   const runBulkAction = async (
-    action: 'assign_template' | 'assign_group' | 'display_on' | 'display_off' | 'check_ota'
+    action: 'assign_template' | 'assign_group' | 'display_on' | 'display_off' | 'check_ota' | 'reboot'
   ) => {
     if (selectedDeviceIds.length === 0) return;
     setBulkBusy(true);
@@ -886,6 +887,15 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
             >
               Bulk OTA
             </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => void runBulkAction('reboot')}
+              className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 font-semibold text-rose-300"
+            >
+              <RotateCw className="w-3 h-3" />
+              Bulk Riavvia
+            </button>
           </div>
         )}
 
@@ -1153,6 +1163,19 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                           className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20 px-2 py-1.5 text-xs font-semibold text-cyan-300"
                         >
                           Verifica OTA
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Riavvia ${d.name || d.id}`}
+                          title="Invia comando di riavvio remoto al Supervisor/Player"
+                          onClick={async () => {
+                            const res = await api.sendDeviceCommand(d.id, 'reboot');
+                            onNotify(res?.message || `Comando riavvio inviato a ${d.name || d.id}`);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-2 py-1.5 text-xs font-semibold text-rose-300"
+                        >
+                          <RotateCw className="w-3.5 h-3.5" />
+                          Riavvia
                         </button>
                         <button
                           type="button"
