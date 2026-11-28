@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/whysignage/whysignage-core/pkg/databound"
@@ -16,15 +17,20 @@ import (
 	"github.com/whysignage/whysignage-core/pkg/protocol"
 	"github.com/whysignage/whysignage-core/server/internal/db"
 	"github.com/whysignage/whysignage-core/server/internal/integrations"
+	"github.com/whysignage/whysignage-core/server/internal/notify"
 	"github.com/whysignage/whysignage-core/server/internal/triggers"
 	"github.com/whysignage/whysignage-core/server/internal/ws"
 )
 
-// Scheduler runs background DataBound polling and MQTT trigger listeners.
+// Scheduler runs background DataBound polling, trigger feed polling, offline watchdog, and MQTT listeners.
 type Scheduler struct {
-	repo   *db.Repository
-	hub    *ws.Hub
-	logger *slog.Logger
+	repo             *db.Repository
+	hub              *ws.Hub
+	notifier         *notify.Dispatcher
+	offlineThreshold time.Duration
+	mu               sync.Mutex
+	alertedOffline   map[string]bool
+	logger           *slog.Logger
 }
 
 // NewScheduler constructs a background Scheduler.
@@ -32,7 +38,31 @@ func NewScheduler(repo *db.Repository, hub *ws.Hub, logger *slog.Logger) *Schedu
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Scheduler{repo: repo, hub: hub, logger: logger}
+	thresh := 3 * time.Minute
+	if raw := strings.TrimSpace(os.Getenv("OFFLINE_ALERT_THRESHOLD_SEC")); raw != "" {
+		if v, err := strconv.Atoi(raw); err == nil && v >= 10 {
+			thresh = time.Duration(v) * time.Second
+		}
+	}
+	return &Scheduler{
+		repo:             repo,
+		hub:              hub,
+		offlineThreshold: thresh,
+		alertedOffline:   make(map[string]bool),
+		logger:           logger,
+	}
+}
+
+// SetNotifier attaches a multi-channel notification dispatcher to the background scheduler.
+func (s *Scheduler) SetNotifier(n *notify.Dispatcher) {
+	s.notifier = n
+}
+
+// SetOfflineThreshold overrides the offline alert threshold duration (useful in tests).
+func (s *Scheduler) SetOfflineThreshold(d time.Duration) {
+	if d > 0 {
+		s.offlineThreshold = d
+	}
 }
 
 // Start launches background polling and MQTT listener goroutines until ctx is cancelled.
@@ -54,6 +84,7 @@ func (s *Scheduler) Start(ctx context.Context) {
 			case <-ticker.C:
 				s.SyncDataBoundAll(ctx)
 				s.SyncTriggerFeedsAll(ctx)
+				s.CheckOfflineDevicesAll(ctx)
 			}
 		}
 	}()
@@ -269,6 +300,107 @@ func (s *Scheduler) SyncTriggerFeedsAll(ctx context.Context) int {
 		}
 	}
 	return fired
+}
+
+// CheckOfflineDevicesAll inspects approved devices across workspaces, emits DEVICE_OFFLINE alerts once per outage,
+// and dispatches multi-channel notifications when LastSeenAt exceeds offlineThreshold.
+func (s *Scheduler) CheckOfflineDevicesAll(ctx context.Context) int {
+	tenants, err := s.repo.ListTenantWorkspaces(ctx)
+	if err != nil {
+		return 0
+	}
+	now := time.Now().UTC()
+	alerted := 0
+	for _, t := range tenants {
+		devs, err := s.repo.ListDevices(ctx, t.ID)
+		if err != nil {
+			continue
+		}
+		var hooks []db.NotificationWebhook
+		hooksLoaded := false
+
+		for _, dev := range devs {
+			if dev.PairingStatus != "approved" || strings.TrimSpace(dev.LastHeartbeat) == "" {
+				continue
+			}
+			lastSeen, parseErr := time.Parse(time.RFC3339, dev.LastHeartbeat)
+			if parseErr != nil {
+				lastSeen, parseErr = time.Parse(time.RFC3339Nano, dev.LastHeartbeat)
+				if parseErr != nil {
+					continue
+				}
+			}
+			if now.Sub(lastSeen) > s.offlineThreshold {
+				s.mu.Lock()
+				already := s.alertedOffline[dev.ID]
+				if !already {
+					s.alertedOffline[dev.ID] = true
+				}
+				s.mu.Unlock()
+				if already {
+					continue
+				}
+				alerted++
+				details, _ := json.Marshal(map[string]any{
+					"device_id":      dev.ID,
+					"device_name":    dev.Name,
+					"last_heartbeat": dev.LastHeartbeat,
+				})
+				_ = s.repo.AddAuditLog(ctx, &db.AuditLog{
+					WorkspaceID: t.ID,
+					ActorID:     "system-watchdog",
+					Action:      "DEVICE_OFFLINE",
+					TargetType:  "device",
+					TargetID:    dev.ID,
+					Severity:    "warning",
+					DetailsJSON: string(details),
+				})
+				if s.hub != nil {
+					s.hub.BroadcastDashboard("device_offline", map[string]any{
+						"device_id":      dev.ID,
+						"device_name":    dev.Name,
+						"last_heartbeat": dev.LastHeartbeat,
+					})
+				}
+				if s.notifier != nil {
+					if !hooksLoaded {
+						hooks, _ = s.repo.ListWebhooks(ctx, t.ID)
+						hooksLoaded = true
+					}
+					var targets []notify.WebhookTarget
+					for _, h := range hooks {
+						if !h.Enabled {
+							continue
+						}
+						if len(h.Events) == 0 || hasString(h.Events, "device_offline") || hasString(h.Events, "*") {
+							targets = append(targets, notify.WebhookTarget{Name: h.Name, URL: h.URL})
+						}
+					}
+					if len(targets) > 0 {
+						s.notifier.Send(ctx, targets, "device_offline", map[string]any{
+							"device_id":      dev.ID,
+							"device_name":    dev.Name,
+							"last_heartbeat": dev.LastHeartbeat,
+						})
+					}
+				}
+			} else {
+				s.mu.Lock()
+				delete(s.alertedOffline, dev.ID)
+				s.mu.Unlock()
+			}
+		}
+	}
+	return alerted
+}
+
+func hasString(list []string, target string) bool {
+	for _, v := range list {
+		if v == target {
+			return true
+		}
+	}
+	return false
 }
 
 func parseICalTime(raw string) (time.Time, bool) {

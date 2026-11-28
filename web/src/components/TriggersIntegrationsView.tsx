@@ -1,5 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, BellRing, Gauge, Plug, Plus, RefreshCw, ShieldAlert, Trash2, Zap } from 'lucide-react';
+import {
+  AlertTriangle,
+  BellRing,
+  Copy,
+  Eye,
+  EyeOff,
+  Gauge,
+  Play,
+  Plug,
+  Plus,
+  RefreshCw,
+  ShieldAlert,
+  Trash2,
+  Zap,
+} from 'lucide-react';
 import { api } from '../api';
 import { BandwidthPolicy, CAPAlertRecord, IntegrationRecord, ScheduleTimeMode, TriggerRule } from '../types';
 
@@ -29,8 +43,13 @@ export const TriggersIntegrationsView: React.FC = () => {
     pause_outside_window: false,
   });
 
+  const [trgSourceType, setTrgSourceType] = useState<'webhook' | 'mqtt' | 'hid' | 'ical' | 'cap'>('webhook');
   const [trgName, setTrgName] = useState('n8n Flash Promo');
   const [trgUrl, setTrgUrl] = useState('https://promo.example.local');
+  const [trgZoneId, setTrgZoneId] = useState('main');
+  const [trgMediaType, setTrgMediaType] = useState<'web' | 'image' | 'video' | 'emergency'>('web');
+  const [trgDurationSec, setTrgDurationSec] = useState(60);
+  const [secretVisibleId, setSecretVisibleId] = useState<string | null>(null);
   const [capPayload, setCapPayload] = useState(SAMPLE_CAP_XML);
   const [intKind, setIntKind] = useState<'wordpress' | 'nextcloud' | 'caldav' | 'grafana' | 'home_assistant' | 'n8n'>('wordpress');
   const [intName, setIntName] = useState('Blog Aziendale');
@@ -60,8 +79,40 @@ export const TriggersIntegrationsView: React.FC = () => {
 
   const handleCreateTrigger = async (e: React.FormEvent) => {
     e.preventDefault();
-    await api.createTrigger({ name: trgName, source_type: 'webhook', zone_id: 'main', media_type: 'web', url: trgUrl, duration_sec: 60 });
+    await api.createTrigger({
+      name: trgName,
+      source_type: trgSourceType,
+      zone_id: trgZoneId.trim() || 'main',
+      media_type: trgMediaType,
+      url: trgUrl,
+      duration_sec: Math.max(5, Number(trgDurationSec) || 60),
+    });
+    setFeedback(`Regola trigger "${trgName}" (${trgSourceType.toUpperCase()}) creata.`);
     await loadAll();
+  };
+
+  const handleTestTrigger = async (rule: TriggerRule) => {
+    try {
+      const res = await api.testTrigger(rule.id);
+      setFeedback(`Trigger "${rule.name}" attivato (Priority ${res.priority} · Override ${res.override_id}).`);
+    } catch (err) {
+      setFeedback(`Errore attivazione trigger: ${(err as Error).message}`);
+    }
+  };
+
+  const handleToggleTrigger = async (rule: TriggerRule) => {
+    await api.toggleTrigger(rule.id, !rule.enabled);
+    setFeedback(`Trigger "${rule.name}" ${!rule.enabled ? 'attivato' : 'disabilitato'}.`);
+    await loadAll();
+  };
+
+  const copySecret = async (secret: string) => {
+    try {
+      await navigator.clipboard?.writeText(secret);
+    } catch {
+      // Clipboard API unavailable in headless test envs
+    }
+    setFeedback('HMAC Secret copiato negli appunti.');
   };
 
   const handleIngestCAP = async (e: React.FormEvent) => {
@@ -125,37 +176,152 @@ export const TriggersIntegrationsView: React.FC = () => {
         {/* Triggers */}
         <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-4">
           <h3 className="font-semibold text-white flex items-center gap-2">
-            <BellRing className="w-4 h-4 text-amber-400" /> Regole Trigger (HMAC / HID)
+            <BellRing className="w-4 h-4 text-amber-400" /> Regole Trigger (Webhook HMAC / MQTT / HID / CalDAV / CAP)
           </h3>
-          <form onSubmit={handleCreateTrigger} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <input
-              value={trgName}
-              onChange={(e) => setTrgName(e.target.value)}
-              placeholder="Nome trigger"
-              className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm text-white"
-            />
-            <input
-              value={trgUrl}
-              onChange={(e) => setTrgUrl(e.target.value)}
-              placeholder="URL destinazione"
-              className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm text-white"
-            />
-            <button type="submit" className="bg-amber-600 hover:bg-amber-500 text-white rounded-lg px-3 py-1.5 text-sm font-medium flex items-center justify-center gap-1">
-              <Plus className="w-4 h-4" /> Crea Trigger
-            </button>
+          <form onSubmit={handleCreateTrigger} className="space-y-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <select
+                aria-label="Sorgente Trigger"
+                value={trgSourceType}
+                onChange={(e) => setTrgSourceType(e.target.value as typeof trgSourceType)}
+                className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm text-white"
+              >
+                <option value="webhook">Webhook HMAC-SHA256</option>
+                <option value="mqtt">MQTT Broker Topic</option>
+                <option value="hid">HID Barcode / RFID</option>
+                <option value="ical">CalDAV / iCal Feed</option>
+                <option value="cap">Feed CAP 1.2 Remoto</option>
+              </select>
+              <input
+                value={trgName}
+                onChange={(e) => setTrgName(e.target.value)}
+                placeholder={
+                  trgSourceType === 'mqtt'
+                    ? 'Topic MQTT (es. whysignage/triggers/door)'
+                    : trgSourceType === 'hid'
+                    ? 'Codice Barcode / Badge RFID'
+                    : 'Nome trigger'
+                }
+                className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm text-white"
+              />
+              <input
+                value={trgUrl}
+                onChange={(e) => setTrgUrl(e.target.value)}
+                placeholder={
+                  trgSourceType === 'ical' || trgSourceType === 'cap'
+                    ? 'URL feed (.ics / CAP XML)'
+                    : 'URL destinazione'
+                }
+                className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm text-white"
+              />
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <input
+                aria-label="Zona Target Trigger"
+                value={trgZoneId}
+                onChange={(e) => setTrgZoneId(e.target.value)}
+                placeholder="Zona (es. main o *)"
+                className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
+              />
+              <select
+                aria-label="Tipo Media Trigger"
+                value={trgMediaType}
+                onChange={(e) => setTrgMediaType(e.target.value as typeof trgMediaType)}
+                className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
+              >
+                <option value="web">Web / HTML5</option>
+                <option value="image">Immagine</option>
+                <option value="video">Video</option>
+                <option value="emergency">Emergenza</option>
+              </select>
+              <input
+                aria-label="Durata Trigger Secondi"
+                type="number"
+                min={5}
+                value={trgDurationSec}
+                onChange={(e) => setTrgDurationSec(Number(e.target.value))}
+                placeholder="Durata (s)"
+                className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
+              />
+              <button
+                type="submit"
+                className="bg-amber-600 hover:bg-amber-500 text-white rounded-lg px-3 py-1.5 text-xs font-semibold flex items-center justify-center gap-1"
+              >
+                <Plus className="w-4 h-4" /> Crea Trigger
+              </button>
+            </div>
           </form>
-          <div className="space-y-2 max-h-56 overflow-auto">
-            {triggers.map((t) => (
-              <div key={t.id} className="flex items-center justify-between p-2.5 rounded-lg bg-slate-950 border border-slate-800 text-xs">
-                <div>
-                  <div className="font-semibold text-white">{t.name} <span className="text-slate-400">({t.source_type})</span></div>
-                  <div className="text-slate-400">Endpoint: /api/v1/triggers/{t.id}/fire · HMAC Secret: {t.hmac_secret.slice(0, 12)}...</div>
+          <div className="space-y-2 max-h-64 overflow-auto">
+            {triggers.map((t) => {
+              const revealed = secretVisibleId === t.id;
+              return (
+                <div key={t.id} className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 text-xs space-y-1.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-white flex flex-wrap items-center gap-1.5">
+                        <span>{t.name}</span>
+                        <span className="rounded-full bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[10px] font-semibold uppercase text-amber-300">
+                          {t.source_type}
+                        </span>
+                        <span className="text-[11px] text-slate-400">
+                          zona: {t.zone_id} · {t.media_type} · {t.duration_sec}s
+                        </span>
+                      </div>
+                      <div className="text-slate-400 truncate mt-0.5">
+                        Endpoint: /api/v1/triggers/{t.id}/fire · HMAC:{' '}
+                        <span className="font-mono text-slate-300">
+                          {revealed ? t.hmac_secret : `${t.hmac_secret.slice(0, 12)}...`}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setSecretVisibleId(revealed ? null : t.id)}
+                        title={revealed ? 'Nascondi segreto HMAC' : 'Mostra segreto HMAC'}
+                        className="p-1 rounded bg-slate-900 hover:bg-slate-800 text-slate-300"
+                      >
+                        {revealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void copySecret(t.hmac_secret)}
+                        title="Copia HMAC Secret"
+                        className="p-1 rounded bg-slate-900 hover:bg-slate-800 text-slate-300"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleTestTrigger(t)}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-sky-600/20 border border-sky-500/40 text-sky-300 font-semibold hover:bg-sky-600/30"
+                      >
+                        <Play className="w-3 h-3" /> Simula
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleTrigger(t)}
+                        className={`px-2 py-1 rounded font-semibold ${
+                          t.enabled
+                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                            : 'bg-slate-800 text-slate-400 border border-slate-700'
+                        }`}
+                      >
+                        {t.enabled ? 'Attivo' : 'Disabilitato'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void api.deleteTrigger(t.id).then(loadAll)}
+                        className="text-slate-400 hover:text-rose-400 p-1"
+                        title="Elimina trigger"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
                 </div>
-                <button onClick={() => void api.deleteTrigger(t.id).then(loadAll)} className="text-slate-400 hover:text-rose-400 p-1">
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
 

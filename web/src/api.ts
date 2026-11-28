@@ -262,6 +262,11 @@ export const api = {
   listWebhooks: () => request<NotificationWebhook[]>('/api/v1/webhooks'),
   createWebhook: (payload: { name: string; url: string; events: string[] }) =>
     request<NotificationWebhook>('/api/v1/webhooks', { method: 'POST', body: JSON.stringify(payload) }),
+  testWebhook: (id: string) =>
+    request<{ status: string; channel: string; http_status: number; error?: string }>(
+      `/api/v1/webhooks/${id}/test`,
+      { method: 'POST', body: '{}' }
+    ),
   deleteWebhook: (id: string) => request<void>(`/api/v1/webhooks/${id}`, { method: 'DELETE' }),
 
   listOverrides: () => request<ZoneOverride[]>('/api/v1/overrides'),
@@ -405,6 +410,16 @@ export const api = {
   listTriggers: () => request<import('./types').TriggerRule[]>('/api/v1/triggers'),
   createTrigger: (body: Partial<import('./types').TriggerRule>) =>
     request<import('./types').TriggerRule>('/api/v1/triggers', { method: 'POST', body: JSON.stringify(body) }),
+  toggleTrigger: (id: string, enabled: boolean) =>
+    request<import('./types').TriggerRule>(`/api/v1/triggers/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ enabled }),
+    }),
+  testTrigger: (id: string) =>
+    request<{ status: string; override_id: string; priority: number; expires_at: string }>(
+      `/api/v1/triggers/${id}/test`,
+      { method: 'POST', body: '{}' }
+    ),
   deleteTrigger: (id: string) => request<void>(`/api/v1/triggers/${id}`, { method: 'DELETE' }),
   resetTriggers: () => request<{ status: string }>('/api/v1/triggers/reset', { method: 'POST', body: '{}' }),
 
@@ -437,6 +452,15 @@ export const api = {
   updateBranding: (body: Partial<import('./types').TenantBranding>) =>
     request<import('./types').TenantBranding>('/api/v1/enterprise/branding', { method: 'PUT', body: JSON.stringify(body) }),
   getEnterpriseLicense: () => request<import('./types').EnterpriseLicenseRecord>('/api/v1/enterprise/license'),
+  activateEnterpriseLicense: (body: {
+    claims_b64: string;
+    signature_b64: string;
+    public_key_b64: string;
+  }) =>
+    request<{ record: import('./types').EnterpriseLicenseRecord; verified: Record<string, unknown> }>(
+      '/api/v1/enterprise/license',
+      { method: 'PUT', body: JSON.stringify(body) }
+    ),
 
   listPublicSsoProviders: () => request<import('./types').PublicSSOProvider[]>('/api/v1/sso/providers/public'),
   listSsoProviders: () => request<import('./types').SSOProviderRecord[]>('/api/v1/enterprise/sso/providers'),

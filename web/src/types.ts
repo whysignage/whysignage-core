@@ -454,6 +454,8 @@ export interface TriggerRule {
   source_type: string;
   hmac_secret: string;
   zone_id: string;
+  target_device_ids?: string[];
+  media_id?: string;
   media_type: string;
   url: string;
   duration_sec: number;

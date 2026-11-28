@@ -1,8 +1,32 @@
 import React, { useState } from 'react';
-import { Bell, CheckCircle, Eye, Shield, Trash2, UserPlus, XCircle } from 'lucide-react';
+import { Bell, CheckCircle, Eye, Play, Shield, Trash2, UserPlus, XCircle } from 'lucide-react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import type { ApprovalRequest, NotificationWebhook, Role, User, ZoneSpec } from '../types';
+
+const WEBHOOK_EVENT_OPTIONS: Array<{ id: string; label: string }> = [
+  { id: 'approval', label: 'Approvazioni' },
+  { id: 'tamper', label: 'Tamper Sicurezza' },
+  { id: 'device_offline', label: 'Display Offline' },
+  { id: 'emergency', label: 'Emergenze CAP' },
+];
+
+function detectWebhookChannelLabel(rawUrl: string): string {
+  const lower = rawUrl.toLowerCase();
+  if (lower.includes('api.telegram.org/bot')) return 'Telegram';
+  if (lower.includes('hooks.slack.com')) return 'Slack';
+  if (
+    lower.includes('webhook.office.com') ||
+    lower.includes('logic.azure.com') ||
+    lower.includes('powerplatform.com')
+  ) {
+    return 'Teams';
+  }
+  if (lower.includes('discord.com/api/webhooks') || lower.includes('discordapp.com/api/webhooks')) {
+    return 'Discord';
+  }
+  return 'Webhook JSON';
+}
 
 interface GovernanceViewProps {
   roles: Role[];
@@ -31,6 +55,12 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
 
   const [hookName, setHookName] = useState('');
   const [hookUrl, setHookUrl] = useState('');
+  const [hookEvents, setHookEvents] = useState<string[]>([
+    'approval',
+    'tamper',
+    'device_offline',
+    'emergency',
+  ]);
   const [newRoleName, setNewRoleName] = useState('');
   const [newRolePerms, setNewRolePerms] = useState<string[]>([
     'devices.read',
@@ -479,6 +509,10 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
               <Bell className="w-4 h-4 text-amber-400" />
               {t('gov.webhooks')}
             </h3>
+            <p className="text-[11px] text-slate-400">
+              Formattazione automatica per Slack, Microsoft Teams, Discord e Telegram (usa{' '}
+              <span className="font-mono text-slate-300">?chat_id=&lt;ID&gt;</span> su URL Bot API).
+            </p>
             <div className="flex gap-2 text-xs">
               <input
                 placeholder="Nome (es. Slack)"
@@ -495,28 +529,83 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
               <button
                 onClick={async () => {
                   if (!hookUrl) return;
-                  await api.createWebhook({ name: hookName || 'Webhook', url: hookUrl, events: ['approval', 'tamper'] });
+                  const chosen = hookEvents.length > 0 ? hookEvents : ['approval', 'tamper'];
+                  await api.createWebhook({ name: hookName || 'Webhook', url: hookUrl, events: chosen });
                   setHookName('');
                   setHookUrl('');
                   await onRefresh();
+                  onNotify('Canale notifica salvato');
                 }}
                 className="rounded-lg bg-indigo-600 px-3 py-1.5 font-semibold text-white"
               >
                 +
               </button>
             </div>
+            <div className="flex flex-wrap gap-1.5">
+              {WEBHOOK_EVENT_OPTIONS.map((evOpt) => {
+                const selected = hookEvents.includes(evOpt.id);
+                return (
+                  <button
+                    key={evOpt.id}
+                    type="button"
+                    onClick={() =>
+                      setHookEvents((prev) =>
+                        selected ? prev.filter((x) => x !== evOpt.id) : [...prev, evOpt.id]
+                      )
+                    }
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold border ${
+                      selected
+                        ? 'bg-indigo-600/20 text-indigo-300 border-indigo-500/40'
+                        : 'bg-slate-950 text-slate-400 border-slate-800'
+                    }`}
+                  >
+                    {evOpt.label}
+                  </button>
+                );
+              })}
+            </div>
             {webhooks.map((w) => (
-              <div key={w.id} className="flex items-center justify-between text-xs bg-slate-950/70 px-3 py-1.5 rounded">
-                <span className="text-slate-200 truncate">{w.name}: {w.url}</span>
-                <button
-                  onClick={async () => {
-                    await api.deleteWebhook(w.id);
-                    await onRefresh();
-                  }}
-                  className="text-rose-400"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+              <div key={w.id} className="flex items-center justify-between gap-2 text-xs bg-slate-950/70 px-3 py-2 rounded">
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-slate-200 font-semibold truncate">
+                      {w.name}: {w.url}
+                    </span>
+                    <span className="rounded-full bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[10px] font-semibold text-amber-300 shrink-0">
+                      {detectWebhookChannelLabel(w.url)}
+                    </span>
+                  </div>
+                  {Array.isArray(w.events) && w.events.length > 0 && (
+                    <div className="text-[10px] text-slate-400">Eventi: {w.events.join(', ')}</div>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const res = await api.testWebhook(w.id);
+                        onNotify(`Test ${res.channel} completato (HTTP ${res.http_status})`);
+                      } catch (err) {
+                        onNotify(err instanceof Error ? err.message : 'Test webhook fallito');
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded bg-sky-600/20 border border-sky-500/40 px-2 py-0.5 text-[11px] font-semibold text-sky-300 hover:bg-sky-600/30"
+                  >
+                    <Play className="w-3 h-3" /> Test
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await api.deleteWebhook(w.id);
+                      await onRefresh();
+                    }}
+                    className="text-rose-400"
+                    title="Elimina webhook"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             ))}
           </div>

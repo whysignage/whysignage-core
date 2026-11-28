@@ -2,7 +2,9 @@ package workers
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/whysignage/whysignage-core/pkg/protocol"
 	"github.com/whysignage/whysignage-core/server/internal/db"
+	"github.com/whysignage/whysignage-core/server/internal/notify"
 )
 
 func TestSchedulerDataBoundSyncAndMQTTTrigger(t *testing.T) {
@@ -146,5 +149,92 @@ func TestSchedulerTriggerFeedsICalAndCAP(t *testing.T) {
 	}
 	if !hasP1 || !hasP2 {
 		t.Fatalf("expected Priority 1 CAP and Priority 2 CalDAV overrides, got %+v", ovs)
+	}
+}
+
+func TestSchedulerOfflineWatchdogDeduplicatesAndRecovers(t *testing.T) {
+	ctx := context.Background()
+	database, err := db.Open(ctx, "sqlite://"+filepath.Join(t.TempDir(), "watchdog.db"))
+	if err != nil {
+		t.Fatalf("db.Open: %v", err)
+	}
+	defer database.Close()
+
+	repo := db.NewRepository(database)
+	wsModel, err := repo.EnsureDefaultWorkspace(ctx)
+	if err != nil {
+		t.Fatalf("EnsureDefaultWorkspace: %v", err)
+	}
+
+	var webhookCalls int
+	var lastEvent string
+	hookSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		webhookCalls++
+		raw, _ := io.ReadAll(r.Body)
+		var m map[string]any
+		_ = json.Unmarshal(raw, &m)
+		if ev, ok := m["event"].(string); ok {
+			lastEvent = ev
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer hookSrv.Close()
+
+	_ = repo.CreateWebhook(ctx, &db.NotificationWebhook{
+		WorkspaceID: wsModel.ID,
+		Name:        "OpsWatchdog",
+		URL:         hookSrv.URL,
+		Events:      []string{"device_offline"},
+		Enabled:     true,
+	})
+
+	dev := &db.Device{
+		ID:             "dev-watchdog-1",
+		WorkspaceID:    wsModel.ID,
+		Name:           "Totem Ingresso",
+		Hostname:       "totem-01",
+		Resolution:     "1920x1080",
+		OSType:         "linux",
+		AppVersion:     "2.6.0",
+		PubEd25519:     "test-pub-ed",
+		PubX25519:      "test-pub-x",
+		CodeCommitment: "commit-1",
+		CodeExpiresAt:  time.Now().UTC().Add(time.Hour).Format(time.RFC3339),
+	}
+	if err := repo.UpsertPendingDevice(ctx, dev); err != nil {
+		t.Fatalf("UpsertPendingDevice: %v", err)
+	}
+	if err := repo.ApproveDevice(ctx, dev.ID, "Totem Ingresso", "", ""); err != nil {
+		t.Fatalf("ApproveDevice: %v", err)
+	}
+	_, _ = database.Exec(ctx, `UPDATE devices SET last_heartbeat = ? WHERE id = ?`,
+		time.Now().UTC().Add(-10*time.Minute).Format(time.RFC3339), dev.ID)
+
+	sched := NewScheduler(repo, nil, nil)
+	sched.SetNotifier(notify.NewDispatcher(nil))
+	sched.SetOfflineThreshold(2 * time.Minute)
+
+	if alerted := sched.CheckOfflineDevicesAll(ctx); alerted != 1 {
+		t.Fatalf("expected 1 offline alert, got %d", alerted)
+	}
+	if webhookCalls != 1 || lastEvent != "device_offline" {
+		t.Fatalf("expected 1 webhook dispatch with device_offline, calls=%d ev=%s", webhookCalls, lastEvent)
+	}
+	// Second tick while still offline must deduplicate
+	if alerted := sched.CheckOfflineDevicesAll(ctx); alerted != 0 {
+		t.Fatalf("expected 0 duplicate alerts on second check, got %d", alerted)
+	}
+
+	// Device recovers -> clears dedup, then going offline again re-alerts
+	if err := repo.UpdateDeviceStatus(ctx, dev.ID, "online", "{}"); err != nil {
+		t.Fatalf("UpdateDeviceStatus: %v", err)
+	}
+	if alerted := sched.CheckOfflineDevicesAll(ctx); alerted != 0 {
+		t.Fatalf("expected 0 alerts when online, got %d", alerted)
+	}
+	_, _ = database.Exec(ctx, `UPDATE devices SET last_heartbeat = ? WHERE id = ?`,
+		time.Now().UTC().Add(-5*time.Minute).Format(time.RFC3339), dev.ID)
+	if alerted := sched.CheckOfflineDevicesAll(ctx); alerted != 1 {
+		t.Fatalf("expected 1 alert after recovery & repeat outage, got %d", alerted)
 	}
 }

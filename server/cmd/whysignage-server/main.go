@@ -77,7 +77,9 @@ func main() {
 	}
 
 	srv := api.NewServer(repo, cas, []byte(jwtSecret), logger)
-	workers.NewScheduler(repo, srv.Hub(), logger).Start(ctx)
+	sched := workers.NewScheduler(repo, srv.Hub(), logger)
+	sched.SetNotifier(srv.Notifier())
+	sched.Start(ctx)
 	handler := srv.Handler()
 
 	if sntpAddr := strings.TrimSpace(os.Getenv("SNTP_LISTEN_ADDR")); sntpAddr != "" {

@@ -248,6 +248,11 @@ func (r *Repository) GetTriggerRule(ctx context.Context, id string) (*TriggerRul
 	return &tr, nil
 }
 
+func (r *Repository) UpdateTriggerRuleEnabled(ctx context.Context, id string, enabled bool) error {
+	_, err := r.db.Exec(ctx, `UPDATE trigger_rules SET enabled = ? WHERE id = ?`, enabled, id)
+	return err
+}
+
 func (r *Repository) DeleteTriggerRule(ctx context.Context, id string) error {
 	_, err := r.db.Exec(ctx, `DELETE FROM trigger_rules WHERE id = ?`, id)
 	return err

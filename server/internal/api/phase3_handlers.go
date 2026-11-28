@@ -35,6 +35,8 @@ func (s *Server) registerPhase3Routes(mux *http.ServeMux) {
 	// Triggers (HMAC-SHA256 replay-protected webhooks, HID local events, OASIS CAP 1.2)
 	mux.HandleFunc("GET /api/v1/triggers", s.requirePermission(rbac.PermPlaylistsRead, s.handleListTriggerRules))
 	mux.HandleFunc("POST /api/v1/triggers", s.requirePermission(rbac.PermPlaylistsWrite, s.handleCreateTriggerRule))
+	mux.HandleFunc("PATCH /api/v1/triggers/{id}", s.requirePermission(rbac.PermPlaylistsWrite, s.handleToggleTriggerRule))
+	mux.HandleFunc("POST /api/v1/triggers/{id}/test", s.requirePermission(rbac.PermPlaylistsWrite, s.handleTestFireTriggerRule))
 	mux.HandleFunc("DELETE /api/v1/triggers/{id}", s.requirePermission(rbac.PermPlaylistsWrite, s.handleDeleteTriggerRule))
 	mux.HandleFunc("POST /api/v1/triggers/{id}/fire", s.handleFireWebhookTrigger)
 	mux.HandleFunc("POST /api/v1/triggers/hid", s.requireDevice(false, s.handleDeviceHIDTrigger))
@@ -375,6 +377,100 @@ func (s *Server) handleDeleteTriggerRule(w http.ResponseWriter, r *http.Request)
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (s *Server) handleToggleTriggerRule(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	rule, err := s.repo.GetTriggerRule(r.Context(), r.PathValue("id"))
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "trigger rule not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if rule.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	var req struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if err := s.repo.UpdateTriggerRuleEnabled(r.Context(), rule.ID, req.Enabled); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	rule.Enabled = req.Enabled
+	writeJSON(w, http.StatusOK, rule)
+}
+
+func (s *Server) handleTestFireTriggerRule(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	rule, err := s.repo.GetTriggerRule(r.Context(), r.PathValue("id"))
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "trigger rule not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if rule.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	if !rule.Enabled {
+		writeError(w, http.StatusForbidden, "trigger disabled")
+		return
+	}
+	prio := protocol.PriorityTrigger
+	if strings.EqualFold(rule.SourceType, "cap") || strings.EqualFold(rule.MediaType, "emergency") {
+		prio = protocol.PriorityEmergency
+	}
+	now := time.Now().UTC()
+	durSec := rule.DurationSec
+	if durSec <= 0 {
+		durSec = 60
+	}
+	ov := &db.ZoneOverride{
+		WorkspaceID:     rule.WorkspaceID,
+		Name:            "TEST TRIGGER: " + rule.Name,
+		ZoneID:          rule.ZoneID,
+		TargetDeviceIDs: rule.TargetDeviceIDs,
+		MediaID:         rule.MediaID,
+		MediaType:       rule.MediaType,
+		URL:             rule.URL,
+		StartTimeUTC:    now.Format(time.RFC3339),
+		EndTimeUTC:      now.Add(time.Duration(durSec) * time.Second).Format(time.RFC3339),
+		Priority:        prio,
+		Enabled:         true,
+	}
+	if err := s.repo.SaveZoneOverride(r.Context(), ov); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: rule.WorkspaceID,
+		ActorID:     claims.UserID,
+		Action:      "TRIGGER_TEST_FIRED",
+		TargetType:  "trigger",
+		TargetID:    rule.ID,
+		Severity:    "info",
+		DetailsJSON: fmt.Sprintf(`{"override_id":%q,"source_type":%q}`, ov.ID, rule.SourceType),
+	})
+	s.notifyOverrideDevices(r.Context(), rule.WorkspaceID, ov.TargetDeviceIDs, ov.ID)
+	s.hub.BroadcastDashboard("override_updated", ov)
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"status":      "triggered",
+		"override_id": ov.ID,
+		"priority":    ov.Priority,
+		"expires_at":  ov.EndTimeUTC,
+	})
+}
+
 func (s *Server) handleFireWebhookTrigger(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	rule, err := s.repo.GetTriggerRule(r.Context(), id)
@@ -540,6 +636,12 @@ func (s *Server) handleIngestCAPAlert(w http.ResponseWriter, r *http.Request) {
 			ovID = ov.ID
 			s.notifyOverrideDevices(r.Context(), claims.WorkspaceID, nil, ov.ID)
 			s.hub.BroadcastDashboard("override_updated", ov)
+			s.dispatchNotifications(claims.WorkspaceID, "emergency", map[string]any{
+				"identifier":  alert.Identifier,
+				"headline":    alert.Headline,
+				"severity":    alert.Severity,
+				"override_id": ov.ID,
+			})
 		}
 	}
 

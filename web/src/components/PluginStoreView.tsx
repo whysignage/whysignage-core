@@ -1,8 +1,29 @@
 import React, { useEffect, useState } from 'react';
-import { BadgeCheck, Download, Package, Search, Settings, Trash2, X } from 'lucide-react';
+import { BadgeCheck, Download, Package, Search, Settings, ShieldCheck, Trash2, X } from 'lucide-react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import type { CatalogPlugin, InstalledPlugin } from '../types';
+
+function parsePluginManifestMeta(manifestJson?: string, fallback?: Record<string, unknown>) {
+  let manifest: Record<string, unknown> | undefined = fallback;
+  if (manifestJson) {
+    try {
+      manifest = JSON.parse(manifestJson) as Record<string, unknown>;
+    } catch {
+      // ignore invalid JSON
+    }
+  }
+  const layerMap = (manifest?.layers as Record<string, unknown> | undefined) || {};
+  const layers: string[] = [];
+  if (layerMap.dashboard_ui) layers.push('Dashboard UI');
+  if (layerMap.client_widget) layers.push('Client Widget');
+  if (layerMap.server_hook) layers.push('Server Hook');
+  if (layerMap.wasm_module) layers.push('WASM');
+  const permissions = Array.isArray(manifest?.permissions)
+    ? manifest!.permissions.filter((v): v is string => typeof v === 'string')
+    : [];
+  return { layers, permissions };
+}
 
 interface PluginStoreViewProps {
   catalog: CatalogPlugin[];
@@ -20,6 +41,12 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
   const { t } = useI18n();
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('all');
+  const [verifiedRegistryPlugins, setVerifiedRegistryPlugins] = useState<CatalogPlugin[]>([]);
+  const [registryModalOpen, setRegistryModalOpen] = useState(false);
+  const [registryEnvelopeJson, setRegistryEnvelopeJson] = useState('');
+  const [registryPubKeyB64, setRegistryPubKeyB64] = useState('');
+  const [registryError, setRegistryError] = useState('');
+  const [registryMeta, setRegistryMeta] = useState<string>('');
   const [configPlugin, setConfigPlugin] = useState<{
     plugin: InstalledPlugin;
     entrypoint: string;
@@ -62,12 +89,38 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
 
   const installedIds = new Set(installed.map((p) => p.id));
 
-  const filtered = catalog.filter((entry) => {
-    const matchesCat = category === 'all' || entry.categories.includes(category);
+  const mergedCatalogMap = new Map<string, CatalogPlugin & { fromExternalRegistry?: boolean }>();
+  for (const c of catalog) {
+    mergedCatalogMap.set(c.id, c);
+  }
+  for (const ext of verifiedRegistryPlugins) {
+    mergedCatalogMap.set(ext.id, { ...ext, fromExternalRegistry: true });
+  }
+  const mergedCatalog = Array.from(mergedCatalogMap.values());
+
+  const filtered = mergedCatalog.filter((entry) => {
+    const matchesCat = category === 'all' || (entry.categories || []).includes(category);
     const hay = `${entry.id} ${entry.name} ${entry.description}`.toLowerCase();
     const matchesQ = !query.trim() || hay.includes(query.trim().toLowerCase());
     return matchesCat && matchesQ;
   });
+
+  const handleVerifyRegistry = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRegistryError('');
+    try {
+      const env = JSON.parse(registryEnvelopeJson) as Record<string, unknown>;
+      const res = await api.verifyPluginRegistry(env, registryPubKeyB64.trim());
+      setVerifiedRegistryPlugins(res.plugins || []);
+      setRegistryMeta(
+        `Registry v${res.version} verificato (${res.plugins?.length ?? 0} plugin · ${res.generated_at_utc})`
+      );
+      setRegistryModalOpen(false);
+      onNotify(`Registry Ed25519 verificato: ${res.plugins?.length ?? 0} plugin caricati.`);
+    } catch (err) {
+      setRegistryError((err as Error).message);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -115,8 +168,24 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
               }}
             />
           </label>
+          <button
+            type="button"
+            onClick={() => {
+              setRegistryError('');
+              setRegistryModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-2.5 py-1.5 text-xs font-semibold text-white"
+          >
+            <ShieldCheck className="w-3.5 h-3.5" /> Verifica Registry Firmato
+          </button>
         </div>
       </div>
+
+      {registryMeta && (
+        <div className="rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-3 py-2 text-xs text-indigo-300 font-medium">
+          {registryMeta}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {filtered.map((entry) => {
@@ -138,6 +207,12 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                     <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
                       <BadgeCheck className="w-3 h-3" />
                       {t('store.official')}
+                    </span>
+                  )}
+                  {(entry as CatalogPlugin & { fromExternalRegistry?: boolean }).fromExternalRegistry && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 border border-indigo-500/30 px-2 py-0.5 text-[10px] font-semibold text-indigo-300">
+                      <ShieldCheck className="w-3 h-3" />
+                      Registry Ed25519
                     </span>
                   )}
                 </div>
@@ -182,14 +257,40 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
           <h3 className="text-sm font-semibold text-white">Plugin Installati ({installed.length})</h3>
           {installed.map((p) => {
             const dashLayer = getDashboardLayer(p);
+            const meta = parsePluginManifestMeta(
+              p.manifest_json,
+              mergedCatalogMap.get(p.id)?.manifest
+            );
             return (
               <div
                 key={p.id}
-                className="flex items-center justify-between rounded-lg bg-slate-950/70 px-3 py-2 text-xs"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-950/70 px-3 py-2 text-xs"
               >
-                <div>
-                  <span className="font-semibold text-white">{p.name}</span>
-                  <span className="ml-2 font-mono text-slate-400">v{p.version}</span>
+                <div className="space-y-1">
+                  <div>
+                    <span className="font-semibold text-white">{p.name}</span>
+                    <span className="ml-2 font-mono text-slate-400">v{p.version}</span>
+                  </div>
+                  {(meta.layers.length > 0 || meta.permissions.length > 0) && (
+                    <div className="flex flex-wrap gap-1">
+                      {meta.layers.map((layerName) => (
+                        <span
+                          key={layerName}
+                          className="rounded-full bg-sky-500/15 border border-sky-500/30 px-2 py-0.5 text-[10px] font-semibold text-sky-300"
+                        >
+                          {layerName}
+                        </span>
+                      ))}
+                      {meta.permissions.map((perm) => (
+                        <span
+                          key={perm}
+                          className="rounded-full bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[10px] font-mono text-amber-300"
+                        >
+                          perm:{perm}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 <div className="flex items-center gap-2">
                   {dashLayer && (
@@ -222,6 +323,72 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {registryModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4">
+          <form
+            onSubmit={handleVerifyRegistry}
+            className="w-full max-w-lg rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-3"
+          >
+            <div className="flex items-center justify-between">
+              <h4 className="font-semibold text-white text-sm flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-indigo-400" />
+                Verifica Registry Plugin Firmato (Ed25519)
+              </h4>
+              <button
+                type="button"
+                aria-label="Chiudi Verifica Registry"
+                onClick={() => setRegistryModalOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {registryError && (
+              <div className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs text-rose-300">
+                {registryError}
+              </div>
+            )}
+            <label className="block text-xs space-y-1">
+              <span className="text-slate-400">Envelope Registry JSON (version, payload_b64, signature_b64)</span>
+              <textarea
+                aria-label="Registry Envelope JSON"
+                rows={4}
+                required
+                value={registryEnvelopeJson}
+                onChange={(e) => setRegistryEnvelopeJson(e.target.value)}
+                placeholder='{"version":1,"payload_b64":"...","signature_b64":"..."}'
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 p-2 font-mono text-xs text-white"
+              />
+            </label>
+            <label className="block text-xs space-y-1">
+              <span className="text-slate-400">Chiave Pubblica Ed25519 Trusted (Base64, opzionale)</span>
+              <input
+                aria-label="Chiave Pubblica Ed25519 Registry"
+                value={registryPubKeyB64}
+                onChange={(e) => setRegistryPubKeyB64(e.target.value)}
+                placeholder="Lascia vuoto per chiave ufficiale embedded"
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
+              />
+            </label>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setRegistryModalOpen(false)}
+                className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200"
+              >
+                Annulla
+              </button>
+              <button
+                type="submit"
+                className="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white"
+              >
+                Verifica &amp; Carica Catalogo
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

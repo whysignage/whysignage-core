@@ -716,6 +716,23 @@ func (r *Repository) ListWebhooks(ctx context.Context, workspaceID string) ([]No
 	return out, rows.Err()
 }
 
+func (r *Repository) GetWebhook(ctx context.Context, id string) (*NotificationWebhook, error) {
+	var w NotificationWebhook
+	var evRaw string
+	err := r.db.QueryRow(ctx, `
+		SELECT id, workspace_id, name, url, events_json, enabled, created_at
+		FROM notification_webhooks WHERE id = ?`, id).
+		Scan(&w.ID, &w.WorkspaceID, &w.Name, &w.URL, &evRaw, &w.Enabled, &w.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	_ = json.Unmarshal([]byte(evRaw), &w.Events)
+	return &w, nil
+}
+
 func (r *Repository) DeleteWebhook(ctx context.Context, id string) error {
 	_, err := r.db.Exec(ctx, `DELETE FROM notification_webhooks WHERE id = ?`, id)
 	return err

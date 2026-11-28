@@ -82,6 +82,9 @@ func (s *Server) SetGeocodeBaseURL(u string) {
 // Hub exposes the internal WebSocket hub to background workers.
 func (s *Server) Hub() *ws.Hub { return s.hub }
 
+// Notifier exposes the multi-channel notification dispatcher to background workers.
+func (s *Server) Notifier() *notify.Dispatcher { return s.notifier }
+
 // Handler builds the root http.Handler with all Phase 1 routes.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()

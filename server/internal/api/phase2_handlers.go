@@ -49,6 +49,7 @@ func (s *Server) registerPhase2Routes(mux *http.ServeMux) {
 
 	mux.HandleFunc("GET /api/v1/webhooks", s.requirePermission(rbac.PermWorkspaceManage, s.handleListWebhooks))
 	mux.HandleFunc("POST /api/v1/webhooks", s.requirePermission(rbac.PermWorkspaceManage, s.handleCreateWebhook))
+	mux.HandleFunc("POST /api/v1/webhooks/{id}/test", s.requirePermission(rbac.PermWorkspaceManage, s.handleTestWebhook))
 	mux.HandleFunc("DELETE /api/v1/webhooks/{id}", s.requirePermission(rbac.PermWorkspaceManage, s.handleDeleteWebhook))
 
 	// Timed Slot Overrides (Req. 24)
@@ -540,6 +541,43 @@ func (s *Server) handleDeleteWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleTestWebhook(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	hook, err := s.repo.GetWebhook(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "webhook not found")
+		return
+	}
+	if hook.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	channel, statusCode, err := s.notifier.SendOne(
+		r.Context(),
+		notify.WebhookTarget{Name: hook.Name, URL: hook.URL},
+		"test",
+		map[string]any{
+			"webhook_id":   hook.ID,
+			"webhook_name": hook.Name,
+			"message":      "WhySignage test notification",
+		},
+	)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{
+			"status":      "error",
+			"channel":     channel,
+			"http_status": statusCode,
+			"error":       err.Error(),
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":      "sent",
+		"channel":     channel,
+		"http_status": statusCode,
+	})
 }
 
 func (s *Server) handleListOverrides(w http.ResponseWriter, r *http.Request) {
