@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BadgeCheck, Download, Package, Search, Settings, ShieldCheck, Trash2, X } from 'lucide-react';
+import { BadgeCheck, Download, Package, Play, Search, Settings, ShieldCheck, Trash2, X } from 'lucide-react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import type { CatalogPlugin, InstalledPlugin } from '../types';
@@ -18,7 +18,7 @@ function parsePluginManifestMeta(manifestJson?: string, fallback?: Record<string
   if (layerMap.dashboard_ui) layers.push('Dashboard UI');
   if (layerMap.client_widget) layers.push('Client Widget');
   if (layerMap.server_hook) layers.push('Server Hook');
-  if (layerMap.wasm_module) layers.push('WASM');
+  if (layerMap.backend_wasm || layerMap.wasm_module) layers.push('WASM');
   const permissions = Array.isArray(manifest?.permissions)
     ? manifest!.permissions.filter((v): v is string => typeof v === 'string')
     : [];
@@ -52,6 +52,18 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
     entrypoint: string;
     heightPx: number;
   } | null>(null);
+  const [wasmResultByPlugin, setWasmResultByPlugin] = useState<
+    Record<
+      string,
+      {
+        exit_code?: number;
+        logs_count?: number;
+        events_count?: number;
+        kv?: Record<string, string>;
+        error?: string;
+      }
+    >
+  >({});
 
   useEffect(() => {
     if (!configPlugin) return;
@@ -293,6 +305,38 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                   )}
                 </div>
                 <div className="flex items-center gap-2">
+                  {(meta.layers.includes('WASM') || Boolean(p.wasm_sha256)) && (
+                    <button
+                      type="button"
+                      aria-label={`Testa WASM ${p.id}`}
+                      onClick={async () => {
+                        try {
+                          const res = await api.invokePluginWasm(p.id);
+                          setWasmResultByPlugin((prev) => ({
+                            ...prev,
+                            [p.id]: {
+                              exit_code: res.exit_code,
+                              logs_count: res.logs?.length ?? 0,
+                              events_count: res.events?.length ?? 0,
+                              kv: res.kv || {},
+                            },
+                          }));
+                          onNotify(`WASM ${p.name} eseguito (exit ${res.exit_code})`);
+                        } catch (err) {
+                          const msg = (err as Error).message;
+                          setWasmResultByPlugin((prev) => ({
+                            ...prev,
+                            [p.id]: { error: msg },
+                          }));
+                          onNotify(msg);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-sky-300"
+                    >
+                      <Play className="w-3 h-3" />
+                      Testa WASM
+                    </button>
+                  )}
                   {dashLayer && (
                     <button
                       onClick={() =>
@@ -320,6 +364,17 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                     {p.enabled ? 'Attivo' : 'Disabilitato'}
                   </button>
                 </div>
+                {wasmResultByPlugin[p.id] && (
+                  <div className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-[11px] font-mono">
+                    {wasmResultByPlugin[p.id].error ? (
+                      <span className="text-rose-300">WASM errore: {wasmResultByPlugin[p.id].error}</span>
+                    ) : (
+                      <span className="text-emerald-300">
+                        WASM OK (exit_code={wasmResultByPlugin[p.id].exit_code} · logs={wasmResultByPlugin[p.id].logs_count} · events={wasmResultByPlugin[p.id].events_count} · kv={Object.keys(wasmResultByPlugin[p.id].kv || {}).length})
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })}

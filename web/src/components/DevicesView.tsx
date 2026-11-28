@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Activity,
+  AlertTriangle,
   ArrowDown,
   ArrowDownLeft,
   ArrowDownRight,
@@ -11,6 +13,7 @@ import {
   Ban,
   Camera,
   Copy,
+  History,
   Lock,
   LockOpen,
   QrCode,
@@ -24,6 +27,7 @@ import {
 import { QRCodeSVG } from 'qrcode.react';
 import { api } from '../api';
 import type {
+  AuditLog,
   Device,
   DeviceConfig,
   DeviceGroup,
@@ -65,6 +69,58 @@ function formatDeviceTimezoneBadge(telemetryJson?: string): string | null {
     const rem = absMin % 60;
     const offsetStr = rem === 0 ? `UTC${sign}${hrs}` : `UTC${sign}${hrs}:${String(rem).padStart(2, '0')}`;
     return tzName ? `${tzName} (${offsetStr})` : offsetStr;
+  } catch {
+    return null;
+  }
+}
+
+interface ParsedTelemetryMetrics {
+  cpuPercent?: number;
+  memoryFreeMb?: number;
+  diskFreeMb?: number;
+  ntpOffsetMs?: number;
+  socTempC?: number;
+  warnings: string[];
+}
+
+function parseTelemetryMetrics(telemetryJson?: string): ParsedTelemetryMetrics | null {
+  if (!telemetryJson) return null;
+  try {
+    const parsed = JSON.parse(telemetryJson) as {
+      cpu_percent?: number;
+      memory_free_mb?: number;
+      disk_free_mb?: number;
+      ntp_offset_ms?: number;
+      soc_temp_c?: number;
+    };
+    const hasAny =
+      typeof parsed.cpu_percent === 'number' ||
+      typeof parsed.memory_free_mb === 'number' ||
+      typeof parsed.disk_free_mb === 'number' ||
+      typeof parsed.ntp_offset_ms === 'number' ||
+      typeof parsed.soc_temp_c === 'number';
+    if (!hasAny) return null;
+    const warnings: string[] = [];
+    if (typeof parsed.disk_free_mb === 'number' && parsed.disk_free_mb > 0 && parsed.disk_free_mb < 500) {
+      warnings.push(`Disco basso (${Math.round(parsed.disk_free_mb)} MB)`);
+    }
+    if (typeof parsed.ntp_offset_ms === 'number' && Math.abs(parsed.ntp_offset_ms) > 200) {
+      warnings.push(`Drift NTP (${Math.round(parsed.ntp_offset_ms)} ms)`);
+    }
+    if (typeof parsed.cpu_percent === 'number' && parsed.cpu_percent > 90) {
+      warnings.push(`CPU alta (${Math.round(parsed.cpu_percent)}%)`);
+    }
+    if (typeof parsed.soc_temp_c === 'number' && parsed.soc_temp_c > 80) {
+      warnings.push(`Temp SoC (${Math.round(parsed.soc_temp_c)}°C)`);
+    }
+    return {
+      cpuPercent: parsed.cpu_percent,
+      memoryFreeMb: parsed.memory_free_mb,
+      diskFreeMb: parsed.disk_free_mb,
+      ntpOffsetMs: parsed.ntp_offset_ms,
+      socTempC: parsed.soc_temp_c,
+      warnings,
+    };
   } catch {
     return null;
   }
@@ -152,6 +208,26 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
   } | null>(null);
   const [assigningTemplate, setAssigningTemplate] = useState(false);
 
+  // v2.8: Enrollment token configurator, max_pending_devices, bulk fleet actions & device audit events
+  const [tokenGroupId, setTokenGroupId] = useState('');
+  const [tokenMaxUses, setTokenMaxUses] = useState(20);
+  const [tokenTtlMin, setTokenTtlMin] = useState(30);
+  const [tokenRequireManual, setTokenRequireManual] = useState(false);
+  const [maxPendingDraft, setMaxPendingDraft] = useState<number>(workspace?.max_pending_devices ?? 20);
+  const [selectedDeviceIds, setSelectedDeviceIds] = useState<string[]>([]);
+  const [bulkTemplateId, setBulkTemplateId] = useState('');
+  const [bulkGroupId, setBulkGroupId] = useState('');
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [deviceEventsOpenId, setDeviceEventsOpenId] = useState<string | null>(null);
+  const [deviceEventsByDevice, setDeviceEventsByDevice] = useState<Record<string, AuditLog[]>>({});
+  const [deviceEventsLoading, setDeviceEventsLoading] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (workspace?.max_pending_devices) {
+      setMaxPendingDraft(workspace.max_pending_devices);
+    }
+  }, [workspace?.max_pending_devices]);
+
   useEffect(() => {
     const t = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(t);
@@ -193,12 +269,56 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
 
   const handleCreateToken = async () => {
     const res = await api.createEnrollmentToken({
-      max_uses: 20,
-      ttl_minutes: 30,
-      require_manual_approval: false,
+      ...(tokenGroupId ? { target_group_id: tokenGroupId } : {}),
+      max_uses: Math.max(1, tokenMaxUses || 1),
+      ttl_minutes: Math.max(1, tokenTtlMin || 30),
+      require_manual_approval: tokenRequireManual,
     });
     setCreatedToken({ token: res.token, qr_payload: res.qr_payload });
     await onRefresh();
+    onNotify('Enrollment Token generato');
+  };
+
+  const approvedActiveIds = activeDevices
+    .filter((d) => d.pairing_status === 'approved')
+    .map((d) => d.id);
+
+  const runBulkAction = async (
+    action: 'assign_template' | 'assign_group' | 'display_on' | 'display_off' | 'check_ota'
+  ) => {
+    if (selectedDeviceIds.length === 0) return;
+    setBulkBusy(true);
+    try {
+      const res = await api.bulkDevices({
+        device_ids: selectedDeviceIds,
+        action,
+        ...(action === 'assign_template' ? { template_id: bulkTemplateId } : {}),
+        ...(action === 'assign_group' ? { group_id: bulkGroupId } : {}),
+      });
+      await onRefresh();
+      const lockedMsg =
+        res.skipped_locked.length > 0
+          ? ` (${res.skipped_locked.length} bloccati saltati)`
+          : '';
+      onNotify(`Azione massiva "${action}": ${res.updated.length} display aggiornati${lockedMsg}`);
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const toggleDeviceEvents = async (deviceId: string) => {
+    if (deviceEventsOpenId === deviceId) {
+      setDeviceEventsOpenId(null);
+      return;
+    }
+    setDeviceEventsOpenId(deviceId);
+    setDeviceEventsLoading((prev) => ({ ...prev, [deviceId]: true }));
+    try {
+      const events = await api.listDeviceEvents(deviceId);
+      setDeviceEventsByDevice((prev) => ({ ...prev, [deviceId]: events }));
+    } finally {
+      setDeviceEventsLoading((prev) => ({ ...prev, [deviceId]: false }));
+    }
   };
 
   return (
@@ -264,9 +384,33 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                   </button>
                 )}
               </div>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-slate-400">
                 Apri la finestra prima di inviare la richiesta dal Player, poi approva il dispositivo qui sotto.
               </p>
+
+              <div className="pt-2 border-t border-slate-800/80 flex flex-wrap items-center gap-2 text-xs">
+                <span className="text-slate-400">Limite Coda Pending:</span>
+                <input
+                  aria-label="Max Dispositivi in Attesa"
+                  type="number"
+                  min={1}
+                  max={500}
+                  value={maxPendingDraft}
+                  onChange={(e) => setMaxPendingDraft(Math.max(1, Number(e.target.value) || 1))}
+                  className="w-20 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-white"
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await api.updateWorkspace({ max_pending_devices: maxPendingDraft });
+                    await onRefresh();
+                    onNotify(`Limite coda pending salvato (${maxPendingDraft})`);
+                  }}
+                  className="rounded-lg border border-slate-700 bg-[var(--ws-recessed)] hover:border-blue-500 px-2.5 py-1 text-xs font-semibold text-slate-200"
+                >
+                  Salva Limite
+                </button>
+              </div>
             </div>
 
             <div className="flex items-center justify-center rounded-xl border border-slate-800 bg-white p-3 self-start shrink-0">
@@ -274,18 +418,72 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-800 bg-[var(--ws-panel)] p-5 flex flex-col justify-between">
-            <div>
+          <div className="rounded-2xl border border-slate-800 bg-[var(--ws-panel)] p-5 flex flex-col justify-between space-y-3">
+            <div className="space-y-2.5">
               <h3 className="text-sm font-semibold text-white">
                 Deploy Massivo (Enrollment Token)
               </h3>
-              <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
-                Genera un QR crittografico (128-bit) valido 30 min per installazioni multiple.
+              <p className="text-xs text-slate-400 leading-relaxed">
+                Genera un QR crittografico (128-bit) con scadenza, utilizzi massimi e gruppo pre-assegnato.
               </p>
+
+              <div className="grid grid-cols-3 gap-2 text-[11px]">
+                <label className="block col-span-3 sm:col-span-1">
+                  <span className="text-slate-400">Gruppo</span>
+                  <select
+                    aria-label="Gruppo Enrollment Token"
+                    value={tokenGroupId}
+                    onChange={(e) => setTokenGroupId(e.target.value)}
+                    className="mt-0.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-white"
+                  >
+                    <option value="">-- Nessuno --</option>
+                    {groups.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="text-slate-400">Max Utilizzi</span>
+                  <input
+                    aria-label="Max Utilizzi Token"
+                    type="number"
+                    min={1}
+                    max={1000}
+                    value={tokenMaxUses}
+                    onChange={(e) => setTokenMaxUses(Math.max(1, Number(e.target.value) || 1))}
+                    className="mt-0.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-white"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-slate-400">Scadenza (min)</span>
+                  <input
+                    aria-label="Scadenza Token Minuti"
+                    type="number"
+                    min={1}
+                    max={10080}
+                    value={tokenTtlMin}
+                    onChange={(e) => setTokenTtlMin(Math.max(1, Number(e.target.value) || 30))}
+                    className="mt-0.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-white"
+                  />
+                </label>
+              </div>
+
+              <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                <input
+                  aria-label="Richiedi approvazione manuale token"
+                  type="checkbox"
+                  checked={tokenRequireManual}
+                  onChange={(e) => setTokenRequireManual(e.target.checked)}
+                  className="accent-sky-500"
+                />
+                <span>Richiedi comunque approvazione manuale (SAS)</span>
+              </label>
             </div>
 
             {createdToken && (
-              <div className="my-3 flex items-center gap-3 rounded-xl border border-blue-500/30 bg-[var(--ws-recessed)] p-2.5">
+              <div className="flex items-center gap-3 rounded-xl border border-blue-500/30 bg-[var(--ws-recessed)] p-2.5">
                 <div className="bg-white border border-slate-800 p-1.5 rounded">
                   <QRCodeSVG value={createdToken.qr_payload} size={64} />
                 </div>
@@ -298,11 +496,56 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
 
             <button
               onClick={handleCreateToken}
-              className="mt-3 inline-flex items-center justify-center gap-2 rounded-lg border border-slate-700 hover:border-blue-500 bg-[var(--ws-recessed)] px-3 py-2 text-xs font-semibold text-white transition-colors"
+              className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-700 hover:border-blue-500 bg-[var(--ws-recessed)] px-3 py-2 text-xs font-semibold text-white transition-colors"
             >
               <QrCode className="w-4 h-4 text-blue-400" />
               Genera Enrollment QR ({tokens.length} attivi)
             </button>
+
+            {tokens.length > 0 && (
+              <div className="space-y-1.5 max-h-32 overflow-y-auto pt-1 border-t border-slate-800/80">
+                {tokens.map((tk) => {
+                  const grpName = groups.find((g) => g.id === tk.target_group_id)?.name;
+                  return (
+                    <div
+                      key={tk.id}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[var(--ws-recessed)] px-2.5 py-1.5 text-[11px]"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap text-slate-200 font-medium">
+                          <span>
+                            {tk.used_count}/{tk.max_uses} usi
+                          </span>
+                          {grpName && (
+                            <span className="rounded bg-indigo-500/15 border border-indigo-500/35 px-1.5 py-0.5 text-[10px] text-indigo-300">
+                              {grpName}
+                            </span>
+                          )}
+                          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                            {tk.require_manual_approval ? 'Manuale' : 'Auto'}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-slate-400 font-mono">
+                          Scade: {tk.expires_at.slice(0, 16).replace('T', ' ')} UTC
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={`Revoca token ${tk.id}`}
+                        onClick={async () => {
+                          await api.deleteEnrollmentToken(tk.id);
+                          await onRefresh();
+                          onNotify('Enrollment Token revocato');
+                        }}
+                        className="rounded border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 px-2 py-0.5 text-[10px] font-semibold text-rose-300 shrink-0"
+                      >
+                        Revoca
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -549,7 +792,103 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
 
       {/* Active & Revoked Fleet */}
       <div className="rounded-2xl border border-slate-800 bg-[var(--ws-panel)] p-5">
-        <h3 className="text-sm font-semibold text-white mb-3">Flotta Dispositivi ({activeDevices.length})</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h3 className="text-sm font-semibold text-white">Flotta Dispositivi ({activeDevices.length})</h3>
+          {approvedActiveIds.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                if (selectedDeviceIds.length === approvedActiveIds.length) {
+                  setSelectedDeviceIds([]);
+                } else {
+                  setSelectedDeviceIds(approvedActiveIds);
+                }
+              }}
+              className="rounded-lg border border-slate-700 bg-[var(--ws-recessed)] hover:border-sky-500 px-2.5 py-1 text-xs font-semibold text-slate-200"
+            >
+              {selectedDeviceIds.length === approvedActiveIds.length
+                ? 'Deseleziona tutti'
+                : 'Seleziona tutti'}
+            </button>
+          )}
+        </div>
+
+        {selectedDeviceIds.length > 0 && (
+          <div className="mb-4 rounded-xl border border-sky-500/40 bg-sky-500/10 p-3 flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-semibold text-sky-300">
+              {selectedDeviceIds.length} selezionati:
+            </span>
+            <select
+              aria-label="Template Azione Massiva"
+              value={bulkTemplateId}
+              onChange={(e) => setBulkTemplateId(e.target.value)}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-white"
+            >
+              <option value="">-- Template Bulk --</option>
+              {templates.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => void runBulkAction('assign_template')}
+              className="rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 px-2.5 py-1 font-semibold text-white"
+            >
+              Assegna Template Bulk
+            </button>
+
+            <select
+              aria-label="Gruppo Azione Massiva"
+              value={bulkGroupId}
+              onChange={(e) => setBulkGroupId(e.target.value)}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-white"
+            >
+              <option value="">-- Gruppo Bulk --</option>
+              {groups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => void runBulkAction('assign_group')}
+              className="rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 px-2.5 py-1 font-semibold text-white"
+            >
+              Assegna Gruppo Bulk
+            </button>
+
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => void runBulkAction('display_on')}
+              className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 font-semibold text-emerald-300"
+            >
+              Bulk Schermo ON
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => void runBulkAction('display_off')}
+              className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 font-semibold text-amber-300"
+            >
+              Bulk Schermo OFF
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => void runBulkAction('check_ota')}
+              className="rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 font-semibold text-cyan-300"
+            >
+              Bulk OTA
+            </button>
+          </div>
+        )}
+
         {activeDevices.length === 0 ? (
           <p className="text-xs text-slate-400">Nessun dispositivo abbinato.</p>
         ) : (
@@ -563,33 +902,74 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                   : d.status === 'online'
                   ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35'
                   : 'bg-amber-500/15 text-amber-300 border border-amber-500/35';
+              const telemetry = parseTelemetryMetrics(d.telemetry_json);
+              const isSelected = selectedDeviceIds.includes(d.id);
               return (
                 <div key={d.id} data-testid={`device-row-block-${d.id}`} className="space-y-2">
                   <div
                     className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 rounded-xl border border-slate-800 bg-[var(--ws-recessed)] p-4"
                   >
-                    <div>
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-semibold text-white text-sm">{d.name || d.hostname}</span>
-                        <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${badgeColor}`}>
-                          {d.pairing_status === 'revoked' ? 'REVOCATO' : d.status.toUpperCase()}
-                        </span>
-                        {d.assignment_locked && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/35 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
-                            <Lock className="w-3 h-3" /> Bloccato
+                    <div className="flex items-start gap-2.5">
+                      {d.pairing_status === 'approved' && (
+                        <input
+                          aria-label={`Seleziona ${d.name || d.id}`}
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedDeviceIds((prev) =>
+                                prev.includes(d.id) ? prev : [...prev, d.id]
+                              );
+                            } else {
+                              setSelectedDeviceIds((prev) => prev.filter((x) => x !== d.id));
+                            }
+                          }}
+                          className="mt-1 accent-sky-500"
+                        />
+                      )}
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-semibold text-white text-sm">{d.name || d.hostname}</span>
+                          <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${badgeColor}`}>
+                            {d.pairing_status === 'revoked' ? 'REVOCATO' : d.status.toUpperCase()}
                           </span>
-                        )}
-                        {(() => {
-                          const tzBadge = formatDeviceTimezoneBadge(d.telemetry_json);
-                          return tzBadge ? (
-                            <span className="rounded-full border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 text-[10px] font-mono text-sky-300">
-                              {tzBadge}
+                          {d.assignment_locked && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/35 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                              <Lock className="w-3 h-3" /> Bloccato
                             </span>
-                          ) : null;
-                        })()}
-                      </div>
-                      <div className="text-xs text-slate-400 mt-1 ws-kpi-num">
-                        {d.os_type} • {d.resolution} • {extractCityFromLocation(d.location_label, d.lat, d.lng)} • ID: <span className="font-mono text-slate-300">{d.id}</span>
+                          )}
+                          {(() => {
+                            const tzBadge = formatDeviceTimezoneBadge(d.telemetry_json);
+                            return tzBadge ? (
+                              <span className="rounded-full border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 text-[10px] font-mono text-sky-300">
+                                {tzBadge}
+                              </span>
+                            ) : null;
+                          })()}
+                          {telemetry && telemetry.warnings.length > 0 && (
+                            <span
+                              title={telemetry.warnings.join(' · ')}
+                              className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 border border-amber-500/45 px-2 py-0.5 text-[10px] font-semibold text-amber-300"
+                            >
+                              <AlertTriangle className="w-3 h-3" />
+                              {telemetry.warnings[0]}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-slate-400 mt-1 ws-kpi-num">
+                          {d.os_type} • {d.resolution} • {extractCityFromLocation(d.location_label, d.lat, d.lng)} • ID: <span className="font-mono text-slate-300">{d.id}</span>
+                        </div>
+                        {telemetry && (
+                          <div className="flex flex-wrap items-center gap-2 mt-1 text-[10px] font-mono text-slate-300">
+                            <span className="inline-flex items-center gap-1">
+                              <Activity className="w-3 h-3 text-sky-400" />
+                              {typeof telemetry.cpuPercent === 'number' && `CPU ${Math.round(telemetry.cpuPercent)}%`}
+                              {typeof telemetry.memoryFreeMb === 'number' && ` · RAM lib ${Math.round(telemetry.memoryFreeMb)}MB`}
+                              {typeof telemetry.diskFreeMb === 'number' && ` · Disco lib ${Math.round(telemetry.diskFreeMb)}MB`}
+                              {typeof telemetry.ntpOffsetMs === 'number' && ` · NTP ${Math.round(telemetry.ntpOffsetMs)}ms`}
+                            </span>
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -773,6 +1153,15 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                           className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20 px-2 py-1.5 text-xs font-semibold text-cyan-300"
                         >
                           Verifica OTA
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Log eventi ${d.name || d.id}`}
+                          onClick={() => void toggleDeviceEvents(d.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 hover:border-indigo-500 px-2 py-1.5 text-xs font-semibold text-slate-200"
+                        >
+                          <History className="w-3.5 h-3.5 text-indigo-300" />
+                          Log Eventi
                         </button>
                         <button
                           onClick={async () => {
@@ -1302,12 +1691,66 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                               await onRefresh();
                               onNotify('Configurazione remota e orari accensione salvati');
                             }}
-                            className="rounded-lg bg-sky-600 hover:bg-sky-500 px-3 py-2 font-semibold text-white"
+                              className="rounded-lg bg-sky-600 hover:bg-sky-500 px-3 py-2 font-semibold text-white"
                           >
                             Salva Config
                           </button>
                         </div>
                       </div>
+                    </div>
+                  )}
+                  {deviceEventsOpenId === d.id && (
+                    <div
+                      data-testid={`device-events-drawer-${d.id}`}
+                      className="rounded-xl border border-indigo-500/30 bg-[var(--ws-panel)] p-3.5 space-y-2 text-xs"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-white flex items-center gap-1.5">
+                          <History className="w-3.5 h-3.5 text-indigo-300" />
+                          Ultimi Eventi Audit — {d.name || d.id}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setDeviceEventsOpenId(null)}
+                          className="text-slate-400 hover:text-white"
+                        >
+                          Chiudi
+                        </button>
+                      </div>
+                      {deviceEventsLoading[d.id] ? (
+                        <div className="text-slate-400">Caricamento eventi...</div>
+                      ) : (deviceEventsByDevice[d.id] || []).length === 0 ? (
+                        <div className="text-slate-400">Nessun evento audit registrato per questo display.</div>
+                      ) : (
+                        <div className="space-y-1 max-h-40 overflow-y-auto">
+                          {(deviceEventsByDevice[d.id] || []).slice(0, 10).map((ev) => (
+                            <div
+                              key={ev.id}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded bg-[var(--ws-recessed)] border border-slate-800 px-2.5 py-1 text-[11px]"
+                            >
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className={`font-mono font-semibold ${
+                                    ev.severity === 'critical'
+                                      ? 'text-rose-300'
+                                      : ev.severity === 'warning'
+                                      ? 'text-amber-300'
+                                      : 'text-sky-300'
+                                  }`}
+                                >
+                                  {ev.action}
+                                </span>
+                                {ev.details_json && (
+                                  <span className="font-mono text-slate-400 truncate max-w-xs">
+                                    {ev.details_json}
+                                  </span>
+                                )}
+                              </div>
+                              <span className="font-mono text-[10px] text-slate-400">{ev.created_at}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

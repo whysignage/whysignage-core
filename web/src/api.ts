@@ -50,6 +50,13 @@ export function getMediaContentUrl(id: string): string {
     : `/api/v1/media/${id}/content`;
 }
 
+export function getHTML5BundleUrl(id: string): string {
+  const token = getStoredToken();
+  return token
+    ? `/api/v1/media/html5/${id}/index.html?token=${encodeURIComponent(token)}`
+    : `/api/v1/media/html5/${id}/index.html`;
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getStoredToken();
   const headers = new Headers(init.headers);
@@ -117,6 +124,24 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   deleteDevice: (id: string) => request<void>(`/api/v1/devices/${id}`, { method: 'DELETE' }),
+  bulkDevices: (payload: {
+    device_ids: string[];
+    action:
+      | 'assign_template'
+      | 'assign_group'
+      | 'display_on'
+      | 'display_off'
+      | 'check_ota'
+      | 'reload_manifest';
+    template_id?: string;
+    group_id?: string;
+  }) =>
+    request<{
+      action: string;
+      updated: string[];
+      skipped_locked: string[];
+      dispatched_ws: number;
+    }>('/api/v1/devices/bulk', { method: 'POST', body: JSON.stringify(payload) }),
 
   listGroups: () => request<DeviceGroup[]>('/api/v1/groups'),
   createGroup: (payload: { name: string; description: string; kiosk_unlock_password?: string }) =>
@@ -192,7 +217,9 @@ export const api = {
   createTemplate: (payload: Partial<Template>) =>
     request<Template>('/api/v1/templates', { method: 'POST', body: JSON.stringify(payload) }),
   updateTemplate: (id: string, payload: Partial<Template>) =>
-    request<Template>(`/api/v1/templates/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+    request<
+      Template & { status?: string; approval_request?: ApprovalRequest; template?: Template }
+    >(`/api/v1/templates/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
   deleteTemplate: (id: string) => request<void>(`/api/v1/templates/${id}`, { method: 'DELETE' }),
 
   listPlaylists: () => request<Playlist[]>('/api/v1/playlists'),
@@ -367,6 +394,17 @@ export const api = {
     request<{ id: string; enabled: boolean }>(`/api/v1/plugins/${id}/toggle`, {
       method: 'PATCH',
       body: JSON.stringify({ enabled }),
+    }),
+  invokePluginWasm: (id: string, kv?: Record<string, string>) =>
+    request<{
+      plugin_id: string;
+      exit_code: number;
+      logs: Array<{ PluginID: string; Level: number; Message: string }>;
+      events: Array<{ PluginID: string; Name: string; Payload: string }>;
+      kv: Record<string, string>;
+    }>(`/api/v1/plugins/${id}/invoke`, {
+      method: 'POST',
+      body: JSON.stringify({ kv: kv || {} }),
     }),
   uninstallPlugin: (id: string) => request<void>(`/api/v1/plugins/${id}`, { method: 'DELETE' }),
 

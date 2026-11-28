@@ -483,28 +483,79 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({ onRefresh, onNot
 
         {/* Edge AI Anonymous Analytics */}
         <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-4">
-          <h3 className="font-semibold text-white flex items-center gap-2">
-            <Cpu className="w-4 h-4 text-purple-400" /> AI Edge & Sensori (Solo Dati Anonimi GDPR-Safe)
-          </h3>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-semibold text-white flex items-center gap-2">
+              <Cpu className="w-4 h-4 text-purple-400" /> AI Edge & Sensori (Solo Dati Anonimi GDPR-Safe)
+            </h3>
+            <button
+              type="button"
+              onClick={() => void loadAll()}
+              className="rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-2.5 py-1 text-xs font-medium text-slate-200"
+            >
+              Aggiorna
+            </button>
+          </div>
           {edgeAi && (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
-              <div className="rounded-lg bg-slate-950 border border-slate-800 p-3">
-                <div className="text-xs text-slate-400">Letture</div>
-                <div className="text-lg font-bold text-white">{edgeAi.total_events}</div>
+            <>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+                <div className="rounded-lg bg-slate-950 border border-slate-800 p-3">
+                  <div className="text-xs text-slate-400">Letture</div>
+                  <div className="text-lg font-bold text-white">{edgeAi.total_events}</div>
+                </div>
+                <div className="rounded-lg bg-slate-950 border border-slate-800 p-3">
+                  <div className="text-xs text-slate-400">Media Presenze</div>
+                  <div className="text-lg font-bold text-sky-400">{edgeAi.avg_occupancy.toFixed(1)}</div>
+                </div>
+                <div className="rounded-lg bg-slate-950 border border-slate-800 p-3">
+                  <div className="text-xs text-slate-400">Dwell Time</div>
+                  <div className="text-lg font-bold text-emerald-400">{(edgeAi.avg_dwell_ms / 1000).toFixed(1)}s</div>
+                </div>
+                <div className="rounded-lg bg-slate-950 border border-slate-800 p-3">
+                  <div className="text-xs text-slate-400">Intent Vocali</div>
+                  <div className="text-lg font-bold text-purple-400">{edgeAi.total_voice_intents}</div>
+                </div>
               </div>
-              <div className="rounded-lg bg-slate-950 border border-slate-800 p-3">
-                <div className="text-xs text-slate-400">Media Presenze</div>
-                <div className="text-lg font-bold text-sky-400">{edgeAi.avg_occupancy.toFixed(1)}</div>
-              </div>
-              <div className="rounded-lg bg-slate-950 border border-slate-800 p-3">
-                <div className="text-xs text-slate-400">Dwell Time</div>
-                <div className="text-lg font-bold text-emerald-400">{(edgeAi.avg_dwell_ms / 1000).toFixed(1)}s</div>
-              </div>
-              <div className="rounded-lg bg-slate-950 border border-slate-800 p-3">
-                <div className="text-xs text-slate-400">Intent Vocali</div>
-                <div className="text-lg font-bold text-purple-400">{edgeAi.total_voice_intents}</div>
-              </div>
-            </div>
+
+              {edgeAi.recent_events && edgeAi.recent_events.length > 0 ? (
+                <div className="space-y-1.5 max-h-48 overflow-auto">
+                  <div className="text-[11px] font-semibold text-slate-400">
+                    Eventi AI Edge Recenti (senza PII)
+                  </div>
+                  {edgeAi.recent_events.slice(0, 12).map((ev) => (
+                    <div
+                      key={ev.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded bg-purple-500/15 border border-purple-500/35 px-1.5 py-0.5 text-[10px] font-mono text-purple-300">
+                          {ev.sensor_kind}
+                        </span>
+                        <span className="font-mono text-slate-300">{ev.device_id}</span>
+                        <span className="text-slate-400">zona:{ev.zone_id}</span>
+                        <span className="text-sky-300 font-semibold">
+                          {ev.occupancy_count} pres.
+                        </span>
+                        <span className="text-emerald-300">
+                          {(ev.dwell_ms_avg / 1000).toFixed(1)}s
+                        </span>
+                        {ev.intent && (
+                          <span className="rounded bg-indigo-500/20 border border-indigo-500/40 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-300">
+                            intent: {ev.intent}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[10px] font-mono text-slate-400">
+                        {ev.occurred_at_utc}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-slate-400">
+                  Nessun evento AI Edge ricevuto finora. I plugin locali Whisper/YOLO/Sensori inviano solo conteggi anonimi e intent vocali.
+                </p>
+              )}
+            </>
           )}
         </section>
       </div>

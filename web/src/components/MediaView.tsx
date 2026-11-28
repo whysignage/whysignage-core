@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Clock,
+  Eye,
   FileText,
   Film,
+  Globe,
   Image as ImageIcon,
   Music,
   Search,
@@ -13,7 +15,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { api, getMediaContentUrl } from '../api';
+import { api, getHTML5BundleUrl, getMediaContentUrl } from '../api';
 import type { ChromaKeySpec, MediaAsset, Playlist, Template } from '../types';
 import {
   applyChromaKeyToImageData,
@@ -56,9 +58,10 @@ export const MediaView: React.FC<MediaViewProps> = ({
   const [dragOver, setDragOver] = useState(false);
   const [uploadTagsText, setUploadTagsText] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
-  const [typeFilter, setTypeFilter] = useState<'all' | 'video' | 'image' | 'pdf' | 'audio'>('all');
+  const [typeFilter, setTypeFilter] = useState<'all' | 'video' | 'image' | 'pdf' | 'audio' | 'html5'>('all');
   const [selectedTagFilter, setSelectedTagFilter] = useState<string>('');
   const [newTagDrafts, setNewTagDrafts] = useState<Record<string, string>>({});
+  const [html5PreviewAsset, setHtml5PreviewAsset] = useState<MediaAsset | null>(null);
 
   // Chroma key modal state
   const [chromaTarget, setChromaTarget] = useState<MediaAsset | null>(null);
@@ -90,6 +93,8 @@ export const MediaView: React.FC<MediaViewProps> = ({
       if (typeFilter !== 'all') {
         if (typeFilter === 'pdf') {
           if (m.mime_type !== 'application/pdf') return false;
+        } else if (typeFilter === 'html5') {
+          if (m.mime_type !== 'application/vnd.whysignage.html5+zip') return false;
         } else if (!m.mime_type.startsWith(`${typeFilter}/`)) {
           return false;
         }
@@ -354,6 +359,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
                 { id: 'image', label: 'Immagini' },
                 { id: 'pdf', label: 'PDF' },
                 { id: 'audio', label: 'Audio' },
+                { id: 'html5', label: 'HTML5 .ZIP' },
               ] as const
             ).map((opt) => (
               <button
@@ -419,6 +425,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
             const isVideo = m.mime_type.startsWith('video/');
             const isImage = m.mime_type.startsWith('image/');
             const isAudio = m.mime_type.startsWith('audio/');
+            const isHtml5 = m.mime_type === 'application/vnd.whysignage.html5+zip';
             const canChromaKey = isImage || isVideo;
             const mediaTags = m.tags || [];
             const contentUrl = getMediaContentUrl(m.id);
@@ -449,6 +456,8 @@ export const MediaView: React.FC<MediaViewProps> = ({
                     />
                   ) : isAudio ? (
                     <Music className="w-10 h-10 text-indigo-400" />
+                  ) : isHtml5 ? (
+                    <Globe className="w-10 h-10 text-sky-400" />
                   ) : (
                     <FileText className="w-10 h-10 text-amber-400" />
                   )}
@@ -458,6 +467,11 @@ export const MediaView: React.FC<MediaViewProps> = ({
                       <Clock className="w-3 h-3 text-indigo-400" />
                       {formatDuration(m.duration_ms)}
                     </span>
+                    {isHtml5 && (
+                      <span className="rounded bg-sky-700 border border-sky-500/50 px-1.5 py-0.5 text-[10px] font-semibold text-white flex items-center gap-0.5">
+                        <Globe className="w-3 h-3" /> HTML5 Offline
+                      </span>
+                    )}
                     {m.has_audio && (
                       <span
                         title="Contiene traccia audio"
@@ -585,6 +599,17 @@ export const MediaView: React.FC<MediaViewProps> = ({
                   </div>
 
                   <div className="pt-1 space-y-2">
+                    {isHtml5 && (
+                      <button
+                        type="button"
+                        aria-label={`Anteprima HTML5 ${m.filename}`}
+                        onClick={() => setHtml5PreviewAsset(m)}
+                        className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-sky-500/45 bg-sky-500/15 hover:bg-sky-500/25 px-2.5 py-1.5 text-xs font-semibold text-sky-200 transition"
+                      >
+                        <Eye className="w-3.5 h-3.5 text-sky-300" />
+                        Anteprima HTML5
+                      </button>
+                    )}
                     {canChromaKey && (
                       <button
                         type="button"
@@ -741,6 +766,33 @@ export const MediaView: React.FC<MediaViewProps> = ({
                 {savingChroma ? 'Salvataggio...' : 'Salva Chroma Key'}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {html5PreviewAsset && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center ws-backdrop p-4">
+          <div className="w-full max-w-3xl rounded-2xl border border-slate-700 bg-slate-900 p-4 space-y-3 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                <Globe className="w-4 h-4 text-sky-400" />
+                Anteprima Pacchetto HTML5 Offline — {html5PreviewAsset.filename}
+              </h3>
+              <button
+                type="button"
+                aria-label="Chiudi Anteprima HTML5"
+                onClick={() => setHtml5PreviewAsset(null)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <iframe
+              title={`Anteprima HTML5 ${html5PreviewAsset.filename}`}
+              sandbox="allow-scripts"
+              src={getHTML5BundleUrl(html5PreviewAsset.id)}
+              className="w-full h-[420px] rounded-xl border border-slate-800 bg-white"
+            />
           </div>
         </div>
       )}

@@ -601,6 +601,7 @@ const AppInner: React.FC = () => {
               media={media}
               dataSources={dataSources}
               wayfinderBuildings={wayfinderBuildings}
+              installedPlugins={installedPlugins}
               onRefresh={refreshAll}
               onNotify={notify}
             />

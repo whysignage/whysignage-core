@@ -107,6 +107,7 @@ func (s *Server) Handler() http.Handler {
 
 	// Devices & Groups & Enrollment Tokens
 	mux.HandleFunc("GET /api/v1/devices", s.requirePermission(rbac.PermDevicesRead, s.handleListDevices))
+	mux.HandleFunc("POST /api/v1/devices/bulk", s.requirePermission(rbac.PermDevicesWrite, s.handleBulkDevices))
 	mux.HandleFunc("POST /api/v1/devices/{id}/approve", s.requirePermission(rbac.PermDevicesApprove, s.handleApproveDevice))
 	mux.HandleFunc("POST /api/v1/devices/{id}/revoke", s.requirePermission(rbac.PermDevicesApprove, s.handleRevokeDevice))
 	mux.HandleFunc("PATCH /api/v1/devices/{id}", s.requirePermission(rbac.PermDevicesWrite, s.handlePatchDevice))
@@ -615,6 +616,114 @@ func (s *Server) handleDeleteDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleBulkDevices(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	var req struct {
+		DeviceIDs  []string `json:"device_ids"`
+		Action     string   `json:"action"`
+		TemplateID string   `json:"template_id"`
+		GroupID    string   `json:"group_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if len(req.DeviceIDs) == 0 {
+		writeError(w, http.StatusBadRequest, "device_ids must not be empty")
+		return
+	}
+	switch req.Action {
+	case "assign_template", "assign_group", "display_on", "display_off", "check_ota", "reload_manifest":
+	default:
+		writeError(w, http.StatusBadRequest, "unsupported bulk action")
+		return
+	}
+
+	updated := make([]string, 0, len(req.DeviceIDs))
+	skippedLocked := make([]string, 0)
+	dispatchedWS := 0
+	seen := make(map[string]struct{}, len(req.DeviceIDs))
+
+	for _, devID := range req.DeviceIDs {
+		devID = strings.TrimSpace(devID)
+		if devID == "" {
+			continue
+		}
+		if _, dup := seen[devID]; dup {
+			continue
+		}
+		seen[devID] = struct{}{}
+
+		dev, err := s.repo.GetDevice(r.Context(), devID)
+		if err != nil || dev.WorkspaceID != claims.WorkspaceID || dev.PairingStatus != "approved" {
+			continue
+		}
+
+		switch req.Action {
+		case "assign_template":
+			if dev.AssignmentLocked {
+				skippedLocked = append(skippedLocked, dev.ID)
+				continue
+			}
+			if err := s.repo.UpdateDeviceAssignment(r.Context(), dev.ID, dev.Name, dev.GroupID, req.TemplateID); err != nil {
+				writeError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			if s.hub.SendToDevice(dev.ID, "manifest_update", map[string]string{
+				"template_id": req.TemplateID,
+				"group_id":    dev.GroupID,
+			}) {
+				dispatchedWS++
+			}
+			updated = append(updated, dev.ID)
+		case "assign_group":
+			if err := s.repo.UpdateDeviceAssignment(r.Context(), dev.ID, dev.Name, req.GroupID, dev.TemplateID); err != nil {
+				writeError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			if s.hub.SendToDevice(dev.ID, "manifest_update", map[string]string{
+				"template_id": dev.TemplateID,
+				"group_id":    req.GroupID,
+			}) {
+				dispatchedWS++
+			}
+			updated = append(updated, dev.ID)
+		case "display_on", "display_off", "check_ota":
+			if s.hub.SendToDevice(dev.ID, "command", map[string]string{"action": req.Action}) {
+				dispatchedWS++
+			}
+			updated = append(updated, dev.ID)
+		case "reload_manifest":
+			if s.hub.SendToDevice(dev.ID, "manifest_update", map[string]string{"reason": "bulk_reload"}) {
+				dispatchedWS++
+			}
+			updated = append(updated, dev.ID)
+		}
+	}
+
+	detailsRaw, _ := json.Marshal(map[string]any{
+		"action":         req.Action,
+		"updated_count":  len(updated),
+		"skipped_locked": skippedLocked,
+		"dispatched_ws":  dispatchedWS,
+	})
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: claims.WorkspaceID,
+		ActorID:     claims.UserID,
+		Action:      "FLEET_BULK_ACTION",
+		TargetType:  "fleet",
+		TargetID:    req.Action,
+		DetailsJSON: string(detailsRaw),
+	})
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"action":         req.Action,
+		"updated":        updated,
+		"skipped_locked": skippedLocked,
+		"dispatched_ws":  dispatchedWS,
+	})
 }
 
 func (s *Server) handleListGroups(w http.ResponseWriter, r *http.Request) {
@@ -1168,6 +1277,31 @@ func (s *Server) handleGetTemplate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, t)
 }
 
+func findModifiedApprovalProtectedZone(prevZones, nextZones []protocol.ZoneSpec) *protocol.ZoneSpec {
+	nextByID := make(map[string]protocol.ZoneSpec, len(nextZones))
+	for _, z := range nextZones {
+		nextByID[z.ID] = z
+	}
+	for i := range prevZones {
+		pz := prevZones[i]
+		if pz.ApprovalPolicy == "" || pz.ApprovalPolicy == "none" {
+			continue
+		}
+		nz, exists := nextByID[pz.ID]
+		if !exists {
+			copyZone := pz
+			return &copyZone
+		}
+		pb, _ := json.Marshal(pz)
+		nb, _ := json.Marshal(nz)
+		if string(pb) != string(nb) {
+			copyZone := pz
+			return &copyZone
+		}
+	}
+	return nil
+}
+
 func (s *Server) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	id := r.PathValue("id")
@@ -1176,8 +1310,10 @@ func (s *Server) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	if prev, err := s.repo.GetTemplate(r.Context(), id); err == nil {
-		if err := rbac.ValidateZoneOwnership(claims.RoleID, s.isAdminUser(r, claims), prev.Zones, t.Zones); err != nil {
+	isAdmin := s.isAdminUser(r, claims)
+	prev, prevErr := s.repo.GetTemplate(r.Context(), id)
+	if prevErr == nil {
+		if err := rbac.ValidateZoneOwnership(claims.RoleID, isAdmin, prev.Zones, t.Zones); err != nil {
 			writeError(w, http.StatusForbidden, err.Error())
 			return
 		}
@@ -1189,6 +1325,55 @@ func (s *Server) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 	}
 	if t.Height <= 0 {
 		t.Height = 1080
+	}
+	if prevErr == nil && !isAdmin {
+		if protected := findModifiedApprovalProtectedZone(prev.Zones, t.Zones); protected != nil {
+			reqApprovals := 1
+			switch protected.ApprovalPolicy {
+			case "quorum":
+				if protected.ApprovalQuorum >= 2 {
+					reqApprovals = protected.ApprovalQuorum
+				} else {
+					reqApprovals = 2
+				}
+			case "unanimous":
+				reqApprovals = 2
+				if roles, rErr := s.repo.ListRoles(r.Context(), claims.WorkspaceID); rErr == nil && len(roles) > reqApprovals {
+					reqApprovals = len(roles)
+				}
+			}
+			payloadRaw, _ := json.Marshal(t)
+			ar := &db.ApprovalRequest{
+				WorkspaceID:       claims.WorkspaceID,
+				ResourceType:      "template",
+				ResourceID:        t.ID,
+				ZoneID:            protected.ID,
+				SubmittedBy:       claims.UserID,
+				Status:            "pending_approval",
+				Policy:            protected.ApprovalPolicy,
+				RequiredApprovals: reqApprovals,
+				PayloadJSON:       string(payloadRaw),
+				Reviews:           []db.ApprovalReview{},
+			}
+			if err := s.repo.CreateApprovalRequest(r.Context(), ar); err != nil {
+				writeError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			s.hub.BroadcastDashboard("approval_created", ar)
+			s.dispatchNotifications(claims.WorkspaceID, "approval", map[string]any{
+				"request_id":    ar.ID,
+				"resource_type": ar.ResourceType,
+				"resource_id":   ar.ResourceID,
+				"zone_id":       ar.ZoneID,
+				"status":        ar.Status,
+			})
+			writeJSON(w, http.StatusAccepted, map[string]any{
+				"status":           "pending_approval",
+				"approval_request": ar,
+				"template":         prev,
+			})
+			return
+		}
 	}
 	if err := s.repo.SaveTemplate(r.Context(), &t); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

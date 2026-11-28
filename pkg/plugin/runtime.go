@@ -50,6 +50,21 @@ func (r *Runtime) KVNamespace(pluginID string) map[string]string {
 	return out
 }
 
+// SeedKV pre-populates the isolated KV namespace for pluginID before LoadAndInit executes.
+func (r *Runtime) SeedKV(pluginID string, initial map[string]string) {
+	if pluginID == "" || len(initial) == 0 {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.kv[pluginID] == nil {
+		r.kv[pluginID] = make(map[string]string, len(initial))
+	}
+	for k, v := range initial {
+		r.kv[pluginID][k] = v
+	}
+}
+
 // Logs returns captured host logs.
 func (r *Runtime) Logs() []HostLog {
 	r.mu.RLock()

@@ -9,6 +9,7 @@ import {
   Database,
   FileText,
   Film,
+  Globe,
   GripVertical,
   Hand,
   Image as ImageIcon,
@@ -17,6 +18,7 @@ import {
   Music,
   Pencil,
   Plus,
+  Puzzle,
   Search,
   Sparkles,
   Tag,
@@ -29,6 +31,7 @@ import { api, getMediaContentUrl } from '../api';
 import type {
   ClockConfigSpec,
   DataBoundSourceRecord,
+  InstalledPlugin,
   ItemScheduleRule,
   MediaAsset,
   Playlist,
@@ -57,6 +60,7 @@ interface PlaylistsViewProps {
   media: MediaAsset[];
   dataSources?: DataBoundSourceRecord[];
   wayfinderBuildings?: WayfinderBuildingRecord[];
+  installedPlugins?: InstalledPlugin[];
   onRefresh: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
@@ -96,6 +100,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   media,
   dataSources = [],
   wayfinderBuildings = [],
+  installedPlugins = [],
   onRefresh,
   onNotify,
 }) => {
@@ -119,7 +124,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   // Media picker search & tag filters
   const [mediaQuery, setMediaQuery] = useState('');
   const [mediaTypeFilter, setMediaTypeFilter] = useState<
-    'all' | 'video' | 'image' | 'pdf' | 'audio'
+    'all' | 'video' | 'image' | 'pdf' | 'audio' | 'html5'
   >('all');
   const [mediaTagFilter, setMediaTagFilter] = useState('');
 
@@ -165,12 +170,33 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
     return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
   }, [media]);
 
+  const clientPluginWidgets = useMemo(() => {
+    const out: Array<{ id: string; name: string; version: string; entrypoint: string }> = [];
+    for (const p of installedPlugins) {
+      if (!p.enabled || !p.manifest_json) continue;
+      try {
+        const parsed = JSON.parse(p.manifest_json) as {
+          layers?: { client_widget?: { entrypoint?: string } };
+        };
+        const ep = parsed?.layers?.client_widget?.entrypoint?.replace(/^\/+/, '') || '';
+        if (ep) {
+          out.push({ id: p.id, name: p.name, version: p.version, entrypoint: ep });
+        }
+      } catch {
+        // ignore invalid manifest JSON
+      }
+    }
+    return out;
+  }, [installedPlugins]);
+
   const filteredMedia = useMemo(() => {
     const q = mediaQuery.trim().toLowerCase();
     return media.filter((m) => {
       if (mediaTypeFilter !== 'all') {
         if (mediaTypeFilter === 'pdf') {
           if (m.mime_type !== 'application/pdf') return false;
+        } else if (mediaTypeFilter === 'html5') {
+          if (m.mime_type !== 'application/vnd.whysignage.html5+zip') return false;
         } else if (!m.mime_type.startsWith(`${mediaTypeFilter}/`)) {
           return false;
         }
@@ -426,6 +452,31 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
     setDurationDrafts((prev) => ({ ...prev, [newId]: '15' }));
     setExpandedClockId(newId);
     setDurationError('');
+  };
+
+  const addClientPluginWidgetItem = (pw: {
+    id: string;
+    name: string;
+    entrypoint: string;
+  }) => {
+    const newId = `it-${Date.now()}-${items.length}`;
+    setItems((prev) => [
+      ...prev,
+      {
+        id: newId,
+        type: 'web',
+        url: `/api/v1/device/plugins/${pw.id}/assets/${pw.entrypoint}`,
+        duration_ms: 15000,
+        order: prev.length,
+        transition: defaultTransition,
+        transition_direction: defaultDirection,
+        transition_override: false,
+        schedule_rule: buildScheduleRule(),
+      },
+    ]);
+    setDurationDrafts((prev) => ({ ...prev, [newId]: '15' }));
+    setDurationError('');
+    onNotify(`Widget plugin "${pw.name}" aggiunto alla playlist`);
   };
 
   const updateItemClockConfig = (id: string, clock_config: ClockConfigSpec) => {
@@ -1456,6 +1507,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                   { id: 'image', label: 'Immagini' },
                   { id: 'pdf', label: 'PDF' },
                   { id: 'audio', label: 'Audio' },
+                  { id: 'html5', label: 'HTML5 .ZIP' },
                 ] as const
               ).map((opt) => (
                 <button
@@ -1507,6 +1559,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                   const isVideo = m.mime_type.startsWith('video/');
                   const isImage = m.mime_type.startsWith('image/');
                   const isAudio = m.mime_type.startsWith('audio/');
+                  const isHtml5 = m.mime_type === 'application/vnd.whysignage.html5+zip';
                   return (
                     <div
                       key={m.id}
@@ -1519,6 +1572,8 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                           <ImageIcon className="w-4 h-4 text-emerald-400 shrink-0" />
                         ) : isAudio ? (
                           <Music className="w-4 h-4 text-sky-400 shrink-0" />
+                        ) : isHtml5 ? (
+                          <Globe className="w-4 h-4 text-sky-400 shrink-0" />
                         ) : (
                           <FileText className="w-4 h-4 text-amber-400 shrink-0" />
                         )}
@@ -1658,6 +1713,38 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                         className="rounded-md bg-sky-600/20 hover:bg-sky-600 border border-sky-500/40 px-2 py-0.5 text-[11px] font-semibold text-sky-300 hover:text-white shrink-0"
                       >
                         + Mappa
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {clientPluginWidgets.length > 0 && (
+              <div className="pt-3 border-t border-slate-800 space-y-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
+                  <Puzzle className="w-3.5 h-3.5 text-purple-400" />
+                  Widget Plugin Installati
+                </div>
+                <div className="space-y-1.5 max-h-32 overflow-y-auto">
+                  {clientPluginWidgets.map((pw) => (
+                    <div
+                      key={pw.id}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1.5 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-medium text-slate-200 truncate">{pw.name}</div>
+                        <div className="text-[10px] font-mono text-slate-400 truncate">
+                          v{pw.version} · {pw.entrypoint}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={`Aggiungi widget plugin ${pw.id}`}
+                        onClick={() => addClientPluginWidgetItem(pw)}
+                        className="rounded-md bg-purple-600/20 hover:bg-purple-600 border border-purple-500/40 px-2 py-0.5 text-[11px] font-semibold text-purple-300 hover:text-white shrink-0"
+                      >
+                        + Widget Plugin
                       </button>
                     </div>
                   ))}

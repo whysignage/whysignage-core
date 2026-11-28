@@ -228,6 +228,7 @@ export interface InstalledPlugin {
   enabled: boolean;
   manifest_json?: string;
   config_json: string;
+  wasm_sha256?: string;
   installed_at: string;
 }
 

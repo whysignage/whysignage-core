@@ -297,6 +297,16 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
     const saved = editingId
       ? await api.updateTemplate(editingId, payload)
       : await api.createTemplate(payload);
+    const maybePending = saved as Template & {
+      status?: string;
+      approval_request?: { id: string };
+      template?: Template;
+    };
+    if (maybePending.status === 'pending_approval' || maybePending.approval_request) {
+      await onRefresh();
+      onNotify('Modifica zona protetta inviata in Governance per approvazione');
+      return maybePending.template || (saved as Template);
+    }
     setEditingId(saved.id);
     await onRefresh();
     onNotify('Template salvato');
@@ -369,7 +379,12 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
   const handleRequestApproval = async () => {
     const gated = zones.find((z) => z.approval_policy && z.approval_policy !== 'none');
     const policy = gated?.approval_policy || 'single';
-    const required = policy === 'quorum' ? 2 : policy === 'unanimous' ? Math.max(2, roles.length) : 1;
+    const required =
+      policy === 'quorum'
+        ? Math.max(2, gated?.approval_quorum || 2)
+        : policy === 'unanimous'
+        ? Math.max(2, roles.length)
+        : 1;
     await api.createApproval({
       resource_type: 'template',
       resource_id: editingId || `tpl-draft-${Date.now().toString(36)}`,
@@ -1313,6 +1328,27 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                   </div>
                 </div>
 
+                {selectedZone.approval_policy === 'quorum' && (
+                  <div>
+                    <label className="block text-slate-400 mb-1">
+                      Quorum Approvazioni Richiesto (2-10)
+                    </label>
+                    <input
+                      aria-label="Quorum Approvazioni Zona"
+                      type="number"
+                      min={2}
+                      max={10}
+                      value={selectedZone.approval_quorum || 2}
+                      onChange={(e) =>
+                        updateSelected({
+                          approval_quorum: Math.max(2, Math.min(10, Number(e.target.value) || 2)),
+                        })
+                      }
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+                    />
+                  </div>
+                )}
+
                 <div>
                   <label className="block text-slate-400 mb-1">Template di Ritorno (Inattività)</label>
                   <select
@@ -1333,7 +1369,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                 <div>
                   <label className="block text-slate-400 mb-1">Allowlist Deeplink whysignage://</label>
                   <div className="flex flex-wrap gap-1.5">
-                    {['playlist.switch', 'template.load', 'zone.audio', 'locale.set', 'events.emit'].map(
+                    {['playlist.switch', 'template.load', 'zone.audio', 'locale.set', 'events.emit', 'wayfinder.open'].map(
                       (act) => {
                         const list = selectedZone.allowed_actions || [];
                         const active = list.includes(act);

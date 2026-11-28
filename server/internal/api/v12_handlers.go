@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"path"
 	"strconv"
@@ -21,10 +23,11 @@ func (s *Server) registerV12Routes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/v1/devices/{id}/config", s.requirePermission(rbac.PermDevicesWrite, s.handleUpdateDeviceConfig))
 	mux.HandleFunc("POST /api/v1/device/telemetry", s.requireDevice(false, s.handleDeviceTelemetry))
 
-	// Plugin asset serving (sandboxed iframe dashboard + client HTML5 widget) & signed registry verification
+	// Plugin asset serving (sandboxed iframe dashboard + client HTML5 widget), signed registry & WASM sandbox execution
 	mux.HandleFunc("GET /api/v1/plugins/{id}/assets/{path...}", s.requireUser(s.handleGetPluginAsset))
 	mux.HandleFunc("GET /api/v1/device/plugins/{id}/assets/{path...}", s.requireDevice(false, s.handleDevicePluginAsset))
 	mux.HandleFunc("POST /api/v1/plugins/registry/verify", s.requirePermission(rbac.PermPluginsManage, s.handleVerifyPluginRegistry))
+	mux.HandleFunc("POST /api/v1/plugins/{id}/invoke", s.requirePermission(rbac.PermPluginsManage, s.handleInvokePluginWASM))
 
 	// Commercial reseller quotas & billing portal
 	mux.HandleFunc("GET /api/v1/enterprise/tenants/{id}/quota", s.requirePermission(rbac.PermWorkspaceManage, s.handleGetTenantQuota))
@@ -341,6 +344,122 @@ func (s *Server) handleVerifyPluginRegistry(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	writeJSON(w, http.StatusOK, doc)
+}
+
+func (s *Server) handleInvokePluginWASM(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	pluginID := r.PathValue("id")
+	installed, err := s.repo.ListInstalledPlugins(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var target *db.InstalledPlugin
+	for i := range installed {
+		if installed[i].ID == pluginID {
+			target = &installed[i]
+			break
+		}
+	}
+	if target == nil {
+		writeError(w, http.StatusNotFound, "plugin not installed")
+		return
+	}
+	if !target.Enabled {
+		writeError(w, http.StatusConflict, "plugin is disabled")
+		return
+	}
+	if strings.TrimSpace(target.WASMSHA256) == "" {
+		writeError(w, http.StatusBadRequest, "plugin does not declare an uploaded backend_wasm binary")
+		return
+	}
+
+	rc, _, err := s.cas.Open(r.Context(), target.WASMSHA256)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "plugin wasm blob not found in CAS")
+		return
+	}
+	defer rc.Close()
+
+	wasmBytes, err := io.ReadAll(io.LimitReader(rc, 16<<20))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	memLimitMB := 16
+	if target.ManifestJSON != "" {
+		var man plugin.Manifest
+		if json.Unmarshal([]byte(target.ManifestJSON), &man) == nil && man.Layers.BackendWASM != nil && man.Layers.BackendWASM.MemoryLimitMB > 0 {
+			memLimitMB = man.Layers.BackendWASM.MemoryLimitMB
+		}
+	}
+	if memLimitMB > 128 {
+		memLimitMB = 128
+	}
+
+	var req struct {
+		KV map[string]string `json:"kv"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(io.LimitReader(r.Body, 256<<10)).Decode(&req)
+	}
+
+	kvSeed := make(map[string]string)
+	if strings.TrimSpace(target.ConfigJSON) != "" {
+		var cfgMap map[string]any
+		if json.Unmarshal([]byte(target.ConfigJSON), &cfgMap) == nil {
+			for k, v := range cfgMap {
+				switch val := v.(type) {
+				case string:
+					kvSeed[k] = val
+				case float64, bool:
+					kvSeed[k] = stringifyScalar(val)
+				}
+			}
+		}
+	}
+	for k, v := range req.KV {
+		kvSeed[k] = v
+	}
+
+	rt := plugin.NewRuntime()
+	rt.SeedKV(target.ID, kvSeed)
+	execCtx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	exitCode, err := rt.LoadAndInit(execCtx, target.ID, wasmBytes, memLimitMB)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, "wasm execution failed: "+err.Error())
+		return
+	}
+
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: claims.WorkspaceID,
+		ActorID:     claims.UserID,
+		Action:      "PLUGIN_WASM_INVOKED",
+		TargetType:  "plugin",
+		TargetID:    target.ID,
+	})
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"plugin_id": target.ID,
+		"exit_code": exitCode,
+		"logs":      rt.Logs(),
+		"events":    rt.Events(),
+		"kv":        rt.KVNamespace(target.ID),
+	})
+}
+
+func stringifyScalar(v any) string {
+	switch x := v.(type) {
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64)
+	case bool:
+		return strconv.FormatBool(x)
+	default:
+		return ""
+	}
 }
 
 func (s *Server) handleGetTenantQuota(w http.ResponseWriter, r *http.Request) {
