@@ -125,6 +125,7 @@ export interface ZoneSpec {
   owner_role_id?: string;
   approval_policy?: 'none' | 'single' | 'quorum' | 'unanimous';
   approval_quorum?: number;
+  approver_role_ids?: string[];
   inactivity_timeout_sec?: number;
   return_template_id?: string;
   fixed_item?: PlaylistItemSpec;
@@ -461,6 +462,7 @@ export interface TriggerRule {
   media_id?: string;
   media_type: string;
   url: string;
+  condition_expr?: string;
   duration_sec: number;
   priority: number;
   enabled: boolean;

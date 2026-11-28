@@ -718,10 +718,17 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
     };
 
     if (editingId) {
-      await api.updatePlaylist(editingId, payload);
+      const updated = (await api.updatePlaylist(editingId, payload)) as Playlist & {
+        status?: string;
+        approval_request?: { id: string };
+      };
       cancelEdit();
       await onRefresh();
-      onNotify('Playlist aggiornata e sincronizzata sugli schermi');
+      if (updated?.status === 'pending_approval' || updated?.approval_request) {
+        onNotify('Modifica playlist protetta inviata in Governance per approvazione');
+      } else {
+        onNotify('Playlist aggiornata e sincronizzata sugli schermi');
+      }
       return;
     }
 

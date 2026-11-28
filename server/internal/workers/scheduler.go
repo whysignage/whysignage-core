@@ -3,6 +3,7 @@ package workers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -167,10 +168,8 @@ func (s *Scheduler) ProcessMQTTMessage(ctx context.Context, topic string, payloa
 			}
 			if err := s.repo.SaveZoneOverride(ctx, ov); err == nil {
 				fired++
+				s.notifyDevices(ctx, rule.WorkspaceID, rule.TargetDeviceIDs, map[string]string{"trigger_id": rule.ID, "override_id": ov.ID})
 				if s.hub != nil {
-					for _, devID := range rule.TargetDeviceIDs {
-						s.hub.SendToDevice(devID, "manifest_update", map[string]string{"trigger_id": rule.ID, "override_id": ov.ID})
-					}
 					s.hub.BroadcastDashboard("trigger_fired", map[string]any{"rule_id": rule.ID, "source": "mqtt", "topic": topic})
 				}
 			}
@@ -239,10 +238,8 @@ func (s *Scheduler) SyncTriggerFeedsAll(ctx context.Context) int {
 					if err := s.repo.SaveZoneOverride(ctx, ov); err == nil {
 						activeByName[ovName] = true
 						fired++
+						s.notifyDevices(ctx, rule.WorkspaceID, rule.TargetDeviceIDs, map[string]string{"trigger_id": rule.ID, "override_id": ov.ID})
 						if s.hub != nil {
-							for _, devID := range rule.TargetDeviceIDs {
-								s.hub.SendToDevice(devID, "manifest_update", map[string]string{"trigger_id": rule.ID, "override_id": ov.ID})
-							}
 							s.hub.BroadcastDashboard("trigger_fired", map[string]any{"rule_id": rule.ID, "source": srcType, "summary": ev.Summary})
 						}
 					}
@@ -289,17 +286,97 @@ func (s *Scheduler) SyncTriggerFeedsAll(ctx context.Context) int {
 				if err := s.repo.SaveZoneOverride(ctx, ov); err == nil {
 					activeByName[ovName] = true
 					fired++
+					s.notifyDevices(ctx, rule.WorkspaceID, rule.TargetDeviceIDs, map[string]string{"trigger_id": rule.ID, "override_id": ov.ID})
 					if s.hub != nil {
-						for _, devID := range rule.TargetDeviceIDs {
-							s.hub.SendToDevice(devID, "manifest_update", map[string]string{"trigger_id": rule.ID, "override_id": ov.ID})
-						}
 						s.hub.BroadcastDashboard("emergency_alert", map[string]any{"rule_id": rule.ID, "identifier": alert.Identifier, "headline": alert.Headline})
+					}
+				}
+			case "json", "rss", "xml", "weather":
+				kind := srcType
+				if kind == "weather" {
+					kind = "json"
+				} else if kind == "xml" {
+					kind = "rss"
+				}
+				rows, err := databound.FetchAndParse(ctx, client, databound.SourceSpec{
+					Kind: kind,
+					URL:  rule.URL,
+				})
+				if err != nil {
+					continue
+				}
+				matched, row := triggers.EvaluateFeedCondition(rows, rule.ConditionExpr)
+				if !matched {
+					continue
+				}
+				ovName := fmt.Sprintf("Feed:%s:%s", rule.ID, strings.TrimSpace(rule.ConditionExpr))
+				if strings.TrimSpace(rule.ConditionExpr) == "" {
+					if title, ok := row["title"].(string); ok && strings.TrimSpace(title) != "" {
+						ovName = fmt.Sprintf("Feed:%s:%s", rule.ID, strings.TrimSpace(title))
+					}
+				}
+				if activeByName[ovName] {
+					continue
+				}
+				durSec := rule.DurationSec
+				if durSec <= 0 {
+					durSec = 300
+				}
+				prio := protocol.PriorityTrigger
+				if strings.EqualFold(rule.MediaType, "emergency") {
+					prio = protocol.PriorityEmergency
+				}
+				ov := &db.ZoneOverride{
+					WorkspaceID:     rule.WorkspaceID,
+					Name:            ovName,
+					ZoneID:          rule.ZoneID,
+					TargetDeviceIDs: rule.TargetDeviceIDs,
+					MediaID:         rule.MediaID,
+					MediaType:       rule.MediaType,
+					URL:             rule.URL,
+					StartTimeUTC:    now.Format(time.RFC3339),
+					EndTimeUTC:      now.Add(time.Duration(durSec) * time.Second).Format(time.RFC3339),
+					Priority:        prio,
+					Enabled:         true,
+				}
+				if err := s.repo.SaveZoneOverride(ctx, ov); err == nil {
+					activeByName[ovName] = true
+					fired++
+					s.notifyDevices(ctx, rule.WorkspaceID, rule.TargetDeviceIDs, map[string]string{"trigger_id": rule.ID, "override_id": ov.ID})
+					if s.hub != nil {
+						s.hub.BroadcastDashboard("trigger_fired", map[string]any{
+							"rule_id":     rule.ID,
+							"source":      srcType,
+							"condition":   rule.ConditionExpr,
+							"matched_row": row,
+						})
 					}
 				}
 			}
 		}
 	}
 	return fired
+}
+
+func (s *Scheduler) notifyDevices(ctx context.Context, workspaceID string, targetDeviceIDs []string, payload map[string]string) {
+	if s.hub == nil {
+		return
+	}
+	if len(targetDeviceIDs) > 0 {
+		for _, devID := range targetDeviceIDs {
+			s.hub.SendToDevice(devID, "manifest_update", payload)
+		}
+		return
+	}
+	devs, err := s.repo.ListDevices(ctx, workspaceID)
+	if err != nil {
+		return
+	}
+	for _, d := range devs {
+		if d.PairingStatus == "approved" {
+			s.hub.SendToDevice(d.ID, "manifest_update", payload)
+		}
+	}
 }
 
 // CheckOfflineDevicesAll inspects approved devices across workspaces, emits DEVICE_OFFLINE alerts once per outage,

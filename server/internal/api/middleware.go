@@ -190,6 +190,21 @@ func (s *Server) requireUser(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+func (s *Server) resolveUserRoleID(ctx context.Context, claims *UserClaims) string {
+	if claims == nil {
+		return ""
+	}
+	if strings.TrimSpace(claims.RoleID) != "" {
+		return claims.RoleID
+	}
+	if strings.TrimSpace(claims.Role) != "" {
+		if roleObj, err := s.repo.GetRoleBySlug(ctx, claims.WorkspaceID, claims.Role); err == nil {
+			return roleObj.ID
+		}
+	}
+	return ""
+}
+
 func (s *Server) isAdminUser(r *http.Request, claims *UserClaims) bool {
 	if claims.Role == "super_admin" || claims.Role == "admin" {
 		return true

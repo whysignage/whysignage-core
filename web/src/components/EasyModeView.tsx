@@ -61,7 +61,46 @@ const PRESETS: PresetDef[] = [
       { id: 'ticker', name: 'Ticker Inferiore', x: 0, y: 0.85, w: 1, h: 0.15 },
     ],
   },
+  {
+    id: 'ultrawide-21-9',
+    label: 'Ultrawide (21:9)',
+    description: 'Pannello panoramico 2560x1080 con 2 zone.',
+    width: 2560,
+    height: 1080,
+    zones: [
+      { id: 'main', name: 'Area Principale', x: 0, y: 0, w: 0.65, h: 1 },
+      { id: 'side', name: 'Info / Feed', x: 0.65, y: 0, w: 0.35, h: 1 },
+    ],
+  },
+  {
+    id: 'grid-4',
+    label: '4 Zone (Griglia 2x2)',
+    description: 'Quattro quadranti indipendenti 16:9.',
+    width: 1920,
+    height: 1080,
+    zones: [
+      { id: 'tl', name: 'Quadrante 1', x: 0, y: 0, w: 0.5, h: 0.5 },
+      { id: 'tr', name: 'Quadrante 2', x: 0.5, y: 0, w: 0.5, h: 0.5 },
+      { id: 'bl', name: 'Quadrante 3', x: 0, y: 0.5, w: 0.5, h: 0.5 },
+      { id: 'br', name: 'Quadrante 4', x: 0.5, y: 0.5, w: 0.5, h: 0.5 },
+    ],
+  },
 ];
+
+function inferEasyUrlType(raw: string): 'stream' | 'web' {
+  const lower = raw.trim().toLowerCase();
+  if (
+    lower.startsWith('rtsp://') ||
+    lower.startsWith('rtsps://') ||
+    lower.startsWith('rtmp://') ||
+    lower.startsWith('rtmps://') ||
+    lower.includes('.m3u8') ||
+    lower.includes('.mpd')
+  ) {
+    return 'stream';
+  }
+  return 'web';
+}
 
 export const EasyModeView: React.FC<EasyModeViewProps> = ({
   devices,
@@ -77,6 +116,7 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
   const [selectedDevices, setSelectedDevices] = useState<string[]>([]);
   const [publishing, setPublishing] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [dragOverZoneId, setDragOverZoneId] = useState<string | null>(null);
 
   const approvedDevices = devices.filter((d) => d.pairing_status === 'approved');
 
@@ -134,11 +174,13 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
           };
         });
         if (webUrl) {
+          const urlType = inferEasyUrlType(webUrl);
           items.push({
             id: `it-${z.id}-web`,
-            type: 'web',
+            type: urlType,
             url: webUrl,
-            duration_ms: 20000,
+            duration_ms: urlType === 'stream' ? 60000 : 20000,
+            ...(urlType === 'stream' ? { audio_enabled: true } : {}),
             order: items.length,
           });
         }
@@ -244,7 +286,11 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
                     <div
                       data-orientation={p.height > p.width ? 'portrait' : 'landscape'}
                       className={`relative rounded border-2 border-slate-400/70 bg-slate-950 overflow-hidden shadow-md ${
-                        p.height > p.width ? 'h-24 aspect-[9/16]' : 'h-20 aspect-[16/9]'
+                        p.height > p.width
+                          ? 'h-24 aspect-[9/16]'
+                          : p.width / p.height > 2
+                          ? 'h-14 aspect-[21/9]'
+                          : 'h-20 aspect-[16/9]'
                       }`}
                     >
                       {p.zones.map((z) => (
@@ -305,7 +351,24 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
                       </button>
                     </div>
 
-                    <label className="flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-700 hover:border-indigo-500 p-4 cursor-pointer text-center">
+                    <label
+                      data-testid={`easy-dropzone-${z.id}`}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setDragOverZoneId(z.id);
+                      }}
+                      onDragLeave={() => setDragOverZoneId((cur) => (cur === z.id ? null : cur))}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setDragOverZoneId((cur) => (cur === z.id ? null : cur));
+                        void handleUploadForZone(z.id, e.dataTransfer.files);
+                      }}
+                      className={`flex flex-col items-center justify-center rounded-lg border border-dashed p-4 cursor-pointer text-center transition-colors ${
+                        dragOverZoneId === z.id
+                          ? 'border-indigo-400 bg-indigo-500/15'
+                          : 'border-slate-700 hover:border-indigo-500'
+                      }`}
+                    >
                       <Upload className="w-5 h-5 text-slate-400 mb-1" />
                       <span className="text-xs text-slate-300">Trascina o clicca per caricare media</span>
                       <input
@@ -320,7 +383,7 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
                       <Globe className="w-4 h-4 text-slate-400 shrink-0" />
                       <input
                         type="url"
-                        placeholder="Oppure inserisci un URL web (opzionale)"
+                        placeholder="URL web o stream live (https://, rtsp://, .m3u8)"
                         value={zoneUrls[z.id] || ''}
                         onChange={(e) => setZoneUrls((prev) => ({ ...prev, [z.id]: e.target.value }))}
                         className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"

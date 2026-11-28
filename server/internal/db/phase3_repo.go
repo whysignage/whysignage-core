@@ -35,6 +35,7 @@ type TriggerRule struct {
 	MediaID         string   `json:"media_id"`
 	MediaType       string   `json:"media_type"`
 	URL             string   `json:"url"`
+	ConditionExpr   string   `json:"condition_expr,omitempty"`
 	DurationSec     int      `json:"duration_sec"`
 	Priority        int      `json:"priority"`
 	Enabled         bool     `json:"enabled"`
@@ -204,15 +205,15 @@ func (r *Repository) SaveTriggerRule(ctx context.Context, tr *TriggerRule) error
 	tr.CreatedAt = nowRFC3339()
 	targetsRaw, _ := json.Marshal(tr.TargetDeviceIDs)
 	_, err := r.db.Exec(ctx, `
-		INSERT INTO trigger_rules (id, workspace_id, name, source_type, hmac_secret, zone_id, target_device_ids_json, media_id, media_type, url, duration_sec, priority, enabled, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		tr.ID, tr.WorkspaceID, tr.Name, tr.SourceType, tr.HMACSecret, tr.ZoneID, string(targetsRaw), tr.MediaID, tr.MediaType, tr.URL, tr.DurationSec, tr.Priority, tr.Enabled, tr.CreatedAt)
+		INSERT INTO trigger_rules (id, workspace_id, name, source_type, hmac_secret, zone_id, target_device_ids_json, media_id, media_type, url, condition_expr, duration_sec, priority, enabled, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		tr.ID, tr.WorkspaceID, tr.Name, tr.SourceType, tr.HMACSecret, tr.ZoneID, string(targetsRaw), tr.MediaID, tr.MediaType, tr.URL, tr.ConditionExpr, tr.DurationSec, tr.Priority, tr.Enabled, tr.CreatedAt)
 	return err
 }
 
 func (r *Repository) ListTriggerRules(ctx context.Context, workspaceID string) ([]TriggerRule, error) {
 	rows, err := r.db.Query(ctx, `
-		SELECT id, workspace_id, name, source_type, hmac_secret, zone_id, target_device_ids_json, media_id, media_type, url, duration_sec, priority, enabled, created_at
+		SELECT id, workspace_id, name, source_type, hmac_secret, zone_id, target_device_ids_json, media_id, media_type, url, condition_expr, duration_sec, priority, enabled, created_at
 		FROM trigger_rules WHERE workspace_id = ? ORDER BY created_at DESC`, workspaceID)
 	if err != nil {
 		return nil, err
@@ -222,7 +223,7 @@ func (r *Repository) ListTriggerRules(ctx context.Context, workspaceID string) (
 	for rows.Next() {
 		var tr TriggerRule
 		var targetsRaw string
-		if err := rows.Scan(&tr.ID, &tr.WorkspaceID, &tr.Name, &tr.SourceType, &tr.HMACSecret, &tr.ZoneID, &targetsRaw, &tr.MediaID, &tr.MediaType, &tr.URL, &tr.DurationSec, &tr.Priority, &tr.Enabled, &tr.CreatedAt); err != nil {
+		if err := rows.Scan(&tr.ID, &tr.WorkspaceID, &tr.Name, &tr.SourceType, &tr.HMACSecret, &tr.ZoneID, &targetsRaw, &tr.MediaID, &tr.MediaType, &tr.URL, &tr.ConditionExpr, &tr.DurationSec, &tr.Priority, &tr.Enabled, &tr.CreatedAt); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(targetsRaw), &tr.TargetDeviceIDs)
@@ -235,9 +236,9 @@ func (r *Repository) GetTriggerRule(ctx context.Context, id string) (*TriggerRul
 	var tr TriggerRule
 	var targetsRaw string
 	err := r.db.QueryRow(ctx, `
-		SELECT id, workspace_id, name, source_type, hmac_secret, zone_id, target_device_ids_json, media_id, media_type, url, duration_sec, priority, enabled, created_at
+		SELECT id, workspace_id, name, source_type, hmac_secret, zone_id, target_device_ids_json, media_id, media_type, url, condition_expr, duration_sec, priority, enabled, created_at
 		FROM trigger_rules WHERE id = ?`, id).
-		Scan(&tr.ID, &tr.WorkspaceID, &tr.Name, &tr.SourceType, &tr.HMACSecret, &tr.ZoneID, &targetsRaw, &tr.MediaID, &tr.MediaType, &tr.URL, &tr.DurationSec, &tr.Priority, &tr.Enabled, &tr.CreatedAt)
+		Scan(&tr.ID, &tr.WorkspaceID, &tr.Name, &tr.SourceType, &tr.HMACSecret, &tr.ZoneID, &targetsRaw, &tr.MediaID, &tr.MediaType, &tr.URL, &tr.ConditionExpr, &tr.DurationSec, &tr.Priority, &tr.Enabled, &tr.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

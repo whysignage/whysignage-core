@@ -43,9 +43,10 @@ export const TriggersIntegrationsView: React.FC = () => {
     pause_outside_window: false,
   });
 
-  const [trgSourceType, setTrgSourceType] = useState<'webhook' | 'mqtt' | 'hid' | 'ical' | 'cap'>('webhook');
+  const [trgSourceType, setTrgSourceType] = useState<'webhook' | 'mqtt' | 'hid' | 'ical' | 'cap' | 'json' | 'rss' | 'weather'>('webhook');
   const [trgName, setTrgName] = useState('n8n Flash Promo');
   const [trgUrl, setTrgUrl] = useState('https://promo.example.local');
+  const [trgConditionExpr, setTrgConditionExpr] = useState('');
   const [trgZoneId, setTrgZoneId] = useState('main');
   const [trgMediaType, setTrgMediaType] = useState<'web' | 'image' | 'video' | 'emergency'>('web');
   const [trgDurationSec, setTrgDurationSec] = useState(60);
@@ -91,6 +92,7 @@ export const TriggersIntegrationsView: React.FC = () => {
       zone_id: trgZoneId.trim() || 'main',
       media_type: trgMediaType,
       url: trgUrl,
+      condition_expr: trgConditionExpr.trim() || undefined,
       duration_sec: Math.max(5, Number(trgDurationSec) || 60),
     });
     setFeedback(`Regola trigger "${trgName}" (${trgSourceType.toUpperCase()}) creata.`);
@@ -223,6 +225,9 @@ export const TriggersIntegrationsView: React.FC = () => {
                 <option value="hid">HID Barcode / RFID</option>
                 <option value="ical">CalDAV / iCal Feed</option>
                 <option value="cap">Feed CAP 1.2 Remoto</option>
+                <option value="json">Feed JSON / API</option>
+                <option value="rss">Feed RSS / XML</option>
+                <option value="weather">Soglia Meteo (JSON)</option>
               </select>
               <input
                 value={trgName}
@@ -242,11 +247,22 @@ export const TriggersIntegrationsView: React.FC = () => {
                 placeholder={
                   trgSourceType === 'ical' || trgSourceType === 'cap'
                     ? 'URL feed (.ics / CAP XML)'
+                    : trgSourceType === 'json' || trgSourceType === 'rss' || trgSourceType === 'weather'
+                    ? 'URL feed JSON / RSS / Open-Meteo'
                     : 'URL destinazione'
                 }
                 className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm text-white"
               />
             </div>
+            {(trgSourceType === 'json' || trgSourceType === 'rss' || trgSourceType === 'weather') && (
+              <input
+                aria-label="Condizione Trigger Feed"
+                value={trgConditionExpr}
+                onChange={(e) => setTrgConditionExpr(e.target.value)}
+                placeholder="Condizione (es. current.temperature_2m > 30 o title contains allerta)"
+                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono"
+              />
+            )}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <input
                 aria-label="Zona Target Trigger"
@@ -295,6 +311,11 @@ export const TriggersIntegrationsView: React.FC = () => {
                         <span className="rounded-full bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[10px] font-semibold uppercase text-amber-300">
                           {t.source_type}
                         </span>
+                        {t.condition_expr && (
+                          <span className="rounded-full bg-sky-500/15 border border-sky-500/30 px-2 py-0.5 text-[10px] font-mono text-sky-300">
+                            if: {t.condition_expr}
+                          </span>
+                        )}
                         <span className="text-[11px] text-slate-400">
                           zona: {t.zone_id} · {t.media_type} · {t.duration_sec}s
                         </span>

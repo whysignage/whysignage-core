@@ -1302,6 +1302,27 @@ func findModifiedApprovalProtectedZone(prevZones, nextZones []protocol.ZoneSpec)
 	return nil
 }
 
+func (s *Server) computeZoneRequiredApprovals(ctx context.Context, workspaceID string, z protocol.ZoneSpec) int {
+	switch z.ApprovalPolicy {
+	case "quorum":
+		if z.ApprovalQuorum >= 2 {
+			return z.ApprovalQuorum
+		}
+		return 2
+	case "unanimous":
+		if len(z.ApproverRoleIDs) > 0 {
+			return len(z.ApproverRoleIDs)
+		}
+		reqApprovals := 2
+		if roles, err := s.repo.ListRoles(ctx, workspaceID); err == nil && len(roles) > reqApprovals {
+			reqApprovals = len(roles)
+		}
+		return reqApprovals
+	default:
+		return 1
+	}
+}
+
 func (s *Server) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	id := r.PathValue("id")
@@ -1311,9 +1332,10 @@ func (s *Server) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	isAdmin := s.isAdminUser(r, claims)
+	userRoleID := s.resolveUserRoleID(r.Context(), claims)
 	prev, prevErr := s.repo.GetTemplate(r.Context(), id)
 	if prevErr == nil {
-		if err := rbac.ValidateZoneOwnership(claims.RoleID, isAdmin, prev.Zones, t.Zones); err != nil {
+		if err := rbac.ValidateZoneOwnership(userRoleID, isAdmin, prev.Zones, t.Zones); err != nil {
 			writeError(w, http.StatusForbidden, err.Error())
 			return
 		}
@@ -1328,20 +1350,7 @@ func (s *Server) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 	}
 	if prevErr == nil && !isAdmin {
 		if protected := findModifiedApprovalProtectedZone(prev.Zones, t.Zones); protected != nil {
-			reqApprovals := 1
-			switch protected.ApprovalPolicy {
-			case "quorum":
-				if protected.ApprovalQuorum >= 2 {
-					reqApprovals = protected.ApprovalQuorum
-				} else {
-					reqApprovals = 2
-				}
-			case "unanimous":
-				reqApprovals = 2
-				if roles, rErr := s.repo.ListRoles(r.Context(), claims.WorkspaceID); rErr == nil && len(roles) > reqApprovals {
-					reqApprovals = len(roles)
-				}
-			}
+			reqApprovals := s.computeZoneRequiredApprovals(r.Context(), claims.WorkspaceID, *protected)
 			payloadRaw, _ := json.Marshal(t)
 			ar := &db.ApprovalRequest{
 				WorkspaceID:       claims.WorkspaceID,
@@ -1491,6 +1500,70 @@ func (s *Server) handleUpdatePlaylist(w http.ResponseWriter, r *http.Request) {
 	if p.EpochAnchorMs <= 0 {
 		p.EpochAnchorMs = 1767225600000
 	}
+
+	prev, prevErr := s.repo.GetPlaylist(r.Context(), id)
+	isAdmin := s.isAdminUser(r, claims)
+	if !isAdmin {
+		userRoleID := s.resolveUserRoleID(r.Context(), claims)
+		if tpls, err := s.repo.ListTemplates(r.Context(), claims.WorkspaceID); err == nil {
+			var approvalZone *protocol.ZoneSpec
+			for _, tpl := range tpls {
+				for i := range tpl.Zones {
+					z := tpl.Zones[i]
+					if z.PlaylistID != id {
+						continue
+					}
+					if z.OwnerRoleID != "" && z.OwnerRoleID != userRoleID {
+						writeError(w, http.StatusForbidden, fmt.Sprintf("playlist is used by zone %q owned by role %q", z.Name, z.OwnerRoleID))
+						return
+					}
+					if approvalZone == nil && z.ApprovalPolicy != "" && z.ApprovalPolicy != "none" {
+						copyZone := z
+						approvalZone = &copyZone
+					}
+				}
+			}
+			if approvalZone != nil {
+				reqApprovals := s.computeZoneRequiredApprovals(r.Context(), claims.WorkspaceID, *approvalZone)
+				payloadRaw, _ := json.Marshal(p)
+				ar := &db.ApprovalRequest{
+					WorkspaceID:       claims.WorkspaceID,
+					ResourceType:      "playlist",
+					ResourceID:        p.ID,
+					ZoneID:            approvalZone.ID,
+					SubmittedBy:       claims.UserID,
+					Status:            "pending_approval",
+					Policy:            approvalZone.ApprovalPolicy,
+					RequiredApprovals: reqApprovals,
+					PayloadJSON:       string(payloadRaw),
+					Reviews:           []db.ApprovalReview{},
+				}
+				if err := s.repo.CreateApprovalRequest(r.Context(), ar); err != nil {
+					writeError(w, http.StatusInternalServerError, err.Error())
+					return
+				}
+				s.hub.BroadcastDashboard("approval_created", ar)
+				s.dispatchNotifications(claims.WorkspaceID, "approval", map[string]any{
+					"request_id":    ar.ID,
+					"resource_type": ar.ResourceType,
+					"resource_id":   ar.ResourceID,
+					"zone_id":       ar.ZoneID,
+					"status":        ar.Status,
+				})
+				var existing any = prev
+				if prevErr != nil {
+					existing = nil
+				}
+				writeJSON(w, http.StatusAccepted, map[string]any{
+					"status":           "pending_approval",
+					"approval_request": ar,
+					"playlist":         existing,
+				})
+				return
+			}
+		}
+	}
+
 	if err := s.repo.SavePlaylist(r.Context(), &p); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

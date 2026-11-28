@@ -52,6 +52,7 @@ export const WayfinderEditorView: React.FC = () => {
   const [fromNodeId, setFromNodeId] = useState<string>('kiosk');
   const [toPoiId, setToPoiId] = useState<string>('');
   const [accessibleOnly, setAccessibleOnly] = useState<boolean>(false);
+  const [simLocale, setSimLocale] = useState<'it' | 'en' | 'fr' | 'de' | 'es' | 'ar' | 'he'>('it');
   const [route, setRoute] = useState<WayfinderRouteResult | null>(null);
   const [buildingName, setBuildingName] = useState<string>('Campus Edificio A');
   const [statusMsg, setStatusMsg] = useState<string>('');
@@ -131,7 +132,7 @@ export const WayfinderEditorView: React.FC = () => {
         from_node_id: fromNodeId,
         to_poi_id: toPoiId,
         accessible_only: accessibleOnly,
-        locale: 'it',
+        locale: simLocale,
       });
       setRoute(res);
     } catch (err) {
@@ -731,9 +732,35 @@ export const WayfinderEditorView: React.FC = () => {
                       onChange={(e) => setPoiLocaleName('ar', e.target.value)}
                       className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-white"
                     />
+                    <input
+                      aria-label="POI Nome Ebraico"
+                      dir="rtl"
+                      placeholder="Nome HE (es. מודיעין)"
+                      value={activePoi.i18n_names?.he ?? ''}
+                      onChange={(e) => setPoiLocaleName('he', e.target.value)}
+                      className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-white"
+                    />
                   </div>
                 );
               })()}
+
+              <label className="block">
+                <span className="text-slate-400 text-xs">Lingua Istruzioni Percorso</span>
+                <select
+                  aria-label="Lingua Simulazione Percorso"
+                  value={simLocale}
+                  onChange={(e) => setSimLocale(e.target.value as typeof simLocale)}
+                  className="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-white"
+                >
+                  <option value="it">Italiano (IT)</option>
+                  <option value="en">English (EN)</option>
+                  <option value="fr">Français (FR)</option>
+                  <option value="de">Deutsch (DE)</option>
+                  <option value="es">Español (ES)</option>
+                  <option value="ar">العربية (AR - RTL)</option>
+                  <option value="he">עברית (HE - RTL)</option>
+                </select>
+              </label>
 
               <label className="flex items-center gap-2 text-slate-300 cursor-pointer">
                 <input
@@ -753,7 +780,7 @@ export const WayfinderEditorView: React.FC = () => {
 
               {current && (
                 <a
-                  href={`/wayfinder/pwa/${encodeURIComponent(current.id)}`}
+                  href={`/wayfinder/pwa/${encodeURIComponent(current.id)}?locale=${simLocale}`}
                   target="_blank"
                   rel="noreferrer"
                   className="flex items-center justify-center gap-1.5 w-full bg-slate-800 hover:bg-slate-700 text-slate-200 py-2 rounded-lg text-xs"
@@ -764,7 +791,10 @@ export const WayfinderEditorView: React.FC = () => {
             </div>
 
             {route && (
-              <div className="pt-3 border-t border-slate-800 space-y-2 text-xs">
+              <div
+                dir={simLocale === 'ar' || simLocale === 'he' ? 'rtl' : 'ltr'}
+                className="pt-3 border-t border-slate-800 space-y-2 text-xs"
+              >
                 <div className="font-semibold text-sky-300">
                   Distanza: {route.total_distance_m}m (~{route.estimated_walk_sec}s) · Piani: {route.floors_traversed.join(' -> ')}
                 </div>

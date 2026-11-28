@@ -589,6 +589,7 @@ const AppInner: React.FC = () => {
               devices={devices}
               groups={groups}
               roles={roles}
+              currentUser={currentUser}
               media={media}
               dataSources={dataSources}
               wayfinderBuildings={wayfinderBuildings}

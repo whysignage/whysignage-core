@@ -386,6 +386,34 @@ func (s *Server) handleGetApproval(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, ar)
 }
 
+func (s *Server) resolveApprovalZoneApproverRoles(ctx context.Context, ar *db.ApprovalRequest) []string {
+	if ar == nil || ar.ZoneID == "" {
+		return nil
+	}
+	if ar.ResourceType == "template" {
+		if tpl, err := s.repo.GetTemplate(ctx, ar.ResourceID); err == nil {
+			for _, z := range tpl.Zones {
+				if z.ID == ar.ZoneID && len(z.ApproverRoleIDs) > 0 {
+					return z.ApproverRoleIDs
+				}
+			}
+		}
+		return nil
+	}
+	if ar.ResourceType == "playlist" {
+		if tpls, err := s.repo.ListTemplates(ctx, ar.WorkspaceID); err == nil {
+			for _, tpl := range tpls {
+				for _, z := range tpl.Zones {
+					if z.ID == ar.ZoneID && z.PlaylistID == ar.ResourceID && len(z.ApproverRoleIDs) > 0 {
+						return z.ApproverRoleIDs
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func (s *Server) handleReviewApproval(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	id := r.PathValue("id")
@@ -397,6 +425,16 @@ func (s *Server) handleReviewApproval(w http.ResponseWriter, r *http.Request) {
 	if ar.Status != "pending_approval" {
 		writeError(w, http.StatusConflict, "approval request already finalized: "+ar.Status)
 		return
+	}
+	if !s.isAdminUser(r, claims) {
+		approverRoles := s.resolveApprovalZoneApproverRoles(r.Context(), ar)
+		if len(approverRoles) > 0 {
+			userRoleID := s.resolveUserRoleID(r.Context(), claims)
+			if !containsStr(approverRoles, userRoleID) {
+				writeError(w, http.StatusForbidden, "reviewer role is not designated as approver for this zone")
+				return
+			}
+		}
 	}
 	var req struct {
 		Decision string `json:"decision"`

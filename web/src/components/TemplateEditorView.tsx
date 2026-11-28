@@ -35,6 +35,7 @@ import type {
   PlaylistItemSpec,
   Role,
   Template,
+  User,
   WayfinderBuildingRecord,
   WidgetLayout,
   ZoneSpec,
@@ -50,6 +51,7 @@ interface TemplateEditorViewProps {
   devices: Device[];
   groups?: DeviceGroup[];
   roles?: Role[];
+  currentUser?: User | null;
   media?: MediaAsset[];
   dataSources?: DataBoundSourceRecord[];
   wayfinderBuildings?: WayfinderBuildingRecord[];
@@ -122,6 +124,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
   devices,
   groups = [],
   roles = [],
+  currentUser = null,
   media = [],
   dataSources = [],
   wayfinderBuildings = [],
@@ -197,6 +200,21 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
   };
 
   const selectedZone = zones.find((z) => z.id === selectedZoneId) || null;
+  const currentUserRoleId = useMemo(() => {
+    if (!currentUser) return '';
+    if (currentUser.role_id) return currentUser.role_id;
+    const bySlug = roles.find((r) => r.slug === currentUser.role);
+    return bySlug?.id || '';
+  }, [currentUser, roles]);
+  const isZoneLockedByOwner = (z: ZoneSpec) =>
+    Boolean(
+      currentUser &&
+        currentUser.role !== 'super_admin' &&
+        currentUser.role !== 'admin' &&
+        z.owner_role_id &&
+        currentUserRoleId !== z.owner_role_id
+    );
+  const selectedZoneLocked = selectedZone ? isZoneLockedByOwner(selectedZone) : false;
   const approvedDevices = useMemo(
     () => devices.filter((d) => d.pairing_status === 'approved'),
     [devices]
@@ -214,7 +232,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
         else undo();
         return;
       }
-      if (!selectedZone) return;
+      if (!selectedZone || selectedZoneLocked) return;
       const step = e.shiftKey ? 0.05 : 0.01;
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
@@ -240,15 +258,16 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
   });
 
   const updateSelected = (patch: Partial<ZoneSpec>) => {
-    if (!selectedZone) return;
+    if (!selectedZone || selectedZoneLocked) return;
     commitZones(zones.map((z) => (z.id === selectedZone.id ? { ...z, ...patch } : z)));
   };
 
   const assignPlaylistToZone = (zoneId: string, playlistId: string) => {
+    const targetZone = zones.find((z) => z.id === zoneId);
+    if (targetZone && isZoneLockedByOwner(targetZone)) return;
     const pl = playlists.find((p) => p.id === playlistId);
     commitZones(zones.map((z) => (z.id === zoneId ? { ...z, playlist_id: playlistId } : z)));
     if (pl) {
-      const targetZone = zones.find((z) => z.id === zoneId);
       onNotify(`Playlist "${pl.name}" assegnata a "${targetZone?.name || zoneId}"`);
     }
   };
@@ -383,7 +402,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
       policy === 'quorum'
         ? Math.max(2, gated?.approval_quorum || 2)
         : policy === 'unanimous'
-        ? Math.max(2, roles.length)
+        ? gated?.approver_role_ids?.length || Math.max(2, roles.length)
         : 1;
     await api.createApproval({
       resource_type: 'template',
@@ -799,7 +818,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
               <Layers className="w-4 h-4 text-indigo-400" />
               Ispettore Zona
             </h3>
-            {selectedZone && zones.length > 1 && (
+            {selectedZone && zones.length > 1 && !selectedZoneLocked && (
               <button
                 type="button"
                 aria-label="Elimina zona selezionata"
@@ -817,6 +836,12 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
 
           {selectedZone ? (
             <div className="space-y-3 text-xs">
+              {selectedZoneLocked && (
+                <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] font-medium text-amber-300 flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                  <span>Zona di proprietà di un altro ruolo (sola lettura)</span>
+                </div>
+              )}
               <div>
                 <label className="block text-slate-400 mb-1">Nome Zona</label>
                 <input
@@ -1348,6 +1373,44 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                     />
                   </div>
                 )}
+
+                {selectedZone.approval_policy &&
+                  selectedZone.approval_policy !== 'none' &&
+                  roles.length > 0 && (
+                    <div>
+                      <label className="block text-slate-400 mb-1">
+                        Ruoli Revisori Designati
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {roles.map((r) => {
+                          const list = selectedZone.approver_role_ids || [];
+                          const active = list.includes(r.id);
+                          return (
+                            <button
+                              key={r.id}
+                              type="button"
+                              aria-label={`Revisore ${r.name}`}
+                              aria-pressed={active}
+                              onClick={() =>
+                                updateSelected({
+                                  approver_role_ids: active
+                                    ? list.filter((x) => x !== r.id)
+                                    : [...list, r.id],
+                                })
+                              }
+                              className={`rounded px-2 py-0.5 text-[10px] font-medium border ${
+                                active
+                                  ? 'bg-emerald-600/20 text-emerald-300 border-emerald-500/40'
+                                  : 'bg-slate-950 text-slate-400 border-slate-800'
+                              }`}
+                            >
+                              {r.name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
 
                 <div>
                   <label className="block text-slate-400 mb-1">Template di Ritorno (Inattività)</label>

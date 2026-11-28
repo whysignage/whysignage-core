@@ -1,0 +1,1 @@
+ALTER TABLE trigger_rules ADD COLUMN IF NOT EXISTS condition_expr TEXT NOT NULL DEFAULT '';
