@@ -114,26 +114,8 @@ func (r *Repository) ListTenantWorkspaces(ctx context.Context) ([]TenantSummary,
 }
 
 func (r *Repository) GetWorkspaceByID(ctx context.Context, id string) (*Workspace, error) {
-	row := r.db.QueryRow(ctx, `
-		SELECT id, name, server_id, ui_mode, default_locale,
-		       server_pub_ed25519, server_priv_ed25519, server_pub_x25519, server_priv_x25519,
-		       COALESCE(pairing_window_until, ''), max_pending_devices,
-		       COALESCE(kiosk_unlock_password_hash, ''), COALESCE(map_tile_url, ''), COALESCE(retention_days, 30), created_at
-		FROM workspaces WHERE id = ?`, id)
-	var ws Workspace
-	err := row.Scan(
-		&ws.ID, &ws.Name, &ws.ServerID, &ws.UIMode, &ws.DefaultLocale,
-		&ws.ServerPubEd25519, &ws.ServerPrivEd25519, &ws.ServerPubX25519, &ws.ServerPrivX25519,
-		&ws.PairingWindowUntil, &ws.MaxPendingDevices, &ws.KioskUnlockPasswordHash, &ws.MapTileURL, &ws.RetentionDays, &ws.CreatedAt,
-	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	ws.KioskPasswordSet = ws.KioskUnlockPasswordHash != ""
-	if ws.RetentionDays <= 0 {
-		ws.RetentionDays = 30
-	}
-	return &ws, err
+	row := r.db.QueryRow(ctx, `SELECT `+workspaceSelectCols+` FROM workspaces WHERE id = ?`, id)
+	return scanWorkspace(row)
 }
 
 func (r *Repository) GetWorkspaceByServerID(ctx context.Context, serverID string) (*Workspace, error) {
@@ -141,26 +123,8 @@ func (r *Repository) GetWorkspaceByServerID(ctx context.Context, serverID string
 	if clean == "" {
 		return nil, ErrNotFound
 	}
-	row := r.db.QueryRow(ctx, `
-		SELECT id, name, server_id, ui_mode, default_locale,
-		       server_pub_ed25519, server_priv_ed25519, server_pub_x25519, server_priv_x25519,
-		       COALESCE(pairing_window_until, ''), max_pending_devices,
-		       COALESCE(kiosk_unlock_password_hash, ''), COALESCE(map_tile_url, ''), COALESCE(retention_days, 30), created_at
-		FROM workspaces WHERE LOWER(server_id) = LOWER(?) LIMIT 1`, clean)
-	var ws Workspace
-	err := row.Scan(
-		&ws.ID, &ws.Name, &ws.ServerID, &ws.UIMode, &ws.DefaultLocale,
-		&ws.ServerPubEd25519, &ws.ServerPrivEd25519, &ws.ServerPubX25519, &ws.ServerPrivX25519,
-		&ws.PairingWindowUntil, &ws.MaxPendingDevices, &ws.KioskUnlockPasswordHash, &ws.MapTileURL, &ws.RetentionDays, &ws.CreatedAt,
-	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	ws.KioskPasswordSet = ws.KioskUnlockPasswordHash != ""
-	if ws.RetentionDays <= 0 {
-		ws.RetentionDays = 30
-	}
-	return &ws, err
+	row := r.db.QueryRow(ctx, `SELECT `+workspaceSelectCols+` FROM workspaces WHERE LOWER(server_id) = LOWER(?) LIMIT 1`, clean)
+	return scanWorkspace(row)
 }
 
 func (r *Repository) CountUsersByWorkspace(ctx context.Context, workspaceID string) (int, error) {

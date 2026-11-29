@@ -128,7 +128,8 @@ func (s *Server) withCORS(next http.Handler) http.Handler {
 			}
 		}
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Device-ID, X-Device-Timestamp, X-Device-Signature, X-WhySignage-Timestamp, X-WhySignage-Nonce, X-WhySignage-Signature, X-WhySignage-API-Key")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Device-ID, X-Device-Timestamp, X-Device-Signature, X-WhySignage-Timestamp, X-WhySignage-Nonce, X-WhySignage-Signature, X-WhySignage-API-Key, Mcp-Session-Id, MCP-Protocol-Version, X-Agent-Timestamp, X-Agent-Nonce, X-Agent-Signature, X-WhySignage-Agent-Token")
+		w.Header().Set("Access-Control-Expose-Headers", "Mcp-Session-Id, MCP-Protocol-Version")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return

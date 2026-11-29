@@ -561,6 +561,9 @@ func (s *Server) handleReviewApproval(w http.ResponseWriter, r *http.Request) {
 
 	if req.Decision == "rejected" {
 		_ = s.repo.UpdateApprovalStatus(r.Context(), ar.ID, "rejected")
+		if ar.ResourceType == "agent_changeset" {
+			s.rejectApprovedAgentChangeSet(r.Context(), ar)
+		}
 	} else if approvedCount >= ar.RequiredApprovals {
 		_ = s.repo.UpdateApprovalStatus(r.Context(), ar.ID, "approved")
 		s.applyApprovedPayload(r.Context(), updated)
@@ -655,6 +658,8 @@ func (s *Server) applyApprovedPayload(ctx context.Context, ar *db.ApprovalReques
 				"device_ids":  updated,
 			})
 		}
+	case "agent_changeset":
+		s.executeApprovedAgentChangeSet(ctx, ar)
 	}
 }
 

@@ -53,6 +53,7 @@ type Server struct {
 	onTenantCreated   func(*db.Workspace)
 	logger            *slog.Logger
 	upgrader          websocket.Upgrader
+	agentRuntime      *agenticRuntime
 }
 
 // NewServer constructs an API Server instance.
@@ -79,6 +80,7 @@ func NewServer(repo *db.Repository, cas storage.CASStore, jwtSecret []byte, logg
 		upgrader: websocket.Upgrader{
 			CheckOrigin: func(r *http.Request) bool { return true },
 		},
+		agentRuntime: newAgenticRuntime(),
 	}
 	s.hub.SetOnTamperAlert(func(workspaceID, deviceID, deviceName string, alert protocol.TamperAlertPayload) {
 		s.dispatchNotifications(workspaceID, "tamper", map[string]any{
@@ -210,6 +212,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerV15Routes(mux)
 	s.registerV222Routes(mux)
 	s.registerV223Routes(mux)
+	s.registerV227AgenticRoutes(mux)
 
 	// Authenticated Device endpoints
 	mux.HandleFunc("GET /api/v1/device/manifest", s.requireDevice(false, s.handleDeviceManifest))

@@ -63,6 +63,7 @@ type Workspace struct {
 	KioskPasswordSet        bool   `json:"kiosk_password_set"`
 	MapTileURL              string `json:"map_tile_url,omitempty"`
 	RetentionDays           int    `json:"retention_days"`
+	AgentsFrozen            bool   `json:"agents_frozen"`
 	CreatedAt               string `json:"created_at"`
 }
 
@@ -272,27 +273,46 @@ func (r *Repository) EnsureDefaultWorkspace(ctx context.Context) (*Workspace, er
 	return ws, nil
 }
 
-func (r *Repository) GetDefaultWorkspace(ctx context.Context) (*Workspace, error) {
-	row := r.db.QueryRow(ctx, `
-		SELECT id, name, server_id, ui_mode, default_locale,
+const workspaceSelectCols = `id, name, server_id, ui_mode, default_locale,
 		       server_pub_ed25519, server_priv_ed25519, server_pub_x25519, server_priv_x25519,
 		       COALESCE(pairing_window_until, ''), max_pending_devices,
-		       COALESCE(kiosk_unlock_password_hash, ''), COALESCE(map_tile_url, ''), COALESCE(retention_days, 30), created_at
-		FROM workspaces ORDER BY created_at ASC LIMIT 1`)
+		       COALESCE(kiosk_unlock_password_hash, ''), COALESCE(map_tile_url, ''), COALESCE(retention_days, 30), COALESCE(agents_frozen, 0), created_at`
+
+func scanWorkspace(sc interface{ Scan(...any) error }) (*Workspace, error) {
 	var ws Workspace
-	err := row.Scan(
+	var frozen flexBool
+	err := sc.Scan(
 		&ws.ID, &ws.Name, &ws.ServerID, &ws.UIMode, &ws.DefaultLocale,
 		&ws.ServerPubEd25519, &ws.ServerPrivEd25519, &ws.ServerPubX25519, &ws.ServerPrivX25519,
-		&ws.PairingWindowUntil, &ws.MaxPendingDevices, &ws.KioskUnlockPasswordHash, &ws.MapTileURL, &ws.RetentionDays, &ws.CreatedAt,
+		&ws.PairingWindowUntil, &ws.MaxPendingDevices, &ws.KioskUnlockPasswordHash, &ws.MapTileURL, &ws.RetentionDays, &frozen, &ws.CreatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
+	if err != nil {
+		return nil, err
+	}
+	ws.AgentsFrozen = frozen.val
 	ws.KioskPasswordSet = ws.KioskUnlockPasswordHash != ""
 	if ws.RetentionDays <= 0 {
 		ws.RetentionDays = 30
 	}
-	return &ws, err
+	return &ws, nil
+}
+
+func (r *Repository) GetDefaultWorkspace(ctx context.Context) (*Workspace, error) {
+	row := r.db.QueryRow(ctx, `SELECT `+workspaceSelectCols+` FROM workspaces ORDER BY created_at ASC LIMIT 1`)
+	return scanWorkspace(row)
+}
+
+// SetWorkspaceAgentsFrozen toggles the global emergency kill-switch blocking all MCP/A2A agent calls in a workspace.
+func (r *Repository) SetWorkspaceAgentsFrozen(ctx context.Context, id string, frozen bool) error {
+	val := 0
+	if frozen {
+		val = 1
+	}
+	_, err := r.db.Exec(ctx, `UPDATE workspaces SET agents_frozen = ? WHERE id = ?`, val, id)
+	return err
 }
 
 func (r *Repository) SetWorkspaceRetentionDays(ctx context.Context, id string, days int) error {

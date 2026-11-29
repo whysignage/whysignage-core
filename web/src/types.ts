@@ -11,6 +11,7 @@ export interface Workspace {
   kiosk_password_set?: boolean;
   map_tile_url?: string;
   retention_days?: number;
+  agents_frozen?: boolean;
   created_at: string;
 }
 
@@ -1039,4 +1040,117 @@ export interface DOOHBackfillSource {
   last_error?: string;
   created_at: string;
   updated_at: string;
+}
+
+export type AgentAutonomyMode = 'read_only' | 'approval_required' | 'autonomous_guarded';
+
+export interface AgentIdentity {
+  id: string;
+  workspace_id: string;
+  name: string;
+  description?: string;
+  token_prefix: string;
+  require_signature: boolean;
+  has_signing_secret: boolean;
+  scopes: string[];
+  autonomy_mode: AgentAutonomyMode | string;
+  allowed_group_ids: string[];
+  allowed_tag_expr?: string;
+  max_affected_devices: number;
+  rate_limit_rpm: number;
+  daily_mutation_quota: number;
+  expires_at?: string;
+  revoked_at?: string;
+  last_used_at?: string;
+  created_by?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentOperation {
+  type: string;
+  params: Record<string, unknown>;
+}
+
+export interface AgentOperationDiff {
+  index: number;
+  type: string;
+  resource_type: string;
+  resource_id?: string;
+  action: 'create' | 'update' | 'delete' | string;
+  summary: string;
+}
+
+export interface AgentSimulation {
+  valid: boolean;
+  plan_hash: string;
+  errors?: string[];
+  warnings?: string[];
+  conflicts?: string[];
+  affected_device_ids: string[];
+  affected_devices: number;
+  affected_group_ids: string[];
+  estimated_manifest_pushes: number;
+  blast_radius_ok: boolean;
+  blast_radius_reason?: string;
+  policy_requires_approval: boolean;
+  requires_publish_scope: boolean;
+  diffs: AgentOperationDiff[];
+  simulated_at: string;
+}
+
+export interface AgentChangeSet {
+  id: string;
+  workspace_id: string;
+  agent_id: string;
+  agent_name: string;
+  protocol: string;
+  idempotency_key?: string;
+  title: string;
+  rationale?: string;
+  operations: AgentOperation[];
+  plan_hash: string;
+  simulation_json?: string;
+  simulation?: AgentSimulation;
+  status: 'staged' | 'pending_approval' | 'committed' | 'rejected' | 'rolled_back' | 'failed' | string;
+  approval_request_id?: string;
+  affected_devices: number;
+  committed_at?: string;
+  rolled_back_at?: string;
+  error_message?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentActionLog {
+  id: string;
+  workspace_id: string;
+  agent_id?: string;
+  agent_name?: string;
+  session_id?: string;
+  protocol: string;
+  method: string;
+  changeset_id?: string;
+  decision: string;
+  reason?: string;
+  affected_devices: number;
+  duration_ms: number;
+  created_at: string;
+}
+
+export interface AgentsOverviewResponse {
+  agents: AgentIdentity[];
+  agents_frozen: boolean;
+  endpoints: {
+    mcp_url: string;
+    a2a_url: string;
+    agent_card_url: string;
+    oauth_metadata_url: string;
+  };
+}
+
+export interface CreateAgentResponse {
+  agent: AgentIdentity;
+  token: string;
+  signing_secret?: string;
 }

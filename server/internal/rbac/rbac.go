@@ -27,6 +27,7 @@ const (
 	PermAnalyticsRead   = "analytics.read"
 	PermUsersManage     = "users.manage"
 	PermWorkspaceManage = "workspace.manage"
+	PermAgentsManage    = "agents.manage"
 )
 
 // AllPermissions returns all assignable granular permissions in stable order.
@@ -50,6 +51,7 @@ func AllPermissions() []string {
 		PermAnalyticsRead,
 		PermUsersManage,
 		PermWorkspaceManage,
+		PermAgentsManage,
 	}
 }
 
@@ -81,7 +83,7 @@ func DefaultRoles() []RoleSeed {
 				PermTemplatesRead, PermTemplatesWrite,
 				PermPlaylistsRead, PermPlaylistsWrite,
 				PermApprovalsReview, PermPluginsManage, PermOTAManage,
-				PermAnalyticsRead, PermUsersManage, PermWorkspaceManage,
+				PermAnalyticsRead, PermUsersManage, PermWorkspaceManage, PermAgentsManage,
 			},
 		},
 		{

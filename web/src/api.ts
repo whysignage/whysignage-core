@@ -1101,4 +1101,73 @@ export const api = {
       `/api/v1/dooh/backfill/${encodeURIComponent(id)}/fetch`,
       { method: 'POST', body: '{}' }
     ),
+
+  listAgents: () =>
+    request<import('./types').AgentsOverviewResponse>('/api/v1/agents'),
+  createAgent: (payload: {
+    name: string;
+    description?: string;
+    require_signature?: boolean;
+    scopes: string[];
+    autonomy_mode: string;
+    allowed_group_ids?: string[];
+    allowed_tag_expr?: string;
+    max_affected_devices?: number;
+    rate_limit_rpm?: number;
+    daily_mutation_quota?: number;
+    expires_at?: string;
+  }) =>
+    request<import('./types').CreateAgentResponse>('/api/v1/agents', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateAgent: (
+    id: string,
+    payload: {
+      name: string;
+      description?: string;
+      require_signature?: boolean;
+      scopes: string[];
+      autonomy_mode: string;
+      allowed_group_ids?: string[];
+      allowed_tag_expr?: string;
+      max_affected_devices?: number;
+      rate_limit_rpm?: number;
+      daily_mutation_quota?: number;
+      expires_at?: string;
+    }
+  ) =>
+    request<{ agent: import('./types').AgentIdentity; signing_secret?: string }>(
+      `/api/v1/agents/${encodeURIComponent(id)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    ),
+  rotateAgentToken: (id: string) =>
+    request<import('./types').CreateAgentResponse>(
+      `/api/v1/agents/${encodeURIComponent(id)}/rotate`,
+      { method: 'POST', body: '{}' }
+    ),
+  revokeAgent: (id: string) =>
+    request<import('./types').AgentIdentity>(
+      `/api/v1/agents/${encodeURIComponent(id)}/revoke`,
+      { method: 'POST', body: '{}' }
+    ),
+  deleteAgent: (id: string) =>
+    request<void>(`/api/v1/agents/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  freezeAgents: (frozen: boolean, revokeAll = false) =>
+    request<{ agents_frozen: boolean; revoked_all: boolean }>('/api/v1/agents/freeze', {
+      method: 'POST',
+      body: JSON.stringify({ frozen, revoke_all: revokeAll }),
+    }),
+  listAgentChangeSets: (limit = 50) =>
+    request<import('./types').AgentChangeSet[]>(`/api/v1/agents/changesets?limit=${limit}`),
+  rollbackAgentChangeSet: (id: string) =>
+    request<import('./types').AgentChangeSet>(
+      `/api/v1/agents/changesets/${encodeURIComponent(id)}/rollback`,
+      { method: 'POST', body: '{}' }
+    ),
+  listAgentActionLogs: (limit = 100) =>
+    request<import('./types').AgentActionLog[]>(`/api/v1/agents/logs?limit=${limit}`),
 };

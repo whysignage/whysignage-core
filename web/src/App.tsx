@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BarChart3,
+  Bot,
   Building2,
   Clock,
   Compass,
@@ -23,6 +24,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { api, getStoredToken, setStoredToken } from './api';
+import { AgentsView } from './components/AgentsView';
 import { AnalyticsOtaView } from './components/AnalyticsOtaView';
 import { AuthDashboardsView } from './components/AuthDashboardsView';
 import { AuthView } from './components/AuthView';
@@ -93,6 +95,7 @@ type Tab =
   | 'databound'
   | 'authweb'
   | 'dooh'
+  | 'agents'
   | 'enterprise';
 
 const AppInner: React.FC = () => {
@@ -135,6 +138,7 @@ const AppInner: React.FC = () => {
   const [liveFrames, setLiveFrames] = useState<Record<string, LiveFrameEvent>>({});
   const [liveDeviceLogs, setLiveDeviceLogs] = useState<Record<string, DeviceLogEntry[]>>({});
   const [transcodeRevision, setTranscodeRevision] = useState(0);
+  const [agentsRevision, setAgentsRevision] = useState(0);
 
   const [tab, setTab] = useState<Tab>('easy');
   const initializedTabRef = useRef(false);
@@ -435,6 +439,13 @@ const AppInner: React.FC = () => {
             scheduleSliceRefresh('approvals');
             return;
           }
+          if (msg.type === 'agents_updated' || msg.type === 'agent_changeset_updated') {
+            setAgentsRevision((prev) => prev + 1);
+            if (msg.type === 'agent_changeset_updated') {
+              scheduleSliceRefresh('all');
+            }
+            return;
+          }
           scheduleSliceRefresh('all');
         } catch {
           // Ignore malformed frame
@@ -648,6 +659,12 @@ const AppInner: React.FC = () => {
               icon: <Shield className="w-4 h-4" />,
               visible:
                 can('approvals.review') || can('users.manage') || can('workspace.manage'),
+            },
+            {
+              id: 'agents',
+              label: t('nav.agents'),
+              icon: <Bot className="w-4 h-4" />,
+              visible: can('agents.manage') || can('workspace.manage'),
             },
             {
               id: 'enterprise',
@@ -970,6 +987,14 @@ const AppInner: React.FC = () => {
               playlists={playlists}
               onNotify={notify}
               onRefresh={refreshAll}
+            />
+          )}
+          {effectiveTab === 'agents' && (
+            <AgentsView
+              groups={groups}
+              refreshSignal={agentsRevision}
+              onRefresh={refreshAll}
+              onNotify={notify}
             />
           )}
           {effectiveTab === 'enterprise' && (

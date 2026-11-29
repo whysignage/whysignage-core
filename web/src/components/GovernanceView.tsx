@@ -200,7 +200,48 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
                         template_name?: string;
                         group_name?: string;
                         device_ids?: string[];
+                        changeset_id?: string;
+                        agent_name?: string;
+                        title?: string;
+                        rationale?: string;
+                        affected_count?: number;
+                        simulation?: {
+                          blast_radius_ok?: boolean;
+                          diffs?: Array<{ index: number; action: string; summary: string }>;
+                          conflicts?: string[];
+                        };
                       };
+                      if (ar.resource_type === 'agent_changeset') {
+                        const diffs = parsed.simulation?.diffs || [];
+                        return (
+                          <div className="rounded-lg border border-slate-800 bg-[var(--ws-panel)] p-3 text-[11px] text-slate-300 space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="font-semibold text-white">
+                                AI Agent: {parsed.agent_name || ar.submitted_by} —{' '}
+                                {parsed.title || ar.resource_id}
+                              </div>
+                              <span className="rounded-full border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-200">
+                                {parsed.affected_count ?? 0} display impattati
+                              </span>
+                            </div>
+                            {parsed.rationale && (
+                              <div className="text-slate-400">{parsed.rationale}</div>
+                            )}
+                            {diffs.length > 0 && (
+                              <ul className="space-y-1 border-t border-slate-800 pt-2">
+                                {diffs.map((d) => (
+                                  <li key={d.index} className="flex items-center gap-2">
+                                    <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
+                                      {d.action}
+                                    </span>
+                                    <span>{d.summary}</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        );
+                      }
                       if (ar.resource_type === 'publish') {
                         return (
                           <div className="rounded-lg border border-slate-800 bg-[var(--ws-panel)] p-2.5 text-[11px] text-slate-300 space-y-1">
