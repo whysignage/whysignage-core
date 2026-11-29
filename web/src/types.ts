@@ -261,6 +261,8 @@ export interface InteractionAnalytics {
   avg_session_ms: number;
   by_zone: Record<string, number>;
   by_deeplink: Record<string, number>;
+  by_event_type?: Record<string, number>;
+  top_wayfinder_routes?: Record<string, number>;
   heatmap_grid?: {
     cols: number;
     rows: number;

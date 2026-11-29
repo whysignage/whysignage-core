@@ -19,11 +19,16 @@ func main() {
 	upstream := envOr("UPSTREAM_URL", "http://127.0.0.1:8080")
 	cacheDir := envOr("CACHE_DIR", "./data/edgecache")
 	maxRate, _ := strconv.ParseInt(envOr("EDGECACHE_MAX_RATE_BPS", "0"), 10, 64)
+	maxCacheMB, _ := strconv.ParseInt(envOr("EDGECACHE_MAX_CACHE_MB", "0"), 10, 64)
 
 	ec, err := proxy.New(cacheDir, upstream, maxRate)
 	if err != nil {
 		logger.Error("failed to initialize edge cache", "err", err)
 		os.Exit(1)
+	}
+	if maxCacheMB > 0 {
+		ec.SetMaxCacheBytes(maxCacheMB * 1024 * 1024)
+		logger.Info("edge-cache LRU disk budget configured", "max_cache_mb", maxCacheMB)
 	}
 
 	srv := &http.Server{

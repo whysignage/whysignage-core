@@ -532,6 +532,16 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({
                       {p.name} · <span className="uppercase text-amber-400">{p.kind}</span>
                     </div>
                     <div className="text-slate-400 font-mono">Endpoint: {endpoint}</div>
+                    {p.kind === 'saml' && (
+                      <a
+                        href={`/api/v1/auth/sso/saml/${p.id}/metadata`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-block mt-0.5 text-[11px] font-medium text-indigo-400 hover:underline"
+                      >
+                        SP Metadata XML
+                      </a>
+                    )}
                   </div>
                   <button
                     onClick={() => void api.deleteSsoProvider(p.id).then(loadAll)}

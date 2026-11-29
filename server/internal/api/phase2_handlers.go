@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -1478,11 +1479,30 @@ func (s *Server) handleInteractionAnalytics(w http.ResponseWriter, r *http.Reque
 
 	byZone := map[string]int{}
 	byDeeplink := map[string]int{}
+	byEventType := map[string]int{}
+	topWayfinderRoutes := map[string]int{}
 	var sessionTotal, sessionCount int64
 	for _, it := range items {
 		byZone[it.ZoneID]++
+		if it.EventType != "" {
+			byEventType[it.EventType]++
+		}
 		if it.DeeplinkURI != "" {
 			byDeeplink[it.DeeplinkURI]++
+		}
+		if it.EventType == "wayfinder_route" || strings.HasPrefix(it.DeeplinkURI, "whysignage://wayfinder/") {
+			routeLabel := strings.TrimSpace(it.ContentID)
+			if routeLabel == "" && it.DeeplinkURI != "" {
+				if parsed, parseErr := url.Parse(it.DeeplinkURI); parseErr == nil {
+					routeLabel = strings.TrimSpace(parsed.Query().Get("dest"))
+				}
+				if routeLabel == "" {
+					routeLabel = it.DeeplinkURI
+				}
+			}
+			if routeLabel != "" {
+				topWayfinderRoutes[routeLabel]++
+			}
 		}
 		if it.SessionDurationMs > 0 {
 			sessionTotal += it.SessionDurationMs
@@ -1513,11 +1533,13 @@ func (s *Server) handleInteractionAnalytics(w http.ResponseWriter, r *http.Reque
 		avgSessionMs = sessionTotal / sessionCount
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"total_events":   len(items),
-		"avg_session_ms": avgSessionMs,
-		"by_zone":        byZone,
-		"by_deeplink":    byDeeplink,
-		"recent_events":  items,
+		"total_events":         len(items),
+		"avg_session_ms":       avgSessionMs,
+		"by_zone":              byZone,
+		"by_deeplink":          byDeeplink,
+		"by_event_type":        byEventType,
+		"top_wayfinder_routes": topWayfinderRoutes,
+		"recent_events":        items,
 		"heatmap_grid": map[string]any{
 			"cols":           gridCols,
 			"rows":           gridRows,

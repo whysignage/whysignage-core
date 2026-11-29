@@ -218,9 +218,37 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
 
         <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-2.5">
           <h3 className="text-sm font-semibold text-white">Top Percorsi Wayfinder &amp; Deeplink</h3>
-          {Object.entries(interactions?.by_deeplink ?? {}).length === 0 ? (
+          {Object.entries(interactions?.top_wayfinder_routes ?? {}).length > 0 && (
+            <div data-testid="wayfinder-top-routes" className="space-y-1.5 pb-2 border-b border-slate-800/80">
+              <div className="text-[11px] font-medium text-sky-400">
+                Destinazioni Wayfinder più cercate
+              </div>
+              {(() => {
+                const entries = Object.entries(interactions?.top_wayfinder_routes ?? {})
+                  .sort((a, b) => b[1] - a[1])
+                  .slice(0, 8);
+                const maxRoute = Math.max(1, ...entries.map(([, c]) => c));
+                return entries.map(([routeLabel, count]) => (
+                  <div key={routeLabel} className="space-y-1 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-200 truncate">{routeLabel}</span>
+                      <span className="font-mono text-white shrink-0 ml-2">{count}</span>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-sky-500"
+                        style={{ width: `${Math.max(8, Math.round((count / maxRoute) * 100))}%` }}
+                      />
+                    </div>
+                  </div>
+                ));
+              })()}
+            </div>
+          )}
+          {Object.entries(interactions?.by_deeplink ?? {}).length === 0 &&
+          Object.entries(interactions?.top_wayfinder_routes ?? {}).length === 0 ? (
             <p className="text-xs text-slate-500">Nessun deeplink o rotta Wayfinder registrata.</p>
-          ) : (
+          ) : Object.entries(interactions?.by_deeplink ?? {}).length > 0 ? (
             <div className="space-y-1.5 text-xs">
               {Object.entries(interactions?.by_deeplink ?? {})
                 .sort((a, b) => b[1] - a[1])
@@ -235,7 +263,7 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
                   </div>
                 ))}
             </div>
-          )}
+          ) : null}
         </div>
       </div>
 

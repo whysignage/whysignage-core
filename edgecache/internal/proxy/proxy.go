@@ -2,15 +2,18 @@ package proxy
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -23,6 +26,7 @@ import (
 var (
 	blobRoutePattern    = regexp.MustCompile(`^/api/v1/(?:device/blobs/([a-fA-F0-9]{64})|media/([a-fA-F0-9]{64})/blob)$`)
 	contentRoutePattern = regexp.MustCompile(`^/api/v1/media/([^/]+)/content$`)
+	sha256HexPattern    = regexp.MustCompile(`^[a-f0-9]{64}$`)
 )
 
 // Stats summarizes LAN edge cache performance.
@@ -32,6 +36,14 @@ type Stats struct {
 	InflightDeduped int64 `json:"inflight_deduped"`
 	BytesServedHit  int64 `json:"bytes_served_hit"`
 	BytesUpstream   int64 `json:"bytes_upstream"`
+	CacheBytes      int64 `json:"cache_bytes"`
+	MaxCacheBytes   int64 `json:"max_cache_bytes"`
+	Evictions       int64 `json:"evictions"`
+}
+
+type lruEntry struct {
+	sizeBytes    int64
+	lastUsedNano int64
 }
 
 type inflightCall struct {
@@ -45,6 +57,7 @@ type inflightCall struct {
 // EdgeCache caches immutable SHA-256 media blobs on the LAN and deduplicates concurrent misses.
 type EdgeCache struct {
 	cas          *storage.LocalCAS
+	cacheDir     string
 	upstreamURL  *url.URL
 	httpClient   *http.Client
 	reverseProxy *httputil.ReverseProxy
@@ -56,11 +69,17 @@ type EdgeCache struct {
 	mediaHashMu sync.RWMutex
 	mediaHashes map[string]string
 
-	hits     atomic.Int64
-	misses   atomic.Int64
-	deduped  atomic.Int64
-	bytesHit atomic.Int64
-	bytesUp  atomic.Int64
+	lruMu      sync.Mutex
+	lruEntries map[string]*lruEntry
+
+	hits          atomic.Int64
+	misses        atomic.Int64
+	deduped       atomic.Int64
+	bytesHit      atomic.Int64
+	bytesUp       atomic.Int64
+	cacheBytes    atomic.Int64
+	maxCacheBytes atomic.Int64
+	evictions     atomic.Int64
 }
 
 // New creates an EdgeCache proxy fronting upstreamURL using a verified LocalCAS directory.
@@ -76,14 +95,127 @@ func New(cacheDir string, upstream string, maxRateBPS int64) (*EdgeCache, error)
 	rp := httputil.NewSingleHostReverseProxy(u)
 	ec := &EdgeCache{
 		cas:          cas,
+		cacheDir:     cacheDir,
 		upstreamURL:  u,
 		httpClient:   &http.Client{Timeout: 2 * time.Minute},
 		reverseProxy: rp,
 		maxRateBPS:   maxRateBPS,
 		inflight:     make(map[string]*inflightCall),
 		mediaHashes:  make(map[string]string),
+		lruEntries:   make(map[string]*lruEntry),
 	}
+	ec.seedLRUFromDisk()
 	return ec, nil
+}
+
+// SetMaxCacheBytes configures the disk cache byte budget (0 disables eviction) and prunes oldest blobs immediately if needed.
+func (ec *EdgeCache) SetMaxCacheBytes(maxBytes int64) {
+	if maxBytes < 0 {
+		maxBytes = 0
+	}
+	ec.maxCacheBytes.Store(maxBytes)
+	if maxBytes > 0 {
+		ec.evictLRU(context.Background(), "")
+	}
+}
+
+func (ec *EdgeCache) seedLRUFromDisk() {
+	blobsDir := filepath.Join(ec.cacheDir, "blobs")
+	var total int64
+	entries := make(map[string]*lruEntry)
+	_ = filepath.WalkDir(blobsDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		name := strings.ToLower(d.Name())
+		if !sha256HexPattern.MatchString(name) {
+			return nil
+		}
+		info, statErr := d.Info()
+		if statErr != nil {
+			return nil
+		}
+		entries[name] = &lruEntry{
+			sizeBytes:    info.Size(),
+			lastUsedNano: info.ModTime().UnixNano(),
+		}
+		total += info.Size()
+		return nil
+	})
+	ec.lruMu.Lock()
+	ec.lruEntries = entries
+	ec.cacheBytes.Store(total)
+	ec.lruMu.Unlock()
+}
+
+func (ec *EdgeCache) touchLRU(digest string, sizeBytes int64) {
+	if digest == "" {
+		return
+	}
+	nowNano := time.Now().UnixNano()
+	ec.lruMu.Lock()
+	defer ec.lruMu.Unlock()
+	if existing, ok := ec.lruEntries[digest]; ok {
+		if nowNano <= existing.lastUsedNano {
+			nowNano = existing.lastUsedNano + 1
+		}
+		existing.lastUsedNano = nowNano
+		if existing.sizeBytes != sizeBytes {
+			ec.cacheBytes.Add(sizeBytes - existing.sizeBytes)
+			existing.sizeBytes = sizeBytes
+		}
+		return
+	}
+	ec.lruEntries[digest] = &lruEntry{
+		sizeBytes:    sizeBytes,
+		lastUsedNano: nowNano,
+	}
+	ec.cacheBytes.Add(sizeBytes)
+}
+
+func (ec *EdgeCache) evictLRU(ctx context.Context, protectedDigest string) {
+	for {
+		maxBytes := ec.maxCacheBytes.Load()
+		if maxBytes <= 0 {
+			return
+		}
+		ec.lruMu.Lock()
+		if ec.cacheBytes.Load() <= maxBytes {
+			ec.lruMu.Unlock()
+			return
+		}
+		var victim string
+		var oldestNano int64
+		var victimSize int64
+		for digest, entry := range ec.lruEntries {
+			if digest == protectedDigest {
+				continue
+			}
+			if victim == "" || entry.lastUsedNano < oldestNano {
+				victim = digest
+				oldestNano = entry.lastUsedNano
+				victimSize = entry.sizeBytes
+			}
+		}
+		if victim == "" {
+			ec.lruMu.Unlock()
+			return
+		}
+		delete(ec.lruEntries, victim)
+		ec.cacheBytes.Add(-victimSize)
+		ec.lruMu.Unlock()
+
+		_ = ec.cas.Delete(ctx, victim)
+		ec.evictions.Add(1)
+
+		ec.mediaHashMu.Lock()
+		for k, v := range ec.mediaHashes {
+			if v == victim {
+				delete(ec.mediaHashes, k)
+			}
+		}
+		ec.mediaHashMu.Unlock()
+	}
 }
 
 // Stats returns a snapshot of cache counters.
@@ -94,6 +226,9 @@ func (ec *EdgeCache) Stats() Stats {
 		InflightDeduped: ec.deduped.Load(),
 		BytesServedHit:  ec.bytesHit.Load(),
 		BytesUpstream:   ec.bytesUp.Load(),
+		CacheBytes:      ec.cacheBytes.Load(),
+		MaxCacheBytes:   ec.maxCacheBytes.Load(),
+		Evictions:       ec.evictions.Load(),
 	}
 }
 
@@ -124,8 +259,10 @@ func (ec *EdgeCache) handleMetrics(w http.ResponseWriter, _ *http.Request) {
 			"# TYPE whysignage_edge_cache_misses_total counter\nwhysignage_edge_cache_misses_total %d\n"+
 			"# TYPE whysignage_edge_cache_inflight_deduped_total counter\nwhysignage_edge_cache_inflight_deduped_total %d\n"+
 			"# TYPE whysignage_edge_cache_bytes_hit_total counter\nwhysignage_edge_cache_bytes_hit_total %d\n"+
-			"# TYPE whysignage_edge_cache_bytes_upstream_total counter\nwhysignage_edge_cache_bytes_upstream_total %d\n",
-		st.CacheHits, st.CacheMisses, st.InflightDeduped, st.BytesServedHit, st.BytesUpstream,
+			"# TYPE whysignage_edge_cache_bytes_upstream_total counter\nwhysignage_edge_cache_bytes_upstream_total %d\n"+
+			"# TYPE whysignage_edge_cache_bytes_stored gauge\nwhysignage_edge_cache_bytes_stored %d\n"+
+			"# TYPE whysignage_edge_cache_evictions_total counter\nwhysignage_edge_cache_evictions_total %d\n",
+		st.CacheHits, st.CacheMisses, st.InflightDeduped, st.BytesServedHit, st.BytesUpstream, st.CacheBytes, st.Evictions,
 	)
 }
 
@@ -200,6 +337,8 @@ func (ec *EdgeCache) handleMediaContentMiss(w http.ResponseWriter, r *http.Reque
 		ec.mediaHashMu.Unlock()
 		ec.misses.Add(1)
 		ec.bytesUp.Add(meta.SizeBytes)
+		ec.touchLRU(meta.SHA256, meta.SizeBytes)
+		ec.evictLRU(r.Context(), meta.SHA256)
 	}
 	w.Header().Set("X-WhySignage-Cache", "MISS")
 	w.Header().Set("X-Content-SHA256", digest)
@@ -294,6 +433,8 @@ func (ec *EdgeCache) handleCachedBlob(w http.ResponseWriter, r *http.Request, di
 
 	ec.misses.Add(1)
 	ec.bytesUp.Add(meta.SizeBytes)
+	ec.touchLRU(meta.SHA256, meta.SizeBytes)
+	ec.evictLRU(r.Context(), meta.SHA256)
 	call.mime = resp.Header.Get("Content-Type")
 	if call.mime == "" {
 		call.mime = "application/octet-stream"
@@ -325,6 +466,7 @@ func (ec *EdgeCache) serveFromCAS(w http.ResponseWriter, r *http.Request, digest
 		modTime = fi.ModTime().UTC()
 	}
 
+	ec.touchLRU(digest, meta.SizeBytes)
 	if countHit {
 		ec.hits.Add(1)
 		ec.bytesHit.Add(meta.SizeBytes)

@@ -209,3 +209,55 @@ func ParseSAMLResponse(rawOrB64 []byte, now time.Time) (SSOIdentity, error) {
 	}
 	return id, nil
 }
+
+type samlEntityDescriptor struct {
+	XMLName         xml.Name         `xml:"md:EntityDescriptor"`
+	XmlnsMD         string           `xml:"xmlns:md,attr"`
+	EntityID        string           `xml:"entityID,attr"`
+	SPSSODescriptor samlSPSSODesc    `xml:"md:SPSSODescriptor"`
+}
+
+type samlSPSSODesc struct {
+	AuthnRequestsSigned        string                `xml:"AuthnRequestsSigned,attr"`
+	WantAssertionsSigned       string                `xml:"WantAssertionsSigned,attr"`
+	ProtocolSupportEnumeration string                `xml:"protocolSupportEnumeration,attr"`
+	NameIDFormat               string                `xml:"md:NameIDFormat"`
+	AssertionConsumerService   samlAssertionConsumer `xml:"md:AssertionConsumerService"`
+}
+
+type samlAssertionConsumer struct {
+	Binding   string `xml:"Binding,attr"`
+	Location  string `xml:"Location,attr"`
+	Index     string `xml:"index,attr"`
+	IsDefault string `xml:"isDefault,attr"`
+}
+
+// BuildSAMLSPMetadataXML generates OASIS SAML 2.0 Service Provider EntityDescriptor XML.
+func BuildSAMLSPMetadataXML(entityID, acsURL string) ([]byte, error) {
+	entityID = strings.TrimSpace(entityID)
+	acsURL = strings.TrimSpace(acsURL)
+	if entityID == "" || acsURL == "" {
+		return nil, errors.New("entityID and acsURL required for SAML metadata")
+	}
+	doc := samlEntityDescriptor{
+		XmlnsMD:  "urn:oasis:names:tc:SAML:2.0:metadata",
+		EntityID: entityID,
+		SPSSODescriptor: samlSPSSODesc{
+			AuthnRequestsSigned:        "false",
+			WantAssertionsSigned:       "true",
+			ProtocolSupportEnumeration: "urn:oasis:names:tc:SAML:2.0:protocol",
+			NameIDFormat:               "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress",
+			AssertionConsumerService: samlAssertionConsumer{
+				Binding:   "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST",
+				Location:  acsURL,
+				Index:     "1",
+				IsDefault: "true",
+			},
+		},
+	}
+	body, err := xml.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append([]byte(xml.Header), body...), nil
+}

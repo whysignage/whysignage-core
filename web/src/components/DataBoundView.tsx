@@ -47,7 +47,7 @@ export const DataBoundView: React.FC<{
   const [previewRows, setPreviewRows] = useState<Array<Record<string, unknown>>>([]);
 
   const [srcName, setSrcName] = useState('Listino Bar CSV');
-  const [srcKind, setSrcKind] = useState<'manual' | 'json_rest' | 'csv' | 'rss' | 'google_sheets'>('manual');
+  const [srcKind, setSrcKind] = useState<'manual' | 'json_rest' | 'csv' | 'rss' | 'google_sheets' | 'weather' | 'transit' | 'queue'>('manual');
   const [srcUrl, setSrcUrl] = useState('');
   const [srcRootPath, setSrcRootPath] = useState('');
   const [srcHeaderLine, setSrcHeaderLine] = useState('');
@@ -166,6 +166,9 @@ export const DataBoundView: React.FC<{
             <option value="google_sheets">Google Sheets (URL)</option>
             <option value="json_rest">JSON REST</option>
             <option value="rss">RSS / Atom</option>
+            <option value="weather">Meteo (Open-Meteo / JSON)</option>
+            <option value="transit">Orari Trasporti (JSON / CSV)</option>
+            <option value="queue">Eliminacode / Sportelli (JSON / CSV)</option>
           </select>
           <input
             aria-label="URL fonte dati"
@@ -176,6 +179,12 @@ export const DataBoundView: React.FC<{
                 ? 'Opzionale (locale)'
                 : srcKind === 'google_sheets'
                 ? 'https://docs.google.com/spreadsheets/d/...'
+                : srcKind === 'weather'
+                ? 'https://api.open-meteo.com/v1/forecast?...'
+                : srcKind === 'transit'
+                ? 'https://.../departures.json'
+                : srcKind === 'queue'
+                ? 'https://.../queue.json'
                 : 'https://...'
             }
             className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-white"
@@ -183,7 +192,7 @@ export const DataBoundView: React.FC<{
           <button type="submit" className="bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg px-3 py-1.5 font-medium">
             Aggiungi
           </button>
-          {srcKind === 'json_rest' && (
+          {(srcKind === 'json_rest' || srcKind === 'weather' || srcKind === 'transit' || srcKind === 'queue') && (
             <input
               aria-label="Root Path JSON"
               value={srcRootPath}
@@ -198,7 +207,7 @@ export const DataBoundView: React.FC<{
               value={srcHeaderLine}
               onChange={(e) => setSrcHeaderLine(e.target.value)}
               placeholder="Header HTTP opzionale (es. Authorization: Bearer ...)"
-              className={`${srcKind === 'json_rest' ? 'sm:col-span-2' : 'sm:col-span-4'} bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-white`}
+              className={`${srcKind === 'json_rest' || srcKind === 'weather' || srcKind === 'transit' || srcKind === 'queue' ? 'sm:col-span-2' : 'sm:col-span-4'} bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-white`}
             />
           )}
         </form>

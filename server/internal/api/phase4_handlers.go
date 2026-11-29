@@ -50,6 +50,7 @@ func (s *Server) registerPhase4Routes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v1/enterprise/sso/providers/{id}", s.requirePermission(rbac.PermWorkspaceManage, s.handleDeleteSSOProvider))
 	mux.HandleFunc("GET /api/v1/auth/sso/oidc/{id}/start", s.handleOIDCStart)
 	mux.HandleFunc("POST /api/v1/auth/sso/oidc/{id}/callback", s.handleOIDCCallback)
+	mux.HandleFunc("GET /api/v1/auth/sso/saml/{id}/metadata", s.handleSAMLMetadata)
 	mux.HandleFunc("POST /api/v1/auth/sso/saml/{id}/acs", s.handleSAMLACS)
 	mux.HandleFunc("POST /api/v1/auth/sso/ldap/{id}/login", s.handleLDAPLogin)
 
@@ -504,6 +505,47 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.jitProvisionSSOUser(w, r, prov.WorkspaceID, id)
+}
+
+func (s *Server) handleSAMLMetadata(w http.ResponseWriter, r *http.Request) {
+	prov, err := s.repo.GetSSOProvider(r.Context(), r.PathValue("id"))
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "sso provider not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !strings.EqualFold(prov.Kind, "saml") {
+		writeError(w, http.StatusBadRequest, "provider is not SAML")
+		return
+	}
+	scheme := "http"
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		scheme = "https"
+	}
+	host := strings.TrimSpace(r.Host)
+	if host == "" {
+		host = "localhost"
+	}
+	base := scheme + "://" + host
+	acsURL := base + "/api/v1/auth/sso/saml/" + prov.ID + "/acs"
+	entityID := ""
+	if v, ok := prov.Config["entity_id"].(string); ok {
+		entityID = strings.TrimSpace(v)
+	}
+	if entityID == "" {
+		entityID = base + "/api/v1/auth/sso/saml/" + prov.ID + "/metadata"
+	}
+	metaXML, err := enterprise.BuildSAMLSPMetadataXML(entityID, acsURL)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/samlmetadata+xml; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(metaXML)
 }
 
 func (s *Server) handleSAMLACS(w http.ResponseWriter, r *http.Request) {
