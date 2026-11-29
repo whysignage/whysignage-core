@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -21,6 +22,8 @@ import (
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
 	"github.com/whysignage/whysignage-core/pkg/databound"
 	"github.com/whysignage/whysignage-core/pkg/enterprise"
+	"github.com/whysignage/whysignage-core/pkg/netguard"
+	"github.com/whysignage/whysignage-core/pkg/protocol"
 	"github.com/whysignage/whysignage-core/pkg/videowall"
 	"github.com/whysignage/whysignage-core/server/internal/db"
 	"github.com/whysignage/whysignage-core/server/internal/rbac"
@@ -298,10 +301,17 @@ func (s *Server) handleUpdateLicense(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handlePublicSSOProviders(w http.ResponseWriter, r *http.Request) {
 	wsID := strings.TrimSpace(r.URL.Query().Get("workspace_id"))
 	domain := strings.TrimSpace(r.URL.Query().Get("domain"))
+	if wsID == "" && domain == "" {
+		writeJSON(w, http.StatusOK, []any{})
+		return
+	}
 	if wsID == "" && domain != "" {
 		if b, err := s.repo.GetBrandingByDomain(r.Context(), domain); err == nil &&
 			strings.EqualFold(strings.TrimSpace(b.Domain), domain) {
 			wsID = b.WorkspaceID
+		} else if !strings.EqualFold(domain, "localhost") && domain != "127.0.0.1" {
+			writeJSON(w, http.StatusOK, []any{})
+			return
 		}
 	}
 	list, err := s.repo.ListSSOProviders(r.Context(), wsID, true)
@@ -321,6 +331,24 @@ func (s *Server) handlePublicSSOProviders(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, out)
 }
 
+func redactSecretConfigMap(cfg map[string]any) map[string]any {
+	if cfg == nil {
+		return nil
+	}
+	out := make(map[string]any, len(cfg))
+	for k, v := range cfg {
+		low := strings.ToLower(strings.TrimSpace(k))
+		if low == "password" || low == "api_key" || low == "client_secret" || low == "secret" || low == "bind_password" || low == "token" || strings.HasSuffix(low, "_secret") || strings.HasSuffix(low, "_password") {
+			if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
+				out[k] = "***REDACTED***"
+				continue
+			}
+		}
+		out[k] = v
+	}
+	return out
+}
+
 func (s *Server) handleListSSOProviders(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	list, err := s.repo.ListSSOProviders(r.Context(), claims.WorkspaceID, false)
@@ -330,6 +358,9 @@ func (s *Server) handleListSSOProviders(w http.ResponseWriter, r *http.Request) 
 	}
 	if list == nil {
 		list = []db.SSOProviderRecord{}
+	}
+	for i := range list {
+		list[i].Config = redactSecretConfigMap(list[i].Config)
 	}
 	writeJSON(w, http.StatusOK, list)
 }
@@ -386,15 +417,46 @@ func oidcConfigFromMap(m map[string]any) enterprise.OIDCConfig {
 		AuthorizeURL: str("authorize_url"),
 		TokenURL:     str("token_url"),
 		UserinfoURL:  str("userinfo_url"),
+		JWKSURL:      str("jwks_url"),
+		Issuer:       str("issuer"),
 		RedirectURI:  str("redirect_uri"),
 		Scopes:       str("scopes"),
 	}
 }
 
+type oidcPendingPKCE struct {
+	Verifier string
+	Exp      time.Time
+}
+
 var (
 	oidcConsumedMu     sync.Mutex
 	oidcConsumedStates = make(map[string]time.Time)
+	oidcPKCEVerifiers  = make(map[string]oidcPendingPKCE)
 )
+
+func saveOIDCPKCEVerifier(state, verifier string) {
+	oidcConsumedMu.Lock()
+	defer oidcConsumedMu.Unlock()
+	now := time.Now().UTC()
+	for k, v := range oidcPKCEVerifiers {
+		if now.After(v.Exp) {
+			delete(oidcPKCEVerifiers, k)
+		}
+	}
+	oidcPKCEVerifiers[state] = oidcPendingPKCE{Verifier: verifier, Exp: now.Add(10 * time.Minute)}
+}
+
+func popOIDCPKCEVerifier(state string) string {
+	oidcConsumedMu.Lock()
+	defer oidcConsumedMu.Unlock()
+	entry, ok := oidcPKCEVerifiers[state]
+	delete(oidcPKCEVerifiers, state)
+	if !ok || time.Now().UTC().After(entry.Exp) {
+		return ""
+	}
+	return entry.Verifier
+}
 
 func (s *Server) signOIDCState(provID string) string {
 	nonce := uuid.NewString()
@@ -452,6 +514,10 @@ func (s *Server) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if !prov.Enabled {
+		writeError(w, http.StatusForbidden, "sso provider disabled")
+		return
+	}
 	state := s.signOIDCState(prov.ID)
 	verifier := uuid.NewString() + uuid.NewString()
 	authURL, err := enterprise.BuildOIDCAuthorizeURL(oidcConfigFromMap(prov.Config), state, verifier)
@@ -459,6 +525,7 @@ func (s *Server) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	saveOIDCPKCEVerifier(state, verifier)
 	writeJSON(w, http.StatusOK, map[string]string{
 		"authorize_url": authURL,
 		"state":         state,
@@ -483,9 +550,29 @@ func (s *Server) enforceEnterpriseFeature(ctx context.Context, workspaceID, feat
 			return errors.New("enterprise license expired")
 		}
 	}
+	if feature != "" && feature != "device_quota" && len(claims.Features) > 0 {
+		hasFeature := false
+		for _, f := range claims.Features {
+			if strings.EqualFold(strings.TrimSpace(f), feature) || strings.TrimSpace(f) == "*" {
+				hasFeature = true
+				break
+			}
+		}
+		if !hasFeature {
+			return errors.New("enterprise license does not include feature: " + feature)
+		}
+	}
 	if feature == "device_quota" && claims.MaxDevices > 0 {
-		if devs, lErr := s.repo.ListDevices(ctx, workspaceID); lErr == nil && len(devs) >= claims.MaxDevices {
-			return errors.New("enterprise license max_devices quota reached")
+		if devs, lErr := s.repo.ListDevices(ctx, workspaceID); lErr == nil {
+			activeCount := 0
+			for _, d := range devs {
+				if d.Status == "online" || d.Status == "offline" {
+					activeCount++
+				}
+			}
+			if activeCount >= claims.MaxDevices {
+				return errors.New("enterprise license max_devices quota reached")
+			}
 		}
 	}
 	return nil
@@ -574,6 +661,10 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if !prov.Enabled {
+		writeError(w, http.StatusForbidden, "sso provider disabled")
+		return
+	}
 	var req struct {
 		Code         string `json:"code"`
 		CodeVerifier string `json:"code_verifier"`
@@ -594,37 +685,47 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "code or id_token required")
 		return
 	}
-	if strings.TrimSpace(req.Code) != "" && strings.TrimSpace(req.State) == "" {
+	if strings.TrimSpace(req.State) == "" {
 		writeError(w, http.StatusUnauthorized, "OIDC state parameter required")
 		return
 	}
-	if strings.TrimSpace(req.State) != "" && !s.verifyAndConsumeOIDCState(prov.ID, req.State) {
+	if !s.verifyAndConsumeOIDCState(prov.ID, req.State) {
 		writeError(w, http.StatusUnauthorized, "invalid or replayed OIDC state")
 		return
 	}
-
-	if req.IDToken != "" {
-		if jwksURL, ok := prov.Config["jwks_url"].(string); ok && strings.TrimSpace(jwksURL) != "" {
-			jwksClient := &http.Client{Timeout: 10 * time.Second}
-			resp, jErr := jwksClient.Get(strings.TrimSpace(jwksURL))
-			if jErr != nil || resp.StatusCode != http.StatusOK {
-				writeError(w, http.StatusUnauthorized, "failed fetching OIDC JWKS")
-				return
-			}
-			jwksRaw, _ := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
-			resp.Body.Close()
-			cfg := oidcConfigFromMap(prov.Config)
-			id, vErr := enterprise.VerifyIDTokenRS256(req.IDToken, jwksRaw, cfg.ClientID, time.Now().UTC())
-			if vErr != nil {
-				writeError(w, http.StatusUnauthorized, vErr.Error())
-				return
-			}
-			s.jitProvisionSSOUser(w, r, prov.WorkspaceID, id, isBrowserGET)
-			return
-		}
+	if strings.TrimSpace(req.CodeVerifier) == "" {
+		req.CodeVerifier = popOIDCPKCEVerifier(req.State)
 	}
 
-	id, err := enterprise.ExchangeOIDCCode(r.Context(), nil, oidcConfigFromMap(prov.Config), req.Code, req.CodeVerifier)
+	httpClient := netguard.NewHTTPClient(10*time.Second, netguard.AllowPrivateURLs())
+	cfg := oidcConfigFromMap(prov.Config)
+
+	if req.IDToken != "" {
+		if strings.TrimSpace(cfg.JWKSURL) == "" {
+			writeError(w, http.StatusUnauthorized, "oidc jwks_url required to verify id_token")
+			return
+		}
+		if err := netguard.ValidateURL(cfg.JWKSURL, netguard.AllowPrivateURLs()); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid jwks_url: "+err.Error())
+			return
+		}
+		resp, jErr := httpClient.Get(strings.TrimSpace(cfg.JWKSURL))
+		if jErr != nil || resp.StatusCode != http.StatusOK {
+			writeError(w, http.StatusUnauthorized, "failed fetching OIDC JWKS")
+			return
+		}
+		jwksRaw, _ := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
+		resp.Body.Close()
+		id, vErr := enterprise.VerifyIDToken(req.IDToken, jwksRaw, cfg.ClientID, cfg.Issuer, time.Now().UTC())
+		if vErr != nil {
+			writeError(w, http.StatusUnauthorized, vErr.Error())
+			return
+		}
+		s.jitProvisionSSOUser(w, r, prov.WorkspaceID, id, isBrowserGET)
+		return
+	}
+
+	id, err := enterprise.ExchangeOIDCCode(r.Context(), httpClient, cfg, req.Code, req.CodeVerifier)
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, err.Error())
 		return
@@ -683,6 +784,10 @@ func (s *Server) handleSAMLLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if !prov.Enabled {
+		writeError(w, http.StatusForbidden, "sso provider disabled")
+		return
+	}
 	if !strings.EqualFold(prov.Kind, "saml") {
 		writeError(w, http.StatusBadRequest, "provider is not SAML")
 		return
@@ -725,6 +830,10 @@ func (s *Server) handleSAMLACS(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !prov.Enabled {
+		writeError(w, http.StatusForbidden, "sso provider disabled")
 		return
 	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
@@ -783,6 +892,10 @@ func (s *Server) handleLDAPLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if !prov.Enabled {
+		writeError(w, http.StatusForbidden, "sso provider disabled")
+		return
+	}
 	var req struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
@@ -798,11 +911,16 @@ func (s *Server) handleLDAPLogin(w http.ResponseWriter, r *http.Request) {
 		return ""
 	}
 	useTLS, _ := prov.Config["use_tls"].(bool)
+	useStartTLS, _ := prov.Config["use_starttls"].(bool)
 	id, err := enterprise.AuthenticateLDAP(r.Context(), enterprise.LDAPConfig{
 		Address:        str("address"),
 		UseTLS:         useTLS,
+		UseStartTLS:    useStartTLS,
 		BaseDN:         str("base_dn"),
 		UserDNTemplate: str("user_dn_template"),
+		BindDN:         str("bind_dn"),
+		BindPassword:   str("bind_password"),
+		UserFilter:     str("user_filter"),
 		EmailDomain:    str("email_domain"),
 	}, req.Username, req.Password)
 	if err != nil {
@@ -812,6 +930,30 @@ func (s *Server) handleLDAPLogin(w http.ResponseWriter, r *http.Request) {
 	s.jitProvisionSSOUser(w, r, prov.WorkspaceID, id, false)
 }
 
+func findForbiddenPIIField(val any) string {
+	switch x := val.(type) {
+	case map[string]any:
+		for k, v := range x {
+			low := strings.ToLower(strings.TrimSpace(k))
+			for _, forbidden := range forbiddenPIIKeys {
+				if low == forbidden {
+					return k
+				}
+			}
+			if nested := findForbiddenPIIField(v); nested != "" {
+				return nested
+			}
+		}
+	case []any:
+		for _, item := range x {
+			if nested := findForbiddenPIIField(item); nested != "" {
+				return nested
+			}
+		}
+	}
+	return ""
+}
+
 func (s *Server) handleIngestEdgeAIEvents(w http.ResponseWriter, r *http.Request) {
 	dev := r.Context().Value(ctxDevice).(*db.Device)
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
@@ -819,33 +961,28 @@ func (s *Server) handleIngestEdgeAIEvents(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "failed reading payload")
 		return
 	}
-	var rawMaps []map[string]any
-	if err := json.Unmarshal(raw, &rawMaps); err != nil {
-		var single map[string]any
-		if err2 := json.Unmarshal(raw, &single); err2 != nil {
-			writeError(w, http.StatusBadRequest, "invalid edge ai json")
-			return
-		}
-		rawMaps = []map[string]any{single}
+	var anyPayload any
+	if err := json.Unmarshal(raw, &anyPayload); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid edge ai json")
+		return
 	}
-	for _, m := range rawMaps {
-		for _, k := range forbiddenPIIKeys {
-			if _, exists := m[k]; exists {
-				writeJSON(w, http.StatusBadRequest, map[string]string{
-					"error": "GDPR_PII_REJECTED",
-					"field": k,
-				})
-				return
-			}
-		}
+	if badKey := findForbiddenPIIField(anyPayload); badKey != "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"error": "GDPR_PII_REJECTED",
+			"field": badKey,
+		})
+		return
 	}
 
 	var events []db.EdgeAIEvent
 	_ = json.Unmarshal(raw, &events)
-	if len(events) == 0 && len(rawMaps) == 1 {
-		var singleEv db.EdgeAIEvent
-		_ = json.Unmarshal(raw, &singleEv)
-		events = []db.EdgeAIEvent{singleEv}
+	if len(events) == 0 {
+		if _, isMap := anyPayload.(map[string]any); isMap {
+			var singleEv db.EdgeAIEvent
+			if json.Unmarshal(raw, &singleEv) == nil {
+				events = []db.EdgeAIEvent{singleEv}
+			}
+		}
 	}
 	for i := range events {
 		events[i].DeviceID = dev.ID
@@ -860,7 +997,84 @@ func (s *Server) handleIngestEdgeAIEvents(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.evaluateEdgeAITriggers(r.Context(), dev, events)
+	for _, ev := range events {
+		s.dispatchWASMPluginEvent(r.Context(), dev.WorkspaceID, "ai_telemetry", map[string]any{
+			"device_id":   dev.ID,
+			"zone_id":     ev.ZoneID,
+			"sensor_kind": ev.SensorKind,
+			"occupancy":   ev.OccupancyCount,
+			"dwell_ms":    ev.DwellMsAvg,
+			"intent":      ev.Intent,
+			"ambient_lux": ev.AmbientLux,
+		})
+	}
 	writeJSON(w, http.StatusCreated, map[string]any{"ingested": len(events)})
+}
+
+func (s *Server) evaluateEdgeAITriggers(ctx context.Context, dev *db.Device, events []db.EdgeAIEvent) {
+	rules, err := s.repo.ListTriggerRules(ctx, dev.WorkspaceID)
+	if err != nil || len(rules) == 0 {
+		return
+	}
+	now := time.Now().UTC()
+	for _, ev := range events {
+		for _, rule := range rules {
+			if !rule.Enabled {
+				continue
+			}
+			srcLow := strings.ToLower(strings.TrimSpace(rule.SourceType))
+			if srcLow != "edge_ai" && srcLow != "ai" && srcLow != "sensor" {
+				continue
+			}
+			if !s.triggerMatchesDevice(rule, dev) {
+				continue
+			}
+			if cond := strings.TrimSpace(rule.ConditionExpr); cond != "" {
+				intentLower := strings.ToLower(ev.Intent)
+				kindLower := strings.ToLower(ev.SensorKind)
+				condLower := strings.ToLower(cond)
+				if !strings.Contains(condLower, intentLower) && !strings.Contains(condLower, kindLower) &&
+					!(strings.Contains(condLower, "occupancy") && ev.OccupancyCount > 0) {
+					continue
+				}
+			}
+			durSec := rule.DurationSec
+			if durSec <= 0 {
+				durSec = 30
+			}
+			ov := &db.ZoneOverride{
+				WorkspaceID:     dev.WorkspaceID,
+				Name:            fmt.Sprintf("EDGE_AI: %s (%s)", rule.Name, ev.SensorKind),
+				ZoneID:          rule.ZoneID,
+				TargetDeviceIDs: rule.TargetDeviceIDs,
+				MediaID:         rule.MediaID,
+				MediaType:       rule.MediaType,
+				URL:             rule.URL,
+				StartTimeUTC:    now.Format(time.RFC3339),
+				EndTimeUTC:      now.Add(time.Duration(durSec) * time.Second).Format(time.RFC3339),
+				Priority:        protocol.PriorityTrigger,
+				Enabled:         true,
+			}
+			if s.repo.SaveZoneOverride(ctx, ov) == nil {
+				s.notifyOverrideDevices(ctx, dev.WorkspaceID, ov.TargetDeviceIDs, ov.ID)
+				s.hub.BroadcastWorkspace(dev.WorkspaceID, "override_updated", ov)
+				s.hub.BroadcastWorkspace(dev.WorkspaceID, "trigger_fired", map[string]any{
+					"rule_id":     rule.ID,
+					"name":        rule.Name,
+					"source":      "edge_ai",
+					"device_id":   dev.ID,
+					"override_id": ov.ID,
+				})
+				s.dispatchWASMPluginEvent(ctx, dev.WorkspaceID, "trigger_fired", map[string]any{
+					"rule_id":     rule.ID,
+					"source":      "edge_ai",
+					"device_id":   dev.ID,
+					"override_id": ov.ID,
+				})
+			}
+		}
+	}
 }
 
 func (s *Server) handleEdgeAISummary(w http.ResponseWriter, r *http.Request) {
@@ -1045,7 +1259,11 @@ func (s *Server) handleSyncDataBoundSource(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusForbidden, "forbidden workspace")
 		return
 	}
-	rows, syncErr := databound.FetchAndParse(r.Context(), nil, databound.SourceSpec{
+	if err := netguard.ValidateURL(src.URL, netguard.AllowPrivateURLs()); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid or blocked databound url: "+err.Error())
+		return
+	}
+	rows, syncErr := databound.FetchAndParse(r.Context(), netguard.NewHTTPClient(10*time.Second, netguard.AllowPrivateURLs()), databound.SourceSpec{
 		Kind:     src.Kind,
 		URL:      src.URL,
 		RootPath: src.RootPath,

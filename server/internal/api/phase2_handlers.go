@@ -19,7 +19,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
+	"github.com/whysignage/whysignage-core/pkg/netguard"
 	"github.com/whysignage/whysignage-core/pkg/plugin"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
 	"github.com/whysignage/whysignage-core/pkg/tagexpr"
@@ -602,8 +604,8 @@ func (s *Server) applyApprovedPayload(ctx context.Context, ar *db.ApprovalReques
 			pl.ID = ar.ResourceID
 			pl.WorkspaceID = ar.WorkspaceID
 			if err := s.repo.SavePlaylist(ctx, &pl); err == nil {
+				affected := make(map[string]struct{})
 				if tpls, err := s.repo.ListTemplates(ctx, ar.WorkspaceID); err == nil {
-					affected := make(map[string]struct{})
 					for _, tpl := range tpls {
 						for _, z := range tpl.Zones {
 							if z.PlaylistID == pl.ID {
@@ -612,11 +614,12 @@ func (s *Server) applyApprovedPayload(ctx context.Context, ar *db.ApprovalReques
 							}
 						}
 					}
-					s.notifyTemplateDevices(ctx, ar.WorkspaceID, affected, map[string]string{
-						"playlist_id": pl.ID,
-						"approval_id": ar.ID,
-					})
 				}
+				affectedPlaylists := map[string]struct{}{pl.ID: {}}
+				s.notifyContentDevices(ctx, ar.WorkspaceID, affected, affectedPlaylists, map[string]string{
+					"playlist_id": pl.ID,
+					"approval_id": ar.ID,
+				})
 			}
 		}
 	case "publish":
@@ -1818,7 +1821,7 @@ func (s *Server) handleDeviceProofOfPlay(w http.ResponseWriter, r *http.Request)
 		mid := strings.TrimSpace(records[i].MediaID)
 		if mid != "" {
 			if _, seen := mediaTrackers[mid]; !seen {
-				if asset, err := s.repo.GetMediaAsset(r.Context(), mid); err == nil && len(asset.ImpressionURLs) > 0 {
+				if asset, err := s.repo.GetMediaAsset(r.Context(), mid); err == nil && asset.WorkspaceID == dev.WorkspaceID && len(asset.ImpressionURLs) > 0 {
 					mediaTrackers[mid] = asset.ImpressionURLs
 				} else {
 					mediaTrackers[mid] = nil
@@ -1830,24 +1833,37 @@ func (s *Server) handleDeviceProofOfPlay(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	allowPriv := netguard.AllowPrivateURLs()
+	beaconClient := netguard.NewHTTPClient(4*time.Second, allowPriv)
+	beaconSem := make(chan struct{}, 16)
 	for _, rec := range records {
 		if urls := mediaTrackers[strings.TrimSpace(rec.MediaID)]; len(urls) > 0 {
 			for _, u := range urls {
 				target := strings.TrimSpace(u)
-				if strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "https://") {
+				if err := netguard.ValidateURL(target, allowPriv); err != nil {
+					continue
+				}
+				select {
+				case beaconSem <- struct{}{}:
 					go func(beaconURL string) {
+						defer func() { <-beaconSem }()
 						ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 						defer cancel()
 						if req, err := http.NewRequestWithContext(ctx, http.MethodGet, beaconURL, nil); err == nil {
-							if resp, err := http.DefaultClient.Do(req); err == nil {
+							if resp, err := beaconClient.Do(req); err == nil {
 								_ = resp.Body.Close()
 							}
 						}
 					}(target)
+				default:
 				}
 			}
 		}
 	}
+	s.dispatchWASMPluginEvent(r.Context(), dev.WorkspaceID, "proof_of_play", map[string]any{
+		"device_id": dev.ID,
+		"count":     len(records),
+	})
 	writeJSON(w, http.StatusAccepted, map[string]int{"recorded": len(records)})
 }
 
@@ -1936,6 +1952,10 @@ func (s *Server) handleDeviceInteractions(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.dispatchWASMPluginEvent(r.Context(), dev.WorkspaceID, "touch_interaction", map[string]any{
+		"device_id": dev.ID,
+		"count":     len(records),
+	})
 	writeJSON(w, http.StatusAccepted, map[string]int{"recorded": len(records)})
 }
 
@@ -2262,7 +2282,7 @@ func (s *Server) handleUploadOTARelease(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	privBytes, _ := wscrypto.DecodeBase64(wsModel.ServerPrivEd25519)
-	relID := "ota-" + blobMeta.SHA256[:8]
+	relID := "ota-" + blobMeta.SHA256[:8] + "-" + uuid.NewString()[:4]
 	env, err := protocol.SignOTAManifest(protocol.OTAReleaseManifest{
 		ReleaseID:    relID,
 		Channel:      channel,

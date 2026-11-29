@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"net"
 	"net/http"
+	"os"
 	"regexp"
 	"runtime"
 	"strings"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/whysignage/whysignage-core/pkg/protocol"
 	"github.com/whysignage/whysignage-core/pkg/storage"
+	"github.com/whysignage/whysignage-core/pkg/tagexpr"
 	"github.com/whysignage/whysignage-core/pkg/wayfinder"
 	"github.com/whysignage/whysignage-core/server/internal/db"
 	"github.com/whysignage/whysignage-core/server/internal/integrations"
@@ -634,6 +637,12 @@ func (s *Server) handleCreateTriggerRule(w http.ResponseWriter, r *http.Request)
 	}
 	req.WorkspaceID = claims.WorkspaceID
 	req.Enabled = true
+	if strings.TrimSpace(req.TargetTagExpr) != "" {
+		if _, err := tagexpr.Parse(req.TargetTagExpr); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid target_tag_expr: "+err.Error())
+			return
+		}
+	}
 	if err := s.repo.SaveTriggerRule(r.Context(), &req); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -727,6 +736,7 @@ func (s *Server) handleTestFireTriggerRule(w http.ResponseWriter, r *http.Reques
 		Name:            "TEST TRIGGER: " + rule.Name,
 		ZoneID:          rule.ZoneID,
 		TargetDeviceIDs: rule.TargetDeviceIDs,
+		TargetTagExpr:   rule.TargetTagExpr,
 		MediaID:         rule.MediaID,
 		MediaType:       rule.MediaType,
 		URL:             rule.URL,
@@ -751,6 +761,12 @@ func (s *Server) handleTestFireTriggerRule(w http.ResponseWriter, r *http.Reques
 	s.notifyOverrideDevices(r.Context(), rule.WorkspaceID, ov.TargetDeviceIDs, ov.ID)
 	s.hub.BroadcastWorkspace(rule.WorkspaceID, "override_updated", ov)
 	s.hub.BroadcastWorkspace(rule.WorkspaceID, "trigger_fired", map[string]any{
+		"rule_id":     rule.ID,
+		"name":        rule.Name,
+		"source":      "manual_test",
+		"override_id": ov.ID,
+	})
+	s.dispatchWASMPluginEvent(r.Context(), rule.WorkspaceID, "trigger_fired", map[string]any{
 		"rule_id":     rule.ID,
 		"name":        rule.Name,
 		"source":      "manual_test",
@@ -810,6 +826,7 @@ func (s *Server) handleFireWebhookTrigger(w http.ResponseWriter, r *http.Request
 		Name:            "TRIGGER: " + rule.Name,
 		ZoneID:          rule.ZoneID,
 		TargetDeviceIDs: rule.TargetDeviceIDs,
+		TargetTagExpr:   rule.TargetTagExpr,
 		MediaID:         rule.MediaID,
 		MediaType:       rule.MediaType,
 		URL:             rule.URL,
@@ -830,12 +847,34 @@ func (s *Server) handleFireWebhookTrigger(w http.ResponseWriter, r *http.Request
 		"source":      "webhook",
 		"override_id": ov.ID,
 	})
+	s.dispatchWASMPluginEvent(r.Context(), rule.WorkspaceID, "trigger_fired", map[string]any{
+		"rule_id":     rule.ID,
+		"name":        rule.Name,
+		"source":      "webhook",
+		"override_id": ov.ID,
+	})
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"status":      "triggered",
 		"override_id": ov.ID,
 		"priority":    ov.Priority,
 		"expires_at":  ov.EndTimeUTC,
 	})
+}
+
+func (s *Server) triggerMatchesDevice(rule db.TriggerRule, dev *db.Device) bool {
+	if dev == nil {
+		return false
+	}
+	if len(rule.TargetDeviceIDs) > 0 && !containsStr(rule.TargetDeviceIDs, dev.ID) {
+		return false
+	}
+	if strings.TrimSpace(rule.TargetTagExpr) != "" {
+		matched, err := tagexpr.Matches(rule.TargetTagExpr, dev.Tags)
+		if err != nil || !matched {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) handleDeviceHIDTrigger(w http.ResponseWriter, r *http.Request) {
@@ -955,6 +994,12 @@ func (s *Server) handleIngestCAPAlert(w http.ResponseWriter, r *http.Request) {
 				"severity":    alert.Severity,
 				"override_id": ov.ID,
 			})
+			s.dispatchWASMPluginEvent(r.Context(), claims.WorkspaceID, "emergency_alert", map[string]any{
+				"identifier":  alert.Identifier,
+				"headline":    alert.Headline,
+				"severity":    alert.Severity,
+				"override_id": ov.ID,
+			})
 		}
 	}
 
@@ -986,6 +1031,9 @@ func (s *Server) handleListIntegrations(w http.ResponseWriter, r *http.Request) 
 	}
 	if list == nil {
 		list = []db.IntegrationRecord{}
+	}
+	for i := range list {
+		list[i].Config = redactSecretConfigMap(list[i].Config)
 	}
 	writeJSON(w, http.StatusOK, list)
 }
@@ -1263,6 +1311,10 @@ func (s *Server) handleGetDevicePowerSchedule(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusForbidden, "forbidden workspace")
 		return
 	}
+	if !canAccessDeviceGroup(s.resolveUserAllowedGroups(r.Context(), r, claims), dev.GroupID) {
+		writeError(w, http.StatusForbidden, "forbidden device group")
+		return
+	}
 	raw, err := s.repo.GetDevicePowerSchedule(r.Context(), devID)
 	if errors.Is(err, db.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "device not found")
@@ -1290,6 +1342,10 @@ func (s *Server) handleUpdateDevicePowerSchedule(w http.ResponseWriter, r *http.
 	}
 	if dev.WorkspaceID != claims.WorkspaceID {
 		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	if !canAccessDeviceGroup(s.resolveUserAllowedGroups(r.Context(), r, claims), dev.GroupID) {
+		writeError(w, http.StatusForbidden, "forbidden device group")
 		return
 	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 64*1024))
@@ -1343,7 +1399,34 @@ func (s *Server) handleUpdateBandwidthPolicy(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, pol)
 }
 
+func (s *Server) authorizeMetricsRequest(r *http.Request) bool {
+	if expectedTok := strings.TrimSpace(os.Getenv("METRICS_TOKEN")); expectedTok != "" {
+		auth := strings.TrimSpace(r.Header.Get("Authorization"))
+		if auth == "Bearer "+expectedTok {
+			return true
+		}
+		if claims, _, _ := s.authenticateUserRequest(r); claims != nil &&
+			(claims.Role == "admin" || claims.Role == "super_admin") {
+			return true
+		}
+		return false
+	}
+	if claims, _, _ := s.authenticateUserRequest(r); claims != nil {
+		return true
+	}
+	host := r.RemoteAddr
+	if h, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		host = h
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return ip != nil && ip.IsLoopback()
+}
+
 func (s *Server) handlePrometheusMetrics(w http.ResponseWriter, r *http.Request) {
+	if !s.authorizeMetricsRequest(r) {
+		writeError(w, http.StatusUnauthorized, "metrics endpoint requires bearer token, admin JWT, or loopback source")
+		return
+	}
 	m, err := s.repo.GetMetricsSnapshot(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)

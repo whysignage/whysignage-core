@@ -281,6 +281,7 @@ func TestV212QuotaMaxUsersAndBillingSuspended(t *testing.T) {
 }
 
 func TestV212TamperWebhookDispatchAndPluginWidgetManifest(t *testing.T) {
+	t.Setenv("WHYSIGNAGE_ALLOW_PRIVATE_URLS", "true")
 	h, _, wsModel := newTestServer(t)
 	token := setupAdminToken(t, h)
 

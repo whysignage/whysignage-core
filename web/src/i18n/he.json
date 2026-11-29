@@ -50,5 +50,14 @@
   "media.approval.approved": "מאושר",
   "media.approval.rejected": "נדחה",
   "media.approval.pending": "ממתין לאישור",
-  "shell.interrupt": "עצור (Ctrl+C)"
+  "shell.interrupt": "עצור (Ctrl+C)",
+  "shell.ptyOpen": "פתח מסוף PTY אינטראקטיבי",
+  "shell.ptyClose": "סגור PTY",
+  "dooh.maxImpressionsTotal": "מקסימום חשיפות כולל",
+  "dooh.maxImpressionsDaily": "מקסימום חשיפות יומי",
+  "dooh.cpmRate": "תעריף CPM (€ / 1000 חשיפות)",
+  "dooh.budgetCap": "תקרת תקציב (€)",
+  "triggers.testFire": "הפעלת בדיקה",
+  "stream.active": "שידור חי",
+  "stream.connecting": "מתחבר..."
 }

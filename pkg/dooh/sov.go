@@ -14,14 +14,21 @@ import (
 
 // CampaignSpec represents an active DOOH Share-of-Voice campaign eligible for loop compilation.
 type CampaignSpec struct {
-	ID             string
-	Name           string
-	AdvertiserID   string
-	AdvertiserName string
-	Category       string
-	SharePercent   int
-	MediaIDs       []string
-	SlotDurationMs int64
+	ID                   string
+	Name                 string
+	AdvertiserID         string
+	AdvertiserName       string
+	Category             string
+	SharePercent         int
+	MediaIDs             []string
+	SlotDurationMs       int64
+	MaxImpressionsTotal  int64
+	MaxImpressionsDaily  int64
+	UsedImpressionsTotal int64
+	UsedImpressionsDaily int64
+	CPMRate              float64
+	BudgetCap            float64
+	MediaTypes           map[string]string
 }
 
 // SoVSlotReport summarizes achieved slots & percentage for a single campaign.
@@ -78,6 +85,15 @@ func CompileSoVLoop(
 			return nil, SoVCompilationReport{}, fmt.Errorf("campaign %q has negative share_percent", c.Name)
 		}
 		if c.SharePercent == 0 || len(c.MediaIDs) == 0 {
+			continue
+		}
+		if c.MaxImpressionsTotal > 0 && c.UsedImpressionsTotal >= c.MaxImpressionsTotal {
+			continue
+		}
+		if c.MaxImpressionsDaily > 0 && c.UsedImpressionsDaily >= c.MaxImpressionsDaily {
+			continue
+		}
+		if c.BudgetCap > 0 && c.CPMRate > 0 && (float64(c.UsedImpressionsTotal)/1000.0*c.CPMRate) >= c.BudgetCap {
 			continue
 		}
 		sumPct += c.SharePercent
@@ -251,10 +267,16 @@ func CompileSoVLoop(
 		if dur <= 0 {
 			dur = defaultSlotDurationMs
 		}
+		itemType := "image"
+		if bestCamp.spec.MediaTypes != nil {
+			if t := strings.TrimSpace(bestCamp.spec.MediaTypes[mediaID]); t != "" {
+				itemType = t
+			}
+		}
 		item := protocol.PlaylistItemSpec{
 			ID:         fmt.Sprintf("sov-%s-%d", bestCamp.spec.ID, slotIdx),
 			MediaID:    mediaID,
-			Type:       "image",
+			Type:       itemType,
 			DurationMs: dur,
 			Order:      slotIdx,
 		}

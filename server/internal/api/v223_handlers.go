@@ -20,12 +20,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
 	"github.com/whysignage/whysignage-core/pkg/dooh"
+	"github.com/whysignage/whysignage-core/pkg/netguard"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
 	"github.com/whysignage/whysignage-core/pkg/tagexpr"
 	"github.com/whysignage/whysignage-core/server/internal/db"
@@ -39,9 +41,14 @@ func (s *Server) registerV223Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/transcode-jobs", s.requirePermission(rbac.PermMediaRead, s.handleListTranscodeJobs))
 	mux.HandleFunc("POST /api/v1/media/{id}/transcode", s.requirePermission(rbac.PermMediaWrite, s.handleTriggerTranscode))
 
-	// 1.3 Remote Shell, Live Logs & Support Bundle
+	// 1.3 Remote Shell, PTY, Live Logs & Support Bundle
 	mux.HandleFunc("POST /api/v1/devices/{id}/shell", s.requirePermission(rbac.PermDevicesShell, s.handleDeviceShell))
 	mux.HandleFunc("POST /api/v1/devices/{id}/shell/interrupt", s.requirePermission(rbac.PermDevicesShell, s.handleDeviceShellInterrupt))
+	mux.HandleFunc("POST /api/v1/devices/{id}/shell/pty/open", s.requirePermission(rbac.PermDevicesShell, s.handleDevicePTYOpen))
+	mux.HandleFunc("POST /api/v1/devices/{id}/shell/pty/input", s.requirePermission(rbac.PermDevicesShell, s.handleDevicePTYInput))
+	mux.HandleFunc("POST /api/v1/devices/{id}/shell/pty/resize", s.requirePermission(rbac.PermDevicesShell, s.handleDevicePTYResize))
+	mux.HandleFunc("GET /api/v1/devices/{id}/shell/pty/poll", s.requirePermission(rbac.PermDevicesShell, s.handleDevicePTYPoll))
+	mux.HandleFunc("POST /api/v1/devices/{id}/shell/pty/close", s.requirePermission(rbac.PermDevicesShell, s.handleDevicePTYClose))
 	mux.HandleFunc("GET /api/v1/devices/{id}/logs", s.requirePermission(rbac.PermDevicesShell, s.handleDeviceLogs))
 	mux.HandleFunc("GET /api/v1/devices/{id}/support-bundle", s.requirePermission(rbac.PermDevicesShell, s.handleDeviceSupportBundle))
 
@@ -97,7 +104,23 @@ func selectBestAssetVariant(asset db.MediaAsset, telemetryJSON, devResolution st
 	}
 
 	if isOfficeMime(asset.MimeType) {
+		var tel struct {
+			PreferOfficeImages bool  `json:"prefer_office_images"`
+			SupportsPDF        *bool `json:"supports_pdf"`
+		}
+		if telemetryJSON != "" {
+			_ = json.Unmarshal([]byte(telemetryJSON), &tel)
+		}
+		preferImages := tel.PreferOfficeImages || (tel.SupportsPDF != nil && !*tel.SupportsPDF)
+		if preferImages {
+			if v, ok := byProfile["office_images"]; ok && v.SHA256Hash != "" {
+				return v.MimeType, v.SHA256Hash, v.SizeBytes
+			}
+		}
 		if v, ok := byProfile["office_pdf"]; ok && v.SHA256Hash != "" {
+			return v.MimeType, v.SHA256Hash, v.SizeBytes
+		}
+		if v, ok := byProfile["office_images"]; ok && v.SHA256Hash != "" {
 			return v.MimeType, v.SHA256Hash, v.SizeBytes
 		}
 	}
@@ -323,6 +346,136 @@ func (s *Server) handleDeviceShellInterrupt(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"status": "interrupt_sent", "session_id": req.SessionID})
+}
+
+func (s *Server) handleDevicePTYOpen(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	dev, ok := s.authorizeDeviceScope(r, claims, r.PathValue("id"))
+	if !ok {
+		writeError(w, http.StatusForbidden, "device not found or forbidden")
+		return
+	}
+	if dev.PairingStatus != "approved" {
+		writeError(w, http.StatusConflict, "device not approved")
+		return
+	}
+	var req struct {
+		Rows int `json:"rows"`
+		Cols int `json:"cols"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req)
+	}
+	sid, sent, err := s.hub.OpenDevicePTY(r.Context(), dev.ID, req.Rows, req.Cols)
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: claims.WorkspaceID,
+		ActorID:     claims.UserID,
+		Action:      "REMOTE_PTY_OPEN",
+		TargetType:  "device",
+		TargetID:    dev.ID,
+		Severity:    "warning",
+		DetailsJSON: fmt.Sprintf(`{"session_id":%q,"delivered":%t}`, sid, sent),
+	})
+	if !sent {
+		writeError(w, http.StatusConflict, "device WebSocket tunnel offline")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusGatewayTimeout, "remote PTY open failed: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"session_id": sid})
+}
+
+func (s *Server) handleDevicePTYInput(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	dev, ok := s.authorizeDeviceScope(r, claims, r.PathValue("id"))
+	if !ok {
+		writeError(w, http.StatusForbidden, "device not found or forbidden")
+		return
+	}
+	var req struct {
+		SessionID string `json:"session_id"`
+		Data      string `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req); err != nil || strings.TrimSpace(req.SessionID) == "" {
+		writeError(w, http.StatusBadRequest, "session_id required")
+		return
+	}
+	if !s.hub.SendDevicePTYInput(dev.ID, strings.TrimSpace(req.SessionID), req.Data) {
+		writeError(w, http.StatusConflict, "device WebSocket tunnel offline")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleDevicePTYResize(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	dev, ok := s.authorizeDeviceScope(r, claims, r.PathValue("id"))
+	if !ok {
+		writeError(w, http.StatusForbidden, "device not found or forbidden")
+		return
+	}
+	var req struct {
+		SessionID string `json:"session_id"`
+		Rows      int    `json:"rows"`
+		Cols      int    `json:"cols"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil || strings.TrimSpace(req.SessionID) == "" {
+		writeError(w, http.StatusBadRequest, "session_id required")
+		return
+	}
+	if !s.hub.ResizeDevicePTY(dev.ID, strings.TrimSpace(req.SessionID), req.Rows, req.Cols) {
+		writeError(w, http.StatusConflict, "device WebSocket tunnel offline")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleDevicePTYPoll(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	if _, ok := s.authorizeDeviceScope(r, claims, r.PathValue("id")); !ok {
+		writeError(w, http.StatusForbidden, "device not found or forbidden")
+		return
+	}
+	sid := strings.TrimSpace(r.URL.Query().Get("session_id"))
+	if sid == "" {
+		writeError(w, http.StatusBadRequest, "session_id required")
+		return
+	}
+	out, closed, ok := s.hub.DrainDevicePTY(sid)
+	if !ok {
+		writeError(w, http.StatusNotFound, "pty session not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"session_id": sid, "output": out, "closed": closed})
+}
+
+func (s *Server) handleDevicePTYClose(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	dev, ok := s.authorizeDeviceScope(r, claims, r.PathValue("id"))
+	if !ok {
+		writeError(w, http.StatusForbidden, "device not found or forbidden")
+		return
+	}
+	var req struct {
+		SessionID string `json:"session_id"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil || strings.TrimSpace(req.SessionID) == "" {
+		writeError(w, http.StatusBadRequest, "session_id required")
+		return
+	}
+	sent := s.hub.CloseDevicePTY(dev.ID, strings.TrimSpace(req.SessionID))
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: claims.WorkspaceID,
+		ActorID:     claims.UserID,
+		Action:      "REMOTE_PTY_CLOSE",
+		TargetType:  "device",
+		TargetID:    dev.ID,
+		Severity:    "info",
+		DetailsJSON: fmt.Sprintf(`{"session_id":%q,"delivered":%t}`, req.SessionID, sent),
+	})
+	writeJSON(w, http.StatusOK, map[string]bool{"closed": sent})
 }
 
 func (s *Server) handleDeviceLogs(w http.ResponseWriter, r *http.Request) {
@@ -779,6 +932,10 @@ func (s *Server) handleDeviceAuthProxy(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid target_url")
 		return
 	}
+	if err := netguard.ValidateURL(src.TargetURL, netguard.AllowPrivateURLs()); err != nil {
+		writeError(w, http.StatusForbidden, "blocked target_url: "+err.Error())
+		return
+	}
 	var creds workers.AuthWebSecretPayload
 	if strings.TrimSpace(src.SecretEnc) != "" {
 		plain, decErr := workers.DecryptVaultSecret(s.jwtSecret, src.WorkspaceID, src.ID, src.SecretEnc)
@@ -794,12 +951,14 @@ func (s *Server) handleDeviceAuthProxy(w http.ResponseWriter, r *http.Request) {
 	proxyPrefix := "/api/v1/device/auth-proxy/" + id
 	rest := strings.TrimPrefix(r.PathValue("rest"), "/")
 	proxy := httputil.NewSingleHostReverseProxy(targetURL)
+	proxy.Transport = netguard.NewHTTPClient(30*time.Second, netguard.AllowPrivateURLs()).Transport
 	origDirector := proxy.Director
 	proxy.Director = func(req *http.Request) {
 		origDirector(req)
 		req.Host = targetURL.Host
 		req.Header.Del("Authorization")
 		req.Header.Del("X-Device-Token")
+		req.Header.Del("Accept-Encoding")
 		for k := range req.Header {
 			if strings.HasPrefix(strings.ToLower(k), "x-whysignage-") {
 				req.Header.Del(k)
@@ -842,6 +1001,7 @@ func (s *Server) handleDeviceAuthProxy(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	rootRelAttrRe := regexp.MustCompile(`(?i)\b(href|src|action)=["'](/[^/"'][^"']*)["']`)
 	proxy.ModifyResponse = func(resp *http.Response) error {
 		resp.Header.Del("X-Frame-Options")
 		if csp := resp.Header.Get("Content-Security-Policy"); csp != "" {
@@ -856,6 +1016,13 @@ func (s *Server) handleDeviceAuthProxy(w http.ResponseWriter, r *http.Request) {
 				resp.Header.Set("Content-Security-Policy", strings.Join(kept, ";"))
 			} else {
 				resp.Header.Del("Content-Security-Policy")
+			}
+		}
+		if strings.EqualFold(src.AuthType, "form") && creds.Username != "" {
+			locLow := strings.ToLower(resp.Header.Get("Location"))
+			if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden ||
+				(resp.StatusCode >= 300 && resp.StatusCode < 400 && strings.Contains(locLow, "login")) {
+				_, _ = workers.RefreshAuthWebFormCookies(r.Context(), s.repo, s.jwtSecret, nil, src, creds)
 			}
 		}
 		if loc := strings.TrimSpace(resp.Header.Get("Location")); loc != "" {
@@ -881,12 +1048,29 @@ func (s *Server) handleDeviceAuthProxy(w http.ResponseWriter, r *http.Request) {
 				resp.Header.Add("Set-Cookie", rewriteUpstreamSetCookie(sc, proxyPrefix+"/"))
 			}
 		}
+		ct := strings.ToLower(resp.Header.Get("Content-Type"))
+		if strings.Contains(ct, "text/html") && resp.Header.Get("Content-Encoding") == "" && resp.Body != nil {
+			if rawHTML, rErr := io.ReadAll(io.LimitReader(resp.Body, 8<<20)); rErr == nil {
+				_ = resp.Body.Close()
+				rewritten := rootRelAttrRe.ReplaceAllStringFunc(string(rawHTML), func(m string) string {
+					sub := rootRelAttrRe.FindStringSubmatch(m)
+					if len(sub) != 3 || strings.HasPrefix(sub[2], proxyPrefix+"/") || sub[2] == proxyPrefix {
+						return m
+					}
+					return sub[1] + `="` + proxyPrefix + sub[2] + `"`
+				})
+				b := []byte(rewritten)
+				resp.Body = io.NopCloser(bytes.NewReader(b))
+				resp.ContentLength = int64(len(b))
+				resp.Header.Set("Content-Length", strconv.Itoa(len(b)))
+			}
+		}
 		return nil
 	}
 	proxy.ErrorHandler = func(rw http.ResponseWriter, _ *http.Request, pErr error) {
 		writeError(rw, http.StatusBadGateway, pErr.Error())
 	}
-	if issuedByDeviceAuth {
+	if issuedByDeviceAuth || dev != nil {
 		http.SetCookie(w, &http.Cookie{
 			Name:     cookieName,
 			Value:    s.signScopedCookieToken("authproxy:"+id, dev.ID, 15*time.Minute),
@@ -942,6 +1126,12 @@ func validateDOOHCampaignInput(c *db.CampaignSoV) error {
 	}
 	if err := tagexpr.Validate(c.TargetTagExpr); err != nil {
 		return fmt.Errorf("invalid target_tag_expr: %w", err)
+	}
+	if c.MaxImpressionsTotal < 0 || c.MaxImpressionsDaily < 0 {
+		return errors.New("impression caps must be non-negative")
+	}
+	if c.CPMRate < 0 || c.BudgetCap < 0 {
+		return errors.New("cpm_rate and budget_cap must be non-negative")
 	}
 	return nil
 }
@@ -1053,7 +1243,47 @@ func (s *Server) handleCompileDOOHLoop(w http.ResponseWriter, r *http.Request) {
 		filterSet[cid] = struct{}{}
 	}
 
+	allMedia, _ := s.repo.ListMediaAssets(r.Context(), claims.WorkspaceID)
+	assetMap := make(map[string]db.MediaAsset, len(allMedia))
+	mediaTypes := make(map[string]string, len(allMedia))
+	var programmaticAssets []db.MediaAsset
+	for _, m := range allMedia {
+		assetMap[m.ID] = m
+		switch {
+		case strings.HasPrefix(m.MimeType, "video/"):
+			mediaTypes[m.ID] = "video"
+		case m.MimeType == "application/pdf" || isOfficeMime(m.MimeType):
+			mediaTypes[m.ID] = "pdf"
+		case m.MimeType == "application/zip":
+			mediaTypes[m.ID] = "web"
+		case strings.HasPrefix(m.MimeType, "audio/"):
+			mediaTypes[m.ID] = "audio"
+		default:
+			mediaTypes[m.ID] = "image"
+		}
+		if m.ArchivedAt != "" || strings.EqualFold(m.ApprovalStatus, "rejected") {
+			continue
+		}
+		for _, t := range m.Tags {
+			if strings.EqualFold(strings.TrimSpace(t), "programmatic") {
+				programmaticAssets = append(programmaticAssets, m)
+				break
+			}
+		}
+	}
+
 	todayUTC := time.Now().UTC().Format("2006-01-02")
+	mediaImpsTotal := make(map[string]int64)
+	mediaImpsDaily := make(map[string]int64)
+	if pops, pErr := s.repo.ListProofOfPlayFiltered(r.Context(), claims.WorkspaceID, "", "", "", "", 50000); pErr == nil {
+		for _, p := range pops {
+			mediaImpsTotal[p.MediaID]++
+			if len(p.StartedAtUTC) >= 10 && p.StartedAtUTC[:10] == todayUTC {
+				mediaImpsDaily[p.MediaID]++
+			}
+		}
+	}
+
 	specs := make([]dooh.CampaignSpec, 0, len(allCamps))
 	for _, c := range allCamps {
 		if !c.Enabled {
@@ -1075,15 +1305,27 @@ func (s *Server) handleCompileDOOHLoop(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 		}
+		var usedTotal, usedDaily int64
+		for _, mid := range c.MediaIDs {
+			usedTotal += mediaImpsTotal[mid]
+			usedDaily += mediaImpsDaily[mid]
+		}
 		specs = append(specs, dooh.CampaignSpec{
-			ID:             c.ID,
-			Name:           c.Name,
-			AdvertiserID:   c.AdvertiserID,
-			AdvertiserName: c.AdvertiserName,
-			Category:       c.Category,
-			SharePercent:   c.SharePercent,
-			MediaIDs:       c.MediaIDs,
-			SlotDurationMs: c.SlotDurationMs,
+			ID:                   c.ID,
+			Name:                 c.Name,
+			AdvertiserID:         c.AdvertiserID,
+			AdvertiserName:       c.AdvertiserName,
+			Category:             c.Category,
+			SharePercent:         c.SharePercent,
+			MediaIDs:             c.MediaIDs,
+			SlotDurationMs:       c.SlotDurationMs,
+			MaxImpressionsTotal:  int64(c.MaxImpressionsTotal),
+			MaxImpressionsDaily:  int64(c.MaxImpressionsDaily),
+			UsedImpressionsTotal: usedTotal,
+			UsedImpressionsDaily: usedDaily,
+			CPMRate:              c.CPMRate,
+			BudgetCap:            c.BudgetCap,
+			MediaTypes:           mediaTypes,
 		})
 	}
 
@@ -1100,23 +1342,6 @@ func (s *Server) handleCompileDOOHLoop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Infer correct item types ("video" vs "image") from active workspace assets and fill programmatic backfill slots.
-	assetMap := make(map[string]db.MediaAsset)
-	var programmaticAssets []db.MediaAsset
-	if allMedia, mErr := s.repo.ListMediaAssets(r.Context(), claims.WorkspaceID); mErr == nil {
-		for _, m := range allMedia {
-			assetMap[m.ID] = m
-			if m.ArchivedAt != "" || strings.EqualFold(m.ApprovalStatus, "rejected") {
-				continue
-			}
-			for _, t := range m.Tags {
-				if strings.EqualFold(strings.TrimSpace(t), "programmatic") {
-					programmaticAssets = append(programmaticAssets, m)
-					break
-				}
-			}
-		}
-	}
 	if report.UnfilledBackfillSlots > 0 && len(programmaticAssets) > 0 {
 		backfillPool := make([]protocol.PlaylistItemSpec, 0, len(programmaticAssets))
 		for _, pa := range programmaticAssets {
@@ -1127,9 +1352,13 @@ func (s *Server) handleCompileDOOHLoop(w http.ResponseWriter, r *http.Request) {
 			if dur <= 0 {
 				dur = 10000
 			}
+			typ := mediaTypes[pa.ID]
+			if typ == "" {
+				typ = "image"
+			}
 			backfillPool = append(backfillPool, protocol.PlaylistItemSpec{
 				MediaID:    pa.ID,
-				Type:       "image",
+				Type:       typ,
 				DurationMs: dur,
 			})
 		}
@@ -1137,14 +1366,8 @@ func (s *Server) handleCompileDOOHLoop(w http.ResponseWriter, r *http.Request) {
 		report.UnfilledBackfillSlots = 0
 	}
 	for i := range compiledItems {
-		if m, ok := assetMap[compiledItems[i].MediaID]; ok {
-			if strings.HasPrefix(m.MimeType, "video/") {
-				compiledItems[i].Type = "video"
-			} else if m.MimeType == "application/pdf" {
-				compiledItems[i].Type = "pdf"
-			} else if strings.HasPrefix(m.MimeType, "audio/") {
-				compiledItems[i].Type = "audio"
-			}
+		if typ := mediaTypes[compiledItems[i].MediaID]; typ != "" {
+			compiledItems[i].Type = typ
 		}
 	}
 
@@ -1248,37 +1471,51 @@ func (s *Server) handleDOOHReports(w http.ResponseWriter, r *http.Request) {
 	}
 
 	type campRow struct {
-		CampaignID       string  `json:"campaign_id"`
-		CampaignName     string  `json:"campaign_name"`
-		AdvertiserID     string  `json:"advertiser_id"`
-		AdvertiserName   string  `json:"advertiser_name,omitempty"`
-		Category         string  `json:"category,omitempty"`
-		SharePercent     int     `json:"share_percent"`
-		Impressions      int     `json:"impressions"`
-		TotalPlayedMs    int64   `json:"total_played_ms"`
-		DevicesReached   int     `json:"devices_reached"`
-		AvgDurationSec   float64 `json:"avg_duration_sec"`
-		PacingPct        float64 `json:"pacing_pct"`
-		EstimatedRevenue float64 `json:"estimated_revenue"`
+		CampaignID          string  `json:"campaign_id"`
+		CampaignName        string  `json:"campaign_name"`
+		AdvertiserID        string  `json:"advertiser_id"`
+		AdvertiserName      string  `json:"advertiser_name,omitempty"`
+		Category            string  `json:"category,omitempty"`
+		SharePercent        int     `json:"share_percent"`
+		Impressions         int     `json:"impressions"`
+		TotalPlayedMs       int64   `json:"total_played_ms"`
+		DevicesReached      int     `json:"devices_reached"`
+		AvgDurationSec      float64 `json:"avg_duration_sec"`
+		PacingPct           float64 `json:"pacing_pct"`
+		CPMRate             float64 `json:"cpm_rate,omitempty"`
+		BudgetCap           float64 `json:"budget_cap,omitempty"`
+		MaxImpressionsTotal int     `json:"max_impressions_total,omitempty"`
+		MaxImpressionsDaily int     `json:"max_impressions_daily,omitempty"`
+		EstimatedRevenue    float64 `json:"estimated_revenue"`
 	}
 
 	campIdxByID := make(map[string]int, len(camps))
 	mediaToCamps := make(map[string][]int)
 	rows := make([]campRow, len(camps))
 	devSets := make([]map[string]struct{}, len(camps))
+	shareSumByMedia := make(map[string]int)
 	for i, c := range camps {
 		campIdxByID[c.ID] = i
+		cpm := c.CPMRate
+		if cpm <= 0 {
+			cpm = effectiveCPM
+		}
 		rows[i] = campRow{
-			CampaignID:     c.ID,
-			CampaignName:   c.Name,
-			AdvertiserID:   c.AdvertiserID,
-			AdvertiserName: c.AdvertiserName,
-			Category:       c.Category,
-			SharePercent:   c.SharePercent,
+			CampaignID:          c.ID,
+			CampaignName:        c.Name,
+			AdvertiserID:        c.AdvertiserID,
+			AdvertiserName:      c.AdvertiserName,
+			Category:            c.Category,
+			SharePercent:        c.SharePercent,
+			CPMRate:             cpm,
+			BudgetCap:           c.BudgetCap,
+			MaxImpressionsTotal: c.MaxImpressionsTotal,
+			MaxImpressionsDaily: c.MaxImpressionsDaily,
 		}
 		devSets[i] = make(map[string]struct{})
 		for _, mid := range c.MediaIDs {
 			mediaToCamps[mid] = append(mediaToCamps[mid], i)
+			shareSumByMedia[mid] += max(1, c.SharePercent)
 		}
 	}
 
@@ -1286,27 +1523,39 @@ func (s *Server) handleDOOHReports(w http.ResponseWriter, r *http.Request) {
 	var totalMs int64
 	var totalRevenue float64
 	matchedPops := make([]protocol.ProofOfPlayRecord, 0)
+	fracImps := make([]float64, len(camps))
+	fracMs := make([]float64, len(camps))
 	for _, p := range pops {
 		if allowedDevs != nil {
 			if _, ok := allowedDevs[p.DeviceID]; !ok {
 				continue
 			}
 		}
-		targetIdx := -1
-		if idxs, ok := mediaToCamps[p.MediaID]; ok && len(idxs) > 0 {
-			targetIdx = idxs[0]
-		}
-		if targetIdx < 0 {
+		idxs := mediaToCamps[p.MediaID]
+		if len(idxs) == 0 {
 			continue
 		}
 		matchedPops = append(matchedPops, p)
-		rows[targetIdx].Impressions++
-		rows[targetIdx].TotalPlayedMs += p.PlayedMs
-		devSets[targetIdx][p.DeviceID] = struct{}{}
 		totalImps++
 		totalMs += p.PlayedMs
+		if len(idxs) == 1 {
+			idx := idxs[0]
+			fracImps[idx] += 1.0
+			fracMs[idx] += float64(p.PlayedMs)
+			devSets[idx][p.DeviceID] = struct{}{}
+			continue
+		}
+		denom := float64(shareSumByMedia[p.MediaID])
+		for _, idx := range idxs {
+			w := float64(max(1, rows[idx].SharePercent)) / denom
+			fracImps[idx] += w
+			fracMs[idx] += float64(p.PlayedMs) * w
+			devSets[idx][p.DeviceID] = struct{}{}
+		}
 	}
 	for i := range rows {
+		rows[i].Impressions = int(fracImps[i] + 0.5)
+		rows[i].TotalPlayedMs = int64(fracMs[i] + 0.5)
 		rows[i].DevicesReached = len(devSets[i])
 		if rows[i].Impressions > 0 {
 			rows[i].AvgDurationSec = float64(rows[i].TotalPlayedMs) / float64(rows[i].Impressions) / 1000.0
@@ -1317,7 +1566,11 @@ func (s *Server) handleDOOHReports(w http.ResponseWriter, r *http.Request) {
 				rows[i].PacingPct = float64(int((float64(rows[i].Impressions)*100.0/expectedShareImps)*10)) / 10.0
 			}
 		}
-		rows[i].EstimatedRevenue = float64(int((float64(rows[i].Impressions)/1000.0*effectiveCPM)*100)) / 100.0
+		rev := float64(rows[i].Impressions) / 1000.0 * rows[i].CPMRate
+		if rows[i].BudgetCap > 0 && rev > rows[i].BudgetCap {
+			rev = rows[i].BudgetCap
+		}
+		rows[i].EstimatedRevenue = float64(int(rev*100)) / 100.0
 		totalRevenue += rows[i].EstimatedRevenue
 	}
 
@@ -1325,7 +1578,7 @@ func (s *Server) handleDOOHReports(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 		w.Header().Set("Content-Disposition", `attachment; filename="dooh-sov-report.csv"`)
 		cw := csv.NewWriter(w)
-		_ = cw.Write([]string{"campaign_id", "campaign_name", "advertiser_id", "advertiser_name", "category", "share_percent", "impressions", "total_played_ms", "devices_reached", "avg_duration_sec", "pacing_pct", "estimated_revenue"})
+		_ = cw.Write([]string{"campaign_id", "campaign_name", "advertiser_id", "advertiser_name", "category", "share_percent", "impressions", "total_played_ms", "devices_reached", "avg_duration_sec", "pacing_pct", "cpm_rate", "budget_cap", "max_impressions_total", "max_impressions_daily", "estimated_revenue"})
 		for _, row := range rows {
 			_ = cw.Write([]string{
 				row.CampaignID,
@@ -1339,6 +1592,10 @@ func (s *Server) handleDOOHReports(w http.ResponseWriter, r *http.Request) {
 				fmt.Sprintf("%d", row.DevicesReached),
 				fmt.Sprintf("%.2f", row.AvgDurationSec),
 				fmt.Sprintf("%.1f", row.PacingPct),
+				fmt.Sprintf("%.2f", row.CPMRate),
+				fmt.Sprintf("%.2f", row.BudgetCap),
+				fmt.Sprintf("%d", row.MaxImpressionsTotal),
+				fmt.Sprintf("%d", row.MaxImpressionsDaily),
 				fmt.Sprintf("%.2f", row.EstimatedRevenue),
 			})
 		}

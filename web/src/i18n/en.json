@@ -50,5 +50,14 @@
   "media.approval.approved": "Approved",
   "media.approval.rejected": "Rejected",
   "media.approval.pending": "Pending",
-  "shell.interrupt": "Interrupt (Ctrl+C)"
+  "shell.interrupt": "Interrupt (Ctrl+C)",
+  "shell.ptyOpen": "Open Interactive PTY",
+  "shell.ptyClose": "Close PTY",
+  "dooh.maxImpressionsTotal": "Max Total Impressions (0 = unlim.)",
+  "dooh.maxImpressionsDaily": "Max Daily Impressions",
+  "dooh.cpmRate": "CPM Rate (€ / 1000 imp.)",
+  "dooh.budgetCap": "Budget Cap (€)",
+  "triggers.testFire": "Test Fire",
+  "stream.active": "Live Streaming",
+  "stream.connecting": "Connecting..."
 }

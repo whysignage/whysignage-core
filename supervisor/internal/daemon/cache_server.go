@@ -3,7 +3,10 @@ package daemon
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -36,6 +40,7 @@ type TamperRecord struct {
 type blobStatEntry struct {
 	size    int64
 	modNano int64
+	inode   uint64
 	sha256  string
 }
 
@@ -67,7 +72,9 @@ type CacheServer struct {
 	lastPlayerTemplateID string
 	diagLogs             []LogEntry
 	shellSessions        map[string]*shellSessionState
+	ptySessions          map[string]*ptySession
 	statHashCache        map[string]blobStatEntry
+	helperToken          string
 }
 
 // NewCacheServer initializes the Supervisor local cache & telemetry HTTP server.
@@ -190,17 +197,69 @@ func (cs *CacheServer) RefreshNTP(ctx context.Context) (ntp.Sample, error) {
 	return sample, nil
 }
 
+// SetHelperToken configures the local Bearer token required on mutating/shell endpoints.
+func (cs *CacheServer) SetHelperToken(tok string) {
+	cs.mu.Lock()
+	cs.helperToken = strings.TrimSpace(tok)
+	cs.mu.Unlock()
+}
+
+// InitOrLoadHelperToken loads WHYSIGNAGE_HELPER_TOKEN or persists a random token in <dataDir>/helper.token (0600).
+func (cs *CacheServer) InitOrLoadHelperToken() (string, error) {
+	if envTok := strings.TrimSpace(os.Getenv("WHYSIGNAGE_HELPER_TOKEN")); envTok != "" {
+		cs.SetHelperToken(envTok)
+		return envTok, nil
+	}
+	if cs.dataDir == "" {
+		return "", nil
+	}
+	tokPath := filepath.Join(cs.dataDir, "helper.token")
+	if raw, err := os.ReadFile(tokPath); err == nil {
+		if tok := strings.TrimSpace(string(raw)); tok != "" {
+			cs.SetHelperToken(tok)
+			return tok, nil
+		}
+	}
+	buf := make([]byte, 24)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	tok := hex.EncodeToString(buf)
+	if err := os.WriteFile(tokPath, []byte(tok+"\n"), 0600); err != nil {
+		return "", err
+	}
+	cs.SetHelperToken(tok)
+	return tok, nil
+}
+
+func (cs *CacheServer) requireLocalAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		cs.mu.RLock()
+		tok := cs.helperToken
+		cs.mu.RUnlock()
+		if tok != "" {
+			got := strings.TrimPrefix(strings.TrimSpace(r.Header.Get("Authorization")), "Bearer ")
+			if subtle.ConstantTimeCompare([]byte(got), []byte(tok)) != 1 {
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "helper unauthorized"})
+				return
+			}
+		}
+		next(w, r)
+	}
+}
+
 // Handler returns the local HTTP API served on 127.0.0.1:47890.
 func (cs *CacheServer) Handler() http.Handler {
 	mux := http.NewServeMux()
+	auth := cs.requireLocalAuth
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "service": "whysignage-helper"})
 	})
 	mux.HandleFunc("GET /api/sync/status", cs.handleSyncStatus)
 	mux.HandleFunc("GET /api/telemetry", cs.handleTelemetry)
 	mux.HandleFunc("GET /local/v1/telemetry", cs.handleTelemetry)
-	mux.HandleFunc("PUT /local/v1/ntp-server", cs.handleSetNTPServer)
-	mux.HandleFunc("PUT /api/ntp-server", cs.handleSetNTPServer)
+	mux.HandleFunc("PUT /local/v1/ntp-server", auth(cs.handleSetNTPServer))
+	mux.HandleFunc("PUT /api/ntp-server", auth(cs.handleSetNTPServer))
 	mux.HandleFunc("POST /api/cache/ensure", cs.handleCacheEnsure)
 	mux.HandleFunc("GET /api/cache/blobs/{sha256}", cs.handleServeBlob)
 	mux.HandleFunc("GET /api/tamper-events", cs.handleTamperEvents)
@@ -210,22 +269,27 @@ func (cs *CacheServer) Handler() http.Handler {
 	mux.HandleFunc("GET /local/v1/ota/status", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, cs.ota.Status())
 	})
-	mux.HandleFunc("POST /api/ota/apply", cs.handleOTAApply)
-	mux.HandleFunc("POST /local/v1/ota/apply", cs.handleOTAApply)
+	mux.HandleFunc("POST /api/ota/apply", auth(cs.handleOTAApply))
+	mux.HandleFunc("POST /local/v1/ota/apply", auth(cs.handleOTAApply))
 	mux.HandleFunc("GET /api/power/status", cs.handlePowerStatus)
-	mux.HandleFunc("POST /api/power/state", cs.handlePowerSet)
-	mux.HandleFunc("PUT /api/power/schedule", cs.handlePowerSchedule)
-	mux.HandleFunc("PUT /api/cache/policy", cs.handleCachePolicy)
+	mux.HandleFunc("POST /api/power/state", auth(cs.handlePowerSet))
+	mux.HandleFunc("PUT /api/power/schedule", auth(cs.handlePowerSchedule))
+	mux.HandleFunc("PUT /api/cache/policy", auth(cs.handleCachePolicy))
 	mux.HandleFunc("POST /local/v1/watchdog/heartbeat", cs.handleWatchdogHeartbeat)
 	mux.HandleFunc("POST /api/watchdog/heartbeat", cs.handleWatchdogHeartbeat)
 	mux.HandleFunc("GET /local/v1/watchdog/status", cs.handleWatchdogStatus)
 	mux.HandleFunc("GET /api/watchdog/status", cs.handleWatchdogStatus)
-	mux.HandleFunc("POST /api/system/reboot", cs.handleSystemReboot)
-	mux.HandleFunc("POST /local/v1/system/reboot", cs.handleSystemReboot)
-	mux.HandleFunc("POST /local/v1/shell/exec", cs.handleShellExec)
-	mux.HandleFunc("POST /local/v1/shell/interrupt", cs.handleShellInterrupt)
-	mux.HandleFunc("GET /local/v1/logs", cs.handleLogs)
-	mux.HandleFunc("GET /local/v1/support-bundle.zip", cs.handleSupportBundle)
+	mux.HandleFunc("POST /api/system/reboot", auth(cs.handleSystemReboot))
+	mux.HandleFunc("POST /local/v1/system/reboot", auth(cs.handleSystemReboot))
+	mux.HandleFunc("POST /local/v1/shell/exec", auth(cs.handleShellExec))
+	mux.HandleFunc("POST /local/v1/shell/interrupt", auth(cs.handleShellInterrupt))
+	mux.HandleFunc("POST /local/v1/shell/pty/open", auth(cs.handlePTYOpen))
+	mux.HandleFunc("POST /local/v1/shell/pty/input", auth(cs.handlePTYInput))
+	mux.HandleFunc("POST /local/v1/shell/pty/resize", auth(cs.handlePTYResize))
+	mux.HandleFunc("GET /local/v1/shell/pty/poll", auth(cs.handlePTYPoll))
+	mux.HandleFunc("POST /local/v1/shell/pty/close", auth(cs.handlePTYClose))
+	mux.HandleFunc("GET /local/v1/logs", auth(cs.handleLogs))
+	mux.HandleFunc("GET /local/v1/support-bundle.zip", auth(cs.handleSupportBundle))
 	mux.HandleFunc("GET /local/v1/provisioning", cs.handleGetProvisioning)
 	return mux
 }
@@ -626,12 +690,14 @@ func (cs *CacheServer) handleServeBlob(w http.ResponseWriter, r *http.Request) {
 	}
 
 	fi, statErr := os.Stat(meta.Path)
+	strictVerify := strings.EqualFold(strings.TrimSpace(os.Getenv("WHYSIGNAGE_STRICT_VERIFY")), "true")
 	actual := ""
-	if statErr == nil && cs.statHashCache != nil {
+	inode := fileInode(fi)
+	if !strictVerify && statErr == nil && cs.statHashCache != nil {
 		cs.mu.RLock()
 		cached, ok := cs.statHashCache[expected]
 		cs.mu.RUnlock()
-		if ok && cached.size == fi.Size() && cached.modNano == fi.ModTime().UnixNano() && cached.sha256 == expected {
+		if ok && cached.size == fi.Size() && cached.modNano == fi.ModTime().UnixNano() && cached.inode == inode && cached.sha256 == expected {
 			actual = cached.sha256
 		}
 	}
@@ -646,7 +712,7 @@ func (cs *CacheServer) handleServeBlob(w http.ResponseWriter, r *http.Request) {
 			if cs.statHashCache == nil {
 				cs.statHashCache = make(map[string]blobStatEntry)
 			}
-			cs.statHashCache[expected] = blobStatEntry{size: fi.Size(), modNano: fi.ModTime().UnixNano(), sha256: expected}
+			cs.statHashCache[expected] = blobStatEntry{size: fi.Size(), modNano: fi.ModTime().UnixNano(), inode: inode, sha256: expected}
 			cs.mu.Unlock()
 		}
 	}

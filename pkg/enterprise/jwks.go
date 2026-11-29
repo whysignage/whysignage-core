@@ -2,6 +2,8 @@ package enterprise
 
 import (
 	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
@@ -22,12 +24,20 @@ type jwkKey struct {
 	Kid string `json:"kid"`
 	Use string `json:"use"`
 	Alg string `json:"alg"`
+	Crv string `json:"crv"`
 	N   string `json:"n"`
 	E   string `json:"e"`
+	X   string `json:"x"`
+	Y   string `json:"y"`
 }
 
-// VerifyIDTokenRS256 verifies an OIDC RS256 JWT id_token against a JWK Set JSON payload.
+// VerifyIDTokenRS256 verifies an OIDC RS256/ES256 JWT id_token against a JWK Set JSON payload.
 func VerifyIDTokenRS256(tokenStr string, jwksJSON []byte, expectedAud string, now time.Time) (SSOIdentity, error) {
+	return VerifyIDToken(tokenStr, jwksJSON, expectedAud, "", now)
+}
+
+// VerifyIDToken verifies an OIDC RS256 or ES256 JWT id_token against a JWK Set JSON payload, enforcing aud/iss/exp.
+func VerifyIDToken(tokenStr string, jwksJSON []byte, expectedAud, expectedIss string, now time.Time) (SSOIdentity, error) {
 	parts := strings.Split(strings.TrimSpace(tokenStr), ".")
 	if len(parts) != 3 {
 		return SSOIdentity{}, errors.New("invalid JWT format")
@@ -44,18 +54,10 @@ func VerifyIDTokenRS256(tokenStr string, jwksJSON []byte, expectedAud string, no
 	if err := json.Unmarshal(hdrBytes, &hdr); err != nil {
 		return SSOIdentity{}, errors.New("invalid JWT header JSON")
 	}
-	if hdr.Alg != "RS256" {
-		return SSOIdentity{}, fmt.Errorf("unsupported id_token alg: %q", hdr.Alg)
-	}
 
 	var doc jwksDoc
 	if err := json.Unmarshal(jwksJSON, &doc); err != nil {
 		return SSOIdentity{}, fmt.Errorf("invalid JWKS JSON: %w", err)
-	}
-
-	pubKey, err := selectRSAPublicKey(doc.Keys, hdr.Kid)
-	if err != nil {
-		return SSOIdentity{}, err
 	}
 
 	sigBytes, err := base64.RawURLEncoding.DecodeString(parts[2])
@@ -64,8 +66,31 @@ func VerifyIDTokenRS256(tokenStr string, jwksJSON []byte, expectedAud string, no
 	}
 	signingInput := []byte(parts[0] + "." + parts[1])
 	digest := sha256.Sum256(signingInput)
-	if err := rsa.VerifyPKCS1v15(pubKey, crypto.SHA256, digest[:], sigBytes); err != nil {
-		return SSOIdentity{}, errors.New("id_token RSA signature verification failed")
+
+	switch hdr.Alg {
+	case "RS256":
+		pubKey, err := selectRSAPublicKey(doc.Keys, hdr.Kid)
+		if err != nil {
+			return SSOIdentity{}, err
+		}
+		if err := rsa.VerifyPKCS1v15(pubKey, crypto.SHA256, digest[:], sigBytes); err != nil {
+			return SSOIdentity{}, errors.New("id_token RSA signature verification failed")
+		}
+	case "ES256":
+		ecPub, err := selectECPublicKey(doc.Keys, hdr.Kid)
+		if err != nil {
+			return SSOIdentity{}, err
+		}
+		if len(sigBytes) != 64 {
+			return SSOIdentity{}, errors.New("invalid ES256 signature length")
+		}
+		r := new(big.Int).SetBytes(sigBytes[:32])
+		s := new(big.Int).SetBytes(sigBytes[32:])
+		if !ecdsa.Verify(ecPub, digest[:], r, s) {
+			return SSOIdentity{}, errors.New("id_token ECDSA signature verification failed")
+		}
+	default:
+		return SSOIdentity{}, fmt.Errorf("unsupported id_token alg: %q", hdr.Alg)
 	}
 
 	claimBytes, err := base64.RawURLEncoding.DecodeString(parts[1])
@@ -74,9 +99,11 @@ func VerifyIDTokenRS256(tokenStr string, jwksJSON []byte, expectedAud string, no
 	}
 	var claims struct {
 		Email  string   `json:"email"`
+		Sub    string   `json:"sub"`
 		Name   string   `json:"name"`
 		Groups []string `json:"groups"`
 		Exp    int64    `json:"exp"`
+		Iss    string   `json:"iss"`
 		Aud    any      `json:"aud"`
 	}
 	if err := json.Unmarshal(claimBytes, &claims); err != nil {
@@ -85,18 +112,25 @@ func VerifyIDTokenRS256(tokenStr string, jwksJSON []byte, expectedAud string, no
 	if claims.Exp > 0 && now.UTC().Unix() >= claims.Exp {
 		return SSOIdentity{}, errors.New("id_token expired")
 	}
+	if expIss := strings.TrimSpace(expectedIss); expIss != "" && strings.TrimSpace(claims.Iss) != expIss {
+		return SSOIdentity{}, errors.New("id_token issuer mismatch")
+	}
 	if expectedAud != "" && !matchesAudience(claims.Aud, expectedAud) {
 		return SSOIdentity{}, errors.New("id_token audience mismatch")
 	}
-	if strings.TrimSpace(claims.Email) == "" {
+	email := strings.TrimSpace(claims.Email)
+	if email == "" && strings.Contains(claims.Sub, "@") {
+		email = strings.TrimSpace(claims.Sub)
+	}
+	if email == "" {
 		return SSOIdentity{}, errors.New("id_token missing email claim")
 	}
 	name := strings.TrimSpace(claims.Name)
 	if name == "" {
-		name = strings.Split(claims.Email, "@")[0]
+		name = strings.Split(email, "@")[0]
 	}
 	return SSOIdentity{
-		Email:  strings.TrimSpace(claims.Email),
+		Email:  email,
 		Name:   name,
 		Groups: claims.Groups,
 	}, nil
@@ -131,6 +165,28 @@ func selectRSAPublicKey(keys []jwkKey, kid string) (*rsa.PublicKey, error) {
 		}, nil
 	}
 	return nil, errors.New("matching RSA JWK not found")
+}
+
+func selectECPublicKey(keys []jwkKey, kid string) (*ecdsa.PublicKey, error) {
+	for _, k := range keys {
+		if !strings.EqualFold(k.Kty, "EC") || (k.Crv != "" && k.Crv != "P-256") {
+			continue
+		}
+		if kid != "" && k.Kid != "" && k.Kid != kid {
+			continue
+		}
+		xb, errX := base64.RawURLEncoding.DecodeString(k.X)
+		yb, errY := base64.RawURLEncoding.DecodeString(k.Y)
+		if errX != nil || errY != nil || len(xb) == 0 || len(yb) == 0 {
+			continue
+		}
+		return &ecdsa.PublicKey{
+			Curve: elliptic.P256(),
+			X:     new(big.Int).SetBytes(xb),
+			Y:     new(big.Int).SetBytes(yb),
+		}, nil
+	}
+	return nil, errors.New("matching EC P-256 JWK not found")
 }
 
 func matchesAudience(aud any, expected string) bool {

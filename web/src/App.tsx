@@ -912,6 +912,7 @@ const AppInner: React.FC = () => {
               playlists={playlists}
               templates={templates}
               transcodeRevision={transcodeRevision}
+              canApproveMedia={can('approvals.review')}
               onRefresh={refreshAll}
               onNotify={notify}
             />

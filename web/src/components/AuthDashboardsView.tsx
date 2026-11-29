@@ -379,19 +379,30 @@ export const AuthDashboardsView: React.FC<AuthDashboardsViewProps> = ({
                 }
                 className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white"
               >
+                <option value="navigate">navigate</option>
                 <option value="wait_selector">wait_selector</option>
+                <option value="wait_ms">wait_ms</option>
                 <option value="fill">fill</option>
+                <option value="type">type</option>
                 <option value="click">click</option>
+                <option value="dismiss_cookies">dismiss_cookies</option>
+                <option value="pdf">pdf</option>
                 <option value="wait">wait</option>
               </select>
               <input
                 aria-label={`Selettore Step ${idx + 1}`}
                 type="text"
-                placeholder="CSS selector"
-                value={st.selector || ''}
+                placeholder={st.action === 'navigate' ? 'https://...' : 'CSS selector'}
+                value={st.action === 'navigate' ? st.url || st.selector || '' : st.selector || ''}
                 onChange={(e) =>
                   setScriptSteps((prev) =>
-                    prev.map((item, i) => (i === idx ? { ...item, selector: e.target.value } : item))
+                    prev.map((item, i) =>
+                      i === idx
+                        ? item.action === 'navigate'
+                          ? { ...item, url: e.target.value, selector: e.target.value }
+                          : { ...item, selector: e.target.value }
+                        : item
+                    )
                   )
                 }
                 className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white font-mono"

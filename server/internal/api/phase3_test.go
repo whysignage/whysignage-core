@@ -17,6 +17,7 @@ import (
 )
 
 func TestPhase3WayfinderTriggersCAPIntegrationsAndMetrics(t *testing.T) {
+	t.Setenv("WHYSIGNAGE_ALLOW_PRIVATE_URLS", "true")
 	h, _, _ := newTestServer(t)
 	token := setupAdminToken(t, h)
 
@@ -213,6 +214,7 @@ func TestPhase3WayfinderTriggersCAPIntegrationsAndMetrics(t *testing.T) {
 	}
 
 	metricsReq := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	metricsReq.Header.Set("Authorization", "Bearer "+token)
 	metricsRec := httptest.NewRecorder()
 	h.ServeHTTP(metricsRec, metricsReq)
 	if metricsRec.Code != http.StatusOK || !strings.Contains(metricsRec.Body.String(), "whysignage_wayfinder_buildings_total 1") {

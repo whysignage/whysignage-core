@@ -12,6 +12,7 @@ import (
 )
 
 func TestV26WebhookTestTriggerToggleTestFireAndCAPEmergencyDispatch(t *testing.T) {
+	t.Setenv("WHYSIGNAGE_ALLOW_PRIVATE_URLS", "true")
 	h, _, _ := newTestServer(t)
 	token := setupAdminToken(t, h)
 

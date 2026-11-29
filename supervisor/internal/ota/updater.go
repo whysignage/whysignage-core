@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -64,7 +66,11 @@ func (u *ABUpdater) currentLinkPath() string {
 }
 
 func (u *ABUpdater) slotBinPath(slot string) string {
-	return filepath.Join(u.root, "slots", slot, "whysignage-player")
+	name := "whysignage-player"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return filepath.Join(u.root, "slots", slot, name)
 }
 
 // Status returns the persisted OTA A/B state (defaulting to slot_a if never updated).
@@ -99,9 +105,30 @@ func (u *ABUpdater) atomicSwapSymlink(targetSlot string) error {
 	targetPath := u.slotBinPath(targetSlot)
 	tmpLink := filepath.Join(u.root, fmt.Sprintf(".current.tmp.%d", time.Now().UnixNano()))
 	_ = os.Remove(tmpLink)
-	if err := os.Symlink(targetPath, tmpLink); err != nil {
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink(targetPath, tmpLink); err == nil {
+			if rErr := os.Rename(tmpLink, u.currentLinkPath()); rErr == nil {
+				return nil
+			}
+		}
+	}
+	_ = os.Remove(tmpLink)
+	src, err := os.Open(targetPath)
+	if err != nil {
 		return err
 	}
+	defer src.Close()
+	dst, err := os.OpenFile(tmpLink, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(dst, src); err != nil {
+		_ = dst.Close()
+		_ = os.Remove(tmpLink)
+		return err
+	}
+	_ = dst.Close()
+	_ = os.Remove(u.currentLinkPath())
 	return os.Rename(tmpLink, u.currentLinkPath())
 }
 
@@ -209,8 +236,13 @@ func (u *ABUpdater) ApplyUpdate(
 // CurrentBinary returns the resolved symlink path of the active slot binary.
 func (u *ABUpdater) CurrentBinary() (string, error) {
 	target, err := os.Readlink(u.currentLinkPath())
-	if err != nil {
-		return "", errors.New("active OTA symlink not initialized")
+	if err == nil {
+		return target, nil
 	}
-	return target, nil
+	st := u.Status()
+	slotPath := u.slotBinPath(st.ActiveSlot)
+	if _, stErr := os.Stat(slotPath); stErr == nil {
+		return slotPath, nil
+	}
+	return "", errors.New("active OTA symlink not initialized")
 }

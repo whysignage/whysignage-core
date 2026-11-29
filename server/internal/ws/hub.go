@@ -93,6 +93,21 @@ type SupportBundleResult struct {
 	Error     string `json:"error,omitempty"`
 }
 
+// PTYOutputChunk carries streaming or polled terminal output from a device PTY session.
+type PTYOutputChunk struct {
+	RequestID string `json:"request_id,omitempty"`
+	SessionID string `json:"session_id"`
+	DeviceID  string `json:"device_id,omitempty"`
+	Output    string `json:"output"`
+	Closed    bool   `json:"closed,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
+
+type ptyBuffer struct {
+	buf    string
+	closed bool
+}
+
 // Hub manages real-time WebSocket connections for paired devices and web dashboard users.
 type Hub struct {
 	repo          *db.Repository
@@ -103,14 +118,24 @@ type Hub struct {
 	streams       map[string]*LiveStreamSession
 	deviceLogs    map[string][]DeviceLogEntry
 	pendingShell  map[string]chan ShellExecResult
+	pendingPTY    map[string]chan PTYOutputChunk
+	ptyBuffers    map[string]*ptyBuffer
 	pendingBundle map[string]chan SupportBundleResult
 	onTamper      func(workspaceID, deviceID, deviceName string, alert protocol.TamperAlertPayload)
+	onOffline     func(workspaceID, deviceID string)
 }
 
 // SetOnTamperAlert registers a callback invoked whenever a connected device emits a tamper_alert frame.
 func (h *Hub) SetOnTamperAlert(fn func(workspaceID, deviceID, deviceName string, alert protocol.TamperAlertPayload)) {
 	h.mu.Lock()
 	h.onTamper = fn
+	h.mu.Unlock()
+}
+
+// SetOnDeviceOffline registers a callback invoked whenever a device WebSocket disconnects cleanly.
+func (h *Hub) SetOnDeviceOffline(fn func(workspaceID, deviceID string)) {
+	h.mu.Lock()
+	h.onOffline = fn
 	h.mu.Unlock()
 }
 
@@ -127,6 +152,8 @@ func NewHub(repo *db.Repository, logger *slog.Logger) *Hub {
 		streams:       make(map[string]*LiveStreamSession),
 		deviceLogs:    make(map[string][]DeviceLogEntry),
 		pendingShell:  make(map[string]chan ShellExecResult),
+		pendingPTY:    make(map[string]chan PTYOutputChunk),
+		ptyBuffers:    make(map[string]*ptyBuffer),
 		pendingBundle: make(map[string]chan SupportBundleResult),
 	}
 }
@@ -182,12 +209,16 @@ func (h *Hub) RegisterVirtualDevice(ctx context.Context, dev *db.Device, writeFn
 		}
 		_, hadStream := h.streams[dev.ID]
 		delete(h.streams, dev.ID)
+		onOffline := h.onOffline
 		h.mu.Unlock()
 		if hadStream {
 			h.BroadcastDashboardPermission(dev.WorkspaceID, rbac.PermDevicesStream, "live_stream_stopped", map[string]string{"device_id": dev.ID, "reason": "device_disconnected"})
 		}
 		_ = h.repo.UpdateDeviceStatus(context.Background(), dev.ID, "offline", "")
 		h.BroadcastWorkspace(dev.WorkspaceID, "device_offline", map[string]any{"device_id": dev.ID})
+		if onOffline != nil {
+			onOffline(dev.WorkspaceID, dev.ID)
+		}
 	}
 }
 
@@ -331,6 +362,45 @@ func (h *Hub) HandleDeviceMessage(ctx context.Context, dev *db.Device, msg proto
 				default:
 				}
 			}
+		}
+	case "shell_pty_opened":
+		var res PTYOutputChunk
+		if json.Unmarshal(msg.Payload, &res) == nil && res.RequestID != "" {
+			res.DeviceID = dev.ID
+			h.mu.Lock()
+			if res.SessionID != "" {
+				h.ptyBuffers[res.SessionID] = &ptyBuffer{}
+			}
+			ch := h.pendingPTY[res.RequestID]
+			h.mu.Unlock()
+			if ch != nil {
+				select {
+				case ch <- res:
+				default:
+				}
+			}
+		}
+	case "shell_pty_output":
+		var chunk PTYOutputChunk
+		if json.Unmarshal(msg.Payload, &chunk) == nil && chunk.SessionID != "" {
+			chunk.DeviceID = dev.ID
+			h.mu.Lock()
+			pb := h.ptyBuffers[chunk.SessionID]
+			if pb == nil {
+				pb = &ptyBuffer{}
+				h.ptyBuffers[chunk.SessionID] = pb
+			}
+			if chunk.Output != "" {
+				pb.buf += chunk.Output
+				if len(pb.buf) > 256*1024 {
+					pb.buf = pb.buf[len(pb.buf)-128*1024:]
+				}
+			}
+			if chunk.Closed {
+				pb.closed = true
+			}
+			h.mu.Unlock()
+			h.BroadcastDashboardPermission(dev.WorkspaceID, rbac.PermDevicesShell, "shell_pty_output", chunk)
 		}
 	}
 }
@@ -562,6 +632,90 @@ func (h *Hub) ExecuteDeviceShellWithSession(ctx context.Context, deviceID, comma
 	case <-waitCtx.Done():
 		return nil, true, waitCtx.Err()
 	}
+}
+
+// OpenDevicePTY opens an interactive PTY shell session on deviceID over WS.
+func (h *Hub) OpenDevicePTY(ctx context.Context, deviceID string, rows, cols int) (string, bool, error) {
+	if rows <= 0 {
+		rows = 24
+	}
+	if cols <= 0 {
+		cols = 80
+	}
+	reqID := "ptyop-" + randomStreamID()
+	ch := make(chan PTYOutputChunk, 1)
+	h.mu.Lock()
+	h.pendingPTY[reqID] = ch
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		delete(h.pendingPTY, reqID)
+		h.mu.Unlock()
+	}()
+	if !h.SendToDevice(deviceID, "shell_pty_open", map[string]any{
+		"request_id": reqID,
+		"rows":       rows,
+		"cols":       cols,
+	}) {
+		return "", false, nil
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	select {
+	case res := <-ch:
+		if res.Error != "" {
+			return "", true, fmt.Errorf("%s", res.Error)
+		}
+		return res.SessionID, true, nil
+	case <-waitCtx.Done():
+		return "", true, waitCtx.Err()
+	}
+}
+
+// SendDevicePTYInput relays interactive stdin bytes to an open device PTY session.
+func (h *Hub) SendDevicePTYInput(deviceID, sessionID, data string) bool {
+	return h.SendToDevice(deviceID, "shell_pty_input", map[string]any{
+		"session_id": sessionID,
+		"data":       data,
+	})
+}
+
+// ResizeDevicePTY relays terminal window dimension updates to a device PTY session.
+func (h *Hub) ResizeDevicePTY(deviceID, sessionID string, rows, cols int) bool {
+	return h.SendToDevice(deviceID, "shell_pty_resize", map[string]any{
+		"session_id": sessionID,
+		"rows":       rows,
+		"cols":       cols,
+	})
+}
+
+// CloseDevicePTY closes a device interactive PTY session and clears buffered output.
+func (h *Hub) CloseDevicePTY(deviceID, sessionID string) bool {
+	h.mu.Lock()
+	if pb, ok := h.ptyBuffers[sessionID]; ok {
+		pb.closed = true
+	}
+	h.mu.Unlock()
+	return h.SendToDevice(deviceID, "shell_pty_close", map[string]any{
+		"session_id": sessionID,
+	})
+}
+
+// DrainDevicePTY returns and clears pending output bytes buffered for sessionID.
+func (h *Hub) DrainDevicePTY(sessionID string) (string, bool, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	pb, ok := h.ptyBuffers[sessionID]
+	if !ok {
+		return "", false, false
+	}
+	out := pb.buf
+	pb.buf = ""
+	closed := pb.closed
+	if closed {
+		delete(h.ptyBuffers, sessionID)
+	}
+	return out, closed, true
 }
 
 // SubscribeDeviceLogs asks a connected device to stream recent and live log entries over WebSocket.

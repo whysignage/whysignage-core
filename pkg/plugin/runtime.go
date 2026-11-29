@@ -16,6 +16,7 @@ import (
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
+	"github.com/whysignage/whysignage-core/pkg/netguard"
 )
 
 // HostEvent represents an event emitted by a sandboxed WASM plugin.
@@ -347,74 +348,18 @@ func (r *Runtime) runModule(
 			if mem == nil {
 				return -1
 			}
-			methodBytes, okM := mem.Read(methodPtr, methodLen)
-			urlBytes, okU := mem.Read(urlPtr, urlLen)
-			if !okM || !okU {
-				return -1
-			}
-			method := strings.ToUpper(strings.TrimSpace(string(methodBytes)))
-			if method == "" {
-				method = http.MethodGet
-			}
-			if method != http.MethodGet && method != http.MethodPost {
-				return -1
-			}
-			rawURL := strings.TrimSpace(string(urlBytes))
-			parsedURL, pErr := url.Parse(rawURL)
-			if pErr != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || parsedURL.Host == "" {
-				return -1
-			}
-			r.mu.RLock()
-			allowPriv := r.allowPrivateHTTP
-			client := r.httpClient
-			r.mu.RUnlock()
-			if !allowPriv && isPrivateOrBlockedHost(parsedURL.Host) {
-				r.mu.Lock()
-				r.logs = append(r.logs, HostLog{PluginID: pluginID, Level: 3, Message: "ws_http_fetch blocked private host: " + parsedURL.Host})
-				r.mu.Unlock()
-				return -1
-			}
-			var reqBody io.Reader
-			if bodyLen > 0 && method == http.MethodPost {
-				if bodyLen > 256<<10 {
-					return -1
-				}
-				bb, okB := mem.Read(bodyPtr, bodyLen)
-				if !okB {
-					return -1
-				}
-				reqBody = strings.NewReader(string(bb))
-			}
-			reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			defer cancel()
-			httpReq, hErr := http.NewRequestWithContext(reqCtx, method, rawURL, reqBody)
-			if hErr != nil {
-				return -1
-			}
-			if method == http.MethodPost {
-				httpReq.Header.Set("Content-Type", "application/json")
-			}
-			resp, rErr := client.Do(httpReq)
-			if rErr != nil {
-				r.mu.Lock()
-				r.logs = append(r.logs, HostLog{PluginID: pluginID, Level: 3, Message: "ws_http_fetch error: " + rErr.Error()})
-				r.mu.Unlock()
-				return -1
-			}
-			defer resp.Body.Close()
-			respBytes, readErr := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
-			if readErr != nil || len(respBytes) > (1<<20) {
-				return -1
-			}
-			if uint32(len(respBytes)) > outCap {
-				return -2
-			}
-			if len(respBytes) > 0 && !mem.Write(outPtr, respBytes) {
-				return -1
-			}
-			return int32(len(respBytes))
+			return r.execWASMHTTP(ctx, pluginID, mod, mem, methodPtr, methodLen, urlPtr, urlLen, 0, 0, bodyPtr, bodyLen, outPtr, outCap, false)
 		}).
 		Export("ws_http_fetch").
+		NewFunctionBuilder().
+		WithFunc(func(ctx context.Context, mod api.Module, methodPtr, methodLen, urlPtr, urlLen, hdrPtr, hdrLen, bodyPtr, bodyLen, outPtr, outCap uint32) int32 {
+			mem := mod.Memory()
+			if mem == nil {
+				return -1
+			}
+			return r.execWASMHTTP(ctx, pluginID, mod, mem, methodPtr, methodLen, urlPtr, urlLen, hdrPtr, hdrLen, bodyPtr, bodyLen, outPtr, outCap, true)
+		}).
+		Export("ws_http_fetch_ex").
 		Instantiate(ctx)
 	if err != nil {
 		return -1, fmt.Errorf("instantiate whysignage host module: %w", err)
@@ -453,4 +398,105 @@ func (r *Runtime) runModule(
 		return postInit(ctx, mod)
 	}
 	return code, nil
+}
+
+func (r *Runtime) execWASMHTTP(
+	ctx context.Context,
+	pluginID string,
+	mod api.Module,
+	mem api.Memory,
+	methodPtr, methodLen, urlPtr, urlLen, hdrPtr, hdrLen, bodyPtr, bodyLen, outPtr, outCap uint32,
+	allowExtended bool,
+) int32 {
+	methodBytes, okM := mem.Read(methodPtr, methodLen)
+	urlBytes, okU := mem.Read(urlPtr, urlLen)
+	if !okM || !okU {
+		return -1
+	}
+	method := strings.ToUpper(strings.TrimSpace(string(methodBytes)))
+	if method == "" {
+		method = http.MethodGet
+	}
+	if allowExtended {
+		if method != http.MethodGet && method != http.MethodPost && method != "PROPFIND" {
+			return -1
+		}
+	} else if method != http.MethodGet && method != http.MethodPost {
+		return -1
+	}
+	rawURL := strings.TrimSpace(string(urlBytes))
+	parsedURL, pErr := url.Parse(rawURL)
+	if pErr != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || parsedURL.Host == "" {
+		return -1
+	}
+	r.mu.RLock()
+	allowPriv := r.allowPrivateHTTP || netguard.AllowPrivateURLs()
+	client := r.httpClient
+	r.mu.RUnlock()
+	if !allowPriv && isPrivateOrBlockedHost(parsedURL.Host) {
+		r.mu.Lock()
+		r.logs = append(r.logs, HostLog{PluginID: pluginID, Level: 3, Message: "ws_http_fetch blocked private host: " + parsedURL.Host})
+		r.mu.Unlock()
+		return -1
+	}
+	var customHeaders map[string]string
+	if allowExtended && hdrLen > 0 {
+		if hdrLen > 64<<10 {
+			return -1
+		}
+		hb, okH := mem.Read(hdrPtr, hdrLen)
+		if !okH {
+			return -1
+		}
+		if err := json.Unmarshal(hb, &customHeaders); err != nil {
+			return -1
+		}
+	}
+	var reqBody io.Reader
+	if bodyLen > 0 && (method == http.MethodPost || (allowExtended && method == "PROPFIND")) {
+		if bodyLen > 256<<10 {
+			return -1
+		}
+		bb, okB := mem.Read(bodyPtr, bodyLen)
+		if !okB {
+			return -1
+		}
+		reqBody = strings.NewReader(string(bb))
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	httpReq, hErr := http.NewRequestWithContext(reqCtx, method, rawURL, reqBody)
+	if hErr != nil {
+		return -1
+	}
+	if method == http.MethodPost {
+		httpReq.Header.Set("Content-Type", "application/json")
+	} else if method == "PROPFIND" {
+		httpReq.Header.Set("Content-Type", "application/xml")
+	}
+	for k, v := range customHeaders {
+		ck := strings.TrimSpace(k)
+		if ck != "" && !strings.EqualFold(ck, "Host") {
+			httpReq.Header.Set(ck, v)
+		}
+	}
+	resp, rErr := client.Do(httpReq)
+	if rErr != nil {
+		r.mu.Lock()
+		r.logs = append(r.logs, HostLog{PluginID: pluginID, Level: 3, Message: "ws_http_fetch error: " + rErr.Error()})
+		r.mu.Unlock()
+		return -1
+	}
+	defer resp.Body.Close()
+	respBytes, readErr := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
+	if readErr != nil || len(respBytes) > (1<<20) {
+		return -1
+	}
+	if uint32(len(respBytes)) > outCap {
+		return -2
+	}
+	if len(respBytes) > 0 && !mem.Write(outPtr, respBytes) {
+		return -1
+	}
+	return int32(len(respBytes))
 }

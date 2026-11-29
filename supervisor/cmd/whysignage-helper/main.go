@@ -48,6 +48,11 @@ func main() {
 		logger.Error("failed to initialize supervisor cache server", "err", err)
 		os.Exit(1)
 	}
+	if tok, tokErr := cs.InitOrLoadHelperToken(); tokErr != nil {
+		logger.Warn("failed to initialize helper bearer token", "err", tokErr)
+	} else if tok != "" {
+		logger.Info("helper local bearer auth enabled")
+	}
 	if cmdStr := strings.TrimSpace(*otaHealthCmd); cmdStr != "" {
 		cs.SetOTAHealthCheck(func(hcCtx context.Context, binPath string) error {
 			c := exec.CommandContext(hcCtx, "sh", "-c", cmdStr, "whysignage-ota-health", binPath)
@@ -55,6 +60,40 @@ func main() {
 			out, runErr := c.CombinedOutput()
 			if runErr != nil {
 				return fmt.Errorf("%w: %s", runErr, strings.TrimSpace(string(out)))
+			}
+			return nil
+		})
+	} else {
+		cs.SetOTAHealthCheck(func(hcCtx context.Context, binPath string) error {
+			info, stErr := os.Stat(binPath)
+			if stErr != nil || info.Size() < 4 {
+				return fmt.Errorf("ota binary missing or invalid: %v", stErr)
+			}
+			f, fErr := os.Open(binPath)
+			if fErr != nil {
+				return fErr
+			}
+			var magic [4]byte
+			_, rErr := f.Read(magic[:])
+			_ = f.Close()
+			if rErr != nil {
+				return rErr
+			}
+			isScript := magic[0] == '#' && magic[1] == '!'
+			isELF := magic[0] == 0x7f && magic[1] == 'E' && magic[2] == 'L' && magic[3] == 'F'
+			isPE := magic[0] == 'M' && magic[1] == 'Z'
+			isMachO := (magic[0] == 0xfe && magic[1] == 0xed && magic[2] == 0xfa && (magic[3] == 0xce || magic[3] == 0xcf)) ||
+				((magic[0] == 0xce || magic[0] == 0xcf) && magic[1] == 0xfa && magic[2] == 0xed && magic[3] == 0xfe) ||
+				(magic[0] == 0xca && magic[1] == 0xfe && magic[2] == 0xba && magic[3] == 0xbe)
+			if !isScript && !isELF && !isPE && !isMachO {
+				return fmt.Errorf("ota binary unrecognized executable header: %x", magic)
+			}
+			if strings.EqualFold(strings.TrimSpace(os.Getenv("WHYSIGNAGE_OTA_SMOKE_PROBE")), "true") {
+				probeCtx, cancel := context.WithTimeout(hcCtx, 5*time.Second)
+				defer cancel()
+				if runErr := exec.CommandContext(probeCtx, binPath, "--version").Run(); runErr != nil {
+					return fmt.Errorf("ota binary smoke probe failed: %w", runErr)
+				}
 			}
 			return nil
 		})

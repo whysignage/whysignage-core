@@ -151,6 +151,7 @@ type DeviceConfigSpec struct {
 	KioskUnlockPasswordHash string `json:"kiosk_unlock_password_hash,omitempty"`
 	EmergencyArrowDirection string `json:"emergency_arrow_direction,omitempty"`
 	EdgeCacheURL            string `json:"edge_cache_url,omitempty"`
+	EdgeCacheToken          string `json:"edge_cache_token,omitempty"`
 }
 
 // ZoneOverrideSpec represents a Priority 1 (Emergency), 2 (Trigger), or 3 (Timed Slot) zone interruption.

@@ -17,6 +17,7 @@ type TemplateSchedule struct {
 	Name            string   `json:"name"`
 	TemplateID      string   `json:"template_id"`
 	TargetDeviceIDs []string `json:"target_device_ids"`
+	TargetTagExpr   string   `json:"target_tag_expr,omitempty"`
 	StartDate       string   `json:"start_date,omitempty"`
 	EndDate         string   `json:"end_date,omitempty"`
 	DaysOfWeek      []int    `json:"days_of_week,omitempty"`
@@ -39,7 +40,7 @@ type HTML5BundleAsset struct {
 
 func (r *Repository) ListTemplateSchedules(ctx context.Context, workspaceID string) ([]TemplateSchedule, error) {
 	rows, err := r.db.Query(ctx, `
-		SELECT id, workspace_id, name, template_id, target_device_ids_json,
+		SELECT id, workspace_id, name, template_id, target_device_ids_json, COALESCE(target_tag_expr, ''),
 		       start_date, end_date, days_of_week_json, start_hhmm, end_hhmm,
 		       COALESCE(NULLIF(time_mode, ''), 'utc'), priority, enabled, created_at
 		FROM template_schedules WHERE workspace_id = ? ORDER BY priority ASC, created_at ASC`, workspaceID)
@@ -51,11 +52,11 @@ func (r *Repository) ListTemplateSchedules(ctx context.Context, workspaceID stri
 	for rows.Next() {
 		var ts TemplateSchedule
 		var devJSON, daysJSON string
-		var enabledInt int
+		enabled := flexBool{defaultVal: true}
 		if err := rows.Scan(
-			&ts.ID, &ts.WorkspaceID, &ts.Name, &ts.TemplateID, &devJSON,
+			&ts.ID, &ts.WorkspaceID, &ts.Name, &ts.TemplateID, &devJSON, &ts.TargetTagExpr,
 			&ts.StartDate, &ts.EndDate, &daysJSON, &ts.StartHHMM, &ts.EndHHMM,
-			&ts.TimeMode, &ts.Priority, &enabledInt, &ts.CreatedAt,
+			&ts.TimeMode, &ts.Priority, &enabled, &ts.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -64,7 +65,7 @@ func (r *Repository) ListTemplateSchedules(ctx context.Context, workspaceID stri
 		if ts.TargetDeviceIDs == nil {
 			ts.TargetDeviceIDs = []string{}
 		}
-		ts.Enabled = enabledInt != 0
+		ts.Enabled = enabled.val
 		out = append(out, ts)
 	}
 	return out, rows.Err()
@@ -90,11 +91,11 @@ func (r *Repository) SaveTemplateSchedule(ctx context.Context, ts *TemplateSched
 		ts.CreatedAt = nowRFC3339()
 		_, err := r.db.Exec(ctx, `
 			INSERT INTO template_schedules (
-				id, workspace_id, name, template_id, target_device_ids_json,
+				id, workspace_id, name, template_id, target_device_ids_json, target_tag_expr,
 				start_date, end_date, days_of_week_json, start_hhmm, end_hhmm,
 				time_mode, priority, enabled, created_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			ts.ID, ts.WorkspaceID, ts.Name, ts.TemplateID, string(devRaw),
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			ts.ID, ts.WorkspaceID, ts.Name, ts.TemplateID, string(devRaw), ts.TargetTagExpr,
 			ts.StartDate, ts.EndDate, string(daysRaw), ts.StartHHMM, ts.EndHHMM,
 			ts.TimeMode, ts.Priority, enabledInt, ts.CreatedAt,
 		)
@@ -105,6 +106,7 @@ func (r *Repository) SaveTemplateSchedule(ctx context.Context, ts *TemplateSched
 			name = ?,
 			template_id = ?,
 			target_device_ids_json = ?,
+			target_tag_expr = ?,
 			start_date = ?,
 			end_date = ?,
 			days_of_week_json = ?,
@@ -114,7 +116,7 @@ func (r *Repository) SaveTemplateSchedule(ctx context.Context, ts *TemplateSched
 			priority = ?,
 			enabled = ?
 		WHERE id = ?`,
-		ts.Name, ts.TemplateID, string(devRaw),
+		ts.Name, ts.TemplateID, string(devRaw), ts.TargetTagExpr,
 		ts.StartDate, ts.EndDate, string(daysRaw), ts.StartHHMM, ts.EndHHMM,
 		ts.TimeMode, ts.Priority, enabledInt, ts.ID,
 	)
@@ -123,17 +125,17 @@ func (r *Repository) SaveTemplateSchedule(ctx context.Context, ts *TemplateSched
 
 func (r *Repository) GetTemplateSchedule(ctx context.Context, id string) (*TemplateSchedule, error) {
 	row := r.db.QueryRow(ctx, `
-		SELECT id, workspace_id, name, template_id, target_device_ids_json,
+		SELECT id, workspace_id, name, template_id, target_device_ids_json, COALESCE(target_tag_expr, ''),
 		       start_date, end_date, days_of_week_json, start_hhmm, end_hhmm,
 		       COALESCE(NULLIF(time_mode, ''), 'utc'), priority, enabled, created_at
 		FROM template_schedules WHERE id = ?`, id)
 	var ts TemplateSchedule
 	var devJSON, daysJSON string
-	var enabledInt int
+	enabled := flexBool{defaultVal: true}
 	if err := row.Scan(
-		&ts.ID, &ts.WorkspaceID, &ts.Name, &ts.TemplateID, &devJSON,
+		&ts.ID, &ts.WorkspaceID, &ts.Name, &ts.TemplateID, &devJSON, &ts.TargetTagExpr,
 		&ts.StartDate, &ts.EndDate, &daysJSON, &ts.StartHHMM, &ts.EndHHMM,
-		&ts.TimeMode, &ts.Priority, &enabledInt, &ts.CreatedAt,
+		&ts.TimeMode, &ts.Priority, &enabled, &ts.CreatedAt,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
@@ -145,7 +147,7 @@ func (r *Repository) GetTemplateSchedule(ctx context.Context, id string) (*Templ
 	if ts.TargetDeviceIDs == nil {
 		ts.TargetDeviceIDs = []string{}
 	}
-	ts.Enabled = enabledInt != 0
+	ts.Enabled = enabled.val
 	return &ts, nil
 }
 
@@ -181,6 +183,25 @@ func (r *Repository) GetHTML5BundleAsset(ctx context.Context, workspaceID, media
 		return nil, err
 	}
 	return &a, nil
+}
+
+func (r *Repository) ListHTML5BundleAssets(ctx context.Context, workspaceID, mediaID string) ([]HTML5BundleAsset, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT workspace_id, media_id, asset_path, sha256, mime_type
+		FROM html5_bundle_assets WHERE workspace_id = ? AND media_id = ?`, workspaceID, mediaID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []HTML5BundleAsset
+	for rows.Next() {
+		var a HTML5BundleAsset
+		if err := rows.Scan(&a.WorkspaceID, &a.MediaID, &a.AssetPath, &a.SHA256, &a.MimeType); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }
 
 func (r *Repository) DeleteHTML5BundleAssets(ctx context.Context, workspaceID, mediaID string) error {

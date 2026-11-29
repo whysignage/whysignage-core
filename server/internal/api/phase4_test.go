@@ -24,6 +24,7 @@ import (
 )
 
 func TestPhase4EnterpriseEdgeAIDataBoundAndVideowall(t *testing.T) {
+	t.Setenv("WHYSIGNAGE_ALLOW_PRIVATE_URLS", "true")
 	h, _, wsModel := newTestServer(t)
 	adminToken := setupAdminToken(t, h)
 

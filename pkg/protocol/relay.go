@@ -36,4 +36,6 @@ type TunnelHTTPResponse struct {
 	StatusCode int               `json:"status_code"`
 	Headers    map[string]string `json:"headers,omitempty"`
 	BodyB64    string            `json:"body_b64,omitempty"`
+	ChunkIndex int               `json:"chunk_index,omitempty"`
+	ChunkTotal int               `json:"chunk_total,omitempty"`
 }

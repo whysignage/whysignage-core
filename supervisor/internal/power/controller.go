@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -45,6 +46,23 @@ func (d CompositeDriver) Name() string {
 	}
 	if _, err := exec.LookPath("ddcutil"); err == nil {
 		return "ddcutil"
+	}
+	switch runtime.GOOS {
+	case "linux":
+		if _, err := exec.LookPath("wlopm"); err == nil {
+			return "wlopm"
+		}
+		if _, err := exec.LookPath("xset"); err == nil {
+			return "xset"
+		}
+	case "darwin":
+		if _, err := exec.LookPath("pmset"); err == nil {
+			return "pmset"
+		}
+	case "windows":
+		if _, err := exec.LookPath("powershell"); err == nil {
+			return "windows-dpms"
+		}
 	}
 	return "noop"
 }
@@ -94,6 +112,24 @@ func (d CompositeDriver) PowerOn(ctx context.Context, input string) error {
 		}
 		return nil
 	}
+	switch runtime.GOOS {
+	case "linux":
+		if path, err := exec.LookPath("wlopm"); err == nil {
+			return exec.CommandContext(ctx, path, "--on", "*").Run()
+		}
+		if path, err := exec.LookPath("xset"); err == nil {
+			return exec.CommandContext(ctx, path, "dpms", "force", "on").Run()
+		}
+	case "darwin":
+		if path, err := exec.LookPath("caffeinate"); err == nil {
+			return exec.CommandContext(ctx, path, "-u", "-t", "2").Run()
+		}
+	case "windows":
+		if path, err := exec.LookPath("powershell"); err == nil {
+			script := `(Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern int SendMessage(int hWnd, int hMsg, int wParam, int lParam);' -Name Win32Power -PassThru)::SendMessage(-1, 0x0112, 0xF170, -1)`
+			return exec.CommandContext(ctx, path, "-NoProfile", "-Command", script).Run()
+		}
+	}
 	return nil
 }
 
@@ -105,6 +141,24 @@ func (d CompositeDriver) Standby(ctx context.Context) error {
 	}
 	if path, err := exec.LookPath("ddcutil"); err == nil {
 		return exec.CommandContext(ctx, path, "setvcp", "D6", "04").Run()
+	}
+	switch runtime.GOOS {
+	case "linux":
+		if path, err := exec.LookPath("wlopm"); err == nil {
+			return exec.CommandContext(ctx, path, "--off", "*").Run()
+		}
+		if path, err := exec.LookPath("xset"); err == nil {
+			return exec.CommandContext(ctx, path, "dpms", "force", "standby").Run()
+		}
+	case "darwin":
+		if path, err := exec.LookPath("pmset"); err == nil {
+			return exec.CommandContext(ctx, path, "displaysleepnow").Run()
+		}
+	case "windows":
+		if path, err := exec.LookPath("powershell"); err == nil {
+			script := `(Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern int SendMessage(int hWnd, int hMsg, int wParam, int lParam);' -Name Win32Power -PassThru)::SendMessage(-1, 0x0112, 0xF170, 2)`
+			return exec.CommandContext(ctx, path, "-NoProfile", "-Command", script).Run()
+		}
 	}
 	return nil
 }

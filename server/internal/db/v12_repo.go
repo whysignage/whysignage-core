@@ -25,6 +25,7 @@ type DeviceConfig struct {
 	KioskPasswordSet        bool   `json:"kiosk_password_set"`
 	EmergencyArrowDirection string `json:"emergency_arrow_direction"`
 	EdgeCacheURL            string `json:"edge_cache_url"`
+	EdgeCacheToken          string `json:"edge_cache_token,omitempty"`
 	UpdatedAt               string `json:"updated_at"`
 }
 
@@ -52,11 +53,11 @@ type PluginAsset struct {
 
 func (r *Repository) GetDeviceConfig(ctx context.Context, deviceID string) (*DeviceConfig, error) {
 	row := r.db.QueryRow(ctx, `
-		SELECT device_id, rotation_degrees, master_volume, bandwidth_kbps, screenshot_interval_sec, resolution, ntp_server, fullscreen, always_on_top, kiosk_mode, force_template_resolution, display_fit, letterbox_color, COALESCE(kiosk_unlock_password_hash, ''), COALESCE(emergency_arrow_direction, ''), COALESCE(edge_cache_url, ''), updated_at
+		SELECT device_id, rotation_degrees, master_volume, bandwidth_kbps, screenshot_interval_sec, resolution, ntp_server, fullscreen, always_on_top, kiosk_mode, force_template_resolution, display_fit, letterbox_color, COALESCE(kiosk_unlock_password_hash, ''), COALESCE(emergency_arrow_direction, ''), COALESCE(edge_cache_url, ''), COALESCE(edge_cache_token, ''), updated_at
 		FROM device_configs WHERE device_id = ?`, deviceID)
 	var cfg DeviceConfig
 	var fsInt, aotInt, kioskInt, forceTplInt int
-	err := row.Scan(&cfg.DeviceID, &cfg.RotationDegrees, &cfg.MasterVolume, &cfg.BandwidthKbps, &cfg.ScreenshotIntervalSec, &cfg.Resolution, &cfg.NTPServer, &fsInt, &aotInt, &kioskInt, &forceTplInt, &cfg.DisplayFit, &cfg.LetterboxColor, &cfg.KioskUnlockPasswordHash, &cfg.EmergencyArrowDirection, &cfg.EdgeCacheURL, &cfg.UpdatedAt)
+	err := row.Scan(&cfg.DeviceID, &cfg.RotationDegrees, &cfg.MasterVolume, &cfg.BandwidthKbps, &cfg.ScreenshotIntervalSec, &cfg.Resolution, &cfg.NTPServer, &fsInt, &aotInt, &kioskInt, &forceTplInt, &cfg.DisplayFit, &cfg.LetterboxColor, &cfg.KioskUnlockPasswordHash, &cfg.EmergencyArrowDirection, &cfg.EdgeCacheURL, &cfg.EdgeCacheToken, &cfg.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return &DeviceConfig{
 			DeviceID:              deviceID,
@@ -115,8 +116,8 @@ func (r *Repository) UpsertDeviceConfig(ctx context.Context, cfg *DeviceConfig) 
 		forceTplInt = 1
 	}
 	_, err := r.db.Exec(ctx, `
-		INSERT INTO device_configs (device_id, rotation_degrees, master_volume, bandwidth_kbps, screenshot_interval_sec, resolution, ntp_server, fullscreen, always_on_top, kiosk_mode, force_template_resolution, display_fit, letterbox_color, kiosk_unlock_password_hash, emergency_arrow_direction, edge_cache_url, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO device_configs (device_id, rotation_degrees, master_volume, bandwidth_kbps, screenshot_interval_sec, resolution, ntp_server, fullscreen, always_on_top, kiosk_mode, force_template_resolution, display_fit, letterbox_color, kiosk_unlock_password_hash, emergency_arrow_direction, edge_cache_url, edge_cache_token, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(device_id) DO UPDATE SET
 			rotation_degrees = excluded.rotation_degrees,
 			master_volume = excluded.master_volume,
@@ -133,8 +134,9 @@ func (r *Repository) UpsertDeviceConfig(ctx context.Context, cfg *DeviceConfig) 
 			kiosk_unlock_password_hash = excluded.kiosk_unlock_password_hash,
 			emergency_arrow_direction = excluded.emergency_arrow_direction,
 			edge_cache_url = excluded.edge_cache_url,
+			edge_cache_token = excluded.edge_cache_token,
 			updated_at = excluded.updated_at`,
-		cfg.DeviceID, cfg.RotationDegrees, cfg.MasterVolume, cfg.BandwidthKbps, cfg.ScreenshotIntervalSec, cfg.Resolution, cfg.NTPServer, fsInt, aotInt, kioskInt, forceTplInt, cfg.DisplayFit, cfg.LetterboxColor, cfg.KioskUnlockPasswordHash, cfg.EmergencyArrowDirection, cfg.EdgeCacheURL, cfg.UpdatedAt,
+		cfg.DeviceID, cfg.RotationDegrees, cfg.MasterVolume, cfg.BandwidthKbps, cfg.ScreenshotIntervalSec, cfg.Resolution, cfg.NTPServer, fsInt, aotInt, kioskInt, forceTplInt, cfg.DisplayFit, cfg.LetterboxColor, cfg.KioskUnlockPasswordHash, cfg.EmergencyArrowDirection, cfg.EdgeCacheURL, cfg.EdgeCacheToken, cfg.UpdatedAt,
 	)
 	return err
 }

@@ -19,6 +19,7 @@ import (
 )
 
 func TestSchedulerDataBoundSyncAndMQTTTrigger(t *testing.T) {
+	t.Setenv("WHYSIGNAGE_ALLOW_PRIVATE_URLS", "true")
 	ctx := context.Background()
 	database, err := db.Open(ctx, "sqlite://"+filepath.Join(t.TempDir(), "workers.db"))
 	if err != nil {
@@ -154,6 +155,7 @@ func TestSchedulerTriggerFeedsICalAndCAP(t *testing.T) {
 }
 
 func TestSchedulerOfflineWatchdogDeduplicatesAndRecovers(t *testing.T) {
+	t.Setenv("WHYSIGNAGE_ALLOW_PRIVATE_URLS", "true")
 	ctx := context.Background()
 	database, err := db.Open(ctx, "sqlite://"+filepath.Join(t.TempDir(), "watchdog.db"))
 	if err != nil {
@@ -245,6 +247,7 @@ func TestSchedulerOfflineWatchdogDeduplicatesAndRecovers(t *testing.T) {
 }
 
 func TestV213SchedulerDataBoundSkipsManualAndCAPDispatchesEmergencyWebhook(t *testing.T) {
+	t.Setenv("WHYSIGNAGE_ALLOW_PRIVATE_URLS", "true")
 	ctx := context.Background()
 	database, err := db.Open(ctx, "sqlite://"+filepath.Join(t.TempDir(), "v213-sched.db"))
 	if err != nil {

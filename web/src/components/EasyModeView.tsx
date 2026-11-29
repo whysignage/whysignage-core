@@ -160,8 +160,11 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
           const mime = asset?.mime_type || '';
           const type: PlaylistItemSpec['type'] = mime.startsWith('video/')
             ? 'video'
-            : mime === 'application/pdf'
+            : mime === 'application/pdf' ||
+              /officedocument|ms-powerpoint|msword|ms-excel|opendocument/i.test(mime)
             ? 'pdf'
+            : mime === 'application/vnd.whysignage.html5+zip' || mime === 'application/zip'
+            ? 'web'
             : mime.startsWith('audio/')
             ? 'audio'
             : 'image';

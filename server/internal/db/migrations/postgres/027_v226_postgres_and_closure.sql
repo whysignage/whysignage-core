@@ -1,0 +1,11 @@
+ALTER TABLE transcode_jobs ALTER COLUMN output_size_bytes TYPE BIGINT;
+ALTER TABLE campaigns_sov ALTER COLUMN slot_duration_ms TYPE BIGINT;
+
+ALTER TABLE campaigns_sov ADD COLUMN IF NOT EXISTS max_impressions_total INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE campaigns_sov ADD COLUMN IF NOT EXISTS max_impressions_daily INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE campaigns_sov ADD COLUMN IF NOT EXISTS cpm_rate REAL NOT NULL DEFAULT 0;
+ALTER TABLE campaigns_sov ADD COLUMN IF NOT EXISTS budget_cap REAL NOT NULL DEFAULT 0;
+
+ALTER TABLE template_schedules ADD COLUMN IF NOT EXISTS target_tag_expr TEXT NOT NULL DEFAULT '';
+ALTER TABLE trigger_rules ADD COLUMN IF NOT EXISTS target_tag_expr TEXT NOT NULL DEFAULT '';
+ALTER TABLE device_configs ADD COLUMN IF NOT EXISTS edge_cache_token TEXT NOT NULL DEFAULT '';

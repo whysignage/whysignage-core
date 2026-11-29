@@ -15,6 +15,38 @@ import (
 
 var ErrNotFound = errors.New("record not found")
 
+// flexBool scans SQLite integers (0/1), PostgreSQL booleans, text flags, or NULL into bool.
+type flexBool struct {
+	val        bool
+	defaultVal bool
+}
+
+func (f *flexBool) Scan(src any) error {
+	if src == nil {
+		f.val = f.defaultVal
+		return nil
+	}
+	switch v := src.(type) {
+	case bool:
+		f.val = v
+	case int64:
+		f.val = v != 0
+	case uint64:
+		f.val = v != 0
+	case float64:
+		f.val = v != 0
+	case []byte:
+		s := strings.ToLower(strings.TrimSpace(string(v)))
+		f.val = s == "1" || s == "true" || s == "t" || s == "yes" || s == "on"
+	case string:
+		s := strings.ToLower(strings.TrimSpace(v))
+		f.val = s == "1" || s == "true" || s == "t" || s == "yes" || s == "on"
+	default:
+		f.val = f.defaultVal
+	}
+	return nil
+}
+
 type Workspace struct {
 	ID                      string `json:"id"`
 	Name                    string `json:"name"`
@@ -718,8 +750,8 @@ func NormalizeMediaTags(tags []string) []string {
 }
 
 const mediaSelectCols = `id, workspace_id, filename, mime_type, size_bytes, duration_ms, sha256_hash,
-	COALESCE(tags_json, '[]'), COALESCE(chroma_key_json, ''), COALESCE(has_audio, 0),
-	COALESCE(valid_from, ''), COALESCE(expires_at, ''), COALESCE(auto_archive, 0),
+	COALESCE(tags_json, '[]'), COALESCE(chroma_key_json, ''), has_audio,
+	COALESCE(valid_from, ''), COALESCE(expires_at, ''), auto_archive,
 	COALESCE(archived_at, ''), COALESCE(expiry_notified_at, ''), COALESCE(source_asset_id, ''),
 	COALESCE(variants_json, '[]'), COALESCE(NULLIF(approval_status, ''), 'approved'),
 	COALESCE(impression_urls_json, '[]'), COALESCE(nurl, ''), created_at`
@@ -730,16 +762,18 @@ func scanMediaRow(scan func(dest ...any) error) (MediaAsset, error) {
 	var chromaRaw string
 	var variantsRaw string
 	var impRaw string
-	var autoArchiveInt int
+	hasAudio := flexBool{defaultVal: false}
+	autoArchive := flexBool{defaultVal: false}
 	if err := scan(
 		&m.ID, &m.WorkspaceID, &m.Filename, &m.MimeType, &m.SizeBytes,
-		&m.DurationMs, &m.SHA256Hash, &tagsRaw, &chromaRaw, &m.HasAudio,
-		&m.ValidFrom, &m.ExpiresAt, &autoArchiveInt, &m.ArchivedAt, &m.ExpiryNotifiedAt,
+		&m.DurationMs, &m.SHA256Hash, &tagsRaw, &chromaRaw, &hasAudio,
+		&m.ValidFrom, &m.ExpiresAt, &autoArchive, &m.ArchivedAt, &m.ExpiryNotifiedAt,
 		&m.SourceAssetID, &variantsRaw, &m.ApprovalStatus, &impRaw, &m.NURL, &m.CreatedAt,
 	); err != nil {
 		return MediaAsset{}, err
 	}
-	m.AutoArchive = autoArchiveInt != 0
+	m.HasAudio = hasAudio.val
+	m.AutoArchive = autoArchive.val
 	m.Tags = []string{}
 	if tagsRaw != "" {
 		var parsed []string
@@ -1182,4 +1216,30 @@ func (r *Repository) ConsumeSAMLAssertion(ctx context.Context, assertionID, expi
 	}
 	n, _ := res.RowsAffected()
 	return n > 0, nil
+}
+
+// WorkspaceReferencesSHA256 reports whether a CAS blob sha256 belongs to any asset, variant, HTML5 bundle,
+// wayfinder floorplan, plugin artifact, or OTA release accessible by workspaceID.
+func (r *Repository) WorkspaceReferencesSHA256(ctx context.Context, workspaceID, sha256Hash string) (bool, error) {
+	norm := strings.ToLower(strings.TrimSpace(sha256Hash))
+	if norm == "" {
+		return false, nil
+	}
+	var cnt int
+	if err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM media_assets WHERE workspace_id = ? AND (LOWER(sha256_hash) = ? OR LOWER(COALESCE(variants_json, '')) LIKE ?)`, workspaceID, norm, "%"+norm+"%").Scan(&cnt); err == nil && cnt > 0 {
+		return true, nil
+	}
+	if err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM html5_bundle_assets h JOIN media_assets m ON m.id = h.media_id WHERE m.workspace_id = ? AND LOWER(h.sha256) = ?`, workspaceID, norm).Scan(&cnt); err == nil && cnt > 0 {
+		return true, nil
+	}
+	if err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM ota_releases WHERE (workspace_id = ? OR workspace_id = '' OR workspace_id = 'global' OR workspace_id = 'default') AND LOWER(sha256) = ?`, workspaceID, norm).Scan(&cnt); err == nil && cnt > 0 {
+		return true, nil
+	}
+	if err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM wayfinder_buildings WHERE workspace_id = ? AND LOWER(COALESCE(floors_json, '')) LIKE ?`, workspaceID, "%"+norm+"%").Scan(&cnt); err == nil && cnt > 0 {
+		return true, nil
+	}
+	if err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM installed_plugins WHERE workspace_id = ? AND LOWER(COALESCE(manifest_json, '')) LIKE ?`, workspaceID, "%"+norm+"%").Scan(&cnt); err == nil && cnt > 0 {
+		return true, nil
+	}
+	return false, nil
 }

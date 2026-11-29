@@ -914,8 +914,9 @@ export interface ShellExecResult {
 }
 
 export interface AuthScriptStep {
-  action: 'wait' | 'fill' | 'click' | 'wait_selector' | string;
+  action: 'wait' | 'fill' | 'click' | 'wait_selector' | 'navigate' | 'wait_ms' | 'type' | 'dismiss_cookies' | 'pdf' | string;
   selector?: string;
+  url?: string;
   value?: string;
   timeout_ms?: number;
 }
@@ -963,6 +964,10 @@ export interface CampaignSoV {
   target_tag_expr?: string;
   media_ids: string[];
   slot_duration_ms: number;
+  max_impressions_total?: number;
+  max_impressions_daily?: number;
+  cpm_rate?: number;
+  budget_cap?: number;
   enabled: boolean;
   created_at: string;
   updated_at: string;
@@ -1005,6 +1010,10 @@ export interface DOOHReportCampaignRow {
   devices_reached: number;
   avg_duration_sec: number;
   pacing_pct?: number;
+  cpm_rate?: number;
+  budget_cap?: number;
+  max_impressions_total?: number;
+  max_impressions_daily?: number;
   estimated_revenue?: number;
   effective_cpm?: number;
 }

@@ -10,6 +10,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { api } from '../api';
+import { useI18n } from '../i18n';
 import type {
   CampaignSoV,
   DOOHBackfillSource,
@@ -32,6 +33,7 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
   onNotify,
   onRefresh,
 }) => {
+  const { t } = useI18n();
   const [campaigns, setCampaigns] = useState<CampaignSoV[]>([]);
   const [backfillSources, setBackfillSources] = useState<DOOHBackfillSource[]>([]);
   const [reports, setReports] = useState<DOOHReportResponse | null>(null);
@@ -48,6 +50,10 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
   const [campStartDate, setCampStartDate] = useState('');
   const [campEndDate, setCampEndDate] = useState('');
   const [targetTagExpr, setTargetTagExpr] = useState('');
+  const [maxImpressionsTotal, setMaxImpressionsTotal] = useState(0);
+  const [maxImpressionsDaily, setMaxImpressionsDaily] = useState(0);
+  const [cpmRate, setCpmRate] = useState(0);
+  const [budgetCap, setBudgetCap] = useState(0);
   const [selectedMediaIds, setSelectedMediaIds] = useState<string[]>([]);
   const [creatingCamp, setCreatingCamp] = useState(false);
 
@@ -118,6 +124,10 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
     setCampStartDate('');
     setCampEndDate('');
     setTargetTagExpr('');
+    setMaxImpressionsTotal(0);
+    setMaxImpressionsDaily(0);
+    setCpmRate(0);
+    setBudgetCap(0);
     setSelectedMediaIds([]);
   };
 
@@ -136,6 +146,10 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
         start_date: campStartDate.trim() || undefined,
         end_date: campEndDate.trim() || undefined,
         target_tag_expr: targetTagExpr.trim() || undefined,
+        max_impressions_total: Number(maxImpressionsTotal) > 0 ? Number(maxImpressionsTotal) : 0,
+        max_impressions_daily: Number(maxImpressionsDaily) > 0 ? Number(maxImpressionsDaily) : 0,
+        cpm_rate: Number(cpmRate) > 0 ? Number(cpmRate) : 0,
+        budget_cap: Number(budgetCap) > 0 ? Number(budgetCap) : 0,
         media_ids: selectedMediaIds,
         enabled: true,
       };
@@ -340,6 +354,55 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
             </label>
           </div>
 
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <label className="block text-slate-200">
+              {t('dooh.maxImpressionsTotal')}
+              <input
+                aria-label="Max Impression Totali"
+                type="number"
+                min={0}
+                value={maxImpressionsTotal}
+                onChange={(e) => setMaxImpressionsTotal(Number(e.target.value))}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white font-mono"
+              />
+            </label>
+            <label className="block text-slate-200">
+              {t('dooh.maxImpressionsDaily')}
+              <input
+                aria-label="Max Impression Giornaliere"
+                type="number"
+                min={0}
+                value={maxImpressionsDaily}
+                onChange={(e) => setMaxImpressionsDaily(Number(e.target.value))}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white font-mono"
+              />
+            </label>
+            <label className="block text-slate-200">
+              {t('dooh.cpmRate')}
+              <input
+                aria-label="CPM Rate"
+                type="number"
+                min={0}
+                step={0.1}
+                value={cpmRate}
+                onChange={(e) => setCpmRate(Number(e.target.value))}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white font-mono"
+              />
+            </label>
+            <label className="block text-slate-200">
+              {t('dooh.budgetCap')}
+              <input
+                aria-label="Budget Cap"
+                type="number"
+                min={0}
+                step={1}
+                value={budgetCap}
+                onChange={(e) => setBudgetCap(Number(e.target.value))}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white font-mono"
+              />
+            </label>
+          </div>
+
           <label className="block text-slate-200">
             Target Tag Expression (opzionale)
             <input
@@ -347,7 +410,7 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
               type="text"
               value={targetTagExpr}
               onChange={(e) => setTargetTagExpr(e.target.value)}
-              placeholder='location == "milano" && floor == 1'
+              placeholder="location:milano AND floor:1"
               className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white font-mono"
             />
           </label>
@@ -459,6 +522,10 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
                         setCampStartDate((c.start_date || '').slice(0, 10));
                         setCampEndDate((c.end_date || '').slice(0, 10));
                         setTargetTagExpr(c.target_tag_expr || '');
+                        setMaxImpressionsTotal(c.max_impressions_total || 0);
+                        setMaxImpressionsDaily(c.max_impressions_daily || 0);
+                        setCpmRate(c.cpm_rate || 0);
+                        setBudgetCap(c.budget_cap || 0);
                         setSelectedMediaIds(c.media_ids || []);
                       }}
                       className="rounded-lg border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 px-2 py-1 text-[11px] font-semibold text-sky-200"
@@ -717,6 +784,7 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
                     <th className="py-2 pr-3">Target %</th>
                     <th className="py-2 pr-3">Passaggi PoP</th>
                     <th className="py-2 pr-3">Pacing %</th>
+                    <th className="py-2 pr-3">CPM / Cap</th>
                     <th className="py-2 pr-3">Ricavo Stima</th>
                     <th className="py-2 pr-3">Dispositivi</th>
                     <th className="py-2">Durata Media</th>
@@ -732,6 +800,10 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
                       <td className="py-2 pr-3 font-mono">{r.impressions}</td>
                       <td className="py-2 pr-3 font-mono">
                         {r.pacing_pct != null ? `${r.pacing_pct.toFixed(1)}%` : '—'}
+                      </td>
+                      <td className="py-2 pr-3 font-mono">
+                        {r.cpm_rate ? `€${r.cpm_rate.toFixed(2)}` : '—'}
+                        {r.max_impressions_total ? ` / ${r.max_impressions_total}` : ''}
                       </td>
                       <td className="py-2 pr-3 font-mono text-emerald-300">
                         {r.estimated_revenue != null ? `€${r.estimated_revenue.toFixed(2)}` : '—'}

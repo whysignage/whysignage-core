@@ -761,14 +761,30 @@ func (s *Scheduler) ProcessMediaLifecycleAll(ctx context.Context) (archived int,
 			if !now.Before(exp) {
 				if m.AutoArchive {
 					if err := s.repo.ArchiveMediaAsset(ctx, m.ID, nowStr); err == nil {
-						if cnt, cErr := s.repo.CountMediaAssetsBySHA256(ctx, m.SHA256Hash); cErr == nil && cnt == 0 {
-							_ = s.repo.RecordPurgedMediaHash(ctx, t.ID, m.SHA256Hash, m.ID)
-							if s.hub != nil {
-								if devs, dErr := s.repo.ListDevices(ctx, t.ID); dErr == nil {
-									for _, d := range devs {
-										if d.PairingStatus == "approved" {
-											s.hub.SendToDevice(d.ID, "cache_purge", map[string]string{"sha256": m.SHA256Hash})
-										}
+						var candidates []string
+						candidates = append(candidates, m.SHA256Hash)
+						for _, v := range m.Variants {
+							candidates = append(candidates, v.SHA256Hash)
+						}
+						seen := make(map[string]bool, len(candidates))
+						var purgedHashes []string
+						for _, raw := range candidates {
+							norm := strings.ToLower(strings.TrimSpace(raw))
+							if norm == "" || seen[norm] {
+								continue
+							}
+							seen[norm] = true
+							if cnt, cErr := s.repo.CountMediaReferencesBySHA256(ctx, norm); cErr == nil && cnt == 0 {
+								_ = s.repo.RecordPurgedMediaHash(ctx, t.ID, norm, m.ID)
+								purgedHashes = append(purgedHashes, norm)
+							}
+						}
+						if len(purgedHashes) > 0 && s.hub != nil {
+							purgePayload := map[string]any{"sha256": purgedHashes[0], "sha256_hashes": purgedHashes, "media_id": m.ID}
+							if devs, dErr := s.repo.ListDevices(ctx, t.ID); dErr == nil {
+								for _, d := range devs {
+									if d.PairingStatus == "approved" {
+										s.hub.SendToDevice(d.ID, "cache_purge", purgePayload)
 									}
 								}
 							}
@@ -973,6 +989,44 @@ func (s *Scheduler) ReconcileDOOHSchedules(ctx context.Context) int {
 		if err != nil || len(camps) == 0 {
 			continue
 		}
+		allMedia, _ := s.repo.ListMediaAssets(ctx, t.ID)
+		mediaTypes := make(map[string]string, len(allMedia))
+		var programmaticAssets []db.MediaAsset
+		for _, m := range allMedia {
+			lowMime := strings.ToLower(strings.TrimSpace(m.MimeType))
+			switch {
+			case strings.HasPrefix(lowMime, "video/"):
+				mediaTypes[m.ID] = "video"
+			case lowMime == "application/pdf" || strings.Contains(lowMime, "officedocument") || strings.Contains(lowMime, "ms-powerpoint") || strings.Contains(lowMime, "msword") || strings.Contains(lowMime, "ms-excel") || strings.Contains(lowMime, "opendocument"):
+				mediaTypes[m.ID] = "pdf"
+			case lowMime == "application/zip":
+				mediaTypes[m.ID] = "web"
+			case strings.HasPrefix(lowMime, "audio/"):
+				mediaTypes[m.ID] = "audio"
+			default:
+				mediaTypes[m.ID] = "image"
+			}
+			if m.ArchivedAt == "" && !strings.EqualFold(m.ApprovalStatus, "rejected") {
+				for _, tag := range m.Tags {
+					if strings.EqualFold(strings.TrimSpace(tag), "programmatic") {
+						programmaticAssets = append(programmaticAssets, m)
+						break
+					}
+				}
+			}
+		}
+
+		mediaImpsTotal := make(map[string]int64)
+		mediaImpsDaily := make(map[string]int64)
+		if pops, pErr := s.repo.ListProofOfPlayFiltered(ctx, t.ID, "", "", "", "", 50000); pErr == nil {
+			for _, p := range pops {
+				mediaImpsTotal[p.MediaID]++
+				if len(p.StartedAtUTC) >= 10 && p.StartedAtUTC[:10] == todayUTC {
+					mediaImpsDaily[p.MediaID]++
+				}
+			}
+		}
+
 		var specs []dooh.CampaignSpec
 		var sigParts []string
 		for _, c := range camps {
@@ -985,16 +1039,31 @@ func (s *Scheduler) ReconcileDOOHSchedules(ctx context.Context) int {
 			if len(c.EndDate) >= 10 && todayUTC > c.EndDate[:10] {
 				continue
 			}
-			sigParts = append(sigParts, fmt.Sprintf("%s:%d:%s", c.ID, c.SharePercent, strings.Join(c.MediaIDs, ",")))
+			var usedTotal, usedDaily int64
+			for _, mid := range c.MediaIDs {
+				usedTotal += mediaImpsTotal[mid]
+				usedDaily += mediaImpsDaily[mid]
+			}
+			capped := (c.MaxImpressionsTotal > 0 && usedTotal >= int64(c.MaxImpressionsTotal)) ||
+				(c.MaxImpressionsDaily > 0 && usedDaily >= int64(c.MaxImpressionsDaily)) ||
+				(c.BudgetCap > 0 && c.CPMRate > 0 && (float64(usedTotal)/1000.0*c.CPMRate) >= c.BudgetCap)
+			sigParts = append(sigParts, fmt.Sprintf("%s:%d:%t:%s", c.ID, c.SharePercent, capped, strings.Join(c.MediaIDs, ",")))
 			specs = append(specs, dooh.CampaignSpec{
-				ID:             c.ID,
-				Name:           c.Name,
-				AdvertiserID:   c.AdvertiserID,
-				AdvertiserName: c.AdvertiserName,
-				Category:       c.Category,
-				SharePercent:   c.SharePercent,
-				MediaIDs:       c.MediaIDs,
-				SlotDurationMs: c.SlotDurationMs,
+				ID:                   c.ID,
+				Name:                 c.Name,
+				AdvertiserID:         c.AdvertiserID,
+				AdvertiserName:       c.AdvertiserName,
+				Category:             c.Category,
+				SharePercent:         c.SharePercent,
+				MediaIDs:             c.MediaIDs,
+				SlotDurationMs:       c.SlotDurationMs,
+				MaxImpressionsTotal:  int64(c.MaxImpressionsTotal),
+				MaxImpressionsDaily:  int64(c.MaxImpressionsDaily),
+				UsedImpressionsTotal: usedTotal,
+				UsedImpressionsDaily: usedDaily,
+				CPMRate:              c.CPMRate,
+				BudgetCap:            c.BudgetCap,
+				MediaTypes:           mediaTypes,
 			})
 		}
 		sig := todayUTC + "|" + strings.Join(sigParts, ";")
@@ -1002,7 +1071,7 @@ func (s *Scheduler) ReconcileDOOHSchedules(ctx context.Context) int {
 		prevSig, hasPrev := s.lastDOOHSig[t.ID]
 		s.lastDOOHSig[t.ID] = sig
 		s.mu.Unlock()
-		if !hasPrev || prevSig == sig {
+		if hasPrev && prevSig == sig {
 			continue
 		}
 		pls, pErr := s.repo.ListPlaylists(ctx, t.ID)
@@ -1023,7 +1092,31 @@ func (s *Scheduler) ReconcileDOOHSchedules(ctx context.Context) int {
 			if !isSoVPlaylist {
 				continue
 			}
-			if compiled, _, cErr := dooh.CompileSoVLoop(specs, editorial, max(len(pl.Items), 10), 10000); cErr == nil {
+			if compiled, rep, cErr := dooh.CompileSoVLoop(specs, editorial, max(len(pl.Items), 10), 10000); cErr == nil {
+				if rep.UnfilledBackfillSlots > 0 && len(programmaticAssets) > 0 {
+					backfillPool := make([]protocol.PlaylistItemSpec, 0, len(programmaticAssets))
+					for _, pa := range programmaticAssets {
+						dur := pa.DurationMs
+						if dur <= 0 {
+							dur = 10000
+						}
+						typ := mediaTypes[pa.ID]
+						if typ == "" {
+							typ = "image"
+						}
+						backfillPool = append(backfillPool, protocol.PlaylistItemSpec{
+							MediaID:    pa.ID,
+							Type:       typ,
+							DurationMs: dur,
+						})
+					}
+					compiled = dooh.InterleaveBackfillSlots(compiled, rep.UnfilledBackfillSlots, backfillPool)
+				}
+				oldRaw, _ := json.Marshal(pl.Items)
+				newRaw, _ := json.Marshal(compiled)
+				if bytes.Equal(oldRaw, newRaw) {
+					continue
+				}
 				pl.Items = compiled
 				if s.repo.SavePlaylist(ctx, &pl) == nil {
 					recompiled++

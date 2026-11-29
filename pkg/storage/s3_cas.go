@@ -370,7 +370,10 @@ func (s *S3CAS) Quarantine(ctx context.Context, sum string, reason string) (stri
 	if err != nil {
 		return "", err
 	}
-	resp.Body.Close()
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("s3 quarantine upload failed with status %d", resp.StatusCode)
+	}
 	_ = s.Delete(ctx, norm)
 	return "s3://" + s.bucket + "/" + qKey, nil
 }

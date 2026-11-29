@@ -223,6 +223,7 @@ func TestV216WayfinderPWAOfflineManifestAndSW(t *testing.T) {
 }
 
 func TestV216NextcloudFolderToMediaSyncAndDeduplication(t *testing.T) {
+	t.Setenv("WHYSIGNAGE_ALLOW_PRIVATE_URLS", "true")
 	h, _, _ := newTestServer(t)
 	token := setupAdminToken(t, h)
 

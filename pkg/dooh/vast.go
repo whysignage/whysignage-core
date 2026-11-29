@@ -234,7 +234,8 @@ func BuildOpenRTBRequest(reqID, publisherID, deviceID string, width, height int,
 		height = 1080
 	}
 	payload := map[string]any{
-		"id": reqID,
+		"id":  reqID,
+		"cur": []string{"USD"},
 		"imp": []map[string]any{
 			{
 				"id":       "1",
@@ -243,13 +244,24 @@ func BuildOpenRTBRequest(reqID, publisherID, deviceID string, width, height int,
 					"w": width,
 					"h": height,
 				},
+				"video": map[string]any{
+					"w":           width,
+					"h":           height,
+					"mimes":       []string{"video/mp4", "video/webm"},
+					"minduration": 5,
+					"maxduration": 60,
+				},
 			},
 		},
 		"dooh": map[string]any{
-			"id": deviceID,
+			"id":        deviceID,
+			"venuetype": []string{"digital_signage"},
 			"publisher": map[string]any{
 				"id": publisherID,
 			},
+		},
+		"device": map[string]any{
+			"geo": map[string]any{},
 		},
 	}
 	raw, _ := json.Marshal(payload)

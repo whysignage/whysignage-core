@@ -706,6 +706,10 @@ func (s *Server) handleRevokeDevice(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden workspace")
 		return
 	}
+	if !canAccessDeviceGroup(s.resolveUserAllowedGroups(r.Context(), r, claims), existingDev.GroupID) {
+		writeError(w, http.StatusForbidden, "forbidden device group")
+		return
+	}
 	if err := s.pairing.RevokeDevice(r.Context(), claims.UserID, id); err != nil {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
@@ -1314,17 +1318,35 @@ func (s *Server) handleUploadMedia(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if q, active := s.checkTenantBillingActive(r.Context(), claims.WorkspaceID); !active {
+		writeError(w, http.StatusPaymentRequired, "BILLING_SUSPENDED: tenant billing account is suspended")
+		return
+	} else if q != nil && q.MaxStorageMB > 0 && header.Size > 0 {
+		if usedBytes, usedErr := s.repo.GetWorkspaceStorageBytes(r.Context(), claims.WorkspaceID); usedErr == nil {
+			if usedBytes+header.Size > int64(q.MaxStorageMB)*1024*1024 {
+				writeError(w, http.StatusPaymentRequired, "QUOTA_EXCEEDED: max_storage_mb limit reached")
+				return
+			}
+		}
+	}
+
 	blobMeta, err := s.cas.Put(r.Context(), file)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if q, active := s.checkTenantBillingActive(r.Context(), claims.WorkspaceID); !active {
+		if cnt, _ := s.repo.CountMediaReferencesBySHA256(r.Context(), blobMeta.SHA256); cnt == 0 {
+			_ = s.cas.Delete(r.Context(), blobMeta.SHA256)
+		}
 		writeError(w, http.StatusPaymentRequired, "BILLING_SUSPENDED: tenant billing account is suspended")
 		return
 	} else if q != nil && q.MaxStorageMB > 0 {
 		if usedBytes, usedErr := s.repo.GetWorkspaceStorageBytes(r.Context(), claims.WorkspaceID); usedErr == nil {
 			if usedBytes+blobMeta.SizeBytes > int64(q.MaxStorageMB)*1024*1024 {
+				if cnt, _ := s.repo.CountMediaReferencesBySHA256(r.Context(), blobMeta.SHA256); cnt == 0 {
+					_ = s.cas.Delete(r.Context(), blobMeta.SHA256)
+				}
 				writeError(w, http.StatusPaymentRequired, "QUOTA_EXCEEDED: max_storage_mb limit reached")
 				return
 			}
@@ -1458,34 +1480,38 @@ func (s *Server) handleUpdateMedia(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) notifyMediaDevices(ctx context.Context, workspaceID, mediaID string) {
-	pls, err := s.repo.ListPlaylists(ctx, workspaceID)
-	if err != nil {
-		return
-	}
 	affectedPlaylists := make(map[string]struct{})
-	for _, pl := range pls {
-		for _, it := range pl.Items {
-			if it.MediaID == mediaID {
-				affectedPlaylists[pl.ID] = struct{}{}
-				break
+	if pls, err := s.repo.ListPlaylists(ctx, workspaceID); err == nil {
+		for _, pl := range pls {
+			for _, it := range pl.Items {
+				if it.MediaID == mediaID {
+					affectedPlaylists[pl.ID] = struct{}{}
+					break
+				}
 			}
 		}
-	}
-	if len(affectedPlaylists) == 0 {
-		return
 	}
 	affectedTemplates := make(map[string]struct{})
 	if tpls, err := s.repo.ListTemplates(ctx, workspaceID); err == nil {
 		for _, tpl := range tpls {
 			for _, z := range tpl.Zones {
-				if _, ok := affectedPlaylists[z.PlaylistID]; ok {
+				if _, ok := affectedPlaylists[z.PlaylistID]; ok || (z.FixedItem != nil && z.FixedItem.MediaID == mediaID) {
 					affectedTemplates[tpl.ID] = struct{}{}
 					break
 				}
 			}
 		}
 	}
-	s.notifyContentDevices(ctx, workspaceID, affectedTemplates, affectedPlaylists, map[string]string{"media_id": mediaID})
+	if len(affectedPlaylists) > 0 || len(affectedTemplates) > 0 {
+		s.notifyContentDevices(ctx, workspaceID, affectedTemplates, affectedPlaylists, map[string]string{"media_id": mediaID})
+	}
+	if ovs, err := s.repo.ListZoneOverrides(ctx, workspaceID); err == nil {
+		for _, ov := range ovs {
+			if ov.Enabled && ov.MediaID == mediaID {
+				s.notifyOverrideDevices(ctx, workspaceID, ov.TargetDeviceIDs, ov.ID)
+			}
+		}
+	}
 }
 
 func (s *Server) backfillVideoMetadata(ctx context.Context) {
@@ -1573,6 +1599,7 @@ func (s *Server) handleDeleteMedia(w http.ResponseWriter, r *http.Request) {
 	if asset != nil {
 		workers.PurgeDeletedMediaBlobs(r.Context(), s.repo, s.cas, s.hub, claims.WorkspaceID, asset)
 		s.notifyMediaDevices(r.Context(), claims.WorkspaceID, asset.ID)
+		s.notifySmartPlaylistDevices(r.Context(), claims.WorkspaceID)
 		s.hub.BroadcastWorkspace(claims.WorkspaceID, "media_deleted", map[string]string{
 			"id":          asset.ID,
 			"sha256_hash": asset.SHA256Hash,
@@ -2651,8 +2678,11 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 					effectiveItems := make([]protocol.PlaylistItemSpec, 0, len(rawItems))
 					for _, item := range rawItems {
 						if item.MediaID != "" {
-							if a, aErr := s.repo.GetMediaAsset(r.Context(), item.MediaID); aErr == nil && a.ArchivedAt != "" {
-								continue
+							if a, aErr := s.repo.GetMediaAsset(r.Context(), item.MediaID); aErr == nil {
+								apLow := strings.ToLower(strings.TrimSpace(a.ApprovalStatus))
+								if a.ArchivedAt != "" || apLow == "pending" || apLow == "rejected" {
+									continue
+								}
 							}
 						}
 						effectiveItems = append(effectiveItems, item)
@@ -2773,7 +2803,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 			CropW:        cropW,
 			CropH:        cropH,
 		}
-	} else if walls, vwErr := s.repo.ListVideowalls(r.Context(), wsModel.ID); vwErr == nil && matchedOutputTemplateID == "" {
+	} else if walls, vwErr := s.repo.ListVideowalls(r.Context(), wsModel.ID); vwErr == nil && matchedOutputTemplateID == "" && (matchedOutput == nil || matchedOutput.PlaylistID == "") {
 		for _, wall := range walls {
 			wallForDevice := wall
 			if len(wall.Tiles) > 0 {
@@ -2869,6 +2899,12 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 			}
 			if len(sc.TargetDeviceIDs) > 0 && !containsStr(sc.TargetDeviceIDs, dev.ID) {
 				continue
+			}
+			if strings.TrimSpace(sc.TargetTagExpr) != "" {
+				matched, mErr := tagexpr.Matches(sc.TargetTagExpr, dev.Tags)
+				if mErr != nil || !matched {
+					continue
+				}
 			}
 			tplSchedules = append(tplSchedules, protocol.TemplateScheduleSpec{
 				ID:         sc.ID,
@@ -2968,6 +3004,31 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 					continue
 				}
 			}
+			if ov.MediaID != "" {
+				if asset, err := s.repo.GetMediaAsset(r.Context(), ov.MediaID); err == nil {
+					apLow := strings.ToLower(strings.TrimSpace(asset.ApprovalStatus))
+					if asset.ArchivedAt != "" || apLow == "pending" || apLow == "rejected" {
+						continue
+					}
+					if _, exists := assetMap[ov.MediaID]; !exists {
+						selMime, selSHA, selSize := selectBestAssetVariant(*asset, dev.TelemetryJSON, dev.Resolution)
+						assetMap[ov.MediaID] = protocol.AssetSpec{
+							ID:           asset.ID,
+							Filename:     asset.Filename,
+							MimeType:     selMime,
+							SizeBytes:    selSize,
+							DurationMs:   asset.DurationMs,
+							SHA256Hash:   selSHA,
+							DownloadPath: "/api/v1/device/blobs/" + selSHA,
+							Tags:         asset.Tags,
+							HasAudio:     asset.HasAudio,
+							ChromaKey:    asset.ChromaKey,
+							ValidFrom:    asset.ValidFrom,
+							ExpiresAt:    asset.ExpiresAt,
+						}
+					}
+				}
+			}
 			zoneOverrides = append(zoneOverrides, protocol.ZoneOverrideSpec{
 				ID:             ov.ID,
 				Name:           ov.Name,
@@ -2999,27 +3060,6 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			collectPluginWidgetAssets(ov.URL)
-			if ov.MediaID != "" {
-				if _, exists := assetMap[ov.MediaID]; !exists {
-					if asset, err := s.repo.GetMediaAsset(r.Context(), ov.MediaID); err == nil && asset.ArchivedAt == "" {
-						selMime, selSHA, selSize := selectBestAssetVariant(*asset, dev.TelemetryJSON, dev.Resolution)
-						assetMap[ov.MediaID] = protocol.AssetSpec{
-							ID:           asset.ID,
-							Filename:     asset.Filename,
-							MimeType:     selMime,
-							SizeBytes:    selSize,
-							DurationMs:   asset.DurationMs,
-							SHA256Hash:   selSHA,
-							DownloadPath: "/api/v1/device/blobs/" + selSHA,
-							Tags:         asset.Tags,
-							HasAudio:     asset.HasAudio,
-							ChromaKey:    asset.ChromaKey,
-							ValidFrom:    asset.ValidFrom,
-							ExpiresAt:    asset.ExpiresAt,
-						}
-					}
-				}
-			}
 		}
 	}
 
@@ -3058,6 +3098,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 			KioskUnlockPasswordHash: effectiveKioskHash,
 			EmergencyArrowDirection: devCfg.EmergencyArrowDirection,
 			EdgeCacheURL:            devCfg.EdgeCacheURL,
+			EdgeCacheToken:          devCfg.EdgeCacheToken,
 		}
 	}
 
@@ -3198,10 +3239,11 @@ func (t *throttledReadSeeker) Seek(offset int64, whence int) (int64, error) {
 }
 
 const whySignageSDKJS = `(function(){
-  if (window.WhySignage && window.WhySignage._initialized) return;
+  if (window.WhySignage && window.WhySignage.__initialized && window.WhySignage.version === '2.26.0') return;
   var existing = window.WhySignage || {};
   var listeners = existing._listeners || {};
   var cfg = existing._config || {};
+  var ctx = Object.assign({ deviceId: 'unpaired', workspaceId: 'default', zoneId: 'main', locale: 'it', allowedPermissions: [], config: cfg }, window.__WHYSIGNAGE_CONTEXT__ || {});
   function emitLocal(name, detail) {
     window.dispatchEvent(new CustomEvent('whysignage:' + name, { detail: detail }));
     var list = listeners[name] || [];
@@ -3209,31 +3251,77 @@ const whySignageSDKJS = `(function(){
       try { list[i](detail); } catch (e) {}
     }
   }
+  function sendNative(action, params, deeplinkUri) {
+    var payload = Object.assign({ action: action, params: params || {} }, deeplinkUri ? { uri: deeplinkUri } : {});
+    if (window.WhySignageNative && typeof window.WhySignageNative.postMessage === 'function') {
+      try { window.WhySignageNative.postMessage(JSON.stringify(payload)); } catch (e) {}
+      return Promise.resolve({ dispatched: true, transport: 'native' });
+    }
+    try {
+      window.parent.postMessage({ type: 'whysignage:widget_event', action: action, name: action, payload: params || {} }, window.location.origin);
+    } catch (e) {}
+    return Promise.resolve({ dispatched: true, transport: 'postMessage' });
+  }
+  function buildDeeplink(path, q) {
+    var qs = [];
+    for (var k in q) {
+      if (Object.prototype.hasOwnProperty.call(q, k) && q[k] !== undefined && q[k] !== null) {
+        qs.push(encodeURIComponent(k) + '=' + encodeURIComponent(String(q[k])));
+      }
+    }
+    return 'whysignage://' + path + (qs.length ? '?' + qs.join('&') : '');
+  }
   window.WhySignage = Object.assign(existing, {
     _initialized: true,
-    version: '2.25.0',
+    __initialized: true,
+    version: '2.26.0',
+    getContext: function() { return Object.assign({}, ctx, { config: cfg }); },
     getConfig: function() { return cfg; },
     on: function(ev, fn) {
       listeners[ev] = listeners[ev] || [];
       listeners[ev].push(fn);
+      return function() { listeners[ev] = (listeners[ev] || []).filter(function(f){ return f !== fn; }); };
     },
     emitEvent: function(name, payload) {
-      try {
-        window.parent.postMessage({ type: 'whysignage:widget_event', name: name, payload: payload || {} }, '*');
-      } catch (e) {}
+      return sendNative('events.emit', { name: name, meta: JSON.stringify(payload || {}) }, buildDeeplink('events/emit', { name: name, meta: JSON.stringify(payload || {}) }));
     },
     triggerZone: function(zoneId, mediaId, url) {
       emitLocal('trigger', { zone_id: zoneId, media_id: mediaId, url: url });
-    }
+    },
+    playlist: { switch: function(id, zone) { return sendNative('playlist.switch', { id: id, zone: zone }, buildDeeplink('playlist/switch', { id: id, zone: zone })); } },
+    template: { load: function(id) { return sendNative('template.load', { id: id }, buildDeeplink('template/load', { id: id })); } },
+    zone: {
+      setMuted: function(zone, muted) { return sendNative('zone.mute', { zone: zone, muted: !!muted }, buildDeeplink('zone/mute', { zone: zone, muted: !!muted })); },
+      setVolume: function(zone, volume) { return sendNative('zone.volume', { zone: zone, volume: Number(volume) }, buildDeeplink('zone/volume', { zone: zone, volume: Number(volume) })); }
+    },
+    wayfinder: { open: function(dest, opts) { return sendNative('wayfinder.open', Object.assign({ dest: dest }, opts || {}), buildDeeplink('wayfinder/open', { dest: dest, id: opts && opts.buildingId })); } },
+    events: {
+      emit: function(name, payload) { return window.WhySignage.emitEvent(name, payload); },
+      on: function(ev, fn) { return window.WhySignage.on(ev, fn); }
+    },
+    storage: {
+      get: function(key) { try { return Promise.resolve(window.localStorage.getItem('whysignage:' + key)); } catch (e) { return Promise.resolve(null); } },
+      set: function(key, val) { try { window.localStorage.setItem('whysignage:' + key, String(val)); } catch (e) {} return sendNative('storage.kv', { key: key, value: String(val) }); },
+      remove: function(key) { try { window.localStorage.removeItem('whysignage:' + key); } catch (e) {} return sendNative('storage.kv', { key: key, op: 'delete' }); }
+    },
+    locale: { set: function(loc) { return sendNative('locale.set', { loc: loc }, buildDeeplink('locale/set', { loc: loc })); } },
+    http: { fetch: function(url, opts) { return sendNative('network.http', Object.assign({ url: url }, opts || {}), buildDeeplink('network/http', { url: url, method: (opts && opts.method) || 'GET' })); } },
+    videowall: { syncStatus: function(st) { return sendNative('videowall.sync', st || {}, buildDeeplink('videowall/sync', st || {})); } },
+    ai: {
+      reportAnonymousAudience: function(p) { return sendNative('ai.vision.anonymous', p || {}, buildDeeplink('ai/vision/anonymous', p || {})); },
+      emitVoiceIntent: function(p) { return sendNative('ai.voice.local', p || {}, buildDeeplink('ai/voice/local', p || {})); }
+    },
+    sensors: { emitReading: function(p) { return sendNative('sensors.read', p || {}, buildDeeplink('sensors/read', p || {})); } }
   });
   window.addEventListener('message', function(e) {
     if (!e || !e.data) return;
     if (e.data.type === 'whysignage:plugin_config' && e.data.config) {
       cfg = e.data.config;
+      ctx.config = cfg;
       emitLocal('config', cfg);
     }
   });
-  emitLocal('ready', { version: '2.25.0' });
+  emitLocal('ready', { version: '2.26.0' });
 })();
 `
 
@@ -3246,17 +3334,19 @@ func (s *Server) handleServeSDKJS(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) handleDeviceBlob(w http.ResponseWriter, r *http.Request) {
 	dev, _ := r.Context().Value(ctxDevice).(*db.Device)
 	shaHex := strings.ToLower(strings.TrimSpace(r.PathValue("sha256")))
-	rc, meta, err := s.cas.Open(r.Context(), shaHex)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "blob not found")
-		return
-	}
-	defer rc.Close()
-
 	var effectiveRate int64
 	if dev != nil {
+		if okRef, _ := s.repo.WorkspaceReferencesSHA256(r.Context(), dev.WorkspaceID, shaHex); !okRef {
+			writeError(w, http.StatusNotFound, "blob not found")
+			return
+		}
 		emergency := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("emergency")), "true")
 		if pol, pErr := s.repo.GetBandwidthPolicy(r.Context(), dev.WorkspaceID); pErr == nil {
+			if !pol.CanDownload(time.Now().UTC(), emergency) {
+				w.Header().Set("Retry-After", "300")
+				writeError(w, http.StatusTooManyRequests, "download paused outside configured bandwidth window")
+				return
+			}
 			effectiveRate = pol.EffectiveRate(time.Now().UTC(), emergency)
 		}
 		if devCfg, cErr := s.repo.GetDeviceConfig(r.Context(), dev.ID); cErr == nil && devCfg.BandwidthKbps > 0 && !emergency {
@@ -3266,6 +3356,12 @@ func (s *Server) handleDeviceBlob(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	rc, meta, err := s.cas.Open(r.Context(), shaHex)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "blob not found")
+		return
+	}
+	defer rc.Close()
 
 	w.Header().Set("X-Content-SHA256", meta.SHA256)
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
@@ -3308,6 +3404,12 @@ func (s *Server) handleDeviceTamperAlert(w http.ResponseWriter, r *http.Request)
 		"actual_sha256":   alert.ActualSHA256,
 		"quarantined_at":  alert.QuarantinedAt,
 	})
+	s.dispatchWASMPluginEvent(r.Context(), dev.WorkspaceID, "tamper_alert", map[string]any{
+		"device_id":       dev.ID,
+		"asset_id":        alert.AssetID,
+		"expected_sha256": alert.ExpectedSHA256,
+		"actual_sha256":   alert.ActualSHA256,
+	})
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "recorded"})
 }
 
@@ -3318,6 +3420,10 @@ func (s *Server) handleDeviceWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.hub.RegisterDevice(r.Context(), dev, conn)
+	s.dispatchWASMPluginEvent(r.Context(), dev.WorkspaceID, "device_online", map[string]any{
+		"device_id": dev.ID,
+		"name":      dev.Name,
+	})
 }
 
 func (s *Server) handleDashboardWS(w http.ResponseWriter, r *http.Request) {

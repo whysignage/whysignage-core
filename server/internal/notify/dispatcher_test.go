@@ -142,6 +142,7 @@ func TestMultiChannelDetectAndSendOne(t *testing.T) {
 	}
 
 	// Verify SendOne live POST for generic webhook
+	t.Setenv("WHYSIGNAGE_ALLOW_PRIVATE_URLS", "true")
 	d := NewDispatcher(nil)
 	ch, code, err := d.SendOne(context.Background(), WebhookTarget{
 		Name: "LocalTest",

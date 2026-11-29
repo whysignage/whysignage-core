@@ -30,6 +30,8 @@ func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 			Role:        claims.Role,
 			RoleID:      claims.RoleID,
 		}
+	} else {
+		u.WorkspaceID = claims.WorkspaceID
 	}
 	perms := s.resolveUserPermissions(r.Context(), claims)
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -128,6 +130,10 @@ func (s *Server) handleStartLiveStream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden workspace")
 		return
 	}
+	if !canAccessDeviceGroup(s.resolveUserAllowedGroups(r.Context(), r, claims), dev.GroupID) {
+		writeError(w, http.StatusForbidden, "forbidden device group")
+		return
+	}
 
 	var req struct {
 		FPS            int    `json:"fps"`
@@ -162,6 +168,10 @@ func (s *Server) handleStopLiveStream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden workspace")
 		return
 	}
+	if !canAccessDeviceGroup(s.resolveUserAllowedGroups(r.Context(), r, claims), dev.GroupID) {
+		writeError(w, http.StatusForbidden, "forbidden device group")
+		return
+	}
 	sess, dispatched := s.hub.StopLiveStream(id)
 	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
 		WorkspaceID: claims.WorkspaceID,
@@ -187,6 +197,10 @@ func (s *Server) handleGetLiveStreamStatus(w http.ResponseWriter, r *http.Reques
 	}
 	if dev.WorkspaceID != claims.WorkspaceID {
 		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	if !canAccessDeviceGroup(s.resolveUserAllowedGroups(r.Context(), r, claims), dev.GroupID) {
+		writeError(w, http.StatusForbidden, "forbidden device group")
 		return
 	}
 	sess := s.hub.GetLiveStream(id)

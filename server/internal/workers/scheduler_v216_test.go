@@ -12,6 +12,7 @@ import (
 )
 
 func TestSyncIntegrationsAllRefreshesLinkedWordPressAndCalDAV(t *testing.T) {
+	t.Setenv("WHYSIGNAGE_ALLOW_PRIVATE_URLS", "true")
 	ctx := context.Background()
 	database, err := db.Open(ctx, "sqlite://"+filepath.Join(t.TempDir(), "v216_integrations.db"))
 	if err != nil {

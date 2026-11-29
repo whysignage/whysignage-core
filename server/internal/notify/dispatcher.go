@@ -7,12 +7,15 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/smtp"
 	"net/url"
 	"os"
 	"strings"
 	"time"
+
+	"github.com/whysignage/whysignage-core/pkg/netguard"
 )
 
 // WebhookTarget represents an enabled notification webhook destination.
@@ -175,7 +178,7 @@ func NewDispatcher(logger *slog.Logger) *Dispatcher {
 		logger = slog.Default()
 	}
 	return &Dispatcher{
-		client: &http.Client{Timeout: 5 * time.Second},
+		client: netguard.NewHTTPClient(5*time.Second, netguard.AllowPrivateURLs()),
 		smtp:   LoadSMTPFromEnv(),
 		logger: logger,
 	}
@@ -196,6 +199,9 @@ func (d *Dispatcher) SendOne(ctx context.Context, target WebhookTarget, event st
 	postURL, body, channel, err := BuildWebhookPayload(target, event, payload)
 	if err != nil {
 		return channel, 0, err
+	}
+	if err := netguard.ValidateURL(postURL, netguard.AllowPrivateURLs()); err != nil {
+		return channel, 0, fmt.Errorf("blocked webhook url: %w", err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, postURL, bytes.NewReader(body))
 	if err != nil {
@@ -243,20 +249,73 @@ func FormatSummary(event string, payload map[string]any) string {
 	return formatSummary(event, payload)
 }
 
-// SendEmail delivers a plain-text alert email via stdlib net/smtp.
-func SendEmail(_ context.Context, cfg SMTPConfig, subject, body string) error {
+func stripHeaderCRLF(v string) string {
+	v = strings.ReplaceAll(v, "\r", " ")
+	v = strings.ReplaceAll(v, "\n", " ")
+	return strings.TrimSpace(v)
+}
+
+// SendEmail delivers a plain-text alert email via stdlib net/smtp honoring ctx timeout and CRLF injection sanitization.
+func SendEmail(ctx context.Context, cfg SMTPConfig, subject, body string) error {
 	addr := cfg.Host + ":" + cfg.Port
 	var auth smtp.Auth
 	if cfg.User != "" {
 		auth = smtp.PlainAuth("", cfg.User, cfg.Pass, cfg.Host)
 	}
-	recipients := strings.Split(cfg.To, ",")
-	for i := range recipients {
-		recipients[i] = strings.TrimSpace(recipients[i])
+	rawRecipients := strings.Split(cfg.To, ",")
+	recipients := make([]string, 0, len(rawRecipients))
+	for _, r := range rawRecipients {
+		clean := stripHeaderCRLF(r)
+		if clean != "" {
+			recipients = append(recipients, clean)
+		}
 	}
+	if len(recipients) == 0 {
+		return fmt.Errorf("smtp recipients required")
+	}
+	from := stripHeaderCRLF(cfg.From)
+	subj := stripHeaderCRLF(subject)
 	msg := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s\r\n",
-		cfg.From, strings.Join(recipients, ", "), subject, body)
-	return smtp.SendMail(addr, auth, cfg.From, recipients, []byte(msg))
+		from, strings.Join(recipients, ", "), subj, body)
+
+	dialer := &net.Dialer{Timeout: 8 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return err
+	}
+	client, err := smtp.NewClient(conn, cfg.Host)
+	if err != nil {
+		_ = conn.Close()
+		return err
+	}
+	defer client.Close()
+	if auth != nil {
+		if ok, _ := client.Extension("AUTH"); ok {
+			if err := client.Auth(auth); err != nil {
+				return err
+			}
+		}
+	}
+	if err := client.Mail(from); err != nil {
+		return err
+	}
+	for _, rcpt := range recipients {
+		if err := client.Rcpt(rcpt); err != nil {
+			return err
+		}
+	}
+	wc, err := client.Data()
+	if err != nil {
+		return err
+	}
+	if _, err := wc.Write([]byte(msg)); err != nil {
+		_ = wc.Close()
+		return err
+	}
+	if err := wc.Close(); err != nil {
+		return err
+	}
+	return client.Quit()
 }
 
 func formatSummary(event string, payload map[string]any) string {

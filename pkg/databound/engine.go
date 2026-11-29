@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/whysignage/whysignage-core/pkg/netguard"
 )
 
 var (
@@ -59,7 +61,7 @@ type SourceSpec struct {
 // FetchAndParse fetches URL and normalizes rows into []map[string]any.
 func FetchAndParse(ctx context.Context, client *http.Client, spec SourceSpec) ([]map[string]any, error) {
 	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
+		client = netguard.NewHTTPClient(10*time.Second, netguard.AllowPrivateURLs())
 	}
 	if strings.TrimSpace(spec.URL) == "" {
 		return nil, fmt.Errorf("databound source URL is required")
@@ -69,6 +71,9 @@ func FetchAndParse(ctx context.Context, client *http.Client, spec SourceSpec) ([
 		if norm, ok := NormalizeGoogleSheetsCSVURL(targetURL); ok {
 			targetURL = norm
 		}
+	}
+	if err := netguard.ValidateURL(targetURL, netguard.AllowPrivateURLs()); err != nil {
+		return nil, fmt.Errorf("blocked databound URL: %w", err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {

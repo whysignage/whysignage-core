@@ -43,6 +43,7 @@ func uploadTestOTA(t *testing.T, h http.Handler, token, channel, version, notes 
 }
 
 func TestV27WayfinderSVGSanitizationIntegrationSyncOTALifecycleAndEdgeCacheURL(t *testing.T) {
+	t.Setenv("WHYSIGNAGE_ALLOW_PRIVATE_URLS", "true")
 	h, _, wsModel := newTestServer(t)
 	token := setupAdminToken(t, h)
 	devID, devPriv := pairTestDevice(t, h, token, wsModel.ServerID, "Lobby Kiosk")

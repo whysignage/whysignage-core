@@ -23,6 +23,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
+	"github.com/whysignage/whysignage-core/pkg/netguard"
 	"github.com/whysignage/whysignage-core/pkg/storage"
 	"github.com/whysignage/whysignage-core/server/internal/db"
 	"github.com/whysignage/whysignage-core/server/internal/ws"
@@ -192,6 +193,61 @@ func (s *Scheduler) SyncAuthWebSource(ctx context.Context, src *db.AuthWebSource
 var htmlTitleRe = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
 var htmlTagStripRe = regexp.MustCompile(`(?s)<[^>]*>`)
 
+// RefreshAuthWebFormCookies logs into a form-authenticated target and stores encrypted session cookies.
+func RefreshAuthWebFormCookies(
+	ctx context.Context,
+	repo *db.Repository,
+	secret []byte,
+	client *http.Client,
+	src *db.AuthWebSource,
+	creds AuthWebSecretPayload,
+) ([]*http.Cookie, error) {
+	loginURL := strings.TrimSpace(creds.LoginURL)
+	if loginURL == "" {
+		loginURL = src.TargetURL
+	}
+	if err := netguard.ValidateURL(loginURL, netguard.AllowPrivateURLs()); err != nil {
+		return nil, err
+	}
+	if client == nil {
+		client = netguard.NewHTTPClient(20*time.Second, netguard.AllowPrivateURLs())
+	}
+	jar, _ := cookiejar.New(nil)
+	formClient := &http.Client{Timeout: 20 * time.Second, Transport: client.Transport, Jar: jar}
+	formVals := url.Values{
+		"username": {creds.Username},
+		"email":    {creds.Username},
+		"password": {creds.Password},
+	}
+	lReq, err := http.NewRequestWithContext(ctx, http.MethodPost, loginURL, strings.NewReader(formVals.Encode()))
+	if err != nil {
+		return nil, err
+	}
+	lReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if lResp, lErr := formClient.Do(lReq); lErr == nil {
+		_ = lResp.Body.Close()
+	} else {
+		return nil, lErr
+	}
+	parsedURL, pErr := url.Parse(src.TargetURL)
+	if pErr != nil {
+		return nil, pErr
+	}
+	cookies := jar.Cookies(parsedURL)
+	if len(cookies) > 0 && len(secret) > 0 && repo != nil {
+		var cList []storedCookie
+		for _, ck := range cookies {
+			cList = append(cList, storedCookie{Name: ck.Name, Value: ck.Value, Domain: ck.Domain, Path: ck.Path})
+		}
+		if rawC, mErr := json.Marshal(cList); mErr == nil {
+			if enc, eErr := EncryptVaultSecret(secret, src.WorkspaceID, src.ID+":cookies", string(rawC)); eErr == nil {
+				_ = repo.UpdateAuthWebSessionCookies(ctx, src.ID, enc)
+			}
+		}
+	}
+	return cookies, nil
+}
+
 // SyncAuthWebSourceWithClient fetches an authenticated web dashboard snapshot, stores it in CAS, and notifies workspace devices.
 func SyncAuthWebSourceWithClient(
 	ctx context.Context,
@@ -205,8 +261,12 @@ func SyncAuthWebSourceWithClient(
 	if cas == nil {
 		return nil, errors.New("CAS store not configured")
 	}
+	if err := netguard.ValidateURL(src.TargetURL, netguard.AllowPrivateURLs()); err != nil {
+		_ = repo.UpdateAuthWebSourceSync(ctx, src.ID, src.LastSnapshotMediaID, time.Now().UTC().Format(time.RFC3339), "blocked target_url: "+err.Error())
+		return nil, err
+	}
 	if client == nil {
-		client = &http.Client{Timeout: 20 * time.Second}
+		client = netguard.NewHTTPClient(20*time.Second, netguard.AllowPrivateURLs())
 	}
 
 	var creds AuthWebSecretPayload
@@ -222,6 +282,12 @@ func SyncAuthWebSourceWithClient(
 			}
 		}
 	}
+	if strings.TrimSpace(creds.LoginURL) != "" {
+		if err := netguard.ValidateURL(creds.LoginURL, netguard.AllowPrivateURLs()); err != nil {
+			_ = repo.UpdateAuthWebSourceSync(ctx, src.ID, src.LastSnapshotMediaID, time.Now().UTC().Format(time.RFC3339), "blocked login_url: "+err.Error())
+			return nil, err
+		}
+	}
 	steps := src.ScriptSteps
 	if len(steps) == 0 && len(creds.Steps) > 0 {
 		steps = creds.Steps
@@ -232,46 +298,33 @@ func SyncAuthWebSourceWithClient(
 
 	// Headless Chromium CDP capture works WITH full auth headers, cookies, and web scripting steps when Chrome/Chromium is present.
 	var snapBytes []byte
-	var snapMime, snapExt string
-	if chromeBin := findChromiumBin(); chromeBin != "" && client.Transport == nil {
-		if data, mime, ext, cErr := captureChromiumCDP(ctx, chromeBin, secret, repo, src, creds, steps); cErr == nil && len(data) > 0 {
+	var snapMime, snapExt, syncWarning string
+	chromeBin := findChromiumBin()
+	if chromeBin != "" && client.Transport == nil {
+		data, mime, ext, cErr := captureChromiumCDP(ctx, chromeBin, secret, repo, src, creds, steps)
+		if cErr == nil && len(data) > 0 {
 			snapBytes, snapMime, snapExt = data, mime, ext
+		} else if cErr != nil {
+			syncWarning = "headless chromium failed; fell back to HTML/SVG: " + cErr.Error()
 		}
+	} else if chromeBin == "" && strings.EqualFold(strings.TrimSpace(os.Getenv("WHYSIGNAGE_AUTHWEB_REQUIRE_CHROME")), "true") {
+		err := errors.New("headless chromium required but not installed")
+		_ = repo.UpdateAuthWebSourceSync(ctx, src.ID, src.LastSnapshotMediaID, time.Now().UTC().Format(time.RFC3339), err.Error())
+		return nil, err
 	}
 
 	if len(snapBytes) == 0 {
 		// Handle form-based login cookie jar if auth_type=form
 		doClient := client
 		if strings.EqualFold(src.AuthType, "form") && creds.Username != "" {
-			jar, _ := cookiejar.New(nil)
-			formClient := &http.Client{Timeout: 20 * time.Second, Transport: client.Transport, Jar: jar}
-			loginURL := strings.TrimSpace(creds.LoginURL)
-			if loginURL == "" {
-				loginURL = src.TargetURL
-			}
-			formVals := url.Values{
-				"username": {creds.Username},
-				"email":    {creds.Username},
-				"password": {creds.Password},
-			}
-			if lReq, lErr := http.NewRequestWithContext(ctx, http.MethodPost, loginURL, strings.NewReader(formVals.Encode())); lErr == nil {
-				lReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-				if lResp, err := formClient.Do(lReq); err == nil {
-					_ = lResp.Body.Close()
+			cookies, fErr := RefreshAuthWebFormCookies(ctx, repo, secret, client, src, creds)
+			if fErr == nil && len(cookies) > 0 {
+				jar, _ := cookiejar.New(nil)
+				if parsedURL, pErr := url.Parse(src.TargetURL); pErr == nil {
+					jar.SetCookies(parsedURL, cookies)
 				}
+				doClient = &http.Client{Timeout: 20 * time.Second, Transport: client.Transport, Jar: jar}
 			}
-			if parsedURL, pErr := url.Parse(src.TargetURL); pErr == nil && len(jar.Cookies(parsedURL)) > 0 && len(secret) > 0 {
-				var cList []storedCookie
-				for _, ck := range jar.Cookies(parsedURL) {
-					cList = append(cList, storedCookie{Name: ck.Name, Value: ck.Value, Domain: ck.Domain, Path: ck.Path})
-				}
-				if rawC, mErr := json.Marshal(cList); mErr == nil {
-					if enc, eErr := EncryptVaultSecret(secret, src.WorkspaceID, src.ID+":cookies", string(rawC)); eErr == nil {
-						_ = repo.UpdateAuthWebSessionCookies(ctx, src.ID, enc)
-					}
-				}
-			}
-			doClient = formClient
 		}
 
 		reqCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -312,6 +365,9 @@ func SyncAuthWebSourceWithClient(
 		case strings.HasPrefix(ct, "image/svg+xml"):
 			snapBytes, snapMime, snapExt = bodyBytes, "image/svg+xml", ".svg"
 		default:
+			if syncWarning == "" && strings.Contains(ct, "html") {
+				syncWarning = "rendered SVG HTML summary (enable Chromium for full WebGL/SPA screenshot)"
+			}
 			snapBytes = renderCapturedHTMLSnapshotSVG(src.Name, src.TargetURL, string(bodyBytes), src.ViewportWidth, src.ViewportHeight)
 			snapMime, snapExt = "image/svg+xml", ".svg"
 		}
@@ -351,7 +407,7 @@ func SyncAuthWebSourceWithClient(
 		}
 	}
 	_ = repo.ClearPurgedMediaHash(ctx, src.WorkspaceID, meta.SHA256)
-	_ = repo.UpdateAuthWebSourceSync(ctx, src.ID, asset.ID, nowStr, "")
+	_ = repo.UpdateAuthWebSourceSync(ctx, src.ID, asset.ID, nowStr, syncWarning)
 
 	if hub != nil {
 		hub.BroadcastWorkspace(src.WorkspaceID, "authweb_synced", map[string]any{
@@ -613,18 +669,35 @@ func captureChromiumCDP(
 		}
 	}
 
+	waitCDPReady := func(maxWait time.Duration) {
+		deadline := time.Now().Add(maxWait)
+		for time.Now().Before(deadline) {
+			if runCtx.Err() != nil {
+				return
+			}
+			res, evalErr := cdp.evalJS("document.readyState", true)
+			if evalErr == nil && strings.Contains(string(res), "complete") {
+				break
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+
 	if _, err := cdp.call("Page.navigate", map[string]any{"url": src.TargetURL}); err != nil {
 		return nil, "", "", err
 	}
-	time.Sleep(1500 * time.Millisecond)
+	waitCDPReady(5 * time.Second)
 
 	outputPDF := false
 	for _, st := range steps {
 		switch strings.ToLower(strings.TrimSpace(st.Action)) {
 		case "navigate":
 			if st.URL != "" {
-				_, _ = cdp.call("Page.navigate", map[string]any{"url": st.URL})
-				time.Sleep(1200 * time.Millisecond)
+				if err := netguard.ValidateURL(st.URL, netguard.AllowPrivateURLs()); err == nil {
+					_, _ = cdp.call("Page.navigate", map[string]any{"url": st.URL})
+					waitCDPReady(4 * time.Second)
+				}
 			}
 		case "wait_ms":
 			ms := st.WaitMs
@@ -632,7 +705,7 @@ func captureChromiumCDP(
 				ms = 1000
 			}
 			time.Sleep(time.Duration(min(ms, 15000)) * time.Millisecond)
-		case "fill":
+		case "fill", "type":
 			val := st.Value
 			val = strings.ReplaceAll(val, "{{username}}", creds.Username)
 			val = strings.ReplaceAll(val, "{{password}}", creds.Password)

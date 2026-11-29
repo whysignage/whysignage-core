@@ -22,15 +22,16 @@ import (
 )
 
 func TestV225ClosureEndpoints(t *testing.T) {
+	t.Setenv("WHYSIGNAGE_ALLOW_PRIVATE_URLS", "true")
 	h, repo, wsModel := newTestServer(t)
 	adminToken := setupAdminToken(t, h)
 	_ = context.Background()
 
-	// 1. SDK JS endpoints serve non-empty v2.25.0 bridge
+	// 1. SDK JS endpoints serve non-empty v2.26.0 namespaced bridge
 	for _, p := range []string{"/api/v1/sdk/whysignage-sdk.js", "/api/v1/device/sdk/whysignage-sdk.js"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
-		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "2.25.0") {
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "2.26.0") || !strings.Contains(rec.Body.String(), "window.WhySignage") {
 			t.Fatalf("unexpected SDK JS response for %s: %d %s", p, rec.Code, rec.Body.String())
 		}
 	}

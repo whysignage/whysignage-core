@@ -247,7 +247,23 @@ func (cs *CacheServer) handleLogs(w http.ResponseWriter, r *http.Request) {
 			tail = v
 		}
 	}
-	writeJSON(w, http.StatusOK, cs.ListLogs(tail))
+	entries := cs.ListLogs(tail)
+	if strings.EqualFold(r.URL.Query().Get("include_os"), "true") {
+		if osLogs := collectOSLogs(r.Context(), tail); osLogs != "" {
+			for _, line := range strings.Split(strings.TrimSpace(osLogs), "\n") {
+				if strings.TrimSpace(line) == "" {
+					continue
+				}
+				entries = append(entries, LogEntry{
+					Timestamp: time.Now().UTC().Format(time.RFC3339),
+					Level:     "info",
+					Source:    "os",
+					Message:   line,
+				})
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, entries)
 }
 
 func (cs *CacheServer) handleSupportBundle(w http.ResponseWriter, r *http.Request) {
@@ -310,6 +326,11 @@ func (cs *CacheServer) handleSupportBundle(w http.ResponseWriter, r *http.Reques
 	addJSON("watchdog.json", wdStatus)
 	if f, err := zw.Create("logs.txt"); err == nil {
 		_, _ = f.Write([]byte(logTxt.String()))
+	}
+	if osLogs := collectOSLogs(r.Context(), 100); osLogs != "" {
+		if f, err := zw.Create("os_logs.txt"); err == nil {
+			_, _ = f.Write([]byte(osLogs))
+		}
 	}
 	_ = zw.Close()
 

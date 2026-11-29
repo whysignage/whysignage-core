@@ -15,7 +15,7 @@ import (
 )
 
 func TestVerifyApplianceInitFileAndStatefulShell(t *testing.T) {
-	_, priv, err := wscrypto.GenerateEd25519KeyPair()
+	pub, priv, err := wscrypto.GenerateEd25519KeyPair()
 	if err != nil {
 		t.Fatalf("GenerateEd25519KeyPair: %v", err)
 	}
@@ -34,6 +34,13 @@ func TestVerifyApplianceInitFileAndStatefulShell(t *testing.T) {
 	directPath := filepath.Join(tmpDir, "init-direct.json")
 	rawDirect, _ := json.Marshal(env)
 	_ = os.WriteFile(directPath, rawDirect, 0600)
+
+	// Missing pinned public key must reject by default.
+	if _, err := VerifyApplianceInitFile(directPath); err == nil {
+		t.Fatal("expected unpinned provisioning to be rejected by default")
+	}
+
+	t.Setenv("WHYSIGNAGE_PROVISIONING_PUBKEY_B64", wscrypto.EncodeBase64(pub))
 
 	ver, err := VerifyApplianceInitFile(directPath)
 	if err != nil || ver.Payload.HostnamePrefix != "kiosk-01" || ver.Payload.WifiSSID != "CorpSignage" {

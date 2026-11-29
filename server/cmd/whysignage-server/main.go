@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -43,10 +44,23 @@ func main() {
 
 	jwtSecret := os.Getenv("JWT_SECRET")
 	if jwtSecret == "" {
-		b := make([]byte, 32)
-		_, _ = rand.Read(b)
-		jwtSecret = hex.EncodeToString(b)
-		logger.Warn("JWT_SECRET not set; generated ephemeral signing key for this process")
+		secretPath := filepath.Join(storageDir, ".server_secret")
+		if raw, err := os.ReadFile(secretPath); err == nil {
+			if persisted := strings.TrimSpace(string(raw)); len(persisted) >= 32 {
+				jwtSecret = persisted
+			}
+		}
+		if jwtSecret == "" {
+			b := make([]byte, 32)
+			_, _ = rand.Read(b)
+			jwtSecret = hex.EncodeToString(b)
+			_ = os.MkdirAll(storageDir, 0o755)
+			if wErr := os.WriteFile(secretPath, []byte(jwtSecret+"\n"), 0o600); wErr != nil {
+				logger.Warn("JWT_SECRET not set and failed to persist .server_secret; using ephemeral key", "err", wErr)
+			} else {
+				logger.Info("JWT_SECRET not set; persisted generated secret for encrypted vault stability", "path", secretPath)
+			}
+		}
 	}
 
 	database, err := db.Open(ctx, dbURL)

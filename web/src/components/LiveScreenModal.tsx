@@ -75,7 +75,8 @@ export const LiveScreenModal: React.FC<LiveScreenModalProps> = ({
                 Streaming Live Schermo — {deviceName}
                 {streaming && (
                   <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 border border-rose-500/40 px-2 py-0.5 text-[10px] font-bold text-rose-300">
-                    <Radio className="w-3 h-3 animate-pulse" /> LIVE
+                    <Radio className="w-3 h-3 animate-pulse" />{' '}
+                    {liveFrame ? `LIVE · ${session?.fps ?? fps} FPS` : 'CONNESSIONE...'}
                   </span>
                 )}
               </h4>

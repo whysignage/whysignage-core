@@ -60,21 +60,25 @@ type AuthWebSource struct {
 
 // CampaignSoV represents a Share-of-Voice DOOH campaign with guaranteed loop share & competitor separation.
 type CampaignSoV struct {
-	ID             string   `json:"id"`
-	WorkspaceID    string   `json:"workspace_id"`
-	Name           string   `json:"name"`
-	AdvertiserID   string   `json:"advertiser_id"`
-	AdvertiserName string   `json:"advertiser_name,omitempty"`
-	Category       string   `json:"category,omitempty"`
-	SharePercent   int      `json:"share_percent"`
-	StartDate      string   `json:"start_date,omitempty"`
-	EndDate        string   `json:"end_date,omitempty"`
-	TargetTagExpr  string   `json:"target_tag_expr,omitempty"`
-	MediaIDs       []string `json:"media_ids"`
-	SlotDurationMs int64    `json:"slot_duration_ms"`
-	Enabled        bool     `json:"enabled"`
-	CreatedAt      string   `json:"created_at"`
-	UpdatedAt      string   `json:"updated_at"`
+	ID                  string   `json:"id"`
+	WorkspaceID         string   `json:"workspace_id"`
+	Name                string   `json:"name"`
+	AdvertiserID        string   `json:"advertiser_id"`
+	AdvertiserName      string   `json:"advertiser_name,omitempty"`
+	Category            string   `json:"category,omitempty"`
+	SharePercent        int      `json:"share_percent"`
+	StartDate           string   `json:"start_date,omitempty"`
+	EndDate             string   `json:"end_date,omitempty"`
+	TargetTagExpr       string   `json:"target_tag_expr,omitempty"`
+	MediaIDs            []string `json:"media_ids"`
+	SlotDurationMs      int64    `json:"slot_duration_ms"`
+	MaxImpressionsTotal int      `json:"max_impressions_total,omitempty"`
+	MaxImpressionsDaily int      `json:"max_impressions_daily,omitempty"`
+	CPMRate             float64  `json:"cpm_rate,omitempty"`
+	BudgetCap           float64  `json:"budget_cap,omitempty"`
+	Enabled             bool     `json:"enabled"`
+	CreatedAt           string   `json:"created_at"`
+	UpdatedAt           string   `json:"updated_at"`
 }
 
 // DOOHBackfillSource configures an external VAST or OpenRTB programmatic DOOH SSP endpoint.
@@ -251,18 +255,18 @@ func (r *Repository) UpdateMediaVariants(ctx context.Context, mediaID string, va
 
 const authWebSelectCols = `id, workspace_id, name, target_url, auth_type, COALESCE(secret_enc,''),
 	COALESCE(session_cookies_encrypted,''), refresh_interval_s, mode, viewport_width, viewport_height, COALESCE(script_steps_json,'[]'), COALESCE(last_snapshot_media_id,''),
-	COALESCE(last_sync_at,''), COALESCE(last_error,''), COALESCE(enabled,1), created_at, updated_at`
+	COALESCE(last_sync_at,''), COALESCE(last_error,''), enabled, created_at, updated_at`
 
 func scanAuthWebSource(sc interface{ Scan(...any) error }) (AuthWebSource, error) {
 	var a AuthWebSource
-	var enabledInt int
+	enabled := flexBool{defaultVal: true}
 	var stepsRaw string
 	err := sc.Scan(
 		&a.ID, &a.WorkspaceID, &a.Name, &a.TargetURL, &a.AuthType, &a.SecretEnc,
 		&a.SessionCookiesEnc, &a.RefreshIntervalS, &a.Mode, &a.ViewportWidth, &a.ViewportHeight, &stepsRaw, &a.LastSnapshotMediaID,
-		&a.LastSyncAt, &a.LastError, &enabledInt, &a.CreatedAt, &a.UpdatedAt,
+		&a.LastSyncAt, &a.LastError, &enabled, &a.CreatedAt, &a.UpdatedAt,
 	)
-	a.Enabled = enabledInt != 0
+	a.Enabled = enabled.val
 	a.HasSecret = strings.TrimSpace(a.SecretEnc) != ""
 	if stepsRaw != "" && stepsRaw != "[]" && stepsRaw != "null" {
 		_ = json.Unmarshal([]byte(stepsRaw), &a.ScriptSteps)
@@ -385,19 +389,21 @@ func (r *Repository) DeleteAuthWebSource(ctx context.Context, id string) error {
 const campaignSoVSelectCols = `id, workspace_id, name, advertiser_id, COALESCE(advertiser_name,''),
 	COALESCE(category,''), share_percent, COALESCE(start_date,''), COALESCE(end_date,''),
 	COALESCE(target_tag_expr,''), COALESCE(media_ids_json,'[]'), COALESCE(slot_duration_ms,10000),
-	COALESCE(enabled,1), created_at, updated_at`
+	COALESCE(max_impressions_total,0), COALESCE(max_impressions_daily,0), COALESCE(cpm_rate,0), COALESCE(budget_cap,0),
+	enabled, created_at, updated_at`
 
 func scanCampaignSoV(sc interface{ Scan(...any) error }) (CampaignSoV, error) {
 	var c CampaignSoV
 	var mediaRaw string
-	var enabledInt int
+	enabled := flexBool{defaultVal: true}
 	err := sc.Scan(
 		&c.ID, &c.WorkspaceID, &c.Name, &c.AdvertiserID, &c.AdvertiserName,
 		&c.Category, &c.SharePercent, &c.StartDate, &c.EndDate,
 		&c.TargetTagExpr, &mediaRaw, &c.SlotDurationMs,
-		&enabledInt, &c.CreatedAt, &c.UpdatedAt,
+		&c.MaxImpressionsTotal, &c.MaxImpressionsDaily, &c.CPMRate, &c.BudgetCap,
+		&enabled, &c.CreatedAt, &c.UpdatedAt,
 	)
-	c.Enabled = enabledInt != 0
+	c.Enabled = enabled.val
 	c.MediaIDs = []string{}
 	if mediaRaw != "" {
 		_ = json.Unmarshal([]byte(mediaRaw), &c.MediaIDs)
@@ -426,20 +432,24 @@ func (r *Repository) SaveCampaignSoV(ctx context.Context, c *CampaignSoV) error 
 		_, err := r.db.Exec(ctx, `
 			INSERT INTO campaigns_sov (
 				id, workspace_id, name, advertiser_id, advertiser_name, category, share_percent,
-				start_date, end_date, target_tag_expr, media_ids_json, slot_duration_ms, enabled, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				start_date, end_date, target_tag_expr, media_ids_json, slot_duration_ms,
+				max_impressions_total, max_impressions_daily, cpm_rate, budget_cap, enabled, created_at, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			c.ID, c.WorkspaceID, c.Name, c.AdvertiserID, c.AdvertiserName, c.Category, c.SharePercent,
-			c.StartDate, c.EndDate, c.TargetTagExpr, string(mediaRaw), c.SlotDurationMs, enabledInt, c.CreatedAt, c.UpdatedAt,
+			c.StartDate, c.EndDate, c.TargetTagExpr, string(mediaRaw), c.SlotDurationMs,
+			c.MaxImpressionsTotal, c.MaxImpressionsDaily, c.CPMRate, c.BudgetCap, enabledInt, c.CreatedAt, c.UpdatedAt,
 		)
 		return err
 	}
 	_, err := r.db.Exec(ctx, `
 		UPDATE campaigns_sov
 		SET name = ?, advertiser_id = ?, advertiser_name = ?, category = ?, share_percent = ?,
-		    start_date = ?, end_date = ?, target_tag_expr = ?, media_ids_json = ?, slot_duration_ms = ?, enabled = ?, updated_at = ?
+		    start_date = ?, end_date = ?, target_tag_expr = ?, media_ids_json = ?, slot_duration_ms = ?,
+		    max_impressions_total = ?, max_impressions_daily = ?, cpm_rate = ?, budget_cap = ?, enabled = ?, updated_at = ?
 		WHERE id = ?`,
 		c.Name, c.AdvertiserID, c.AdvertiserName, c.Category, c.SharePercent,
-		c.StartDate, c.EndDate, c.TargetTagExpr, string(mediaRaw), c.SlotDurationMs, enabledInt, c.UpdatedAt, c.ID,
+		c.StartDate, c.EndDate, c.TargetTagExpr, string(mediaRaw), c.SlotDurationMs,
+		c.MaxImpressionsTotal, c.MaxImpressionsDaily, c.CPMRate, c.BudgetCap, enabledInt, c.UpdatedAt, c.ID,
 	)
 	return err
 }
@@ -481,18 +491,18 @@ func (r *Repository) DeleteCampaignSoV(ctx context.Context, id string) error {
 // --- DOOHBackfillSource ---
 
 const backfillSelectCols = `id, workspace_id, name, protocol, endpoint_url, COALESCE(publisher_id,''),
-	COALESCE(min_cpm,0), COALESCE(timeout_ms,3000), COALESCE(enabled,1),
+	COALESCE(min_cpm,0), COALESCE(timeout_ms,3000), enabled,
 	COALESCE(last_fill_at,''), COALESCE(last_error,''), created_at, updated_at`
 
 func scanDOOHBackfillSource(sc interface{ Scan(...any) error }) (DOOHBackfillSource, error) {
 	var b DOOHBackfillSource
-	var enabledInt int
+	enabled := flexBool{defaultVal: true}
 	err := sc.Scan(
 		&b.ID, &b.WorkspaceID, &b.Name, &b.Protocol, &b.EndpointURL, &b.PublisherID,
-		&b.MinCPM, &b.TimeoutMs, &enabledInt,
+		&b.MinCPM, &b.TimeoutMs, &enabled,
 		&b.LastFillAt, &b.LastError, &b.CreatedAt, &b.UpdatedAt,
 	)
-	b.Enabled = enabledInt != 0
+	b.Enabled = enabled.val
 	return b, err
 }
 

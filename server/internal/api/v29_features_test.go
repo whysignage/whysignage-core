@@ -13,6 +13,7 @@ import (
 )
 
 func TestV29RebootCommandWayfinderHebrewRTLAndDataBoundHeaders(t *testing.T) {
+	t.Setenv("WHYSIGNAGE_ALLOW_PRIVATE_URLS", "true")
 	h, repo, _ := newTestServer(t)
 	token := setupAdminToken(t, h)
 	ctx := context.Background()

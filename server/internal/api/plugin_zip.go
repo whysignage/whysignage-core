@@ -4,17 +4,21 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"io"
 	"mime"
 	"net/http"
+	"os"
 	"path"
 	"path/filepath"
 	"strings"
 	"time"
 
+	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
+	"github.com/whysignage/whysignage-core/pkg/netguard"
 	"github.com/whysignage/whysignage-core/pkg/plugin"
 	"github.com/whysignage/whysignage-core/server/internal/db"
 )
@@ -199,17 +203,19 @@ func (s *Server) handleUploadPluginZip(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleInstallRegistryPlugin(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	var req struct {
-		DownloadURL      string `json:"download_url"`
-		ZipSHA256        string `json:"zip_sha256"`
-		VerifiedOfficial bool   `json:"verified_official"`
+		PluginID         string                       `json:"plugin_id"`
+		DownloadURL      string                       `json:"download_url"`
+		ZipSHA256        string                       `json:"zip_sha256"`
+		VerifiedOfficial bool                         `json:"verified_official"`
+		SignedRegistry   *plugin.SignedRegistryEnvelope `json:"signed_registry,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	dlURL := strings.TrimSpace(req.DownloadURL)
-	if !strings.HasPrefix(dlURL, "http://") && !strings.HasPrefix(dlURL, "https://") {
-		writeError(w, http.StatusBadRequest, "valid http(s) download_url is required")
+	if err := netguard.ValidateURL(dlURL, netguard.AllowPrivateURLs()); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid or blocked download_url: "+err.Error())
 		return
 	}
 
@@ -218,7 +224,7 @@ func (s *Server) handleInstallRegistryPlugin(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := netguard.NewHTTPClient(30*time.Second, netguard.AllowPrivateURLs())
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "failed downloading registry plugin zip: "+err.Error())
@@ -234,16 +240,34 @@ func (s *Server) handleInstallRegistryPlugin(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadGateway, "failed reading registry plugin zip")
 		return
 	}
-	if expected := strings.ToLower(strings.TrimSpace(req.ZipSHA256)); expected != "" {
-		sum := sha256.Sum256(zipBytes)
-		actual := hex.EncodeToString(sum[:])
-		if actual != expected {
-			writeError(w, http.StatusUnprocessableEntity, "registry plugin zip sha256 mismatch")
-			return
+	sum := sha256.Sum256(zipBytes)
+	actualSHA := hex.EncodeToString(sum[:])
+	if expected := strings.ToLower(strings.TrimSpace(req.ZipSHA256)); expected != "" && actualSHA != expected {
+		writeError(w, http.StatusUnprocessableEntity, "registry plugin zip sha256 mismatch")
+		return
+	}
+
+	// Never trust client-claimed VerifiedOfficial flag; require an Ed25519-verified official registry match.
+	verifiedOfficial := false
+	if req.SignedRegistry != nil {
+		trustedPubB64 := strings.TrimSpace(os.Getenv("WHYSIGNAGE_OFFICIAL_REGISTRY_PUBKEY_B64"))
+		if trustedPubB64 != "" {
+			if pubBytes, decErr := wscrypto.DecodeBase64(trustedPubB64); decErr == nil && len(pubBytes) == ed25519.PublicKeySize {
+				if regDoc, vErr := plugin.VerifySignedRegistry(*req.SignedRegistry, ed25519.PublicKey(pubBytes)); vErr == nil {
+					for _, entry := range regDoc.Plugins {
+						if strings.EqualFold(entry.ZipSHA256, actualSHA) &&
+							(req.PluginID == "" || entry.ID == req.PluginID) &&
+							entry.VerifiedOfficial {
+							verifiedOfficial = true
+							break
+						}
+					}
+				}
+			}
 		}
 	}
 
-	installed, code, errMsg := s.installPluginZipBytes(r.Context(), claims.WorkspaceID, claims.UserID, zipBytes, req.VerifiedOfficial)
+	installed, code, errMsg := s.installPluginZipBytes(r.Context(), claims.WorkspaceID, claims.UserID, zipBytes, verifiedOfficial)
 	if errMsg != "" {
 		writeError(w, code, errMsg)
 		return

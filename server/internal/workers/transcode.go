@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/whysignage/whysignage-core/pkg/netguard"
 	"github.com/whysignage/whysignage-core/pkg/storage"
 	"github.com/whysignage/whysignage-core/server/internal/db"
 	"github.com/whysignage/whysignage-core/server/internal/ws"
@@ -81,6 +82,12 @@ func PurgeDeletedMediaBlobs(ctx context.Context, repo *db.Repository, cas storag
 	for _, v := range asset.Variants {
 		candidates = append(candidates, v.SHA256Hash)
 	}
+	if htmlAssets, hErr := repo.ListHTML5BundleAssets(ctx, workspaceID, asset.ID); hErr == nil {
+		for _, ha := range htmlAssets {
+			candidates = append(candidates, ha.SHA256)
+		}
+		_ = repo.DeleteHTML5BundleAssets(ctx, workspaceID, asset.ID)
+	}
 	seen := make(map[string]bool, len(candidates))
 	var purged []string
 	for _, raw := range candidates {
@@ -99,22 +106,74 @@ func PurgeDeletedMediaBlobs(ctx context.Context, repo *db.Repository, cas storag
 		_ = repo.RecordPurgedMediaHash(ctx, workspaceID, norm, asset.ID)
 		purged = append(purged, norm)
 	}
-	if len(purged) > 0 && hub != nil {
+	if len(purged) > 0 {
 		purgePayload := map[string]any{
 			"sha256":        purged[0],
 			"sha256_hashes": purged,
 			"media_id":      asset.ID,
 		}
-		hub.BroadcastWorkspace(workspaceID, "cache_purge", purgePayload)
-		if devs, dErr := repo.ListDevices(ctx, workspaceID); dErr == nil {
+		if hub != nil {
+			hub.BroadcastWorkspace(workspaceID, "cache_purge", purgePayload)
+			if devs, dErr := repo.ListDevices(ctx, workspaceID); dErr == nil {
+				for _, d := range devs {
+					if d.PairingStatus == "approved" {
+						hub.SendToDevice(d.ID, "cache_purge", purgePayload)
+					}
+				}
+			}
+		}
+		notifyEdgeCachesPurge(ctx, repo, workspaceID, purgePayload)
+	}
+	return purged
+}
+
+func notifyEdgeCachesPurge(ctx context.Context, repo *db.Repository, workspaceID string, payload map[string]any) {
+	type edgeTarget struct {
+		url   string
+		token string
+	}
+	targets := make(map[string]edgeTarget)
+	if envURL := strings.TrimRight(strings.TrimSpace(os.Getenv("EDGECACHE_URL")), "/"); envURL != "" {
+		targets[envURL] = edgeTarget{url: envURL, token: strings.TrimSpace(os.Getenv("EDGECACHE_AUTH_TOKEN"))}
+	}
+	if repo != nil && workspaceID != "" {
+		if devs, err := repo.ListDevices(ctx, workspaceID); err == nil {
 			for _, d := range devs {
-				if d.PairingStatus == "approved" {
-					hub.SendToDevice(d.ID, "cache_purge", purgePayload)
+				if cfg, cErr := repo.GetDeviceConfig(ctx, d.ID); cErr == nil && strings.TrimSpace(cfg.EdgeCacheURL) != "" {
+					u := strings.TrimRight(strings.TrimSpace(cfg.EdgeCacheURL), "/")
+					if _, exists := targets[u]; !exists {
+						targets[u] = edgeTarget{url: u, token: strings.TrimSpace(cfg.EdgeCacheToken)}
+					}
 				}
 			}
 		}
 	}
-	return purged
+	if len(targets) == 0 {
+		return
+	}
+	bodyBytes, _ := json.Marshal(payload)
+	for _, tgt := range targets {
+		if netguard.ValidateURL(tgt.url, netguard.AllowPrivateURLs()) != nil {
+			continue
+		}
+		go func(t edgeTarget) {
+			pCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			req, err := http.NewRequestWithContext(pCtx, http.MethodPost, t.url+"/api/cache/purge", bytes.NewReader(bodyBytes))
+			if err != nil {
+				return
+			}
+			req.Header.Set("Content-Type", "application/json")
+			if t.token != "" {
+				req.Header.Set("X-EdgeCache-Token", t.token)
+				req.Header.Set("Authorization", "Bearer "+t.token)
+			}
+			client := netguard.NewHTTPClient(3*time.Second, netguard.AllowPrivateURLs())
+			if resp, dErr := client.Do(req); dErr == nil {
+				_ = resp.Body.Close()
+			}
+		}(tgt)
+	}
 }
 
 type probedVideoMeta struct {

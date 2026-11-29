@@ -9,6 +9,7 @@ import (
 )
 
 func TestWordPressNextcloudCalDAVAndGrafana(t *testing.T) {
+	t.Setenv("WHYSIGNAGE_ALLOW_PRIVATE_URLS", "true")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/wp-json/wp/v2/posts"):

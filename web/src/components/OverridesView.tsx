@@ -102,8 +102,18 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
     if (asset) {
       if (asset.mime_type.startsWith('video/')) return 'video';
       if (asset.mime_type.startsWith('audio/')) return 'audio';
-      if (asset.mime_type === 'application/pdf') return 'pdf';
-      if (asset.mime_type === 'application/vnd.whysignage.html5+zip') return 'web';
+      if (
+        asset.mime_type === 'application/pdf' ||
+        /officedocument|ms-powerpoint|msword|ms-excel|opendocument/i.test(asset.mime_type)
+      ) {
+        return 'pdf';
+      }
+      if (
+        asset.mime_type === 'application/vnd.whysignage.html5+zip' ||
+        asset.mime_type === 'application/zip'
+      ) {
+        return 'web';
+      }
       if (asset.mime_type.startsWith('image/')) return 'image';
     }
     const cleanUrl = rawUrl.trim().toLowerCase();

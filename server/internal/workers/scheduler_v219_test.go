@@ -144,6 +144,7 @@ func TestSchedulerWorkspaceSMTPWithoutWebhooks(t *testing.T) {
 }
 
 func TestSchedulerNextcloudFolderPeriodicSync(t *testing.T) {
+	t.Setenv("WHYSIGNAGE_ALLOW_PRIVATE_URLS", "true")
 	ctx := context.Background()
 	tmp := t.TempDir()
 	database, err := db.Open(ctx, "sqlite://"+filepath.Join(tmp, "v219_nextcloud.db"))

@@ -50,5 +50,14 @@
   "media.approval.approved": "معتمد",
   "media.approval.rejected": "مرفوض",
   "media.approval.pending": "قيد الانتظار",
-  "shell.interrupt": "إيقاف (Ctrl+C)"
+  "shell.interrupt": "إيقاف (Ctrl+C)",
+  "shell.ptyOpen": "فتح طرفية PTY تفاعلية",
+  "shell.ptyClose": "إغلاق PTY",
+  "dooh.maxImpressionsTotal": "الحد الأقصى للظهور الإجمالي",
+  "dooh.maxImpressionsDaily": "الحد الأقصى للظهور اليومي",
+  "dooh.cpmRate": "سعر التكلفة لكل ألف ظهور (€)",
+  "dooh.budgetCap": "سقف الميزانية (€)",
+  "triggers.testFire": "اختبار التشغيل",
+  "stream.active": "بث مباشر",
+  "stream.connecting": "جارٍ الاتصال..."
 }

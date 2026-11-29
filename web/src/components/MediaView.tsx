@@ -30,6 +30,7 @@ interface MediaViewProps {
   playlists?: Playlist[];
   templates?: Template[];
   transcodeRevision?: number;
+  canApproveMedia?: boolean;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
@@ -58,6 +59,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
   playlists = [],
   templates = [],
   transcodeRevision = 0,
+  canApproveMedia = true,
   onRefresh,
   onNotify,
 }) => {
@@ -883,7 +885,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
                         </button>
                       </div>
                     )}
-                    {api.updateMediaApproval && (
+                    {canApproveMedia && api.updateMediaApproval && (
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"

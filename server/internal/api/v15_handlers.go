@@ -79,8 +79,17 @@ func (s *Server) handleFleetGeocode(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDeviceEvents(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	devID := r.PathValue("id")
-	if dev, err := s.repo.GetDevice(r.Context(), devID); err == nil && dev.WorkspaceID != claims.WorkspaceID {
+	dev, err := s.repo.GetDevice(r.Context(), devID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "device not found")
+		return
+	}
+	if dev.WorkspaceID != claims.WorkspaceID {
 		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	if !canAccessDeviceGroup(s.resolveUserAllowedGroups(r.Context(), r, claims), dev.GroupID) {
+		writeError(w, http.StatusForbidden, "forbidden device group")
 		return
 	}
 	logs, err := s.repo.ListAuditLogs(r.Context(), claims.WorkspaceID, 200)

@@ -61,6 +61,11 @@ type statHashEntry struct {
 	sha256  string
 }
 
+type mediaHashEntry struct {
+	sha256    string
+	expiresAt time.Time
+}
+
 // EdgeCache caches immutable SHA-256 media blobs on the LAN and deduplicates concurrent misses.
 type EdgeCache struct {
 	cas          *storage.LocalCAS
@@ -75,7 +80,7 @@ type EdgeCache struct {
 	inflight   map[string]*inflightCall
 
 	mediaHashMu sync.RWMutex
-	mediaHashes map[string]string
+	mediaHashes map[string]mediaHashEntry
 
 	statHashMu sync.RWMutex
 	statHashes map[string]statHashEntry
@@ -113,7 +118,7 @@ func New(cacheDir string, upstream string, maxRateBPS int64) (*EdgeCache, error)
 		maxRateBPS:   maxRateBPS,
 		authToken:    strings.TrimSpace(os.Getenv("EDGECACHE_AUTH_TOKEN")),
 		inflight:     make(map[string]*inflightCall),
-		mediaHashes:  make(map[string]string),
+		mediaHashes:  make(map[string]mediaHashEntry),
 		statHashes:   make(map[string]statHashEntry),
 		lruEntries:   make(map[string]*lruEntry),
 	}
@@ -228,7 +233,7 @@ func (ec *EdgeCache) evictLRU(ctx context.Context, protectedDigest string) {
 
 		ec.mediaHashMu.Lock()
 		for k, v := range ec.mediaHashes {
-			if v == victim {
+			if v.sha256 == victim {
 				delete(ec.mediaHashes, k)
 			}
 		}
@@ -283,15 +288,26 @@ func (ec *EdgeCache) handlePurge(w http.ResponseWriter, r *http.Request) {
 		SHA256       string   `json:"sha256"`
 		SHA256Hashes []string `json:"sha256_hashes"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 256<<10)).Decode(&req); err != nil {
-		http.Error(w, "invalid purge json", http.StatusBadRequest)
-		return
+	if r.Body != nil {
+		if err := json.NewDecoder(io.LimitReader(r.Body, 256<<10)).Decode(&req); err != nil && err != io.EOF {
+			http.Error(w, "invalid purge json", http.StatusBadRequest)
+			return
+		}
 	}
 	targets := append([]string(nil), req.SHA256Hashes...)
 	if strings.TrimSpace(req.SHA256) != "" {
 		targets = append(targets, req.SHA256)
 	}
 	purged := 0
+	if len(targets) == 0 {
+		ec.mediaHashMu.Lock()
+		purged = len(ec.mediaHashes)
+		ec.mediaHashes = make(map[string]mediaHashEntry)
+		ec.mediaHashMu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "purged", "count": purged})
+		return
+	}
 	for _, raw := range targets {
 		digest := strings.ToLower(strings.TrimSpace(raw))
 		if !sha256HexPattern.MatchString(digest) {
@@ -311,7 +327,7 @@ func (ec *EdgeCache) handlePurge(w http.ResponseWriter, r *http.Request) {
 		}
 		ec.mediaHashMu.Lock()
 		for k, v := range ec.mediaHashes {
-			if v == digest {
+			if v.sha256 == digest {
 				delete(ec.mediaHashes, k)
 			}
 		}
@@ -357,12 +373,20 @@ func (ec *EdgeCache) handleAll(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if contentRoutePattern.MatchString(r.URL.Path) {
+			now := time.Now()
 			ec.mediaHashMu.RLock()
-			digest := ec.mediaHashes[r.URL.Path]
+			entry, ok := ec.mediaHashes[r.URL.Path]
 			ec.mediaHashMu.RUnlock()
-			if digest != "" {
-				ec.handleCachedBlob(w, r, digest)
+			if ok && now.Before(entry.expiresAt) && entry.sha256 != "" {
+				ec.handleCachedBlob(w, r, entry.sha256)
 				return
+			}
+			if ok && !now.Before(entry.expiresAt) {
+				ec.mediaHashMu.Lock()
+				if cur, exists := ec.mediaHashes[r.URL.Path]; exists && !now.Before(cur.expiresAt) {
+					delete(ec.mediaHashes, r.URL.Path)
+				}
+				ec.mediaHashMu.Unlock()
 			}
 			ec.handleMediaContentMiss(w, r)
 			return
@@ -436,7 +460,7 @@ func (ec *EdgeCache) handleMediaContentMiss(w http.ResponseWriter, r *http.Reque
 	meta, err := ec.cas.Put(r.Context(), tmp)
 	if err == nil {
 		ec.mediaHashMu.Lock()
-		ec.mediaHashes[r.URL.Path] = meta.SHA256
+		ec.mediaHashes[r.URL.Path] = mediaHashEntry{sha256: meta.SHA256, expiresAt: time.Now().Add(60 * time.Second)}
 		ec.mediaHashMu.Unlock()
 		ec.misses.Add(1)
 		ec.bytesUp.Add(meta.SizeBytes)

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
+	"github.com/whysignage/whysignage-core/pkg/plugin"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
 	"github.com/whysignage/whysignage-core/server/internal/db"
 )
@@ -48,11 +49,23 @@ func buildTestPluginZip(t *testing.T, version, dashHTML string) ([]byte, string)
 }
 
 func TestV215SignedRegistryOneClickInstallAndConfigPreservation(t *testing.T) {
+	t.Setenv("WHYSIGNAGE_ALLOW_PRIVATE_URLS", "true")
+	pubReg, privReg, _ := wscrypto.GenerateEd25519KeyPair()
+	t.Setenv("WHYSIGNAGE_OFFICIAL_REGISTRY_PUBKEY_B64", wscrypto.EncodeBase64(pubReg))
 	h, _, _ := newTestServer(t)
 	token := setupAdminToken(t, h)
 
 	zipV1, shaV1 := buildTestPluginZip(t, "1.0.0", "<html><body>Dash v1</body></html>")
 	zipV2, shaV2 := buildTestPluginZip(t, "2.0.0", "<html><body>Dash v2</body></html>")
+
+	signedRegEnv, _ := plugin.SignRegistry(plugin.RegistryDocument{
+		Version:        1,
+		GeneratedAtUTC: "2026-11-29T00:00:00Z",
+		Plugins: []plugin.RegistryEntry{
+			{ID: "com.acme.registrypanel", Version: "1.0.0", VerifiedOfficial: true, ZipSHA256: shaV1},
+			{ID: "com.acme.registrypanel", Version: "2.0.0", VerifiedOfficial: true, ZipSHA256: shaV2},
+		},
+	}, privReg)
 
 	var activeZip []byte
 	activeZip = zipV1
@@ -64,6 +77,7 @@ func TestV215SignedRegistryOneClickInstallAndConfigPreservation(t *testing.T) {
 
 	// 1. Mismatched SHA-256 is rejected with 422
 	badRec := doJSON(t, h, http.MethodPost, "/api/v1/plugins/registry/install", token, map[string]any{
+		"plugin_id":         "com.acme.registrypanel",
 		"download_url":      srv.URL + "/plugin-v1.zip",
 		"zip_sha256":        strings.Repeat("0", 64),
 		"verified_official": true,
@@ -72,11 +86,28 @@ func TestV215SignedRegistryOneClickInstallAndConfigPreservation(t *testing.T) {
 		t.Fatalf("expected 422 on sha256 mismatch, got %d %s", badRec.Code, badRec.Body.String())
 	}
 
-	// 2. Valid SHA-256 installs plugin and unpacks dashboard assets
-	okRec := doJSON(t, h, http.MethodPost, "/api/v1/plugins/registry/install", token, map[string]any{
+	// 2. Spoofed verified_official without signed_registry stays unverified; valid signed_registry verifies official status
+	spoofRec := doJSON(t, h, http.MethodPost, "/api/v1/plugins/registry/install", token, map[string]any{
+		"plugin_id":         "com.acme.registrypanel",
 		"download_url":      srv.URL + "/plugin-v1.zip",
 		"zip_sha256":        shaV1,
 		"verified_official": true,
+	})
+	if spoofRec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 on unsigned install, got %d %s", spoofRec.Code, spoofRec.Body.String())
+	}
+	var spoofInst db.InstalledPlugin
+	_ = json.Unmarshal(spoofRec.Body.Bytes(), &spoofInst)
+	if spoofInst.VerifiedOfficial {
+		t.Fatalf("expected client-spoofed verified_official to remain false")
+	}
+
+	okRec := doJSON(t, h, http.MethodPost, "/api/v1/plugins/registry/install", token, map[string]any{
+		"plugin_id":         "com.acme.registrypanel",
+		"download_url":      srv.URL + "/plugin-v1.zip",
+		"zip_sha256":        shaV1,
+		"verified_official": true,
+		"signed_registry":   signedRegEnv,
 	})
 	if okRec.Code != http.StatusCreated {
 		t.Fatalf("expected 201 on valid registry install, got %d %s", okRec.Code, okRec.Body.String())

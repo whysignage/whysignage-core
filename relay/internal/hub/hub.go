@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -116,6 +117,7 @@ type Hub struct {
 	mu            sync.RWMutex
 	servers       map[string]*serverEntry
 	pinnedServers map[string]string
+	statePath     string
 	clients       map[string]*clientEntry
 
 	limiter              *ratelimit.Limiter
@@ -132,7 +134,7 @@ func NewHub(bandwidthCapMbps, rateLimitRPM int, logger *slog.Logger) *Hub {
 	if rateLimitRPM <= 0 {
 		rateLimitRPM = 120
 	}
-	return &Hub{
+	h := &Hub{
 		bandwidthCapMbps: bandwidthCapMbps,
 		proCapMbps:       0,
 		rateLimitRPM:     rateLimitRPM,
@@ -143,8 +145,44 @@ func NewHub(bandwidthCapMbps, rateLimitRPM int, logger *slog.Logger) *Hub {
 		},
 		servers:       make(map[string]*serverEntry),
 		pinnedServers: make(map[string]string),
+		statePath:     strings.TrimSpace(os.Getenv("RELAY_STATE_PATH")),
 		clients:       make(map[string]*clientEntry),
-		limiter: ratelimit.New(rateLimitRPM, rateLimitRPM*3, time.Minute),
+		limiter:       ratelimit.New(rateLimitRPM, rateLimitRPM*3, time.Minute),
+	}
+	h.loadPinnedState()
+	return h
+}
+
+func (h *Hub) loadPinnedState() {
+	if h.statePath == "" {
+		return
+	}
+	raw, err := os.ReadFile(h.statePath)
+	if err != nil {
+		return
+	}
+	var m map[string]string
+	if json.Unmarshal(raw, &m) == nil && len(m) > 0 {
+		h.mu.Lock()
+		for k, v := range m {
+			h.pinnedServers[k] = v
+		}
+		h.mu.Unlock()
+	}
+}
+
+func (h *Hub) savePinnedStateLocked() {
+	if h.statePath == "" {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(h.statePath), 0o755)
+	raw, err := json.MarshalIndent(h.pinnedServers, "", "  ")
+	if err != nil {
+		return
+	}
+	tmp := h.statePath + ".tmp"
+	if os.WriteFile(tmp, raw, 0o600) == nil {
+		_ = os.Rename(tmp, h.statePath)
 	}
 }
 
@@ -359,6 +397,7 @@ func (h *Hub) handleServerWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.pinnedServers[reg.ServerID] = reg.ServerPubB64
+	h.savePinnedStateLocked()
 	if prev, ok := h.servers[reg.ServerID]; ok {
 		_ = prev.conn.Close()
 	}

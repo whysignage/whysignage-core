@@ -283,6 +283,42 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
   const [logsByDevice, setLogsByDevice] = useState<Record<string, DeviceLogEntry[]>>({});
   const [logsBusy, setLogsBusy] = useState(false);
   const [bundleBusy, setBundleBusy] = useState(false);
+  const [ptyModeByDevice, setPtyModeByDevice] = useState<Record<string, boolean>>({});
+  const [ptySessionByDevice, setPtySessionByDevice] = useState<Record<string, string>>({});
+  const [ptyOutputByDevice, setPtyOutputByDevice] = useState<Record<string, string>>({});
+  const [ptyInputByDevice, setPtyInputByDevice] = useState<Record<string, string>>({});
+  const [ptyBusy, setPtyBusy] = useState(false);
+
+  useEffect(() => {
+    const devId = diagOpenDeviceId;
+    const sid = devId ? ptySessionByDevice[devId] : '';
+    if (!devId || !sid || !ptyModeByDevice[devId] || !api.pollDevicePTY) return;
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const res = await api.pollDevicePTY!(devId, sid);
+        if (cancelled) return;
+        if (res.output) {
+          setPtyOutputByDevice((prev) => ({
+            ...prev,
+            [devId]: ((prev[devId] || '') + res.output).slice(-32768),
+          }));
+        }
+        if (res.closed) {
+          setPtyModeByDevice((prev) => ({ ...prev, [devId]: false }));
+        }
+      } catch {
+        // Ignore transient poll errors while PTY session settles.
+      }
+    };
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 900);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [diagOpenDeviceId, ptySessionByDevice, ptyModeByDevice]);
 
   useEffect(() => {
     if (workspace?.max_pending_devices) {
@@ -2576,6 +2612,11 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                           <button
                             type="button"
                             onClick={() => {
+                              const sid = ptySessionByDevice[d.id];
+                              if (sid && api.closeDevicePTY) {
+                                void api.closeDevicePTY(d.id, sid).catch(() => {});
+                                setPtyModeByDevice((prev) => ({ ...prev, [d.id]: false }));
+                              }
                               setDiagOpenDeviceId(null);
                               if (api.getDeviceLogs) {
                                 void api.getDeviceLogs(d.id, { subscribe: false }).catch(() => {});
@@ -2587,6 +2628,101 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                           </button>
                         </div>
                       </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
+                        <span className="text-[11px] font-semibold text-slate-200">
+                          Modalità Terminale Interattivo (PTY)
+                        </span>
+                        <div className="flex items-center gap-2">
+                          {ptyModeByDevice[d.id] && ptySessionByDevice[d.id] ? (
+                            <button
+                              type="button"
+                              disabled={ptyBusy}
+                              onClick={async () => {
+                                const sid = ptySessionByDevice[d.id];
+                                if (sid && api.closeDevicePTY) {
+                                  await api.closeDevicePTY(d.id, sid).catch(() => {});
+                                }
+                                setPtyModeByDevice((prev) => ({ ...prev, [d.id]: false }));
+                              }}
+                              className="rounded border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-[11px] font-semibold text-rose-200"
+                            >
+                              Chiudi PTY
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={ptyBusy || !api.openDevicePTY}
+                              onClick={async () => {
+                                if (!api.openDevicePTY) return;
+                                setPtyBusy(true);
+                                try {
+                                  const res = await api.openDevicePTY(d.id, { rows: 24, cols: 80 });
+                                  setPtySessionByDevice((prev) => ({ ...prev, [d.id]: res.session_id }));
+                                  setPtyModeByDevice((prev) => ({ ...prev, [d.id]: true }));
+                                  setPtyOutputByDevice((prev) => ({ ...prev, [d.id]: prev[d.id] || '' }));
+                                  onNotify(`PTY aperto (${res.session_id})`);
+                                } catch (err) {
+                                  onNotify(err instanceof Error ? err.message : 'Apertura PTY fallita');
+                                } finally {
+                                  setPtyBusy(false);
+                                }
+                              }}
+                              className="rounded border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-semibold text-cyan-200"
+                            >
+                              Apri PTY Interattivo
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {ptyModeByDevice[d.id] && ptySessionByDevice[d.id] && (
+                        <div className="rounded-lg border border-cyan-500/30 bg-slate-950 p-2.5 space-y-2">
+                          <pre className="max-h-44 overflow-y-auto whitespace-pre-wrap break-all font-mono text-[11px] text-emerald-300">
+                            {ptyOutputByDevice[d.id] || '(in attesa output PTY...)'}
+                          </pre>
+                          <form
+                            onSubmit={async (e) => {
+                              e.preventDefault();
+                              const sid = ptySessionByDevice[d.id];
+                              const txt = ptyInputByDevice[d.id] || '';
+                              if (!sid || !api.sendDevicePTYInput) return;
+                              await api.sendDevicePTYInput(d.id, sid, `${txt}\n`);
+                              setPtyInputByDevice((prev) => ({ ...prev, [d.id]: '' }));
+                            }}
+                            className="flex items-center gap-2"
+                          >
+                            <input
+                              aria-label={`Input PTY ${d.name || d.id}`}
+                              type="text"
+                              value={ptyInputByDevice[d.id] || ''}
+                              onChange={(e) =>
+                                setPtyInputByDevice((prev) => ({ ...prev, [d.id]: e.target.value }))
+                              }
+                              placeholder="Input PTY + Invio"
+                              className="flex-1 rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-white font-mono"
+                            />
+                            <button
+                              type="submit"
+                              className="rounded bg-cyan-600 hover:bg-cyan-500 px-2.5 py-1 font-semibold text-white"
+                            >
+                              Invia
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const sid = ptySessionByDevice[d.id];
+                                if (sid && api.sendDevicePTYInput) {
+                                  await api.sendDevicePTYInput(d.id, sid, '\x03');
+                                }
+                              }}
+                              className="rounded border border-amber-500/40 bg-amber-500/15 px-2 py-1 font-semibold text-amber-200"
+                            >
+                              Ctrl+C
+                            </button>
+                          </form>
+                        </div>
+                      )}
 
                       <div className="flex flex-col sm:flex-row gap-2">
                         <label className="flex-1 text-slate-300">

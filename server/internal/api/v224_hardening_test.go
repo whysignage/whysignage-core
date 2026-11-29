@@ -32,6 +32,7 @@ import (
 )
 
 func TestV224CompleteSpecAndAddendumHardening(t *testing.T) {
+	t.Setenv("WHYSIGNAGE_ALLOW_PRIVATE_URLS", "true")
 	h, repo, wsModel := newTestServer(t)
 	adminToken := setupAdminToken(t, h)
 	ctx := context.Background()
@@ -503,7 +504,7 @@ func TestV224CompleteSpecAndAddendumHardening(t *testing.T) {
 		t.Fatalf("expected plugin widget HTML 200 OK, got %d %s", widRec.Code, widRec.Body.String())
 	}
 
-	metRec := doJSON(t, h, http.MethodGet, "/metrics", "", nil)
+	metRec := doJSON(t, h, http.MethodGet, "/metrics", adminToken, nil)
 	if metRec.Code != http.StatusOK || !strings.Contains(metRec.Body.String(), "whysignage_go_goroutines") || !strings.Contains(metRec.Body.String(), "whysignage_ws_connections_active") {
 		t.Fatalf("expected go_goroutines & ws_connections_active in /metrics, got %d %s", metRec.Code, metRec.Body.String())
 	}

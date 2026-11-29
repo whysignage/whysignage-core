@@ -922,6 +922,42 @@ export const api = {
         body: JSON.stringify(sessionId ? { session_id: sessionId } : {}),
       }
     ),
+  openDevicePTY: (deviceId: string, opts?: { rows?: number; cols?: number }) =>
+    request<{ session_id: string }>(
+      `/api/v1/devices/${encodeURIComponent(deviceId)}/shell/pty/open`,
+      {
+        method: 'POST',
+        body: JSON.stringify(opts || { rows: 24, cols: 80 }),
+      }
+    ),
+  sendDevicePTYInput: (deviceId: string, sessionId: string, data: string) =>
+    request<{ ok: boolean }>(
+      `/api/v1/devices/${encodeURIComponent(deviceId)}/shell/pty/input`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ session_id: sessionId, data }),
+      }
+    ),
+  resizeDevicePTY: (deviceId: string, sessionId: string, rows: number, cols: number) =>
+    request<{ ok: boolean }>(
+      `/api/v1/devices/${encodeURIComponent(deviceId)}/shell/pty/resize`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ session_id: sessionId, rows, cols }),
+      }
+    ),
+  pollDevicePTY: (deviceId: string, sessionId: string) =>
+    request<{ session_id: string; output: string; closed: boolean }>(
+      `/api/v1/devices/${encodeURIComponent(deviceId)}/shell/pty/poll?session_id=${encodeURIComponent(sessionId)}`
+    ),
+  closeDevicePTY: (deviceId: string, sessionId: string) =>
+    request<{ closed: boolean }>(
+      `/api/v1/devices/${encodeURIComponent(deviceId)}/shell/pty/close`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ session_id: sessionId }),
+      }
+    ),
   getDeviceLogs: (deviceId: string, opts?: { subscribe?: boolean; tail?: number }) => {
     const params = new URLSearchParams();
     if (opts?.subscribe !== undefined) params.set('subscribe', opts.subscribe ? 'true' : 'false');

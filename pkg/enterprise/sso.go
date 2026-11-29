@@ -19,13 +19,15 @@ import (
 
 // OIDCConfig configures an OpenID Connect PKCE enterprise IdP.
 type OIDCConfig struct {
-	ClientID         string `json:"client_id"`
-	ClientSecret     string `json:"client_secret,omitempty"`
-	AuthorizeURL     string `json:"authorize_url"`
-	TokenURL         string `json:"token_url"`
-	UserinfoURL      string `json:"userinfo_url,omitempty"`
-	RedirectURI      string `json:"redirect_uri"`
-	Scopes           string `json:"scopes"` // e.g. "openid profile email"
+	ClientID     string `json:"client_id"`
+	ClientSecret string `json:"client_secret,omitempty"`
+	AuthorizeURL string `json:"authorize_url"`
+	TokenURL     string `json:"token_url"`
+	UserinfoURL  string `json:"userinfo_url,omitempty"`
+	JWKSURL      string `json:"jwks_url,omitempty"`
+	Issuer       string `json:"issuer,omitempty"`
+	RedirectURI  string `json:"redirect_uri"`
+	Scopes       string `json:"scopes"` // e.g. "openid profile email"
 }
 
 // SSOIdentity holds normalized authenticated user attributes from OIDC or SAML 2.0.
@@ -118,42 +120,31 @@ func ExchangeOIDCCode(ctx context.Context, client *http.Client, cfg OIDCConfig, 
 	}
 
 	if strings.TrimSpace(tok.IDToken) != "" {
-		parts := strings.Split(strings.TrimSpace(tok.IDToken), ".")
-		if len(parts) == 3 {
-			if payloadRaw, err := base64.RawURLEncoding.DecodeString(parts[1]); err == nil {
-				var claims struct {
-					Email  string   `json:"email"`
-					Sub    string   `json:"sub"`
-					Name   string   `json:"name"`
-					Groups []string `json:"groups"`
-				}
-				if err := json.Unmarshal(payloadRaw, &claims); err == nil {
-					email := strings.TrimSpace(claims.Email)
-					if email == "" && strings.Contains(claims.Sub, "@") {
-						email = strings.TrimSpace(claims.Sub)
-					}
-					if email != "" {
-						name := strings.TrimSpace(claims.Name)
-						if name == "" {
-							name = strings.Split(email, "@")[0]
-						}
-						return SSOIdentity{
-							Email:  email,
-							Name:   name,
-							Groups: claims.Groups,
-						}, nil
-					}
-				}
-			}
+		if strings.TrimSpace(cfg.JWKSURL) == "" {
+			return SSOIdentity{}, errors.New("oidc jwks_url required to cryptographically verify id_token")
 		}
+		jReq, jReqErr := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSpace(cfg.JWKSURL), nil)
+		if jReqErr != nil {
+			return SSOIdentity{}, jReqErr
+		}
+		jResp, jErr := client.Do(jReq)
+		if jErr != nil {
+			return SSOIdentity{}, fmt.Errorf("failed fetching OIDC JWKS: %w", jErr)
+		}
+		jwksRaw, _ := io.ReadAll(io.LimitReader(jResp.Body, 512<<10))
+		jResp.Body.Close()
+		if jResp.StatusCode != http.StatusOK {
+			return SSOIdentity{}, fmt.Errorf("oidc jwks fetch returned %d", jResp.StatusCode)
+		}
+		return VerifyIDToken(tok.IDToken, jwksRaw, cfg.ClientID, cfg.Issuer, time.Now().UTC())
 	}
 
 	return SSOIdentity{}, errors.New("oidc userinfo or verified JWKS id_token required")
 }
 
 type samlResponseXML struct {
-	XMLName   xml.Name         `xml:"Response"`
-	Assertion samlAssertionXML `xml:"Assertion"`
+	XMLName    xml.Name           `xml:"Response"`
+	Assertions []samlAssertionXML `xml:"Assertion"`
 }
 
 type samlAssertionXML struct {
@@ -202,7 +193,11 @@ func ParseSAMLResponseDetailed(rawOrB64 []byte, expectedAudience string, now tim
 	if err := xml.Unmarshal(xmlBytes, &doc); err != nil {
 		return SSOIdentity{}, "", "", fmt.Errorf("invalid SAMLResponse XML: %w", err)
 	}
-	if notBefore := strings.TrimSpace(doc.Assertion.Conditions.NotBefore); notBefore != "" {
+	if len(doc.Assertions) != 1 {
+		return SSOIdentity{}, "", "", fmt.Errorf("SAMLResponse must contain exactly 1 Assertion (got %d)", len(doc.Assertions))
+	}
+	assertion := doc.Assertions[0]
+	if notBefore := strings.TrimSpace(assertion.Conditions.NotBefore); notBefore != "" {
 		nb, err := time.Parse(time.RFC3339, notBefore)
 		if err != nil {
 			return SSOIdentity{}, "", "", fmt.Errorf("invalid SAML NotBefore: %w", err)
@@ -211,7 +206,7 @@ func ParseSAMLResponseDetailed(rawOrB64 []byte, expectedAudience string, now tim
 			return SSOIdentity{}, "", "", errors.New("SAML assertion not yet valid")
 		}
 	}
-	notAfterStr := strings.TrimSpace(doc.Assertion.Conditions.NotOnOrAfter)
+	notAfterStr := strings.TrimSpace(assertion.Conditions.NotOnOrAfter)
 	if notAfterStr != "" {
 		exp, err := time.Parse(time.RFC3339, notAfterStr)
 		if err != nil {
@@ -221,9 +216,9 @@ func ParseSAMLResponseDetailed(rawOrB64 []byte, expectedAudience string, now tim
 			return SSOIdentity{}, "", "", errors.New("SAML assertion expired")
 		}
 	}
-	if expAud := strings.TrimSpace(expectedAudience); expAud != "" && len(doc.Assertion.Conditions.AudienceRestriction.Audiences) > 0 {
+	if expAud := strings.TrimSpace(expectedAudience); expAud != "" && len(assertion.Conditions.AudienceRestriction.Audiences) > 0 {
 		matched := false
-		for _, aud := range doc.Assertion.Conditions.AudienceRestriction.Audiences {
+		for _, aud := range assertion.Conditions.AudienceRestriction.Audiences {
 			if strings.TrimSpace(aud) == expAud {
 				matched = true
 				break
@@ -234,8 +229,8 @@ func ParseSAMLResponseDetailed(rawOrB64 []byte, expectedAudience string, now tim
 		}
 	}
 
-	id := SSOIdentity{Email: strings.TrimSpace(doc.Assertion.Subject.NameID)}
-	for _, attr := range doc.Assertion.AttributeStatement.Attributes {
+	id := SSOIdentity{Email: strings.TrimSpace(assertion.Subject.NameID)}
+	for _, attr := range assertion.AttributeStatement.Attributes {
 		low := strings.ToLower(attr.Name)
 		if len(attr.Values) == 0 {
 			continue
@@ -261,7 +256,7 @@ func ParseSAMLResponseDetailed(rawOrB64 []byte, expectedAudience string, now tim
 	if id.Name == "" {
 		id.Name = strings.Split(id.Email, "@")[0]
 	}
-	return id, strings.TrimSpace(doc.Assertion.ID), notAfterStr, nil
+	return id, strings.TrimSpace(assertion.ID), notAfterStr, nil
 }
 
 // BuildSAMLAuthnRequestURL constructs a SAML 2.0 HTTP-Redirect AuthnRequest URL pointing to ssoURL.

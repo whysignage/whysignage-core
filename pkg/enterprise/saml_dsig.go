@@ -1,6 +1,7 @@
 package enterprise
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -10,7 +11,9 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 )
@@ -27,21 +30,23 @@ type samlSignatureXML struct {
 	SignatureValue string `xml:"SignatureValue"`
 }
 
-type samlSignedDoc struct {
-	XMLName   xml.Name          `xml:"Response"`
-	ID        string            `xml:"ID,attr"`
+type samlAssertionDoc struct {
+	ID         string `xml:"ID,attr"`
+	RawXML     string `xml:",innerxml"`
+	Subject    struct {
+		NameID string `xml:"NameID"`
+	} `xml:"Subject"`
+	Conditions struct {
+		NotOnOrAfter string `xml:"NotOnOrAfter,attr"`
+	} `xml:"Conditions"`
 	Signature *samlSignatureXML `xml:"Signature"`
-	Assertion struct {
-		ID         string `xml:"ID,attr"`
-		RawXML     string `xml:",innerxml"`
-		Subject    struct {
-			NameID string `xml:"NameID"`
-		} `xml:"Subject"`
-		Conditions struct {
-			NotOnOrAfter string `xml:"NotOnOrAfter,attr"`
-		} `xml:"Conditions"`
-		Signature *samlSignatureXML `xml:"Signature"`
-	} `xml:"Assertion"`
+}
+
+type samlSignedDoc struct {
+	XMLName    xml.Name           `xml:"Response"`
+	ID         string             `xml:"ID,attr"`
+	Signature  *samlSignatureXML  `xml:"Signature"`
+	Assertions []samlAssertionDoc `xml:"Assertion"`
 }
 
 var interTagWSRe = regexp.MustCompile(`>\s+<`)
@@ -51,6 +56,85 @@ func canonicalizeXMLFragment(raw string) string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	s = interTagWSRe.ReplaceAllString(s, "><")
 	return s
+}
+
+// canonicalizeExclusiveXML performs normalized Exclusive XML Canonicalization (sorted attributes, stripped enveloped <Signature>, expanded empty tags).
+func canonicalizeExclusiveXML(raw string) string {
+	dec := xml.NewDecoder(strings.NewReader(strings.TrimSpace(raw)))
+	var buf bytes.Buffer
+	sigDepth := 0
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return canonicalizeXMLFragment(raw)
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			if t.Name.Local == "Signature" && sigDepth == 0 {
+				sigDepth = 1
+				continue
+			}
+			if sigDepth > 0 {
+				sigDepth++
+				continue
+			}
+			name := t.Name.Local
+			if t.Name.Space != "" {
+				// Preserve prefixed element name if present
+				name = t.Name.Local
+			}
+			buf.WriteByte('<')
+			buf.WriteString(name)
+			attrs := make([]xml.Attr, len(t.Attr))
+			copy(attrs, t.Attr)
+			sort.Slice(attrs, func(i, j int) bool {
+				ai, aj := attrs[i], attrs[j]
+				iNS := ai.Name.Local == "xmlns" || ai.Name.Space == "xmlns"
+				jNS := aj.Name.Local == "xmlns" || aj.Name.Space == "xmlns"
+				if iNS != jNS {
+					return iNS
+				}
+				if ai.Name.Space != aj.Name.Space {
+					return ai.Name.Space < aj.Name.Space
+				}
+				return ai.Name.Local < aj.Name.Local
+			})
+			for _, a := range attrs {
+				attrName := a.Name.Local
+				if a.Name.Space != "" && a.Name.Space != "xmlns" {
+					attrName = a.Name.Space + ":" + a.Name.Local
+				} else if a.Name.Space == "xmlns" {
+					attrName = "xmlns:" + a.Name.Local
+				}
+				buf.WriteByte(' ')
+				buf.WriteString(attrName)
+				buf.WriteString(`="`)
+				_ = xml.EscapeText(&buf, []byte(a.Value))
+				buf.WriteByte('"')
+			}
+			buf.WriteByte('>')
+		case xml.EndElement:
+			if sigDepth > 0 {
+				sigDepth--
+				continue
+			}
+			buf.WriteString("</")
+			buf.WriteString(t.Name.Local)
+			buf.WriteByte('>')
+		case xml.CharData:
+			if sigDepth > 0 {
+				continue
+			}
+			s := strings.TrimSpace(string(t))
+			if s != "" {
+				_ = xml.EscapeText(&buf, []byte(s))
+			}
+		}
+	}
+	return buf.String()
 }
 
 func extractElementLocal(xmlStr, localName string) (string, error) {
@@ -133,7 +217,11 @@ func VerifySAMLResponseStrict(rawOrB64, certPEM []byte, expectedAudience string,
 	if err := xml.Unmarshal(xmlBytes, &doc); err != nil {
 		return SSOIdentity{}, "", "", fmt.Errorf("invalid SAML XML: %w", err)
 	}
-	sigObj := doc.Assertion.Signature
+	if len(doc.Assertions) != 1 {
+		return SSOIdentity{}, "", "", fmt.Errorf("SAML Response must contain exactly 1 Assertion (got %d)", len(doc.Assertions))
+	}
+	assertion := doc.Assertions[0]
+	sigObj := assertion.Signature
 	sigScope := "Assertion"
 	if sigObj == nil && doc.Signature != nil {
 		sigObj = doc.Signature
@@ -153,7 +241,7 @@ func VerifySAMLResponseStrict(rawOrB64, certPEM []byte, expectedAudience string,
 		return SSOIdentity{}, "", "", err
 	}
 	verified := false
-	for _, candidate := range []string{signedInfoXML, canonicalizeXMLFragment(signedInfoXML)} {
+	for _, candidate := range []string{signedInfoXML, canonicalizeXMLFragment(signedInfoXML), canonicalizeExclusiveXML(signedInfoXML)} {
 		sum := sha256.Sum256([]byte(candidate))
 		if rsa.VerifyPKCS1v15(rsaPub, crypto.SHA256, sum[:], sigBytes) == nil {
 			verified = true
@@ -171,7 +259,7 @@ func VerifySAMLResponseStrict(rawOrB64, certPEM []byte, expectedAudience string,
 	refURI := strings.TrimSpace(sigObj.SignedInfo.Reference.URI)
 	if strings.HasPrefix(refURI, "#") {
 		targetID := strings.TrimPrefix(refURI, "#")
-		if sigScope == "Assertion" && doc.Assertion.ID != "" && doc.Assertion.ID != targetID {
+		if sigScope == "Assertion" && assertion.ID != "" && assertion.ID != targetID {
 			return SSOIdentity{}, "", "", errors.New("SAML Reference URI does not match Assertion ID (XSW protection)")
 		}
 		if sigScope == "Response" && doc.ID != "" && doc.ID != targetID {
@@ -186,7 +274,7 @@ func VerifySAMLResponseStrict(rawOrB64, certPEM []byte, expectedAudience string,
 		return SSOIdentity{}, "", "", err
 	}
 	digestMatched := false
-	for _, candidate := range []string{strings.TrimSpace(targetElem), canonicalizeXMLFragment(targetElem)} {
+	for _, candidate := range []string{strings.TrimSpace(targetElem), canonicalizeXMLFragment(targetElem), canonicalizeExclusiveXML(targetElem)} {
 		aSum := sha256.Sum256([]byte(candidate))
 		if base64.StdEncoding.EncodeToString(aSum[:]) == digestB64 {
 			digestMatched = true

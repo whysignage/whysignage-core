@@ -58,6 +58,7 @@ type Connector struct {
 	negotiatedRegion string
 	effectiveCapMbps int
 	writeMu          sync.Mutex
+	relaySem         chan struct{}
 }
 
 // Tier returns the negotiated relay service tier ("community", "self_hosted", or "relay_pro").
@@ -93,6 +94,7 @@ func NewConnector(relayURL string, id Identity, handler http.Handler, logger *sl
 		logger:     logger,
 		sessions:   make(map[string][]byte),
 		wsSessions: make(map[string]*virtualWSSession),
+		relaySem:   make(chan struct{}, 32),
 	}, nil
 }
 
@@ -207,7 +209,15 @@ func (c *Connector) connectOnce(ctx context.Context) error {
 			delete(c.sessions, env.SessionID)
 			c.mu.Unlock()
 		case "relay_data":
-			c.handleRelayData(conn, env)
+			if c.relaySem == nil {
+				c.handleRelayData(conn, env)
+			} else {
+				c.relaySem <- struct{}{}
+				go func(e protocol.RelayEnvelope) {
+					defer func() { <-c.relaySem }()
+					c.handleRelayData(conn, e)
+				}(env)
+			}
 		}
 	}
 }
@@ -324,30 +334,62 @@ func (c *Connector) handleRelayData(conn *websocket.Conn, env protocol.RelayEnve
 			respHeaders[k] = vals[0]
 		}
 	}
-	respPayload, _ := json.Marshal(protocol.TunnelHTTPResponse{
-		RequestID:  reqMsg.RequestID,
-		StatusCode: resp.StatusCode,
-		Headers:    respHeaders,
-		BodyB64:    base64.StdEncoding.EncodeToString(respBody),
-	})
-
-	sealed, err := wscrypto.EncryptEnvelope(key, respPayload, []byte(env.SessionID))
-	if err != nil {
-		return
-	}
-
 	frameClass := "control"
 	if strings.HasPrefix(reqMsg.Path, "/api/v1/device/blobs/") {
 		frameClass = "media"
 	}
 
-	_ = c.writeEnvelope(conn, protocol.RelayEnvelope{
-		Type:          "relay_data",
-		ServerID:      c.id.ServerID,
-		SessionID:     env.SessionID,
-		FrameClass:    frameClass,
-		CiphertextB64: wscrypto.EncodeBase64(sealed),
-	})
+	const maxChunkRawBytes = 512 * 1024
+	if len(respBody) <= maxChunkRawBytes {
+		respPayload, _ := json.Marshal(protocol.TunnelHTTPResponse{
+			RequestID:  reqMsg.RequestID,
+			StatusCode: resp.StatusCode,
+			Headers:    respHeaders,
+			BodyB64:    base64.StdEncoding.EncodeToString(respBody),
+		})
+		sealed, sErr := wscrypto.EncryptEnvelope(key, respPayload, []byte(env.SessionID))
+		if sErr != nil {
+			return
+		}
+		_ = c.writeEnvelope(conn, protocol.RelayEnvelope{
+			Type:          "relay_data",
+			ServerID:      c.id.ServerID,
+			SessionID:     env.SessionID,
+			FrameClass:    frameClass,
+			CiphertextB64: wscrypto.EncodeBase64(sealed),
+		})
+		return
+	}
+
+	totalChunks := (len(respBody) + maxChunkRawBytes - 1) / maxChunkRawBytes
+	for i := 0; i < totalChunks; i++ {
+		start := i * maxChunkRawBytes
+		end := min(len(respBody), start+maxChunkRawBytes)
+		chunkMsg := protocol.TunnelHTTPResponse{
+			RequestID:  reqMsg.RequestID,
+			StatusCode: resp.StatusCode,
+			BodyB64:    base64.StdEncoding.EncodeToString(respBody[start:end]),
+			ChunkIndex: i,
+			ChunkTotal: totalChunks,
+		}
+		if i == 0 {
+			chunkMsg.Headers = respHeaders
+		}
+		respPayload, _ := json.Marshal(chunkMsg)
+		sealed, sErr := wscrypto.EncryptEnvelope(key, respPayload, []byte(env.SessionID))
+		if sErr != nil {
+			return
+		}
+		if wErr := c.writeEnvelope(conn, protocol.RelayEnvelope{
+			Type:          "relay_data",
+			ServerID:      c.id.ServerID,
+			SessionID:     env.SessionID,
+			FrameClass:    frameClass,
+			CiphertextB64: wscrypto.EncodeBase64(sealed),
+		}); wErr != nil {
+			return
+		}
+	}
 }
 
 func (c *Connector) handleTunnelWSFrame(conn *websocket.Conn, sessionID string, key []byte, reqMsg protocol.TunnelHTTPRequest) {

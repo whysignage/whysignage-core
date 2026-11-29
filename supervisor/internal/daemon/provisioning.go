@@ -15,15 +15,18 @@ import (
 func loadPinnedProvisioningPubKey() (ed25519.PublicKey, error) {
 	rawB64 := strings.TrimSpace(os.Getenv("WHYSIGNAGE_PROVISIONING_PUBKEY_B64"))
 	if rawB64 == "" {
+		rawB64 = strings.TrimSpace(os.Getenv("WHYSIGNAGE_APPLIANCE_INIT_PUBKEY_B64"))
+	}
+	if rawB64 == "" {
 		if data, err := os.ReadFile("/etc/whysignage/provisioning.pub"); err == nil {
 			rawB64 = strings.TrimSpace(string(data))
 		}
 	}
 	if rawB64 == "" {
-		if strings.EqualFold(strings.TrimSpace(os.Getenv("WHYSIGNAGE_REQUIRE_PINNED_PROVISIONING")), "true") {
-			return nil, errors.New("pinned provisioning public key required but not configured")
+		if strings.EqualFold(strings.TrimSpace(os.Getenv("WHYSIGNAGE_ALLOW_UNPINNED_PROVISIONING")), "true") {
+			return nil, nil
 		}
-		return nil, nil
+		return nil, errors.New("pinned provisioning public key required (set WHYSIGNAGE_PROVISIONING_PUBKEY_B64 or WHYSIGNAGE_ALLOW_UNPINNED_PROVISIONING=true for dev)")
 	}
 	pub, err := base64.StdEncoding.DecodeString(rawB64)
 	if err != nil || len(pub) != ed25519.PublicKeySize {

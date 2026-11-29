@@ -199,9 +199,9 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
     return media.filter((m) => {
       if (mediaTypeFilter !== 'all') {
         if (mediaTypeFilter === 'pdf') {
-          if (m.mime_type !== 'application/pdf') return false;
+          if (m.mime_type !== 'application/pdf' && !isOfficeMime(m.mime_type)) return false;
         } else if (mediaTypeFilter === 'html5') {
-          if (m.mime_type !== 'application/vnd.whysignage.html5+zip') return false;
+          if (m.mime_type !== 'application/vnd.whysignage.html5+zip' && m.mime_type !== 'application/zip') return false;
         } else if (!m.mime_type.startsWith(`${mediaTypeFilter}/`)) {
           return false;
         }
@@ -346,14 +346,17 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
     );
   };
 
+  const isOfficeMime = (mime: string) =>
+    /officedocument|ms-powerpoint|msword|ms-excel|opendocument/i.test(mime);
+
   const addMediaItem = (asset: MediaAsset) => {
     const type: PlaylistItemSpec['type'] = asset.mime_type.startsWith('video/')
       ? 'video'
       : asset.mime_type.startsWith('audio/')
       ? 'audio'
-      : asset.mime_type === 'application/pdf'
+      : asset.mime_type === 'application/pdf' || isOfficeMime(asset.mime_type)
       ? 'pdf'
-      : asset.mime_type === 'application/vnd.whysignage.html5+zip'
+      : asset.mime_type === 'application/vnd.whysignage.html5+zip' || asset.mime_type === 'application/zip'
       ? 'web'
       : 'image';
     const isVideoOrAudio = type === 'video' || type === 'audio';
@@ -1673,7 +1676,9 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                   const isVideo = m.mime_type.startsWith('video/');
                   const isImage = m.mime_type.startsWith('image/');
                   const isAudio = m.mime_type.startsWith('audio/');
-                  const isHtml5 = m.mime_type === 'application/vnd.whysignage.html5+zip';
+                  const isHtml5 =
+                    m.mime_type === 'application/vnd.whysignage.html5+zip' ||
+                    m.mime_type === 'application/zip';
                   return (
                     <div
                       key={m.id}

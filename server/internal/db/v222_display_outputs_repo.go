@@ -39,20 +39,22 @@ type DisplayOutput struct {
 
 const displayOutputSelectCols = `id, workspace_id, device_id, output_port, COALESCE(name,''), COALESCE(template_id,''),
 	COALESCE(playlist_id,''), COALESCE(resolution,''), COALESCE(orientation,'landscape'), COALESCE(x_offset,0), COALESCE(y_offset,0),
-	COALESCE(NULLIF(mode,''),'independent'), COALESCE(bezel_config_json,'{}'), COALESCE(enabled,1),
-	COALESCE(connected,1), COALESCE(detected_resolution,''), COALESCE(refresh_hz,60), COALESCE(last_seen_at,''), created_at, updated_at`
+	COALESCE(NULLIF(mode,''),'independent'), COALESCE(bezel_config_json,'{}'), enabled,
+	connected, COALESCE(detected_resolution,''), COALESCE(refresh_hz,60), COALESCE(last_seen_at,''), created_at, updated_at`
 
 func scanDisplayOutput(sc interface{ Scan(...any) error }) (DisplayOutput, error) {
 	var o DisplayOutput
-	var enabledInt int
+	enabled := flexBool{defaultVal: true}
+	connected := flexBool{defaultVal: true}
 	var bezelRaw string
 	err := sc.Scan(
 		&o.ID, &o.WorkspaceID, &o.DeviceID, &o.OutputPort, &o.Name,
 		&o.TemplateID, &o.PlaylistID, &o.Resolution, &o.Orientation, &o.XOffset, &o.YOffset,
-		&o.Mode, &bezelRaw, &enabledInt,
-		&o.Connected, &o.DetectedResolution, &o.RefreshHz, &o.LastSeenAt, &o.CreatedAt, &o.UpdatedAt,
+		&o.Mode, &bezelRaw, &enabled,
+		&connected, &o.DetectedResolution, &o.RefreshHz, &o.LastSeenAt, &o.CreatedAt, &o.UpdatedAt,
 	)
-	o.Enabled = enabledInt != 0
+	o.Enabled = enabled.val
+	o.Connected = connected.val
 	if bezelRaw != "" && bezelRaw != "{}" && bezelRaw != "null" {
 		var bc protocol.BezelConfigSpec
 		if json.Unmarshal([]byte(bezelRaw), &bc) == nil {

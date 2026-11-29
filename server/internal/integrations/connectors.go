@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/whysignage/whysignage-core/pkg/mqttclient"
+	"github.com/whysignage/whysignage-core/pkg/netguard"
 )
 
 var htmlTagRe = regexp.MustCompile(`<[^>]+>`)
@@ -32,8 +33,11 @@ type FeedItem struct {
 
 // FetchWordPressPosts retrieves recent published posts from /wp-json/wp/v2/posts.
 func FetchWordPressPosts(ctx context.Context, client *http.Client, baseURL string, limit int) ([]FeedItem, error) {
+	if err := netguard.ValidateURL(baseURL, netguard.AllowPrivateURLs()); err != nil {
+		return nil, fmt.Errorf("blocked wordpress url: %w", err)
+	}
 	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
+		client = netguard.NewHTTPClient(10*time.Second, netguard.AllowPrivateURLs())
 	}
 	if limit <= 0 || limit > 50 {
 		limit = 10
@@ -88,8 +92,11 @@ type RemoteFile struct {
 
 // ListNextcloudWebDAV issues a Depth: 1 PROPFIND against a Nextcloud/WebDAV folder URL.
 func ListNextcloudWebDAV(ctx context.Context, client *http.Client, folderURL, username, password string) ([]RemoteFile, error) {
+	if err := netguard.ValidateURL(folderURL, netguard.AllowPrivateURLs()); err != nil {
+		return nil, fmt.Errorf("blocked webdav url: %w", err)
+	}
 	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
+		client = netguard.NewHTTPClient(10*time.Second, netguard.AllowPrivateURLs())
 	}
 	propfindBody := `<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:getcontentlength/><d:getcontenttype/><d:getetag/></d:prop></d:propfind>`
 	req, err := http.NewRequestWithContext(ctx, "PROPFIND", folderURL, strings.NewReader(propfindBody))
@@ -327,7 +334,7 @@ func DownloadWebDAVFile(
 	maxBytes int64,
 ) (filename string, mimeType string, data []byte, err error) {
 	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
+		client = netguard.NewHTTPClient(30*time.Second, netguard.AllowPrivateURLs())
 	}
 	if maxBytes <= 0 {
 		maxBytes = 32 << 20
@@ -341,6 +348,9 @@ func DownloadWebDAVFile(
 		return "", "", nil, err
 	}
 	target := base.ResolveReference(ref)
+	if vErr := netguard.ValidateURL(target.String(), netguard.AllowPrivateURLs()); vErr != nil {
+		return "", "", nil, fmt.Errorf("blocked webdav file url: %w", vErr)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 	if err != nil {
 		return "", "", nil, err

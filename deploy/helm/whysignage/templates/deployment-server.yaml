@@ -48,6 +48,38 @@ spec:
               value: {{ .Values.config.smtpPort | quote }}
             - name: SMTP_FROM
               value: {{ .Values.config.smtpFrom | quote }}
+            - name: CORS_ALLOWED_ORIGINS
+              value: {{ .Values.config.corsAllowedOrigins | default "" | quote }}
+            - name: S3_BUCKET
+              value: {{ .Values.config.s3Bucket | default "" | quote }}
+            - name: S3_REGION
+              value: {{ .Values.config.s3Region | default "us-east-1" | quote }}
+            - name: S3_ENDPOINT
+              value: {{ .Values.config.s3Endpoint | default "" | quote }}
+            - name: S3_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-secrets
+                  key: s3-access-key
+                  optional: true
+            - name: S3_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-secrets
+                  key: s3-secret-key
+                  optional: true
+            - name: SMTP_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-secrets
+                  key: smtp-user
+                  optional: true
+            - name: SMTP_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-secrets
+                  key: smtp-pass
+                  optional: true
           livenessProbe:
             httpGet:
               path: /healthz

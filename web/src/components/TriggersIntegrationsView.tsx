@@ -15,6 +15,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { api } from '../api';
+import { useI18n } from '../i18n';
 import {
   BandwidthPolicy,
   CAPAlertRecord,
@@ -45,6 +46,7 @@ interface TriggersIntegrationsViewProps {
 export const TriggersIntegrationsView: React.FC<TriggersIntegrationsViewProps> = ({
   devices = [],
 }) => {
+  const { t } = useI18n();
   const [triggers, setTriggers] = useState<TriggerRule[]>([]);
   const [capAlerts, setCapAlerts] = useState<CAPAlertRecord[]>([]);
   const [integrations, setIntegrations] = useState<IntegrationRecord[]>([]);
@@ -374,37 +376,37 @@ export const TriggersIntegrationsView: React.FC<TriggersIntegrationsViewProps> =
             </div>
           </form>
           <div className="space-y-2 max-h-64 overflow-auto">
-            {triggers.map((t) => {
-              const revealed = secretVisibleId === t.id;
+            {triggers.map((trg) => {
+              const revealed = secretVisibleId === trg.id;
               return (
-                <div key={t.id} className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 text-xs space-y-1.5">
+                <div key={trg.id} className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 text-xs space-y-1.5">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="font-semibold text-white flex flex-wrap items-center gap-1.5">
-                        <span>{t.name}</span>
+                        <span>{trg.name}</span>
                         <span className="rounded-full bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[10px] font-semibold uppercase text-amber-300">
-                          {t.source_type}
+                          {trg.source_type}
                         </span>
-                        {t.condition_expr && (
+                        {trg.condition_expr && (
                           <span className="rounded-full bg-sky-500/15 border border-sky-500/30 px-2 py-0.5 text-[10px] font-mono text-sky-300">
-                            if: {t.condition_expr}
+                            if: {trg.condition_expr}
                           </span>
                         )}
                         <span className="text-[11px] text-slate-400">
-                          zona: {t.zone_id} · {t.media_type} · {t.duration_sec}s
+                          zona: {trg.zone_id} · {trg.media_type} · {trg.duration_sec}s
                         </span>
                       </div>
                       <div className="text-slate-400 truncate mt-0.5">
-                        Endpoint: /api/v1/triggers/{t.id}/fire · HMAC:{' '}
+                        Endpoint: /api/v1/triggers/{trg.id}/fire · HMAC:{' '}
                         <span className="font-mono text-slate-300">
-                          {revealed ? t.hmac_secret : `${t.hmac_secret.slice(0, 12)}...`}
+                          {revealed ? trg.hmac_secret : `${trg.hmac_secret.slice(0, 12)}...`}
                         </span>
                       </div>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
-                        onClick={() => setSecretVisibleId(revealed ? null : t.id)}
+                        onClick={() => setSecretVisibleId(revealed ? null : trg.id)}
                         title={revealed ? 'Nascondi segreto HMAC' : 'Mostra segreto HMAC'}
                         className="p-1 rounded bg-slate-900 hover:bg-slate-800 text-slate-300"
                       >
@@ -412,7 +414,7 @@ export const TriggersIntegrationsView: React.FC<TriggersIntegrationsViewProps> =
                       </button>
                       <button
                         type="button"
-                        onClick={() => void copySecret(t.hmac_secret)}
+                        onClick={() => void copySecret(trg.hmac_secret)}
                         title="Copia HMAC Secret"
                         className="p-1 rounded bg-slate-900 hover:bg-slate-800 text-slate-300"
                       >
@@ -420,25 +422,25 @@ export const TriggersIntegrationsView: React.FC<TriggersIntegrationsViewProps> =
                       </button>
                       <button
                         type="button"
-                        onClick={() => void handleTestTrigger(t)}
+                        onClick={() => void handleTestTrigger(trg)}
                         className="inline-flex items-center gap-1 px-2 py-1 rounded bg-sky-600/20 border border-sky-500/40 text-sky-300 font-semibold hover:bg-sky-600/30"
                       >
-                        <Play className="w-3 h-3" /> Simula
+                        <Play className="w-3 h-3" /> {t('triggers.testFire')}
                       </button>
                       <button
                         type="button"
-                        onClick={() => void handleToggleTrigger(t)}
+                        onClick={() => void handleToggleTrigger(trg)}
                         className={`px-2 py-1 rounded font-semibold ${
-                          t.enabled
+                          trg.enabled
                             ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
                             : 'bg-slate-800 text-slate-400 border border-slate-700'
                         }`}
                       >
-                        {t.enabled ? 'Attivo' : 'Disabilitato'}
+                        {trg.enabled ? 'Attivo' : 'Disabilitato'}
                       </button>
                       <button
                         type="button"
-                        onClick={() => void api.deleteTrigger(t.id).then(loadAll)}
+                        onClick={() => void api.deleteTrigger(trg.id).then(loadAll)}
                         className="text-slate-400 hover:text-rose-400 p-1"
                         title="Elimina trigger"
                       >

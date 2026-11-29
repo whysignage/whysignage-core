@@ -162,6 +162,21 @@ func (s *Service) HandlePairRequest(ctx context.Context, clientIP string, req pr
 	if err := s.repo.UpsertPendingDevice(ctx, dev); err != nil {
 		return decoy, nil, err
 	}
+	if tokenAutoApprove {
+		if outs, oErr := s.repo.ListDisplayOutputs(ctx, dev.ID); oErr == nil && len(outs) == 0 {
+			_ = s.repo.SaveDisplayOutput(ctx, &db.DisplayOutput{
+				WorkspaceID: dev.WorkspaceID,
+				DeviceID:    dev.ID,
+				OutputPort:  "HDMI-1",
+				Name:        "Primary HDMI-1",
+				Resolution:  dev.Resolution,
+				Orientation: "landscape",
+				Mode:        "independent",
+				Enabled:     true,
+				Connected:   true,
+			})
+		}
+	}
 
 	_ = s.repo.AddAuditLog(ctx, &db.AuditLog{
 		WorkspaceID: ws.ID,

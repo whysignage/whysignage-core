@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { BadgeCheck, Database, Download, Package, Play, Search, Settings, ShieldCheck, Trash2, X } from 'lucide-react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
@@ -70,6 +70,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
   const [kvNewKey, setKvNewKey] = useState('');
   const [kvNewVal, setKvNewVal] = useState('');
   const [kvError, setKvError] = useState('');
+  const configIframeRef = useRef<HTMLIFrameElement | null>(null);
 
   const openKvModal = async (plugin: InstalledPlugin) => {
     setKvPlugin(plugin);
@@ -88,7 +89,14 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
   useEffect(() => {
     if (!configPlugin) return;
     const onMessage = async (ev: MessageEvent) => {
-      if (ev.origin !== window.location.origin) return;
+      if (
+        configIframeRef.current?.contentWindow &&
+        ev.source !== null &&
+        ev.source !== configIframeRef.current.contentWindow
+      ) {
+        return;
+      }
+      if (ev.origin !== window.location.origin && ev.origin !== 'null') return;
       if (!ev.data || typeof ev.data !== 'object') return;
       if (ev.data.type === 'whysignage:request_config') {
         if (ev.data.nonce !== configPlugin.nonce) return;
@@ -98,6 +106,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
         } catch {
           parsedCfg = {};
         }
+        const targetOrigin = ev.origin && ev.origin !== 'null' ? ev.origin : '*';
         (ev.source as WindowProxy | null)?.postMessage(
           {
             type: 'whysignage:plugin_config',
@@ -105,7 +114,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
             nonce: configPlugin.nonce,
             config: parsedCfg,
           },
-          window.location.origin
+          targetOrigin
         );
         return;
       }
@@ -560,6 +569,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
               </button>
             </div>
             <iframe
+              ref={configIframeRef}
               title={`Configurazione ${configPlugin.plugin.name}`}
               sandbox="allow-scripts"
               src={(() => {

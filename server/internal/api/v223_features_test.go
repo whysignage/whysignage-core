@@ -19,6 +19,7 @@ import (
 )
 
 func TestV223AddendumTranscodeShellApplianceAuthWebAndDOOH(t *testing.T) {
+	t.Setenv("WHYSIGNAGE_ALLOW_PRIVATE_URLS", "true")
 	h, repo, wsModel := newTestServer(t)
 	adminToken := setupAdminToken(t, h)
 	ctx := context.Background()

@@ -15,6 +15,7 @@ import (
 )
 
 func TestProcessTranscodeJobsAndSyncAuthWebSources(t *testing.T) {
+	t.Setenv("WHYSIGNAGE_ALLOW_PRIVATE_URLS", "true")
 	ctx := context.Background()
 	database, err := db.Open(ctx, "sqlite://"+filepath.Join(t.TempDir(), "v223_workers.db"))
 	if err != nil {

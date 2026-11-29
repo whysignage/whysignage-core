@@ -1652,13 +1652,13 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
 
             <div className="space-y-1 text-xs">
               <label className="block text-slate-300 font-medium">
-                Target Tag Expression (opzionale, es. floor == 1)
+                Target Tag Expression (opzionale, es. location:milano AND floor:1)
                 <input
                   aria-label="Target Tag Expression Publish"
                   type="text"
                   value={publishTagExpr}
                   onChange={(e) => setPublishTagExpr(e.target.value)}
-                  placeholder='zone == "ingresso" && outdoor == false'
+                  placeholder="location:milano AND floor:1"
                   className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white font-mono"
                 />
               </label>

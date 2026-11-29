@@ -8,6 +8,7 @@ import (
 )
 
 func TestFetchAndParseJSONCSVRSSAndTemplate(t *testing.T) {
+	t.Setenv("WHYSIGNAGE_ALLOW_PRIVATE_URLS", "true")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/menu.json":

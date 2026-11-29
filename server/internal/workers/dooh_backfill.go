@@ -10,9 +10,29 @@ import (
 	"time"
 
 	"github.com/whysignage/whysignage-core/pkg/dooh"
+	"github.com/whysignage/whysignage-core/pkg/netguard"
 	"github.com/whysignage/whysignage-core/pkg/storage"
 	"github.com/whysignage/whysignage-core/server/internal/db"
 )
+
+func extForDOOHMime(mime string) string {
+	switch strings.ToLower(strings.TrimSpace(strings.Split(mime, ";")[0])) {
+	case "video/mp4":
+		return ".mp4"
+	case "video/webm":
+		return ".webm"
+	case "image/jpeg", "image/jpg":
+		return ".jpg"
+	case "image/png":
+		return ".png"
+	case "image/webp":
+		return ".webp"
+	case "image/gif":
+		return ".gif"
+	default:
+		return ".bin"
+	}
+}
 
 // BackfillFetchResult summarizes a VAST / OpenRTB programmatic fill saved to CAS.
 type BackfillFetchResult struct {
@@ -34,9 +54,13 @@ func FetchAndStoreDOOHBackfill(
 	if cas == nil {
 		return nil, fmt.Errorf("CAS store not configured")
 	}
+	if err := netguard.ValidateURL(src.EndpointURL, netguard.AllowPrivateURLs()); err != nil {
+		_ = repo.UpdateDOOHBackfillStatus(ctx, src.ID, time.Now().UTC().Format(time.RFC3339), "blocked endpoint_url: "+err.Error())
+		return nil, err
+	}
 	if client == nil {
 		timeout := time.Duration(max(500, src.TimeoutMs)) * time.Millisecond
-		client = &http.Client{Timeout: timeout}
+		client = netguard.NewHTTPClient(timeout, netguard.AllowPrivateURLs())
 	}
 
 	var creative *dooh.VASTCreative
@@ -82,6 +106,10 @@ func FetchAndStoreDOOHBackfill(
 		creative = parsedCr
 	}
 
+	if err := netguard.ValidateURL(creative.MediaURL, netguard.AllowPrivateURLs()); err != nil {
+		_ = repo.UpdateDOOHBackfillStatus(ctx, src.ID, time.Now().UTC().Format(time.RFC3339), "blocked creative media_url: "+err.Error())
+		return nil, err
+	}
 	mediaReq, err := http.NewRequestWithContext(ctx, http.MethodGet, creative.MediaURL, nil)
 	if err != nil {
 		return nil, err
@@ -138,7 +166,7 @@ func FetchAndStoreDOOHBackfill(
 	if asset == nil {
 		asset = &db.MediaAsset{
 			WorkspaceID:    src.WorkspaceID,
-			Filename:       "dooh-" + src.ID + "-" + meta.SHA256[:8],
+			Filename:       "dooh-" + src.ID + "-" + meta.SHA256[:8] + extForDOOHMime(mime),
 			MimeType:       mime,
 			SizeBytes:      meta.SizeBytes,
 			DurationMs:     creative.DurationMs,
@@ -156,12 +184,13 @@ func FetchAndStoreDOOHBackfill(
 	nowStr := time.Now().UTC().Format(time.RFC3339)
 	_ = repo.UpdateDOOHBackfillStatus(ctx, src.ID, nowStr, "")
 
-	if nurl != "" && (strings.HasPrefix(nurl, "http://") || strings.HasPrefix(nurl, "https://")) {
+	if nurl != "" && netguard.ValidateURL(nurl, netguard.AllowPrivateURLs()) == nil {
 		go func(winURL string) {
 			wCtx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			defer cancel()
+			nClient := netguard.NewHTTPClient(4*time.Second, netguard.AllowPrivateURLs())
 			if req, err := http.NewRequestWithContext(wCtx, http.MethodGet, winURL, nil); err == nil {
-				if resp, err := http.DefaultClient.Do(req); err == nil {
+				if resp, err := nClient.Do(req); err == nil {
 					_ = resp.Body.Close()
 				}
 			}
