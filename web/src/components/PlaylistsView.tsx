@@ -109,6 +109,9 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [syncEnabled, setSyncEnabled] = useState(true);
+  const [smartRule, setSmartRule] = useState('');
+  const [smartSort, setSmartSort] = useState<'newest' | 'oldest' | 'name'>('newest');
+  const [smartPreview, setSmartPreview] = useState<{ count?: number; error?: string } | null>(null);
   const [items, setItems] = useState<PlaylistItemSpec[]>([]);
   const [durationDrafts, setDurationDrafts] = useState<Record<string, string>>({});
   const [durationError, setDurationError] = useState('');
@@ -222,6 +225,9 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
     setEditingId(null);
     setName('');
     setSyncEnabled(true);
+    setSmartRule('');
+    setSmartSort('newest');
+    setSmartPreview(null);
     setDefaultTransition('fade');
     setDefaultDirection('left');
     setItems([]);
@@ -266,6 +272,9 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
     setEditingId(pl.id);
     setName(pl.name);
     setSyncEnabled(pl.sync_enabled);
+    setSmartRule(pl.smart_rule || '');
+    setSmartSort((pl.smart_sort as 'newest' | 'oldest' | 'name') || 'newest');
+    setSmartPreview(null);
     setDefaultTransition(initialTr);
     setDefaultDirection(initialDir);
     setItems(sortedItems);
@@ -714,6 +723,8 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
       epoch_anchor_ms: 1767225600000,
       default_transition: defaultTransition,
       default_transition_direction: defaultDirection,
+      smart_rule: smartRule.trim(),
+      smart_sort: (smartRule.trim() ? smartSort : '') as Playlist['smart_sort'],
       items: validatedItems,
     };
 
@@ -788,7 +799,14 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                 }`}
               >
                 <div className="min-w-0">
-                  <div className="font-semibold text-sm text-white truncate">{pl.name}</div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold text-sm text-white truncate">{pl.name}</span>
+                    {pl.smart_rule && (
+                      <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 shrink-0">
+                        Smart: {pl.smart_rule}
+                      </span>
+                    )}
+                  </div>
                   <div className="text-xs text-slate-400">
                     {pl.items.length} elementi (
                     {pl.items.some((it) => it.infinite)
@@ -953,6 +971,66 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
             ) : (
               <div className="flex items-center text-[11px] text-slate-400">
                 Si applica tra tutti gli elementi (video, immagini, web, PDF), salvo override specifici sotto.
+              </div>
+            )}
+          </div>
+
+          {/* v2.22 Smart Playlist Rule */}
+          <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 space-y-2 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="playlist-smart-rule" className="font-semibold text-slate-200">
+                Smart Playlist — Regola Tag Media (opzionale)
+              </label>
+              <span className="text-[11px] text-slate-400">
+                Supporta AND, OR, NOT, &amp;&amp;, ||, !, parentesi
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
+              <input
+                id="playlist-smart-rule"
+                aria-label="Regola Tag Smart Playlist"
+                type="text"
+                value={smartRule}
+                onChange={(e) => {
+                  setSmartRule(e.target.value);
+                  setSmartPreview(null);
+                }}
+                placeholder="es. promo && !archived"
+                className="md:col-span-2 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white font-mono"
+              />
+              <select
+                aria-label="Ordinamento Smart Playlist"
+                value={smartSort}
+                onChange={(e) => setSmartSort(e.target.value as 'newest' | 'oldest' | 'name')}
+                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+              >
+                <option value="newest">Più recenti</option>
+                <option value="oldest">Meno recenti</option>
+                <option value="name">Nome file (A-Z)</option>
+              </select>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const res = await api.previewTagExpr(smartRule, 'media', smartSort);
+                    setSmartPreview({ count: res.matched_count });
+                  } catch (err) {
+                    setSmartPreview({
+                      error: err instanceof Error ? err.message : 'Regola non valida',
+                    });
+                  }
+                }}
+                className="rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3 py-1.5 font-semibold text-white"
+              >
+                Anteprima Regola
+              </button>
+            </div>
+            {smartPreview?.error && (
+              <div className="text-[11px] text-rose-300">{smartPreview.error}</div>
+            )}
+            {typeof smartPreview?.count === 'number' && !smartPreview.error && (
+              <div className="text-[11px] text-emerald-300">
+                {smartPreview.count} media attivi corrispondenti alla regola
               </div>
             )}
           </div>

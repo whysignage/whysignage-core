@@ -117,11 +117,46 @@ export const api = {
     request<{ status: string }>(`/api/v1/devices/${id}/revoke`, { method: 'POST' }),
   patchDevice: (
     id: string,
-    payload: { name?: string; group_id?: string; template_id?: string; assignment_locked?: boolean }
+    payload: {
+      name?: string;
+      group_id?: string;
+      template_id?: string;
+      assignment_locked?: boolean;
+      tags?: string[];
+    }
   ) =>
     request<Device>(`/api/v1/devices/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
+    }),
+  listDeviceOutputs: (deviceId: string) =>
+    request<import('./types').DisplayOutput[]>(`/api/v1/devices/${deviceId}/outputs`),
+  upsertDeviceOutput: (
+    deviceId: string,
+    payload: Partial<import('./types').DisplayOutput>,
+    outputId?: string
+  ) =>
+    request<import('./types').DisplayOutput>(
+      outputId
+        ? `/api/v1/devices/${deviceId}/outputs/${outputId}`
+        : `/api/v1/devices/${deviceId}/outputs`,
+      {
+        method: outputId ? 'PUT' : 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  deleteDeviceOutput: (deviceId: string, outputId: string) =>
+    request<{ status: string }>(`/api/v1/devices/${deviceId}/outputs/${outputId}`, {
+      method: 'DELETE',
+    }),
+  previewTagExpr: (expr: string, entity: 'devices' | 'media' = 'devices', smartSort?: string) =>
+    request<import('./types').TagPreviewResponse>('/api/v1/tags/preview', {
+      method: 'POST',
+      body: JSON.stringify({
+        expr,
+        entity,
+        ...(smartSort ? { smart_sort: smartSort } : {}),
+      }),
     }),
   deleteDevice: (id: string) => request<void>(`/api/v1/devices/${id}`, { method: 'DELETE' }),
   bulkDevices: (payload: {
@@ -182,7 +217,8 @@ export const api = {
   deleteEnrollmentToken: (id: string) =>
     request<void>(`/api/v1/enrollment-tokens/${id}`, { method: 'DELETE' }),
 
-  listMedia: () => request<MediaAsset[]>('/api/v1/media'),
+  listMedia: (includeArchived = false) =>
+    request<MediaAsset[]>(includeArchived ? '/api/v1/media?include_archived=1' : '/api/v1/media'),
   uploadMedia: (
     file: File,
     durationMs = 10000,
@@ -191,6 +227,9 @@ export const api = {
       hasAudio?: boolean;
       durationDetected?: boolean;
       chromaKey?: ChromaKeySpec;
+      validFrom?: string;
+      expiresAt?: string;
+      autoArchive?: boolean;
     }
   ) => {
     const fd = new FormData();
@@ -208,6 +247,15 @@ export const api = {
     if (options?.chromaKey) {
       fd.append('chroma_key', JSON.stringify(options.chromaKey));
     }
+    if (options?.validFrom) {
+      fd.append('valid_from', options.validFrom);
+    }
+    if (options?.expiresAt) {
+      fd.append('expires_at', options.expiresAt);
+    }
+    if (options?.autoArchive !== undefined) {
+      fd.append('auto_archive', options.autoArchive ? '1' : '0');
+    }
     return request<MediaAsset>('/api/v1/media', { method: 'POST', body: fd });
   },
   updateMedia: (
@@ -217,6 +265,10 @@ export const api = {
       duration_ms?: number;
       has_audio?: boolean;
       chroma_key?: ChromaKeySpec;
+      valid_from?: string;
+      expires_at?: string;
+      auto_archive?: boolean;
+      archived_at?: string;
     }
   ) =>
     request<MediaAsset>(`/api/v1/media/${id}`, {
@@ -241,7 +293,12 @@ export const api = {
     request<Playlist>(`/api/v1/playlists/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
   deletePlaylist: (id: string) => request<void>(`/api/v1/playlists/${id}`, { method: 'DELETE' }),
 
-  publish: (payload: { template_id: string; device_ids: string[]; group_ids?: string[] }) =>
+  publish: (payload: {
+    template_id: string;
+    device_ids: string[];
+    group_ids?: string[];
+    target_tag_expr?: string;
+  }) =>
     request<{ template_id: string; published: string[] }>('/api/v1/publish', {
       method: 'POST',
       body: JSON.stringify(payload),

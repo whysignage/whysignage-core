@@ -68,6 +68,7 @@ export interface Device {
   last_screenshot_at?: string;
   created_at: string;
   assignment_locked?: boolean;
+  tags?: string[];
 }
 
 export type TransitionType =
@@ -103,6 +104,11 @@ export interface MediaAsset {
   tags?: string[];
   has_audio?: boolean;
   chroma_key?: ChromaKeySpec;
+  valid_from?: string;
+  expires_at?: string;
+  auto_archive?: boolean;
+  archived_at?: string;
+  expiry_notified_at?: string;
   created_at: string;
 }
 
@@ -154,6 +160,7 @@ export interface ZoneOverride {
   daily_end_hhmm: string;
   time_mode?: ScheduleTimeMode;
   priority: number;
+  target_tag_expr?: string;
   enabled: boolean;
   created_at: string;
 }
@@ -371,8 +378,34 @@ export interface Playlist {
   default_transition?: TransitionType;
   default_transition_direction?: TransitionDirection;
   items: PlaylistItemSpec[];
+  smart_rule?: string;
+  smart_sort?: 'newest' | 'oldest' | 'name' | '';
   created_at: string;
   updated_at: string;
+}
+
+export interface DisplayOutput {
+  id: string;
+  workspace_id: string;
+  device_id: string;
+  output_port: string;
+  name: string;
+  template_id: string;
+  resolution: string;
+  orientation: 'landscape' | 'portrait' | 'landscape_inverted' | 'portrait_inverted';
+  x_offset: number;
+  y_offset: number;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TagPreviewResponse {
+  valid: boolean;
+  entity: 'devices' | 'media';
+  matched_count: number;
+  matched_ids: string[];
+  error?: string;
 }
 
 export interface EnrollmentTokenInfo {
@@ -498,6 +531,7 @@ export interface TriggerRule {
   condition_expr?: string;
   duration_sec: number;
   priority: number;
+  target_tag_expr?: string;
   enabled: boolean;
   created_at: string;
 }

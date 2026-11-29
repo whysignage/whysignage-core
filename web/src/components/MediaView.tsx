@@ -57,6 +57,15 @@ export const MediaView: React.FC<MediaViewProps> = ({
   const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [uploadTagsText, setUploadTagsText] = useState('');
+  const [uploadValidFrom, setUploadValidFrom] = useState('');
+  const [uploadExpiresAt, setUploadExpiresAt] = useState('');
+  const [uploadAutoArchive, setUploadAutoArchive] = useState(true);
+  const [showArchived, setShowArchived] = useState(false);
+  const [archivedMediaList, setArchivedMediaList] = useState<MediaAsset[] | null>(null);
+  const [lifecycleEditId, setLifecycleEditId] = useState<string | null>(null);
+  const [lcValidFromDraft, setLcValidFromDraft] = useState('');
+  const [lcExpiresAtDraft, setLcExpiresAtDraft] = useState('');
+  const [lcAutoArchiveDraft, setLcAutoArchiveDraft] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'video' | 'image' | 'pdf' | 'audio' | 'html5'>('all');
   const [selectedTagFilter, setSelectedTagFilter] = useState<string>('');
@@ -88,8 +97,9 @@ export const MediaView: React.FC<MediaViewProps> = ({
   }, [media]);
 
   const filteredMedia = useMemo(() => {
+    const sourceList = showArchived && archivedMediaList ? archivedMediaList : media;
     const q = searchQuery.trim().toLowerCase();
-    return media.filter((m) => {
+    return sourceList.filter((m) => {
       if (typeFilter !== 'all') {
         if (typeFilter === 'pdf') {
           if (m.mime_type !== 'application/pdf') return false;
@@ -112,7 +122,30 @@ export const MediaView: React.FC<MediaViewProps> = ({
       }
       return true;
     });
-  }, [media, searchQuery, typeFilter, selectedTagFilter]);
+  }, [media, showArchived, archivedMediaList, searchQuery, typeFilter, selectedTagFilter]);
+
+  const toUtcIso = (localVal: string) => {
+    const trimmed = localVal.trim();
+    if (!trimmed) return '';
+    const d = new Date(trimmed);
+    return Number.isNaN(d.getTime()) ? '' : d.toISOString();
+  };
+
+  const toLocalInput = (isoVal?: string) => {
+    if (!isoVal) return '';
+    const d = new Date(isoVal);
+    if (Number.isNaN(d.getTime())) return '';
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
+
+  const refreshMediaLists = async () => {
+    await onRefresh();
+    if (showArchived) {
+      const full = await api.listMedia(true);
+      setArchivedMediaList(full);
+    }
+  };
 
   const handleUpload = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -121,6 +154,8 @@ export const MediaView: React.FC<MediaViewProps> = ({
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
+    const validFromIso = toUtcIso(uploadValidFrom);
+    const expiresAtIso = toUtcIso(uploadExpiresAt);
     try {
       for (const f of Array.from(files)) {
         const probe = await probeLocalMedia(f);
@@ -128,10 +163,15 @@ export const MediaView: React.FC<MediaViewProps> = ({
           durationDetected: probe.durationMs != null,
           hasAudio: probe.hasAudio,
           tags: initialTags,
+          ...(validFromIso ? { validFrom: validFromIso } : {}),
+          ...(expiresAtIso ? { expiresAt: expiresAtIso } : {}),
+          ...(validFromIso || expiresAtIso ? { autoArchive: uploadAutoArchive } : {}),
         });
       }
       setUploadTagsText('');
-      await onRefresh();
+      setUploadValidFrom('');
+      setUploadExpiresAt('');
+      await refreshMediaLists();
       onNotify(`Caricati ${files.length} file nella libreria CAS SHA-256`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Upload fallito');
@@ -334,6 +374,40 @@ export const MediaView: React.FC<MediaViewProps> = ({
             </label>
           </div>
         </div>
+
+        {/* v2.22 Lifecycle Upload Window */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-2 pt-3 mt-3 border-t border-slate-800/80 text-xs">
+          <label className="block text-slate-300">
+            Valido dal (opzionale)
+            <input
+              aria-label="Valido dal upload"
+              type="datetime-local"
+              value={uploadValidFrom}
+              onChange={(e) => setUploadValidFrom(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+            />
+          </label>
+          <label className="block text-slate-300">
+            Scadenza (opzionale)
+            <input
+              aria-label="Scadenza upload"
+              type="datetime-local"
+              value={uploadExpiresAt}
+              onChange={(e) => setUploadExpiresAt(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+            />
+          </label>
+          <label className="flex items-center gap-2 text-slate-300 pt-5 cursor-pointer">
+            <input
+              aria-label="Auto-archivia alla scadenza upload"
+              type="checkbox"
+              checked={uploadAutoArchive}
+              onChange={(e) => setUploadAutoArchive(e.target.checked)}
+              className="accent-indigo-500"
+            />
+            Auto-archivia alla scadenza
+          </label>
+        </div>
       </div>
 
       {/* Search & Filter Toolbar */}
@@ -375,6 +449,27 @@ export const MediaView: React.FC<MediaViewProps> = ({
                 {opt.label}
               </button>
             ))}
+            <label className="inline-flex items-center gap-1.5 ml-2 text-xs text-slate-300 cursor-pointer">
+              <input
+                aria-label="Mostra archiviati"
+                type="checkbox"
+                checked={showArchived}
+                onChange={async (e) => {
+                  const next = e.target.checked;
+                  setShowArchived(next);
+                  if (next) {
+                    try {
+                      const list = await api.listMedia(true);
+                      setArchivedMediaList(list);
+                    } catch (err) {
+                      onNotify(err instanceof Error ? err.message : 'Errore caricamento archivio');
+                    }
+                  }
+                }}
+                className="accent-indigo-500"
+              />
+              Mostra archiviati
+            </label>
           </div>
         </div>
 
@@ -485,6 +580,40 @@ export const MediaView: React.FC<MediaViewProps> = ({
                         <Sparkles className="w-3 h-3" /> Greenscreen
                       </span>
                     )}
+                    {(() => {
+                      if (m.archived_at) {
+                        return (
+                          <span className="rounded bg-slate-700 border border-slate-500 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200">
+                            Archiviato
+                          </span>
+                        );
+                      }
+                      const now = Date.now();
+                      const expMs = m.expires_at ? Date.parse(m.expires_at) : NaN;
+                      const vfMs = m.valid_from ? Date.parse(m.valid_from) : NaN;
+                      if (!Number.isNaN(expMs) && expMs <= now) {
+                        return (
+                          <span className="rounded bg-rose-700 border border-rose-500 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                            Scaduto
+                          </span>
+                        );
+                      }
+                      if (!Number.isNaN(expMs) && expMs - now <= 24 * 3600 * 1000) {
+                        return (
+                          <span className="rounded bg-amber-600 border border-amber-400 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                            In scadenza
+                          </span>
+                        );
+                      }
+                      if (!Number.isNaN(vfMs) && vfMs > now) {
+                        return (
+                          <span className="rounded bg-sky-700 border border-sky-500 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                            Programmato
+                          </span>
+                        );
+                      }
+                      return null;
+                    })()}
                   </div>
                 </div>
 
@@ -623,6 +752,96 @@ export const MediaView: React.FC<MediaViewProps> = ({
                         <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
                         Greenscreen / Trasparenza
                       </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (lifecycleEditId === m.id) {
+                          setLifecycleEditId(null);
+                          return;
+                        }
+                        setLifecycleEditId(m.id);
+                        setLcValidFromDraft(toLocalInput(m.valid_from));
+                        setLcExpiresAtDraft(toLocalInput(m.expires_at));
+                        setLcAutoArchiveDraft(Boolean(m.auto_archive));
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 hover:border-amber-500/60 px-2.5 py-1.5 text-xs font-semibold text-slate-200 transition"
+                    >
+                      <Clock className="w-3.5 h-3.5 text-amber-400" />
+                      Validità &amp; Scadenza
+                    </button>
+
+                    {lifecycleEditId === m.id && (
+                      <div className="rounded-lg border border-slate-700 bg-slate-950 p-2.5 space-y-2 text-[11px]">
+                        <label className="block text-slate-300">
+                          Valido dal
+                          <input
+                            aria-label={`Valido dal ${m.filename}`}
+                            type="datetime-local"
+                            value={lcValidFromDraft}
+                            onChange={(e) => setLcValidFromDraft(e.target.value)}
+                            className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-white"
+                          />
+                        </label>
+                        <label className="block text-slate-300">
+                          Scadenza
+                          <input
+                            aria-label={`Scadenza ${m.filename}`}
+                            type="datetime-local"
+                            value={lcExpiresAtDraft}
+                            onChange={(e) => setLcExpiresAtDraft(e.target.value)}
+                            className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-white"
+                          />
+                        </label>
+                        <label className="flex items-center gap-2 text-slate-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={lcAutoArchiveDraft}
+                            onChange={(e) => setLcAutoArchiveDraft(e.target.checked)}
+                            className="accent-amber-500"
+                          />
+                          Auto-archivia alla scadenza
+                        </label>
+                        <div className="flex gap-1.5 pt-1">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await api.updateMedia(m.id, {
+                                  valid_from: toUtcIso(lcValidFromDraft),
+                                  expires_at: toUtcIso(lcExpiresAtDraft),
+                                  auto_archive: lcAutoArchiveDraft,
+                                });
+                                setLifecycleEditId(null);
+                                await refreshMediaLists();
+                                onNotify(`Ciclo di vita aggiornato su ${m.filename}`);
+                              } catch (err) {
+                                onNotify(
+                                  err instanceof Error ? err.message : 'Aggiornamento fallito'
+                                );
+                              }
+                            }}
+                            className="flex-1 rounded bg-amber-600 hover:bg-amber-500 py-1 font-semibold text-white"
+                          >
+                            Salva
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await api.updateMedia(m.id, {
+                                archived_at: m.archived_at ? '' : new Date().toISOString(),
+                              });
+                              setLifecycleEditId(null);
+                              await refreshMediaLists();
+                              onNotify(m.archived_at ? 'Media ripristinato' : 'Media archiviato');
+                            }}
+                            className="rounded border border-slate-700 bg-slate-800 hover:bg-slate-700 px-2.5 py-1 font-semibold text-slate-200"
+                          >
+                            {m.archived_at ? 'Ripristina' : 'Archivia'}
+                          </button>
+                        </div>
+                      </div>
                     )}
 
                     <div className="rounded bg-slate-950 px-2 py-1 font-mono text-[10px] text-slate-500 truncate">

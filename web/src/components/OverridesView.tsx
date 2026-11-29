@@ -53,6 +53,8 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
   const [dailyEnd, setDailyEnd] = useState('12:05');
   const [ovTimeMode, setOvTimeMode] = useState<ScheduleTimeMode>('utc');
   const [targetDeviceId, setTargetDeviceId] = useState('');
+  const [targetTagExpr, setTargetTagExpr] = useState('');
+  const [tagExprPreview, setTagExprPreview] = useState<{ count?: number; error?: string } | null>(null);
   const [singleStartIso, setSingleStartIso] = useState('');
   const [singleEndIso, setSingleEndIso] = useState('');
 
@@ -78,6 +80,8 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
     setDailyEnd('12:05');
     setOvTimeMode('utc');
     setTargetDeviceId('');
+    setTargetTagExpr('');
+    setTagExprPreview(null);
     setSingleStartIso('');
     setSingleEndIso('');
   };
@@ -141,6 +145,7 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
       name: name || 'Slot Programmato',
       zone_id: zoneId,
       target_device_ids: targetDeviceId ? [targetDeviceId] : [],
+      target_tag_expr: targetTagExpr.trim(),
       priority,
       media_id: mediaId,
       media_type: resolvedType,
@@ -403,6 +408,49 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
           </select>
         </div>
 
+        <div>
+          <label htmlFor="override-target-tag-expr" className="text-slate-400">
+            Espressione Tag Destinatari (opzionale)
+          </label>
+          <div className="flex gap-2 mt-1">
+            <input
+              id="override-target-tag-expr"
+              aria-label="Espressione Tag Destinatari Override"
+              value={targetTagExpr}
+              onChange={(e) => {
+                setTargetTagExpr(e.target.value);
+                setTagExprPreview(null);
+              }}
+              placeholder="es. location:milano && !zone:magazzino"
+              className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-white font-mono"
+            />
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  const res = await api.previewTagExpr(targetTagExpr, 'devices');
+                  setTagExprPreview({ count: res.matched_count });
+                } catch (err) {
+                  setTagExprPreview({
+                    error: err instanceof Error ? err.message : 'Espressione non valida',
+                  });
+                }
+              }}
+              className="rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3 py-2 text-xs font-semibold text-white shrink-0"
+            >
+              Testa
+            </button>
+          </div>
+          {tagExprPreview?.error && (
+            <div className="mt-1 text-[11px] text-rose-300">{tagExprPreview.error}</div>
+          )}
+          {typeof tagExprPreview?.count === 'number' && !tagExprPreview.error && (
+            <div className="mt-1 text-[11px] text-emerald-300">
+              {tagExprPreview.count} display corrispondenti
+            </div>
+          )}
+        </div>
+
         <select
           aria-label="Seleziona Media Override"
           value={mediaId}
@@ -448,6 +496,11 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
                   [P{ov.priority}] {ov.name}
                 </span>
                 {renderTimeModeBadge(ov.time_mode)}
+                {ov.target_tag_expr && (
+                  <span className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-mono text-amber-200">
+                    Tag: {ov.target_tag_expr}
+                  </span>
+                )}
                 {!ov.enabled && (
                   <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
                     Disattivato
@@ -493,6 +546,9 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
                   setName(ov.name || '');
                   setZoneId(ov.zone_id || 'zone-1');
                   setPriority(ov.priority || 3);
+                  setTargetDeviceId((ov.target_device_ids || [])[0] || '');
+                  setTargetTagExpr(ov.target_tag_expr || '');
+                  setTagExprPreview(null);
                   setMediaId(ov.media_id || '');
                   setUrl(ov.url || '');
                   const rule = (ov.recurrence_rule || '').trim().toLowerCase();

@@ -23,6 +23,7 @@ import (
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
 	"github.com/whysignage/whysignage-core/pkg/storage"
+	"github.com/whysignage/whysignage-core/pkg/tagexpr"
 	"github.com/whysignage/whysignage-core/pkg/videowall"
 	"github.com/whysignage/whysignage-core/pkg/wayfinder"
 	"github.com/whysignage/whysignage-core/server/internal/db"
@@ -176,6 +177,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerV13Routes(mux)
 	s.registerV14Routes(mux)
 	s.registerV15Routes(mux)
+	s.registerV222Routes(mux)
 
 	// Authenticated Device endpoints
 	mux.HandleFunc("GET /api/v1/device/manifest", s.requireDevice(false, s.handleDeviceManifest))
@@ -668,10 +670,11 @@ func (s *Server) handlePatchDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Name             *string `json:"name"`
-		GroupID          *string `json:"group_id"`
-		TemplateID       *string `json:"template_id"`
-		AssignmentLocked *bool   `json:"assignment_locked"`
+		Name             *string   `json:"name"`
+		GroupID          *string   `json:"group_id"`
+		TemplateID       *string   `json:"template_id"`
+		AssignmentLocked *bool     `json:"assignment_locked"`
+		Tags             *[]string `json:"tags"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -713,6 +716,12 @@ func (s *Server) handlePatchDevice(w http.ResponseWriter, r *http.Request) {
 	if err := s.repo.UpdateDeviceAssignment(r.Context(), id, name, groupID, templateID); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if req.Tags != nil {
+		if _, tErr := s.repo.UpdateDeviceTags(r.Context(), id, *req.Tags); tErr != nil {
+			writeError(w, http.StatusInternalServerError, tErr.Error())
+			return
+		}
 	}
 	s.hub.SendToDevice(id, "manifest_update", map[string]string{"template_id": templateID, "group_id": groupID})
 	dev, _ := s.repo.GetDevice(r.Context(), id)
@@ -1165,7 +1174,9 @@ func (s *Server) handleDeleteEnrollmentToken(w http.ResponseWriter, r *http.Requ
 
 func (s *Server) handleListMedia(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
-	items, err := s.repo.ListMediaAssets(r.Context(), claims.WorkspaceID)
+	incRaw := strings.TrimSpace(strings.ToLower(r.URL.Query().Get("include_archived")))
+	includeArchived := incRaw == "1" || incRaw == "true" || incRaw == "yes"
+	items, err := s.repo.ListMediaAssetsWithOptions(r.Context(), claims.WorkspaceID, includeArchived)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1213,6 +1224,13 @@ func (s *Server) handleUploadMedia(w http.ResponseWriter, r *http.Request) {
 	rawHasAudio := strings.TrimSpace(r.FormValue("has_audio"))
 	hasAudio := rawHasAudio == "1" || rawHasAudio == "true"
 	tags := parseFormTags(r.FormValue("tags"))
+	normValidFrom, normExpiresAt, lcErr := validateLifecycleWindow(r.FormValue("valid_from"), r.FormValue("expires_at"))
+	if lcErr != nil {
+		writeError(w, http.StatusBadRequest, lcErr.Error())
+		return
+	}
+	rawAutoArch := strings.TrimSpace(r.FormValue("auto_archive"))
+	autoArchive := rawAutoArch == "1" || rawAutoArch == "true"
 	var chromaKey *protocol.ChromaKeySpec
 	if rawChroma := strings.TrimSpace(r.FormValue("chroma_key")); rawChroma != "" {
 		var ck protocol.ChromaKeySpec
@@ -1267,12 +1285,18 @@ func (s *Server) handleUploadMedia(w http.ResponseWriter, r *http.Request) {
 		Tags:        tags,
 		ChromaKey:   chromaKey,
 		HasAudio:    hasAudio,
+		ValidFrom:   normValidFrom,
+		ExpiresAt:   normExpiresAt,
+		AutoArchive: autoArchive,
 	}
 	if err := s.repo.CreateMediaAsset(r.Context(), asset); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	_ = s.repo.ClearPurgedMediaHash(r.Context(), claims.WorkspaceID, blobMeta.SHA256)
+	if len(asset.Tags) > 0 {
+		s.notifySmartPlaylistDevices(r.Context(), claims.WorkspaceID)
+	}
 	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
 		WorkspaceID: claims.WorkspaceID,
 		ActorID:     claims.UserID,
@@ -1298,10 +1322,14 @@ func (s *Server) handleUpdateMedia(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Tags       *[]string               `json:"tags"`
-		DurationMs *int64                  `json:"duration_ms"`
-		HasAudio   *bool                   `json:"has_audio"`
-		ChromaKey  *protocol.ChromaKeySpec `json:"chroma_key"`
+		Tags        *[]string               `json:"tags"`
+		DurationMs  *int64                  `json:"duration_ms"`
+		HasAudio    *bool                   `json:"has_audio"`
+		ChromaKey   *protocol.ChromaKeySpec `json:"chroma_key"`
+		ValidFrom   *string                 `json:"valid_from"`
+		ExpiresAt   *string                 `json:"expires_at"`
+		AutoArchive *bool                   `json:"auto_archive"`
+		ArchivedAt  *string                 `json:"archived_at"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -1319,12 +1347,37 @@ func (s *Server) handleUpdateMedia(w http.ResponseWriter, r *http.Request) {
 	if req.ChromaKey != nil {
 		existing.ChromaKey = req.ChromaKey
 	}
+	nextFrom := existing.ValidFrom
+	if req.ValidFrom != nil {
+		nextFrom = *req.ValidFrom
+	}
+	nextExp := existing.ExpiresAt
+	if req.ExpiresAt != nil {
+		nextExp = *req.ExpiresAt
+	}
+	normFrom, normExp, lcErr := validateLifecycleWindow(nextFrom, nextExp)
+	if lcErr != nil {
+		writeError(w, http.StatusBadRequest, lcErr.Error())
+		return
+	}
+	if req.ExpiresAt != nil && normExp != existing.ExpiresAt {
+		existing.ExpiryNotifiedAt = ""
+	}
+	existing.ValidFrom = normFrom
+	existing.ExpiresAt = normExp
+	if req.AutoArchive != nil {
+		existing.AutoArchive = *req.AutoArchive
+	}
+	if req.ArchivedAt != nil {
+		existing.ArchivedAt = strings.TrimSpace(*req.ArchivedAt)
+	}
 	if err := s.repo.UpdateMediaAsset(r.Context(), existing); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	s.hub.BroadcastWorkspace(claims.WorkspaceID, "media_updated", existing)
 	s.notifyMediaDevices(r.Context(), claims.WorkspaceID, existing.ID)
+	s.notifySmartPlaylistDevices(r.Context(), claims.WorkspaceID)
 	writeJSON(w, http.StatusOK, existing)
 }
 
@@ -1673,6 +1726,18 @@ func (s *Server) notifyTemplateDevices(ctx context.Context, workspaceID string, 
 			continue
 		}
 		_, directMatch := templateIDs[d.TemplateID]
+		if !directMatch {
+			if outs, oErr := s.repo.ListDisplayOutputs(ctx, d.ID); oErr == nil {
+				for _, o := range outs {
+					if o.Enabled {
+						if _, ok := templateIDs[o.TemplateID]; ok {
+							directMatch = true
+							break
+						}
+					}
+				}
+			}
+		}
 		_, schedMatch := scheduledTargets[d.ID]
 		if directMatch || scheduleAll || schedMatch {
 			matched++
@@ -1713,6 +1778,13 @@ func (s *Server) handleListPlaylists(w http.ResponseWriter, r *http.Request) {
 	if items == nil {
 		items = []db.Playlist{}
 	}
+	for i := range items {
+		if strings.TrimSpace(items[i].SmartRule) != "" {
+			if resolved, rErr := resolveSmartPlaylistItems(r.Context(), s.repo, claims.WorkspaceID, &items[i]); rErr == nil {
+				items[i].Items = resolved
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, items)
 }
 
@@ -1723,6 +1795,10 @@ func (s *Server) handleCreatePlaylist(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
+	if err := validateSmartPlaylistConfig(&p); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	p.ID = ""
 	p.WorkspaceID = claims.WorkspaceID
 	if p.EpochAnchorMs <= 0 {
@@ -1731,6 +1807,16 @@ func (s *Server) handleCreatePlaylist(w http.ResponseWriter, r *http.Request) {
 	if err := s.repo.SavePlaylist(r.Context(), &p); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if p.SmartRule != "" {
+		if resolved, rErr := resolveSmartPlaylistItems(r.Context(), s.repo, claims.WorkspaceID, &p); rErr == nil {
+			p.Items = resolved
+		}
+	}
+	if p.SmartRule != "" {
+		if resolved, rErr := resolveSmartPlaylistItems(r.Context(), s.repo, claims.WorkspaceID, &p); rErr == nil {
+			p.Items = resolved
+		}
 	}
 	writeJSON(w, http.StatusCreated, p)
 }
@@ -1746,6 +1832,11 @@ func (s *Server) handleGetPlaylist(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden workspace")
 		return
 	}
+	if strings.TrimSpace(p.SmartRule) != "" {
+		if resolved, rErr := resolveSmartPlaylistItems(r.Context(), s.repo, claims.WorkspaceID, p); rErr == nil {
+			p.Items = resolved
+		}
+	}
 	writeJSON(w, http.StatusOK, p)
 }
 
@@ -1755,6 +1846,10 @@ func (s *Server) handleUpdatePlaylist(w http.ResponseWriter, r *http.Request) {
 	var p db.Playlist
 	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if err := validateSmartPlaylistConfig(&p); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	p.ID = id
@@ -1836,6 +1931,11 @@ func (s *Server) handleUpdatePlaylist(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if p.SmartRule != "" {
+		if resolved, rErr := resolveSmartPlaylistItems(r.Context(), s.repo, claims.WorkspaceID, &p); rErr == nil {
+			p.Items = resolved
+		}
+	}
 	if tpls, err := s.repo.ListTemplates(r.Context(), claims.WorkspaceID); err == nil {
 		affected := make(map[string]struct{})
 		for _, tpl := range tpls {
@@ -1874,12 +1974,17 @@ func (s *Server) handleDeletePlaylist(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	var req struct {
-		TemplateID string   `json:"template_id"`
-		DeviceIDs  []string `json:"device_ids"`
-		GroupIDs   []string `json:"group_ids"`
+		TemplateID    string   `json:"template_id"`
+		DeviceIDs     []string `json:"device_ids"`
+		GroupIDs      []string `json:"group_ids"`
+		TargetTagExpr string   `json:"target_tag_expr"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.TemplateID == "" {
 		writeError(w, http.StatusBadRequest, "template_id is required")
+		return
+	}
+	if err := tagexpr.Validate(req.TargetTagExpr); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid target_tag_expr: "+err.Error())
 		return
 	}
 	tpl, err := s.repo.GetTemplate(r.Context(), req.TemplateID)
@@ -1913,6 +2018,17 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 		allDevs, _ := s.repo.ListDevices(r.Context(), claims.WorkspaceID)
 		for _, d := range allDevs {
 			if _, ok := groupSet[d.GroupID]; ok {
+				targetSet[d.ID] = struct{}{}
+			}
+		}
+	}
+	if strings.TrimSpace(req.TargetTagExpr) != "" {
+		allDevs, _ := s.repo.ListDevices(r.Context(), claims.WorkspaceID)
+		for _, d := range allDevs {
+			if !canAccessDeviceGroup(allowedGroups, d.GroupID) {
+				continue
+			}
+			if matched, mErr := tagexpr.Matches(req.TargetTagExpr, d.Tags); mErr == nil && matched {
 				targetSet[d.ID] = struct{}{}
 			}
 		}
@@ -2210,7 +2326,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		if _, exists := assetMap[item.MediaID]; exists {
 			return
 		}
-		if asset, err := s.repo.GetMediaAsset(r.Context(), item.MediaID); err == nil {
+		if asset, err := s.repo.GetMediaAsset(r.Context(), item.MediaID); err == nil && asset.ArchivedAt == "" {
 			assetMap[item.MediaID] = protocol.AssetSpec{
 				ID:           asset.ID,
 				Filename:     asset.Filename,
@@ -2222,6 +2338,8 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 				Tags:         asset.Tags,
 				HasAudio:     asset.HasAudio,
 				ChromaKey:    asset.ChromaKey,
+				ValidFrom:    asset.ValidFrom,
+				ExpiresAt:    asset.ExpiresAt,
 			}
 		}
 	}
@@ -2231,6 +2349,23 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 			if z.PlaylistID != "" && !plSeen[z.PlaylistID] {
 				plSeen[z.PlaylistID] = true
 				if pl, err := s.repo.GetPlaylist(r.Context(), z.PlaylistID); err == nil {
+					rawItems := pl.Items
+					if strings.TrimSpace(pl.SmartRule) != "" {
+						if resolved, rErr := resolveSmartPlaylistItems(r.Context(), s.repo, wsModel.ID, pl); rErr == nil {
+							rawItems = resolved
+						} else {
+							rawItems = []protocol.PlaylistItemSpec{}
+						}
+					}
+					effectiveItems := make([]protocol.PlaylistItemSpec, 0, len(rawItems))
+					for _, item := range rawItems {
+						if item.MediaID != "" {
+							if a, aErr := s.repo.GetMediaAsset(r.Context(), item.MediaID); aErr == nil && a.ArchivedAt != "" {
+								continue
+							}
+						}
+						effectiveItems = append(effectiveItems, item)
+					}
 					playlists = append(playlists, protocol.PlaylistSpec{
 						ID:                         pl.ID,
 						Name:                       pl.Name,
@@ -2238,9 +2373,9 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 						EpochAnchorMs:              pl.EpochAnchorMs,
 						DefaultTransition:          pl.DefaultTransition,
 						DefaultTransitionDirection: pl.DefaultTransitionDirection,
-						Items:                      pl.Items,
+						Items:                      effectiveItems,
 					})
-					for _, item := range pl.Items {
+					for _, item := range effectiveItems {
 						collectItemAssets(item)
 					}
 				}
@@ -2250,8 +2385,35 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if dev.TemplateID != "" {
-		if tpl, err := s.repo.GetTemplate(r.Context(), dev.TemplateID); err == nil {
+	outputs, _ := s.repo.ListDisplayOutputs(r.Context(), dev.ID)
+	displayOutputSpecs := make([]protocol.DisplayOutputSpec, 0, len(outputs))
+	outputQuery := strings.TrimSpace(r.URL.Query().Get("output"))
+	matchedOutputTemplateID := ""
+	for _, o := range outputs {
+		displayOutputSpecs = append(displayOutputSpecs, protocol.DisplayOutputSpec{
+			ID:          o.ID,
+			OutputPort:  o.OutputPort,
+			Name:        o.Name,
+			TemplateID:  o.TemplateID,
+			Resolution:  o.Resolution,
+			Orientation: o.Orientation,
+			XOffset:     o.XOffset,
+			YOffset:     o.YOffset,
+			Enabled:     o.Enabled,
+		})
+		if outputQuery != "" && o.Enabled && (strings.EqualFold(o.OutputPort, outputQuery) || o.ID == outputQuery) {
+			if o.TemplateID != "" {
+				matchedOutputTemplateID = o.TemplateID
+			}
+		}
+	}
+
+	activeTemplateID := dev.TemplateID
+	if matchedOutputTemplateID != "" {
+		activeTemplateID = matchedOutputTemplateID
+	}
+	if activeTemplateID != "" {
+		if tpl, err := s.repo.GetTemplate(r.Context(), activeTemplateID); err == nil {
 			tplSpec = protocol.TemplateSpec{
 				ID:     tpl.ID,
 				Name:   tpl.Name,
@@ -2265,7 +2427,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 
 	// Videowall tile orchestration: match device ID in workspace videowalls (grid or mixed orientation canvas)
 	var videowallTileSpec *protocol.VideowallTileSpec
-	if walls, vwErr := s.repo.ListVideowalls(r.Context(), wsModel.ID); vwErr == nil {
+	if walls, vwErr := s.repo.ListVideowalls(r.Context(), wsModel.ID); vwErr == nil && matchedOutputTemplateID == "" {
 		for _, wall := range walls {
 			wallForDevice := wall
 			if len(wall.Tiles) > 0 {
@@ -2390,6 +2552,22 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	for _, o := range outputs {
+		if !o.Enabled || o.TemplateID == "" || extraTplSeen[o.TemplateID] {
+			continue
+		}
+		if extraTpl, err := s.repo.GetTemplate(r.Context(), o.TemplateID); err == nil {
+			extraTplSeen[o.TemplateID] = true
+			extraTemplates = append(extraTemplates, protocol.TemplateSpec{
+				ID:     extraTpl.ID,
+				Name:   extraTpl.Name,
+				Width:  extraTpl.Width,
+				Height: extraTpl.Height,
+				Zones:  extraTpl.Zones,
+			})
+			collectTemplateAssets(extraTpl.Zones)
+		}
+	}
 
 	// Include active Phase 2 ZoneOverrides targeting this device
 	var zoneOverrides []protocol.ZoneOverrideSpec
@@ -2400,6 +2578,12 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 			}
 			if len(ov.TargetDeviceIDs) > 0 && !containsStr(ov.TargetDeviceIDs, dev.ID) {
 				continue
+			}
+			if strings.TrimSpace(ov.TargetTagExpr) != "" {
+				matched, mErr := tagexpr.Matches(ov.TargetTagExpr, dev.Tags)
+				if mErr != nil || !matched {
+					continue
+				}
 			}
 			zoneOverrides = append(zoneOverrides, protocol.ZoneOverrideSpec{
 				ID:             ov.ID,
@@ -2420,7 +2604,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 			collectPluginWidgetAssets(ov.URL)
 			if ov.MediaID != "" {
 				if _, exists := assetMap[ov.MediaID]; !exists {
-					if asset, err := s.repo.GetMediaAsset(r.Context(), ov.MediaID); err == nil {
+					if asset, err := s.repo.GetMediaAsset(r.Context(), ov.MediaID); err == nil && asset.ArchivedAt == "" {
 						assetMap[ov.MediaID] = protocol.AssetSpec{
 							ID:           asset.ID,
 							Filename:     asset.Filename,
@@ -2432,6 +2616,8 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 							Tags:         asset.Tags,
 							HasAudio:     asset.HasAudio,
 							ChromaKey:    asset.ChromaKey,
+							ValidFrom:    asset.ValidFrom,
+							ExpiresAt:    asset.ExpiresAt,
 						}
 					}
 				}
@@ -2583,7 +2769,8 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		VideowallTile:      videowallTileSpec,
 		WayfinderBuildings: wayfinderBuildings,
 		PurgedAssetHashes:  purgedAssetHashes,
-		HasLocation:       dev.Lat != nil && dev.Lng != nil,
+		HasLocation:        dev.Lat != nil && dev.Lng != nil,
+		DisplayOutputs:     displayOutputSpecs,
 	}
 
 	privBytes, err := wscrypto.DecodeBase64(wsModel.ServerPrivEd25519)

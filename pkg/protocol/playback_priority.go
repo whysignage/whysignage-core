@@ -49,6 +49,48 @@ func ResolveZonePlayback(nowUTC time.Time, zoneID string, overrides []ZoneOverri
 
 // ResolveZonePlaybackInLocation evaluates Priority 1..5 deterministically with an explicit display timezone location.
 func ResolveZonePlaybackInLocation(now time.Time, loc *time.Location, zoneID string, overrides []ZoneOverrideSpec, basePlaylist *PlaylistSpec) PlaybackDecision {
+	return ResolveZonePlaybackWithAssets(now, loc, zoneID, overrides, basePlaylist, nil)
+}
+
+// ParseAssetTimestampUTC parses an RFC3339 or ISO date/datetime string into UTC.
+func ParseAssetTimestampUTC(raw string) (time.Time, bool) {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return time.Time{}, false
+	}
+	for _, layout := range []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006-01-02T15:04:05Z",
+		"2006-01-02T15:04:05",
+		"2006-01-02T15:04",
+		"2006-01-02",
+	} {
+		if t, err := time.Parse(layout, v); err == nil {
+			return t.UTC(), true
+		}
+	}
+	return time.Time{}, false
+}
+
+// IsAssetValidAt reports whether an asset is within its native valid_from / expires_at window at nowUTC.
+func IsAssetValidAt(nowUTC time.Time, asset AssetSpec) bool {
+	if vf, ok := ParseAssetTimestampUTC(asset.ValidFrom); ok {
+		if nowUTC.Before(vf) {
+			return false
+		}
+	}
+	if exp, ok := ParseAssetTimestampUTC(asset.ExpiresAt); ok {
+		if !nowUTC.Before(exp) {
+			return false
+		}
+	}
+	return true
+}
+
+// ResolveZonePlaybackWithAssets evaluates Priority 1..5 deterministically while enforcing
+// native asset lifecycle windows (valid_from / expires_at) when assetsByID is non-nil.
+func ResolveZonePlaybackWithAssets(now time.Time, loc *time.Location, zoneID string, overrides []ZoneOverrideSpec, basePlaylist *PlaylistSpec, assetsByID map[string]AssetSpec) PlaybackDecision {
 	nowUTC := now.UTC()
 
 	// Collect matching active overrides for this zone (or "*" wildcard for emergency full-screen)
@@ -59,6 +101,11 @@ func ResolveZonePlaybackInLocation(now time.Time, loc *time.Location, zoneID str
 		}
 		if ov.ZoneID != zoneID && ov.ZoneID != "*" {
 			continue
+		}
+		if assetsByID != nil && ov.MediaID != "" {
+			if asset, ok := assetsByID[ov.MediaID]; ok && !IsAssetValidAt(nowUTC, asset) {
+				continue
+			}
 		}
 		if isOverrideActiveInLocation(nowUTC, loc, ov) {
 			matching = append(matching, ov)
@@ -87,9 +134,15 @@ func ResolveZonePlaybackInLocation(now time.Time, loc *time.Location, zoneID str
 	if basePlaylist != nil && len(basePlaylist.Items) > 0 {
 		activeItems := make([]PlaylistItemSpec, 0, len(basePlaylist.Items))
 		for _, it := range basePlaylist.Items {
-			if IsPlaylistItemActiveInLocation(nowUTC, loc, it) {
-				activeItems = append(activeItems, it)
+			if !IsPlaylistItemActiveInLocation(nowUTC, loc, it) {
+				continue
 			}
+			if assetsByID != nil && it.MediaID != "" {
+				if asset, ok := assetsByID[it.MediaID]; ok && !IsAssetValidAt(nowUTC, asset) {
+					continue
+				}
+			}
+			activeItems = append(activeItems, it)
 		}
 		if len(activeItems) > 0 {
 			sort.SliceStable(activeItems, func(i, j int) bool {

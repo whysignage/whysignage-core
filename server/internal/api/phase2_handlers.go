@@ -21,6 +21,7 @@ import (
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
 	"github.com/whysignage/whysignage-core/pkg/plugin"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
+	"github.com/whysignage/whysignage-core/pkg/tagexpr"
 	"github.com/whysignage/whysignage-core/server/internal/db"
 	"github.com/whysignage/whysignage-core/server/internal/notify"
 	"github.com/whysignage/whysignage-core/server/internal/pluginstore"
@@ -1197,6 +1198,11 @@ func (s *Server) handleCreateOverride(w http.ResponseWriter, r *http.Request) {
 	ov.ID = ""
 	ov.WorkspaceID = claims.WorkspaceID
 	ov.TimeMode = protocol.NormalizeTimeMode(ov.TimeMode)
+	ov.TargetTagExpr = strings.TrimSpace(ov.TargetTagExpr)
+	if err := tagexpr.Validate(ov.TargetTagExpr); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid target_tag_expr: "+err.Error())
+		return
+	}
 	if ov.Priority <= 0 {
 		ov.Priority = protocol.PriorityTimedSlot
 	}
@@ -1215,7 +1221,7 @@ func (s *Server) handleCreateOverride(w http.ResponseWriter, r *http.Request) {
 			DetailsJSON: fmt.Sprintf(`{"name":%q,"zone_id":%q}`, ov.Name, ov.ZoneID),
 		})
 	}
-	s.notifyOverrideDevices(r.Context(), claims.WorkspaceID, ov.TargetDeviceIDs, ov.ID)
+	s.notifyOverrideDevicesFiltered(r.Context(), claims.WorkspaceID, ov.TargetDeviceIDs, ov.TargetTagExpr, ov.ID)
 	s.hub.BroadcastWorkspace(claims.WorkspaceID, "override_updated", ov)
 	writeJSON(w, http.StatusCreated, ov)
 }
@@ -1240,11 +1246,16 @@ func (s *Server) handleUpdateOverride(w http.ResponseWriter, r *http.Request) {
 	ov.ID = id
 	ov.WorkspaceID = claims.WorkspaceID
 	ov.TimeMode = protocol.NormalizeTimeMode(ov.TimeMode)
+	ov.TargetTagExpr = strings.TrimSpace(ov.TargetTagExpr)
+	if err := tagexpr.Validate(ov.TargetTagExpr); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid target_tag_expr: "+err.Error())
+		return
+	}
 	if err := s.repo.SaveZoneOverride(r.Context(), &ov); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.notifyOverrideDevices(r.Context(), claims.WorkspaceID, ov.TargetDeviceIDs, ov.ID)
+	s.notifyOverrideDevicesFiltered(r.Context(), claims.WorkspaceID, ov.TargetDeviceIDs, ov.TargetTagExpr, ov.ID)
 	s.hub.BroadcastWorkspace(claims.WorkspaceID, "override_updated", ov)
 	writeJSON(w, http.StatusOK, ov)
 }

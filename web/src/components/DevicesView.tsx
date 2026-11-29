@@ -32,6 +32,7 @@ import type {
   Device,
   DeviceConfig,
   DeviceGroup,
+  DisplayOutput,
   EmergencyArrowDirection,
   EnrollmentTokenInfo,
   LiveFrameEvent,
@@ -224,6 +225,18 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
   const [deviceEventsOpenId, setDeviceEventsOpenId] = useState<string | null>(null);
   const [deviceEventsByDevice, setDeviceEventsByDevice] = useState<Record<string, AuditLog[]>>({});
   const [deviceEventsLoading, setDeviceEventsLoading] = useState<Record<string, boolean>>({});
+  const [tagPublishExpr, setTagPublishExpr] = useState('');
+  const [tagPublishTemplateId, setTagPublishTemplateId] = useState('');
+  const [tagPublishPreview, setTagPublishPreview] = useState<{ count?: number; error?: string } | null>(null);
+  const [tagsDraft, setTagsDraft] = useState('');
+  const [outputsByDevice, setOutputsByDevice] = useState<Record<string, DisplayOutput[]>>({});
+  const [outPortDraft, setOutPortDraft] = useState('HDMI-2');
+  const [outNameDraft, setOutNameDraft] = useState('');
+  const [outTplDraft, setOutTplDraft] = useState('');
+  const [outResDraft, setOutResDraft] = useState('1920x1080');
+  const [outOrientDraft, setOutOrientDraft] = useState<DisplayOutput['orientation']>('landscape');
+  const [outXDraft, setOutXDraft] = useState(1920);
+  const [outYDraft, setOutYDraft] = useState(0);
 
   useEffect(() => {
     if (workspace?.max_pending_devices) {
@@ -949,6 +962,82 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
           </div>
         )}
 
+        {activeDevices.length > 0 && (
+          <div className="mb-4 rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-slate-200 shrink-0">Pubblica per Tag:</span>
+              <input
+                aria-label="Espressione Tag Pubblicazione"
+                type="text"
+                value={tagPublishExpr}
+                onChange={(e) => {
+                  setTagPublishExpr(e.target.value);
+                  setTagPublishPreview(null);
+                }}
+                placeholder="es. location:milano && !zone:magazzino"
+                className="flex-1 min-w-[200px] rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white font-mono"
+              />
+              <select
+                aria-label="Template Pubblicazione per Tag"
+                value={tagPublishTemplateId}
+                onChange={(e) => setTagPublishTemplateId(e.target.value)}
+                className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-white"
+              >
+                <option value="">-- Seleziona Template --</option>
+                {templates.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const res = await api.previewTagExpr(tagPublishExpr, 'devices');
+                    setTagPublishPreview({ count: res.matched_count });
+                  } catch (err) {
+                    setTagPublishPreview({
+                      error: err instanceof Error ? err.message : 'Espressione non valida',
+                    });
+                  }
+                }}
+                className="rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 font-semibold text-white"
+              >
+                Anteprima Tag
+              </button>
+              <button
+                type="button"
+                disabled={!tagPublishTemplateId || !tagPublishExpr.trim()}
+                onClick={async () => {
+                  try {
+                    await api.publish({
+                      template_id: tagPublishTemplateId,
+                      device_ids: [],
+                      target_tag_expr: tagPublishExpr.trim(),
+                    });
+                    await onRefresh();
+                    onNotify('Template pubblicato sui display corrispondenti ai tag');
+                  } catch (err) {
+                    onNotify(err instanceof Error ? err.message : 'Pubblicazione fallita');
+                  }
+                }}
+                className="rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 px-3 py-1.5 font-semibold text-white"
+              >
+                Pubblica su Tag
+              </button>
+            </div>
+            {tagPublishPreview?.error && (
+              <div className="text-[11px] text-rose-300">{tagPublishPreview.error}</div>
+            )}
+            {typeof tagPublishPreview?.count === 'number' && !tagPublishPreview.error && (
+              <div className="text-[11px] text-emerald-300">
+                {tagPublishPreview.count} display corrispondenti all&apos;espressione
+              </div>
+            )}
+          </div>
+        )}
+
         {activeDevices.length === 0 ? (
           <p className="text-xs text-slate-400">Nessun dispositivo abbinato.</p>
         ) : (
@@ -1019,6 +1108,18 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                         <div className="text-xs text-slate-400 mt-1 ws-kpi-num">
                           {d.os_type} • {d.resolution} • {extractCityFromLocation(d.location_label, d.lat, d.lng)} • ID: <span className="font-mono text-slate-300">{d.id}</span>
                         </div>
+                        {d.tags && d.tags.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1 mt-1.5">
+                            {d.tags.map((tg) => (
+                              <span
+                                key={tg}
+                                className="rounded-full border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-mono text-indigo-200"
+                              >
+                                #{tg}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                         {telemetry && (
                           <div className="flex flex-wrap items-center gap-2 mt-1 text-[10px] font-mono text-slate-300">
                             <span className="inline-flex items-center gap-1">
@@ -1138,7 +1239,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                               setEditingCfgDeviceId(null);
                               return;
                             }
-                            const [loaded, pwr] = await Promise.all([
+                            const [loaded, pwr, loadedOutputs] = await Promise.all([
                               api.getDeviceConfig(d.id).catch(() => ({
                                 device_id: d.id,
                                 rotation_degrees: 0 as const,
@@ -1160,7 +1261,19 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                 default_input: 'HDMI1',
                                 enabled: false,
                               })),
+                              api.listDeviceOutputs
+                                ? api.listDeviceOutputs(d.id).catch(() => [] as DisplayOutput[])
+                                : Promise.resolve([] as DisplayOutput[]),
                             ]);
+                            setOutputsByDevice((prev) => ({ ...prev, [d.id]: loadedOutputs }));
+                            setTagsDraft((d.tags || []).join(', '));
+                            setOutPortDraft('HDMI-2');
+                            setOutNameDraft('');
+                            setOutTplDraft(d.template_id || '');
+                            setOutResDraft('1920x1080');
+                            setOutOrientDraft('landscape');
+                            setOutXDraft(1920);
+                            setOutYDraft(0);
                             setCfgDraft(loaded);
                             setPowerDraft({
                               on_hhmm: pwr.on_hhmm || '08:00',
@@ -1722,6 +1835,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                             })}
                           </div>
                           <button
+                            type="button"
                             onClick={async () => {
                               if (!clearDeviceKioskPassword && deviceKioskPasswordDraft.length > 0 && deviceKioskPasswordDraft.length < 4) {
                                 onNotify('La password Kiosk del display deve avere almeno 4 caratteri');
@@ -1754,6 +1868,17 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                     ? { kiosk_unlock_password: deviceKioskPasswordDraft }
                                     : {}),
                               });
+                              const parsedTags = tagsDraft
+                                .split(',')
+                                .map((t) => t.trim())
+                                .filter(Boolean);
+                              const prevTagsJoined = (d.tags || [])
+                                .map((t) => t.trim())
+                                .filter(Boolean)
+                                .join(',');
+                              if (parsedTags.join(',') !== prevTagsJoined) {
+                                await api.patchDevice(d.id, { tags: parsedTags });
+                              }
                               if ((d.ota_channel || 'stable') !== otaChannelDraft) {
                                 await api.updateDeviceLocation(d.id, { ota_channel: otaChannelDraft });
                               }
@@ -1768,6 +1893,148 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                           >
                             Salva Config
                           </button>
+                        </div>
+
+                        {/* v2.22 Device Tags & Multi-Output Display Routing */}
+                        <div className="pt-3 border-t border-slate-800 space-y-3 text-xs">
+                          <label className="block">
+                            <span className="text-slate-300 font-semibold">
+                              Tag Dispositivo (separati da virgola)
+                            </span>
+                            <input
+                              aria-label={`Tag dispositivo ${d.name || d.id}`}
+                              type="text"
+                              value={tagsDraft}
+                              onChange={(e) => setTagsDraft(e.target.value)}
+                              placeholder="es. location:milano, floor:1, promo"
+                              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white font-mono"
+                            />
+                          </label>
+
+                          <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3 space-y-2.5">
+                            <div className="font-semibold text-white">
+                              Uscite Multi-Schermo (HDMI / DisplayPort)
+                            </div>
+                            {(outputsByDevice[d.id] || []).length === 0 ? (
+                              <div className="text-slate-400">
+                                Nessuna uscita secondaria configurata: lo schermo usa il template principale.
+                              </div>
+                            ) : (
+                              <div className="space-y-1.5">
+                                {(outputsByDevice[d.id] || []).map((out) => {
+                                  const outTpl = templates.find((t) => t.id === out.template_id);
+                                  return (
+                                    <div
+                                      key={out.id}
+                                      className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-800 bg-slate-950 px-2.5 py-1.5"
+                                    >
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <span className="font-mono font-semibold text-sky-300">
+                                          {out.output_port}
+                                        </span>
+                                        {out.name && <span className="text-white">{out.name}</span>}
+                                        <span className="text-slate-400">
+                                          Template: {outTpl?.name || out.template_id || 'Principale'}
+                                        </span>
+                                        <span className="text-slate-500 font-mono">
+                                          {out.resolution || 'auto'} • {out.orientation} ({out.x_offset},{out.y_offset})
+                                        </span>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        aria-label={`Elimina uscita ${out.output_port}`}
+                                        onClick={async () => {
+                                          await api.deleteDeviceOutput(d.id, out.id);
+                                          const refreshed = await api.listDeviceOutputs(d.id);
+                                          setOutputsByDevice((prev) => ({ ...prev, [d.id]: refreshed }));
+                                          onNotify(`Uscita ${out.output_port} rimossa`);
+                                        }}
+                                        className="rounded border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 px-2 py-0.5 text-[11px] font-semibold text-rose-300"
+                                      >
+                                        Rimuovi
+                                      </button>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            <div className="grid grid-cols-1 sm:grid-cols-6 gap-2 pt-1">
+                              <input
+                                aria-label="Porta Uscita"
+                                type="text"
+                                value={outPortDraft}
+                                onChange={(e) => setOutPortDraft(e.target.value)}
+                                placeholder="HDMI-2"
+                                className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-white font-mono"
+                              />
+                              <input
+                                aria-label="Nome Uscita"
+                                type="text"
+                                value={outNameDraft}
+                                onChange={(e) => setOutNameDraft(e.target.value)}
+                                placeholder="Nome (es. Menu)"
+                                className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-white"
+                              />
+                              <select
+                                aria-label="Template Uscita"
+                                value={outTplDraft}
+                                onChange={(e) => setOutTplDraft(e.target.value)}
+                                className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-white"
+                              >
+                                <option value="">-- Template Uscita --</option>
+                                {templates.map((t) => (
+                                  <option key={t.id} value={t.id}>
+                                    {t.name}
+                                  </option>
+                                ))}
+                              </select>
+                              <input
+                                aria-label="Risoluzione Uscita"
+                                type="text"
+                                value={outResDraft}
+                                onChange={(e) => setOutResDraft(e.target.value)}
+                                placeholder="1920x1080"
+                                className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-white font-mono"
+                              />
+                              <select
+                                aria-label="Orientamento Uscita"
+                                value={outOrientDraft}
+                                onChange={(e) =>
+                                  setOutOrientDraft(e.target.value as DisplayOutput['orientation'])
+                                }
+                                className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-white"
+                              >
+                                <option value="landscape">Landscape</option>
+                                <option value="portrait">Portrait</option>
+                                <option value="landscape_inverted">Landscape 180°</option>
+                                <option value="portrait_inverted">Portrait 270°</option>
+                              </select>
+                              <button
+                                type="button"
+                                disabled={!outPortDraft.trim()}
+                                onClick={async () => {
+                                  await api.upsertDeviceOutput(d.id, {
+                                    output_port: outPortDraft.trim(),
+                                    name: outNameDraft.trim(),
+                                    template_id: outTplDraft,
+                                    resolution: outResDraft.trim(),
+                                    orientation: outOrientDraft,
+                                    x_offset: Number(outXDraft) || 0,
+                                    y_offset: Number(outYDraft) || 0,
+                                    enabled: true,
+                                  });
+                                  const refreshed = await api.listDeviceOutputs(d.id);
+                                  setOutputsByDevice((prev) => ({ ...prev, [d.id]: refreshed }));
+                                  setOutNameDraft('');
+                                  onNotify(`Uscita ${outPortDraft.trim()} salvata`);
+                                }}
+                                className="rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 px-2.5 py-1.5 font-semibold text-white"
+                              >
+                                Salva Uscita
+                              </button>
+                            </div>
+                          </div>
                         </div>
                       </div>
                     </div>

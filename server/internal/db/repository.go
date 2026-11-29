@@ -83,20 +83,26 @@ type Device struct {
 	LastScreenshotAt string   `json:"last_screenshot_at,omitempty"`
 	CreatedAt        string   `json:"created_at"`
 	AssignmentLocked bool     `json:"assignment_locked"`
+	Tags             []string `json:"tags"`
 }
 
 type MediaAsset struct {
-	ID          string                  `json:"id"`
-	WorkspaceID string                  `json:"workspace_id"`
-	Filename    string                  `json:"filename"`
-	MimeType    string                  `json:"mime_type"`
-	SizeBytes   int64                   `json:"size_bytes"`
-	DurationMs  int64                   `json:"duration_ms"`
-	SHA256Hash  string                  `json:"sha256_hash"`
-	Tags        []string                `json:"tags"`
-	ChromaKey   *protocol.ChromaKeySpec `json:"chroma_key,omitempty"`
-	HasAudio    bool                    `json:"has_audio"`
-	CreatedAt   string                  `json:"created_at"`
+	ID               string                  `json:"id"`
+	WorkspaceID      string                  `json:"workspace_id"`
+	Filename         string                  `json:"filename"`
+	MimeType         string                  `json:"mime_type"`
+	SizeBytes        int64                   `json:"size_bytes"`
+	DurationMs       int64                   `json:"duration_ms"`
+	SHA256Hash       string                  `json:"sha256_hash"`
+	Tags             []string                `json:"tags"`
+	ChromaKey        *protocol.ChromaKeySpec `json:"chroma_key,omitempty"`
+	HasAudio         bool                    `json:"has_audio"`
+	ValidFrom        string                  `json:"valid_from,omitempty"`
+	ExpiresAt        string                  `json:"expires_at,omitempty"`
+	AutoArchive      bool                    `json:"auto_archive"`
+	ArchivedAt       string                  `json:"archived_at,omitempty"`
+	ExpiryNotifiedAt string                  `json:"expiry_notified_at,omitempty"`
+	CreatedAt        string                  `json:"created_at"`
 }
 
 type Template struct {
@@ -119,6 +125,8 @@ type Playlist struct {
 	DefaultTransition          string                      `json:"default_transition"`
 	DefaultTransitionDirection string                      `json:"default_transition_direction"`
 	Items                      []protocol.PlaylistItemSpec `json:"items"`
+	SmartRule                  string                      `json:"smart_rule,omitempty"`
+	SmartSort                  string                      `json:"smart_sort,omitempty"`
 	CreatedAt                  string                      `json:"created_at"`
 	UpdatedAt                  string                      `json:"updated_at"`
 }
@@ -363,11 +371,12 @@ func scanDevice(scanner interface{ Scan(dest ...any) error }) (*Device, error) {
 	var d Device
 	var lat, lng sql.NullFloat64
 	var lockInt int
+	var tagsRaw string
 	err := scanner.Scan(
 		&d.ID, &d.WorkspaceID, &d.Name, &d.Hostname, &d.OSType, &d.Resolution, &d.AppVersion,
 		&d.PairingStatus, &d.PubEd25519, &d.PubX25519, &d.CodeCommitment, &d.CodeExpiresAt,
 		&d.SAS, &d.GroupID, &d.TemplateID, &d.Status, &d.LastHeartbeat, &d.TelemetryJSON,
-		&lat, &lng, &d.LocationLabel, &d.OTAChannel, &d.LastScreenshotAt, &d.CreatedAt, &lockInt,
+		&lat, &lng, &d.LocationLabel, &d.OTAChannel, &d.LastScreenshotAt, &d.CreatedAt, &lockInt, &tagsRaw,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -381,6 +390,13 @@ func scanDevice(scanner interface{ Scan(dest ...any) error }) (*Device, error) {
 		d.Lng = &v
 	}
 	d.AssignmentLocked = lockInt != 0
+	d.Tags = []string{}
+	if tagsRaw != "" {
+		var parsed []string
+		if json.Unmarshal([]byte(tagsRaw), &parsed) == nil && parsed != nil {
+			d.Tags = NormalizeMediaTags(parsed)
+		}
+	}
 	return &d, err
 }
 
@@ -388,7 +404,7 @@ const deviceSelectCols = `
 	id, workspace_id, name, hostname, os_type, resolution, app_version,
 	pairing_status, pub_ed25519, pub_x25519, code_commitment, COALESCE(code_expires_at, ''),
 	sas, COALESCE(group_id, ''), COALESCE(template_id, ''), status, COALESCE(last_heartbeat, ''), telemetry_json,
-	lat, lng, COALESCE(location_label, ''), COALESCE(NULLIF(ota_channel, ''), 'stable'), COALESCE(last_screenshot_at, ''), created_at, COALESCE(assignment_locked, 0)`
+	lat, lng, COALESCE(location_label, ''), COALESCE(NULLIF(ota_channel, ''), 'stable'), COALESCE(last_screenshot_at, ''), created_at, COALESCE(assignment_locked, 0), COALESCE(tags, '[]')`
 
 func (r *Repository) GetDevice(ctx context.Context, id string) (*Device, error) {
 	row := r.db.QueryRow(ctx, `SELECT `+deviceSelectCols+` FROM devices WHERE id = ?`, id)
@@ -665,16 +681,24 @@ func NormalizeMediaTags(tags []string) []string {
 	return out
 }
 
+const mediaSelectCols = `id, workspace_id, filename, mime_type, size_bytes, duration_ms, sha256_hash,
+	COALESCE(tags_json, '[]'), COALESCE(chroma_key_json, ''), COALESCE(has_audio, 0),
+	COALESCE(valid_from, ''), COALESCE(expires_at, ''), COALESCE(auto_archive, 0),
+	COALESCE(archived_at, ''), COALESCE(expiry_notified_at, ''), created_at`
+
 func scanMediaRow(scan func(dest ...any) error) (MediaAsset, error) {
 	var m MediaAsset
 	var tagsRaw string
 	var chromaRaw string
+	var autoArchiveInt int
 	if err := scan(
 		&m.ID, &m.WorkspaceID, &m.Filename, &m.MimeType, &m.SizeBytes,
-		&m.DurationMs, &m.SHA256Hash, &tagsRaw, &chromaRaw, &m.HasAudio, &m.CreatedAt,
+		&m.DurationMs, &m.SHA256Hash, &tagsRaw, &chromaRaw, &m.HasAudio,
+		&m.ValidFrom, &m.ExpiresAt, &autoArchiveInt, &m.ArchivedAt, &m.ExpiryNotifiedAt, &m.CreatedAt,
 	); err != nil {
 		return MediaAsset{}, err
 	}
+	m.AutoArchive = autoArchiveInt != 0
 	m.Tags = []string{}
 	if tagsRaw != "" {
 		var parsed []string
@@ -706,11 +730,15 @@ func (r *Repository) CreateMediaAsset(ctx context.Context, m *MediaAsset) error 
 			chromaRaw = string(b)
 		}
 	}
+	autoArchInt := 0
+	if m.AutoArchive {
+		autoArchInt = 1
+	}
 	_, err := r.db.Exec(ctx, `
-		INSERT INTO media_assets (id, workspace_id, filename, mime_type, size_bytes, duration_ms, sha256_hash, tags_json, chroma_key_json, has_audio, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT INTO media_assets (id, workspace_id, filename, mime_type, size_bytes, duration_ms, sha256_hash, tags_json, chroma_key_json, has_audio, valid_from, expires_at, auto_archive, archived_at, expiry_notified_at, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		m.ID, m.WorkspaceID, m.Filename, m.MimeType, m.SizeBytes, m.DurationMs, m.SHA256Hash,
-		string(tagsRaw), chromaRaw, m.HasAudio, m.CreatedAt,
+		string(tagsRaw), chromaRaw, m.HasAudio, m.ValidFrom, m.ExpiresAt, autoArchInt, m.ArchivedAt, m.ExpiryNotifiedAt, m.CreatedAt,
 	)
 	return err
 }
@@ -724,38 +752,23 @@ func (r *Repository) UpdateMediaAsset(ctx context.Context, m *MediaAsset) error 
 			chromaRaw = string(b)
 		}
 	}
+	autoArchInt := 0
+	if m.AutoArchive {
+		autoArchInt = 1
+	}
 	_, err := r.db.Exec(ctx, `
-		UPDATE media_assets SET tags_json = ?, duration_ms = ?, has_audio = ?, chroma_key_json = ? WHERE id = ?`,
-		string(tagsRaw), m.DurationMs, m.HasAudio, chromaRaw, m.ID,
+		UPDATE media_assets SET tags_json = ?, duration_ms = ?, has_audio = ?, chroma_key_json = ?, valid_from = ?, expires_at = ?, auto_archive = ?, archived_at = ?, expiry_notified_at = ? WHERE id = ?`,
+		string(tagsRaw), m.DurationMs, m.HasAudio, chromaRaw, m.ValidFrom, m.ExpiresAt, autoArchInt, m.ArchivedAt, m.ExpiryNotifiedAt, m.ID,
 	)
 	return err
 }
 
 func (r *Repository) ListMediaAssets(ctx context.Context, workspaceID string) ([]MediaAsset, error) {
-	rows, err := r.db.Query(ctx, `
-		SELECT id, workspace_id, filename, mime_type, size_bytes, duration_ms, sha256_hash,
-		       COALESCE(tags_json, '[]'), COALESCE(chroma_key_json, ''), COALESCE(has_audio, 0), created_at
-		FROM media_assets WHERE workspace_id = ? ORDER BY created_at DESC`, workspaceID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []MediaAsset
-	for rows.Next() {
-		m, err := scanMediaRow(rows.Scan)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, m)
-	}
-	return out, rows.Err()
+	return r.ListMediaAssetsWithOptions(ctx, workspaceID, false)
 }
 
 func (r *Repository) GetMediaAsset(ctx context.Context, id string) (*MediaAsset, error) {
-	row := r.db.QueryRow(ctx, `
-		SELECT id, workspace_id, filename, mime_type, size_bytes, duration_ms, sha256_hash,
-		       COALESCE(tags_json, '[]'), COALESCE(chroma_key_json, ''), COALESCE(has_audio, 0), created_at
-		FROM media_assets WHERE id = ?`, id)
+	row := r.db.QueryRow(ctx, `SELECT `+mediaSelectCols+` FROM media_assets WHERE id = ?`, id)
 	m, err := scanMediaRow(row.Scan)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -774,7 +787,7 @@ func (r *Repository) DeleteMediaAsset(ctx context.Context, id string) error {
 func (r *Repository) CountMediaAssetsBySHA256(ctx context.Context, sha256Hash string) (int, error) {
 	var n int
 	norm := strings.ToLower(strings.TrimSpace(sha256Hash))
-	err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM media_assets WHERE LOWER(sha256_hash) = ?`, norm).Scan(&n)
+	err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM media_assets WHERE LOWER(sha256_hash) = ? AND COALESCE(archived_at, '') = ''`, norm).Scan(&n)
 	return n, err
 }
 
@@ -907,20 +920,22 @@ func (r *Repository) SavePlaylist(ctx context.Context, p *Playlist) error {
 	if p.DefaultTransitionDirection == "" {
 		p.DefaultTransitionDirection = "left"
 	}
+	p.SmartRule = strings.TrimSpace(p.SmartRule)
+	p.SmartSort = strings.TrimSpace(p.SmartSort)
 	if p.ID == "" {
 		p.ID = "pl-" + uuid.NewString()[:8]
 		p.CreatedAt = now
 		p.UpdatedAt = now
 		_, err = r.db.Exec(ctx, `
-			INSERT INTO playlists (id, workspace_id, name, sync_enabled, epoch_anchor_ms, default_transition, default_transition_direction, items_json, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			p.ID, p.WorkspaceID, p.Name, p.SyncEnabled, p.EpochAnchorMs, p.DefaultTransition, p.DefaultTransitionDirection, string(itemsRaw), p.CreatedAt, p.UpdatedAt)
+			INSERT INTO playlists (id, workspace_id, name, sync_enabled, epoch_anchor_ms, default_transition, default_transition_direction, items_json, smart_rule, smart_sort, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			p.ID, p.WorkspaceID, p.Name, p.SyncEnabled, p.EpochAnchorMs, p.DefaultTransition, p.DefaultTransitionDirection, string(itemsRaw), p.SmartRule, p.SmartSort, p.CreatedAt, p.UpdatedAt)
 		return err
 	}
 	p.UpdatedAt = now
 	_, err = r.db.Exec(ctx, `
-		UPDATE playlists SET name = ?, sync_enabled = ?, epoch_anchor_ms = ?, default_transition = ?, default_transition_direction = ?, items_json = ?, updated_at = ? WHERE id = ?`,
-		p.Name, p.SyncEnabled, p.EpochAnchorMs, p.DefaultTransition, p.DefaultTransitionDirection, string(itemsRaw), p.UpdatedAt, p.ID)
+		UPDATE playlists SET name = ?, sync_enabled = ?, epoch_anchor_ms = ?, default_transition = ?, default_transition_direction = ?, items_json = ?, smart_rule = ?, smart_sort = ?, updated_at = ? WHERE id = ?`,
+		p.Name, p.SyncEnabled, p.EpochAnchorMs, p.DefaultTransition, p.DefaultTransitionDirection, string(itemsRaw), p.SmartRule, p.SmartSort, p.UpdatedAt, p.ID)
 	return err
 }
 
@@ -929,11 +944,11 @@ func (r *Repository) GetPlaylist(ctx context.Context, id string) (*Playlist, err
 		SELECT id, workspace_id, name, sync_enabled, epoch_anchor_ms,
 		       COALESCE(NULLIF(default_transition, ''), 'fade'),
 		       COALESCE(NULLIF(default_transition_direction, ''), 'left'),
-		       items_json, created_at, updated_at
+		       items_json, COALESCE(smart_rule, ''), COALESCE(smart_sort, ''), created_at, updated_at
 		FROM playlists WHERE id = ?`, id)
 	var p Playlist
 	var itemsRaw string
-	err := row.Scan(&p.ID, &p.WorkspaceID, &p.Name, &p.SyncEnabled, &p.EpochAnchorMs, &p.DefaultTransition, &p.DefaultTransitionDirection, &itemsRaw, &p.CreatedAt, &p.UpdatedAt)
+	err := row.Scan(&p.ID, &p.WorkspaceID, &p.Name, &p.SyncEnabled, &p.EpochAnchorMs, &p.DefaultTransition, &p.DefaultTransitionDirection, &itemsRaw, &p.SmartRule, &p.SmartSort, &p.CreatedAt, &p.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -951,7 +966,7 @@ func (r *Repository) ListPlaylists(ctx context.Context, workspaceID string) ([]P
 		SELECT id, workspace_id, name, sync_enabled, epoch_anchor_ms,
 		       COALESCE(NULLIF(default_transition, ''), 'fade'),
 		       COALESCE(NULLIF(default_transition_direction, ''), 'left'),
-		       items_json, created_at, updated_at
+		       items_json, COALESCE(smart_rule, ''), COALESCE(smart_sort, ''), created_at, updated_at
 		FROM playlists WHERE workspace_id = ? ORDER BY updated_at DESC`, workspaceID)
 	if err != nil {
 		return nil, err
@@ -961,7 +976,7 @@ func (r *Repository) ListPlaylists(ctx context.Context, workspaceID string) ([]P
 	for rows.Next() {
 		var p Playlist
 		var itemsRaw string
-		if err := rows.Scan(&p.ID, &p.WorkspaceID, &p.Name, &p.SyncEnabled, &p.EpochAnchorMs, &p.DefaultTransition, &p.DefaultTransitionDirection, &itemsRaw, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.WorkspaceID, &p.Name, &p.SyncEnabled, &p.EpochAnchorMs, &p.DefaultTransition, &p.DefaultTransitionDirection, &itemsRaw, &p.SmartRule, &p.SmartSort, &p.CreatedAt, &p.UpdatedAt); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(itemsRaw), &p.Items); err != nil {

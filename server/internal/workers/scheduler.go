@@ -98,6 +98,7 @@ func (s *Scheduler) Start(ctx context.Context) {
 				s.SyncIntegrationsAll(ctx)
 				s.SyncTriggerFeedsAll(ctx)
 				s.CheckOfflineDevicesAll(ctx)
+				s.ProcessMediaLifecycleAll(ctx)
 			}
 		}
 	}()
@@ -682,6 +683,76 @@ func (s *Scheduler) CheckOfflineDevicesAll(ctx context.Context) int {
 		}
 	}
 	return alerted
+}
+
+// ProcessMediaLifecycleAll auto-archives expired media with auto_archive=true and emits
+// media_expiring notifications up to 24h before expires_at.
+func (s *Scheduler) ProcessMediaLifecycleAll(ctx context.Context) (archived int, alerted int) {
+	tenants, err := s.repo.ListTenantWorkspaces(ctx)
+	if err != nil {
+		return 0, 0
+	}
+	now := time.Now().UTC()
+	nowStr := now.Format(time.RFC3339)
+
+	for _, t := range tenants {
+		assets, err := s.repo.ListMediaAssets(ctx, t.ID)
+		if err != nil {
+			continue
+		}
+		workspaceArchived := false
+		for _, m := range assets {
+			if m.ExpiresAt == "" {
+				continue
+			}
+			exp, ok := protocol.ParseAssetTimestampUTC(m.ExpiresAt)
+			if !ok {
+				continue
+			}
+			if !now.Before(exp) {
+				if m.AutoArchive {
+					if err := s.repo.ArchiveMediaAsset(ctx, m.ID, nowStr); err == nil {
+						if cnt, cErr := s.repo.CountMediaAssetsBySHA256(ctx, m.SHA256Hash); cErr == nil && cnt == 0 {
+							_ = s.repo.RecordPurgedMediaHash(ctx, t.ID, m.SHA256Hash, m.ID)
+						}
+						workspaceArchived = true
+						archived++
+						payload := map[string]any{
+							"media_id":    m.ID,
+							"filename":    m.Filename,
+							"expires_at":  m.ExpiresAt,
+							"archived_at": nowStr,
+						}
+						if s.hub != nil {
+							s.hub.BroadcastWorkspace(t.ID, "media_archived", payload)
+						}
+						s.dispatchWorkspaceWebhooks(ctx, t.ID, "media_archived", payload)
+					}
+				}
+				continue
+			}
+
+			if exp.Sub(now) <= 24*time.Hour && m.ExpiryNotifiedAt == "" {
+				if err := s.repo.MarkMediaExpiryNotified(ctx, m.ID, nowStr); err == nil {
+					alerted++
+					payload := map[string]any{
+						"media_id":     m.ID,
+						"filename":     m.Filename,
+						"expires_at":   m.ExpiresAt,
+						"auto_archive": m.AutoArchive,
+					}
+					if s.hub != nil {
+						s.hub.BroadcastWorkspace(t.ID, "media_expiring", payload)
+					}
+					s.dispatchWorkspaceWebhooks(ctx, t.ID, "media_expiring", payload)
+				}
+			}
+		}
+		if workspaceArchived {
+			s.notifyDevices(ctx, t.ID, nil, map[string]string{"reason": "media_archived"})
+		}
+	}
+	return archived, alerted
 }
 
 func (s *Scheduler) dispatchWorkspaceWebhooks(ctx context.Context, workspaceID, event string, payload map[string]any) {

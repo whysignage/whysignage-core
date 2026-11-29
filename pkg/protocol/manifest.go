@@ -34,6 +34,20 @@ type Manifest struct {
 	AllowedActions     []string                 `json:"allowed_actions,omitempty"`
 	PurgedAssetHashes  []string                 `json:"purged_asset_hashes,omitempty"`
 	HasLocation        bool                     `json:"has_location,omitempty"`
+	DisplayOutputs     []DisplayOutputSpec      `json:"display_outputs,omitempty"`
+}
+
+// DisplayOutputSpec describes an independent physical output (e.g. HDMI-1, HDMI-2) on a multi-output player.
+type DisplayOutputSpec struct {
+	ID          string `json:"id"`
+	OutputPort  string `json:"output_port"`
+	Name        string `json:"name,omitempty"`
+	TemplateID  string `json:"template_id,omitempty"`
+	Resolution  string `json:"resolution,omitempty"`
+	Orientation string `json:"orientation,omitempty"`
+	XOffset     int    `json:"x_offset,omitempty"`
+	YOffset     int    `json:"y_offset,omitempty"`
+	Enabled     bool   `json:"enabled"`
 }
 
 // VideowallTileSpec assigns a synchronized bezel-compensated tile crop to a device.
@@ -266,6 +280,8 @@ type AssetSpec struct {
 	Tags         []string       `json:"tags,omitempty"`
 	HasAudio     bool           `json:"has_audio,omitempty"`
 	ChromaKey    *ChromaKeySpec `json:"chroma_key,omitempty"`
+	ValidFrom    string         `json:"valid_from,omitempty"`
+	ExpiresAt    string         `json:"expires_at,omitempty"`
 }
 
 // SignedManifestEnvelope wraps canonical manifest JSON bytes with an Ed25519 signature.
