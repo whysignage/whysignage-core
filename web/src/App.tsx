@@ -53,6 +53,7 @@ import type {
   DataBoundSourceRecord,
   Device,
   DeviceGroup,
+  DeviceLogEntry,
   EnrollmentTokenInfo,
   FleetMapFeature,
   InstalledPlugin,
@@ -132,6 +133,8 @@ const AppInner: React.FC = () => {
   const [allPermissions, setAllPermissions] = useState<string[]>([]);
   const [liveScreenshots, setLiveScreenshots] = useState<Record<string, ScreenshotUpdateEvent>>({});
   const [liveFrames, setLiveFrames] = useState<Record<string, LiveFrameEvent>>({});
+  const [liveDeviceLogs, setLiveDeviceLogs] = useState<Record<string, DeviceLogEntry[]>>({});
+  const [transcodeRevision, setTranscodeRevision] = useState(0);
 
   const [tab, setTab] = useState<Tab>('easy');
   const initializedTabRef = useRef(false);
@@ -166,9 +169,9 @@ const AppInner: React.FC = () => {
     if (!initializedTabRef.current) {
       initializedTabRef.current = true;
       const hasPaired = devs.some((d) => d.pairing_status === 'approved');
-      setTab(hasPaired ? (ws.ui_mode === 'easy' ? 'easy' : 'overview') : 'devices');
+      setTab(hasPaired ? ((currentUser?.ui_mode || ws.ui_mode) === 'easy' ? 'easy' : 'overview') : 'devices');
     } else {
-      setTab((prev) => (ws.ui_mode === 'easy' && prev === 'overview' ? 'easy' : prev));
+      setTab((prev) => ((currentUser?.ui_mode || ws.ui_mode) === 'easy' && prev === 'overview' ? 'easy' : prev));
     }
 
     // Fetch Phase 2 endpoints resiliently according to user RBAC permissions
@@ -290,6 +293,26 @@ const AppInner: React.FC = () => {
           }));
           return;
         }
+        if (msg.type === 'device_log' && msg.payload?.device_id) {
+          const devId = String(msg.payload.device_id);
+          const entry: DeviceLogEntry = {
+            device_id: devId,
+            timestamp: String(msg.payload.timestamp || new Date().toISOString()),
+            level: String(msg.payload.level || 'info'),
+            source: String(msg.payload.source || 'player'),
+            message: String(msg.payload.message || ''),
+          };
+          setLiveDeviceLogs((prev) => ({
+            ...prev,
+            [devId]: [...(prev[devId] || []).slice(-199), entry],
+          }));
+          return;
+        }
+        if (msg.type === 'transcode_updated') {
+          setTranscodeRevision((r) => r + 1);
+          refreshAll().catch(() => {});
+          return;
+        }
         if (msg.type === 'device_location_result') {
           notify(String(msg.payload?.message || 'Rilevamento posizione non aggiornato'));
           return;
@@ -325,11 +348,19 @@ const AppInner: React.FC = () => {
     return () => ws.close();
   }, [authenticated, workspace?.id, notify, refreshAll]);
 
+  const effectiveUIMode = currentUser?.ui_mode || workspace?.ui_mode || 'pro';
+
   const toggleUIMode = async () => {
-    if (!workspace) return;
-    const nextMode = workspace.ui_mode === 'easy' ? 'pro' : 'easy';
-    const updated = await api.updateWorkspace({ ui_mode: nextMode });
-    setWorkspace(updated);
+    const nextMode = effectiveUIMode === 'easy' ? 'pro' : 'easy';
+    try {
+      const res = await api.updateAuthMe({ ui_mode: nextMode });
+      setCurrentUser(res.user);
+    } catch {
+      if (workspace) {
+        const updated = await api.updateWorkspace({ ui_mode: nextMode });
+        setWorkspace(updated);
+      }
+    }
     setTab(nextMode === 'easy' ? 'easy' : 'overview');
   };
 
@@ -364,7 +395,7 @@ const AppInner: React.FC = () => {
   const canStream = can('devices.stream');
   const canShell = can('devices.shell');
 
-  const isEasy = workspace?.ui_mode === 'easy';
+  const isEasy = effectiveUIMode === 'easy';
 
   type NavItem = { id: Tab; label: string; icon: React.ReactNode };
   const navGroups: Array<{ group: string; items: NavItem[] }> = isEasy
@@ -599,12 +630,14 @@ const AppInner: React.FC = () => {
               devices={devices}
               groups={groups}
               templates={templates}
+              playlists={playlists}
               tokens={tokens}
               canPreview={canPreview}
               canStream={canStream}
               canShell={canShell}
               liveScreenshots={liveScreenshots}
               liveFrames={liveFrames}
+              liveLogsByDevice={liveDeviceLogs}
               onRefresh={refreshAll}
               onNotify={notify}
             />
@@ -663,12 +696,14 @@ const AppInner: React.FC = () => {
               media={media}
               playlists={playlists}
               templates={templates}
+              transcodeRevision={transcodeRevision}
               onRefresh={refreshAll}
               onNotify={notify}
             />
           )}
           {tab === 'governance' && (
             <GovernanceView
+              workspace={workspace}
               roles={roles}
               allPermissions={allPermissions}
               groups={groups}

@@ -1,11 +1,17 @@
 package dooh
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // VASTCreative describes a parsed linear creative extracted from a VAST 2.0/3.0/4.x XML document.
@@ -51,7 +57,98 @@ type vastRoot struct {
 				} `xml:"Creative"`
 			} `xml:"Creatives"`
 		} `xml:"InLine"`
+		Wrapper *struct {
+			AdSystem     string   `xml:"AdSystem"`
+			VASTAdTagURI string   `xml:"VASTAdTagURI"`
+			Impressions  []string `xml:"Impression"`
+		} `xml:"Wrapper"`
 	} `xml:"Ad"`
+}
+
+// FetchAndParseVAST retrieves a VAST tag URL and recursively follows <Wrapper><VASTAdTagURI> redirects
+// up to maxDepth hops, accumulating parent wrapper Impression URLs onto the final creative.
+func FetchAndParseVAST(ctx context.Context, client *http.Client, rawURL string, maxDepth int) (*VASTCreative, error) {
+	if client == nil {
+		client = &http.Client{Timeout: 5 * time.Second}
+	}
+	if maxDepth <= 0 {
+		maxDepth = 3
+	}
+	curURL := strings.TrimSpace(rawURL)
+	var accumImps []string
+	for depth := 0; depth <= maxDepth; depth++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, curURL, nil)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		_ = resp.Body.Close()
+		if readErr != nil {
+			return nil, readErr
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, fmt.Errorf("vast HTTP %d", resp.StatusCode)
+		}
+		cr, pErr := ParseVASTCreative(body)
+		if pErr == nil {
+			if len(accumImps) > 0 {
+				cr.ImpressionURLs = append(accumImps, cr.ImpressionURLs...)
+			}
+			return cr, nil
+		}
+		// Inspect wrapper tag
+		var doc vastRoot
+		if xml.Unmarshal(body, &doc) != nil {
+			return nil, pErr
+		}
+		nextURL := ""
+		for _, ad := range doc.Ads {
+			if ad.Wrapper != nil && strings.TrimSpace(ad.Wrapper.VASTAdTagURI) != "" {
+				nextURL = strings.TrimSpace(ad.Wrapper.VASTAdTagURI)
+				for _, imp := range ad.Wrapper.Impressions {
+					if u := strings.TrimSpace(imp); u != "" {
+						accumImps = append(accumImps, u)
+					}
+				}
+				break
+			}
+		}
+		if nextURL == "" {
+			return nil, pErr
+		}
+		curURL = nextURL
+	}
+	return nil, errors.New("exceeded VAST wrapper redirect depth")
+}
+
+// ValidateCreativeBytes verifies downloaded DOOH creative bytes match supported safe video/image signatures.
+func ValidateCreativeBytes(data []byte, declaredMime string) (string, error) {
+	if len(data) < 12 {
+		return "", errors.New("downloaded creative payload too small or empty")
+	}
+	low := strings.ToLower(strings.TrimSpace(declaredMime))
+	switch {
+	case len(data) >= 8 && bytes.Equal(data[4:8], []byte("ftyp")):
+		return "video/mp4", nil
+	case len(data) >= 4 && data[0] == 0x1A && data[1] == 0x45 && data[2] == 0xDF && data[3] == 0xA3:
+		return "video/webm", nil
+	case bytes.HasPrefix(data, []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}):
+		return "image/png", nil
+	case len(data) >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF:
+		return "image/jpeg", nil
+	case bytes.HasPrefix(data, []byte("GIF87a")) || bytes.HasPrefix(data, []byte("GIF89a")):
+		return "image/gif", nil
+	case bytes.HasPrefix(data, []byte("RIFF")) && len(data) >= 12 && bytes.Equal(data[8:12], []byte("WEBP")):
+		return "image/webp", nil
+	}
+	if strings.HasPrefix(low, "video/") || strings.HasPrefix(low, "image/") {
+		return "", fmt.Errorf("downloaded creative magic bytes do not match declared media type %q", declaredMime)
+	}
+	return "", fmt.Errorf("unsupported creative mime type %q", declaredMime)
 }
 
 // ParseVASTCreative extracts the best progressive video or image media asset from a VAST response.

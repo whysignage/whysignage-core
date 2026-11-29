@@ -1,8 +1,10 @@
 package workers
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,6 +26,58 @@ import (
 type TranscodeExecFunc func(ctx context.Context, inputPath, targetProfile, outputPath string) (outputMime string, err error)
 
 var errTranscoderUnavailable = errors.New("transcoder binary not installed")
+
+type probedVideoMeta struct {
+	Width      int
+	Height     int
+	Codec      string
+	DurationMs int64
+}
+
+func probeVideoFFprobe(ctx context.Context, path string) (probedVideoMeta, bool) {
+	ffprobeBin, err := exec.LookPath("ffprobe")
+	if err != nil {
+		return probedVideoMeta{}, false
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(
+		probeCtx,
+		ffprobeBin,
+		"-v", "error",
+		"-select_streams", "v:0",
+		"-show_entries", "format=duration:stream=width,height,codec_name",
+		"-of", "json",
+		path,
+	)
+	out, err := cmd.Output()
+	if err != nil {
+		return probedVideoMeta{}, false
+	}
+	var parsed struct {
+		Streams []struct {
+			Width     int    `json:"width"`
+			Height    int    `json:"height"`
+			CodecName string `json:"codec_name"`
+		} `json:"streams"`
+		Format struct {
+			Duration string `json:"duration"`
+		} `json:"format"`
+	}
+	if json.Unmarshal(out, &parsed) != nil {
+		return probedVideoMeta{}, false
+	}
+	var meta probedVideoMeta
+	if len(parsed.Streams) > 0 {
+		meta.Width = parsed.Streams[0].Width
+		meta.Height = parsed.Streams[0].Height
+		meta.Codec = strings.ToLower(strings.TrimSpace(parsed.Streams[0].CodecName))
+	}
+	if sec, pErr := strconv.ParseFloat(strings.TrimSpace(parsed.Format.Duration), 64); pErr == nil && sec > 0 {
+		meta.DurationMs = int64(sec*1000.0 + 0.5)
+	}
+	return meta, meta.Width > 0 && meta.Height > 0
+}
 
 // SetTranscoder overrides the external FFmpeg/LibreOffice conversion command (useful for tests).
 func (s *Scheduler) SetTranscoder(fn TranscodeExecFunc) {
@@ -56,7 +111,7 @@ func (s *Scheduler) ProcessTranscodeJobs(ctx context.Context) int {
 	return processed
 }
 
-// RunTranscodeJob executes a single queued transcode job end-to-end and attaches the output CAS variant to MediaAsset.
+// RunTranscodeJob atomically claims and executes a single queued transcode job, updating CAS variants and progress.
 func RunTranscodeJob(
 	ctx context.Context,
 	repo *db.Repository,
@@ -68,9 +123,14 @@ func RunTranscodeJob(
 	if cas == nil {
 		return errors.New("CAS store not configured")
 	}
-	if execFn == nil {
-		execFn = defaultTranscodeExec
+	claimed, cErr := repo.ClaimTranscodeJob(ctx, jobID)
+	if cErr != nil {
+		return cErr
 	}
+	if !claimed {
+		return nil
+	}
+
 	job, err := repo.GetTranscodeJob(ctx, jobID)
 	if err != nil {
 		return err
@@ -83,10 +143,6 @@ func RunTranscodeJob(
 		return err
 	}
 
-	job.Status = "running"
-	job.ProgressPct = 15
-	job.ErrorLog = ""
-	_ = repo.UpdateTranscodeJob(ctx, job)
 	if hub != nil {
 		hub.BroadcastWorkspace(job.WorkspaceID, "transcode_updated", job)
 	}
@@ -126,15 +182,62 @@ func RunTranscodeJob(
 		return copyErr
 	}
 
+	inMeta, hasProbe := probeVideoFFprobe(ctx, inPath)
+	if execFn == nil && job.TargetProfile == "1080p_h264" && hasProbe &&
+		inMeta.Codec == "h264" && inMeta.Width <= 1920 && inMeta.Height <= 1080 &&
+		strings.EqualFold(asset.MimeType, "video/mp4") {
+		variant := db.MediaVariant{
+			Profile:    "1080p_h264",
+			Codec:      inMeta.Codec,
+			Resolution: fmt.Sprintf("%dx%d", inMeta.Width, inMeta.Height),
+			MimeType:   asset.MimeType,
+			SHA256Hash: asset.SHA256Hash,
+			SizeBytes:  asset.SizeBytes,
+		}
+		attachMediaVariant(ctx, repo, asset, variant)
+		job.Status = "completed"
+		job.ProgressPct = 100
+		job.OutputSHA256 = asset.SHA256Hash
+		job.OutputMime = asset.MimeType
+		job.OutputSizeBytes = asset.SizeBytes
+		job.ErrorLog = ""
+		_ = repo.UpdateTranscodeJob(ctx, job)
+		if hub != nil {
+			hub.BroadcastWorkspace(job.WorkspaceID, "transcode_updated", job)
+		}
+		return nil
+	}
+
 	outExt := ".mp4"
 	if job.TargetProfile == "office_pdf" {
 		outExt = ".pdf"
 	}
 	outPath := filepath.Join(tmpDir, "output"+outExt)
-	job.ProgressPct = 40
-	_ = repo.UpdateTranscodeJob(ctx, job)
 
-	outMime, runErr := execFn(ctx, inPath, job.TargetProfile, outPath)
+	reportProgress := func(pct int) {
+		if pct <= job.ProgressPct || pct >= 100 {
+			return
+		}
+		job.ProgressPct = pct
+		_ = repo.UpdateTranscodeJob(ctx, job)
+		if hub != nil {
+			hub.BroadcastWorkspace(job.WorkspaceID, "transcode_updated", job)
+		}
+	}
+
+	var outMime string
+	var runErr error
+	if execFn != nil {
+		reportProgress(35)
+		outMime, runErr = execFn(ctx, inPath, job.TargetProfile, outPath)
+	} else {
+		totalMs := inMeta.DurationMs
+		if totalMs <= 0 {
+			totalMs = asset.DurationMs
+		}
+		outMime, runErr = defaultTranscodeExecWithProgress(ctx, inPath, job.TargetProfile, outPath, totalMs, reportProgress)
+	}
+
 	if runErr != nil {
 		if errors.Is(runErr, errTranscoderUnavailable) {
 			job.Status = "skipped"
@@ -175,6 +278,15 @@ func RunTranscodeJob(
 	}
 
 	codec, res := profileCodecAndRes(job.TargetProfile)
+	if job.TargetProfile != "office_pdf" {
+		if outMeta, ok := probeVideoFFprobe(ctx, outPath); ok {
+			if outMeta.Codec != "" {
+				codec = outMeta.Codec
+			}
+			res = fmt.Sprintf("%dx%d", outMeta.Width, outMeta.Height)
+		}
+	}
+
 	variant := db.MediaVariant{
 		Profile:    job.TargetProfile,
 		Codec:      codec,
@@ -183,21 +295,7 @@ func RunTranscodeJob(
 		SHA256Hash: blobMeta.SHA256,
 		SizeBytes:  blobMeta.SizeBytes,
 	}
-
-	updated := make([]db.MediaVariant, 0, len(asset.Variants)+1)
-	replaced := false
-	for _, v := range asset.Variants {
-		if v.Profile == variant.Profile {
-			updated = append(updated, variant)
-			replaced = true
-		} else {
-			updated = append(updated, v)
-		}
-	}
-	if !replaced {
-		updated = append(updated, variant)
-	}
-	if err := repo.UpdateMediaVariants(ctx, asset.ID, updated); err != nil {
+	if err := attachMediaVariant(ctx, repo, asset, variant); err != nil {
 		job.Status = "failed"
 		job.ErrorLog = err.Error()
 		_ = repo.UpdateTranscodeJob(ctx, job)
@@ -217,6 +315,23 @@ func RunTranscodeJob(
 	return nil
 }
 
+func attachMediaVariant(ctx context.Context, repo *db.Repository, asset *db.MediaAsset, variant db.MediaVariant) error {
+	updated := make([]db.MediaVariant, 0, len(asset.Variants)+1)
+	replaced := false
+	for _, v := range asset.Variants {
+		if v.Profile == variant.Profile {
+			updated = append(updated, variant)
+			replaced = true
+		} else {
+			updated = append(updated, v)
+		}
+	}
+	if !replaced {
+		updated = append(updated, variant)
+	}
+	return repo.UpdateMediaVariants(ctx, asset.ID, updated)
+}
+
 func profileCodecAndRes(profile string) (string, string) {
 	switch profile {
 	case "4k_h265":
@@ -231,6 +346,15 @@ func profileCodecAndRes(profile string) (string, string) {
 }
 
 func defaultTranscodeExec(ctx context.Context, inputPath, profile, outputPath string) (string, error) {
+	return defaultTranscodeExecWithProgress(ctx, inputPath, profile, outputPath, 0, nil)
+}
+
+func defaultTranscodeExecWithProgress(
+	ctx context.Context,
+	inputPath, profile, outputPath string,
+	durationMs int64,
+	onProgress func(int),
+) (string, error) {
 	runCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 
@@ -240,7 +364,7 @@ func defaultTranscodeExec(ctx context.Context, inputPath, profile, outputPath st
 		if err != nil {
 			return "", fmt.Errorf("%w: ffmpeg binary not found in PATH", errTranscoderUnavailable)
 		}
-		args := []string{"-y", "-i", inputPath}
+		args := []string{"-y", "-i", inputPath, "-progress", "pipe:1", "-nostats"}
 		if profile == "4k_h265" {
 			args = append(args,
 				"-vf", "scale='min(3840,iw)':'min(2160,ih)':force_original_aspect_ratio=decrease",
@@ -254,12 +378,45 @@ func defaultTranscodeExec(ctx context.Context, inputPath, profile, outputPath st
 		}
 		args = append(args, "-c:a", "aac", "-movflags", "+faststart", outputPath)
 		cmd := exec.CommandContext(runCtx, ffmpegBin, args...)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return "", fmt.Errorf("ffmpeg failed: %w: %s", err, strings.TrimSpace(string(out)))
+		var stderrBuf bytes.Buffer
+		cmd.Stderr = &stderrBuf
+		stdout, pErr := cmd.StdoutPipe()
+		if pErr != nil {
+			return "", pErr
+		}
+		if err := cmd.Start(); err != nil {
+			return "", err
+		}
+		lastPct := 10
+		if onProgress != nil {
+			onProgress(lastPct)
+		}
+		sc := bufio.NewScanner(stdout)
+		for sc.Scan() {
+			line := strings.TrimSpace(sc.Text())
+			if strings.HasPrefix(line, "out_time_ms=") && durationMs > 0 && onProgress != nil {
+				if us, err := strconv.ParseInt(strings.TrimPrefix(line, "out_time_ms="), 10, 64); err == nil {
+					ms := us / 1000
+					pct := int(10 + (ms*85)/durationMs)
+					if pct > 95 {
+						pct = 95
+					}
+					if pct >= lastPct+5 {
+						lastPct = pct
+						onProgress(pct)
+					}
+				}
+			}
+		}
+		if err := cmd.Wait(); err != nil {
+			return "", fmt.Errorf("ffmpeg failed: %w: %s", err, strings.TrimSpace(stderrBuf.String()))
 		}
 		return "video/mp4", nil
 
 	case "office_pdf":
+		if onProgress != nil {
+			onProgress(35)
+		}
 		if gotURL := strings.TrimRight(strings.TrimSpace(os.Getenv("GOTENBERG_URL")), "/"); gotURL != "" {
 			pdfBytes, gErr := convertViaGotenberg(runCtx, gotURL, inputPath)
 			if gErr != nil {

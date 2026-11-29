@@ -87,6 +87,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
   useEffect(() => {
     if (!configPlugin) return;
     const onMessage = async (ev: MessageEvent) => {
+      if (ev.origin !== window.location.origin) return;
       if (ev.data && typeof ev.data === 'object' && ev.data.type === 'whysignage:save_config') {
         await api.updatePluginConfig(configPlugin.plugin.id, ev.data.config || {});
         await onRefresh();

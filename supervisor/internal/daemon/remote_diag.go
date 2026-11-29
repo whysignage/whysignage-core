@@ -9,9 +9,11 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -26,6 +28,34 @@ type LogEntry struct {
 	Level     string `json:"level"`
 	Source    string `json:"source"`
 	Message   string `json:"message"`
+}
+
+type shellSessionState struct {
+	mu     sync.Mutex
+	cwd    string
+	cancel context.CancelFunc
+}
+
+func (cs *CacheServer) getShellSession(sessionID string) *shellSessionState {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		sid = "default"
+	}
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	if cs.shellSessions == nil {
+		cs.shellSessions = make(map[string]*shellSessionState)
+	}
+	st, ok := cs.shellSessions[sid]
+	if !ok {
+		home, _ := os.UserHomeDir()
+		if home == "" {
+			home = "/"
+		}
+		st = &shellSessionState{cwd: home}
+		cs.shellSessions[sid] = st
+	}
+	return st
 }
 
 // RecordLog appends an entry into the thread-safe supervisor ring buffer (capped at maxDiagLogs).
@@ -92,6 +122,7 @@ func (cs *CacheServer) handleShellExec(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		Command    string `json:"command"`
+		SessionID  string `json:"session_id"`
 		TimeoutSec int    `json:"timeout_sec"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Command) == "" {
@@ -106,14 +137,35 @@ func (cs *CacheServer) handleShellExec(w http.ResponseWriter, r *http.Request) {
 		timeout = 30
 	}
 
-	execCtx, cancel := context.WithTimeout(r.Context(), time.Duration(timeout)*time.Second)
-	defer cancel()
+	sess := cs.getShellSession(req.SessionID)
+	sess.mu.Lock()
+	cwd := sess.cwd
+	sess.mu.Unlock()
 
+	execCtx, cancel := context.WithTimeout(r.Context(), time.Duration(timeout)*time.Second)
+	sess.mu.Lock()
+	sess.cancel = cancel
+	sess.mu.Unlock()
+	defer func() {
+		cancel()
+		sess.mu.Lock()
+		sess.cancel = nil
+		sess.mu.Unlock()
+	}()
+
+	const cwdMarker = "__WS_CWD__="
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
-		cmd = exec.CommandContext(execCtx, "cmd", "/C", req.Command)
+		wrapped := req.Command + " & echo " + cwdMarker + "%CD%"
+		cmd = exec.CommandContext(execCtx, "cmd", "/C", wrapped)
 	} else {
-		cmd = exec.CommandContext(execCtx, "sh", "-c", req.Command)
+		wrapped := req.Command + "; __ws_ec=$?; printf '\\n" + cwdMarker + "%s\\n' \"$PWD\"; exit $__ws_ec"
+		cmd = exec.CommandContext(execCtx, "sh", "-c", wrapped)
+	}
+	if cwd != "" {
+		if info, err := os.Stat(cwd); err == nil && info.IsDir() {
+			cmd.Dir = cwd
+		}
 	}
 	stdout := &limitedBuffer{limit: maxShellOutputSize}
 	stderr := &limitedBuffer{limit: maxShellOutputSize}
@@ -136,14 +188,56 @@ func (cs *CacheServer) handleShellExec(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	cs.RecordLog("warn", "shell", fmt.Sprintf("exec (%dms exit=%d): %s", elapsedMs, exitCode, req.Command))
+	rawOut := stdout.buf.String()
+	nextCwd := cwd
+	if idx := strings.LastIndex(rawOut, cwdMarker); idx >= 0 {
+		after := strings.TrimSpace(rawOut[idx+len(cwdMarker):])
+		if nl := strings.IndexByte(after, '\n'); nl >= 0 {
+			after = after[:nl]
+		}
+		if after = strings.TrimSpace(after); after != "" {
+			if st, stErr := os.Stat(after); stErr == nil && st.IsDir() {
+				nextCwd = filepath.Clean(after)
+				sess.mu.Lock()
+				sess.cwd = nextCwd
+				sess.mu.Unlock()
+			}
+		}
+		rawOut = strings.TrimRight(rawOut[:idx], "\r\n")
+		if rawOut != "" {
+			rawOut += "\n"
+		}
+	}
+
+	cs.RecordLog("warn", "shell", fmt.Sprintf("[%s] exec (%dms exit=%d): %s", cwd, elapsedMs, exitCode, req.Command))
 	writeJSON(w, http.StatusOK, map[string]any{
+		"session_id":  req.SessionID,
+		"cwd":         nextCwd,
 		"exit_code":   exitCode,
-		"stdout":      stdout.buf.String(),
+		"stdout":      rawOut,
 		"stderr":      stderr.buf.String(),
 		"duration_ms": elapsedMs,
 		"truncated":   stdout.truncated || stderr.truncated,
 	})
+}
+
+func (cs *CacheServer) handleShellInterrupt(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		SessionID string `json:"session_id"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&req)
+	}
+	sess := cs.getShellSession(req.SessionID)
+	sess.mu.Lock()
+	cancel := sess.cancel
+	sess.mu.Unlock()
+	interrupted := false
+	if cancel != nil {
+		cancel()
+		interrupted = true
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"interrupted": interrupted})
 }
 
 func (cs *CacheServer) handleLogs(w http.ResponseWriter, r *http.Request) {

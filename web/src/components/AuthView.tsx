@@ -364,7 +364,15 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
                 onSubmit={handleSamlSubmit}
                 className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2 text-xs"
               >
-                <div className="font-semibold text-white">Asserzione SAML 2.0 — {activeSsoPanel.name}</div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="font-semibold text-white">Asserzione SAML 2.0 — {activeSsoPanel.name}</div>
+                  <a
+                    href={`/api/v1/auth/sso/saml/${encodeURIComponent(activeSsoPanel.id)}/login`}
+                    className="rounded-lg border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 px-2.5 py-1 font-semibold text-amber-200"
+                  >
+                    Redirect IdP SAML (SP-Initiated)
+                  </a>
+                </div>
                 <div className="font-mono text-[11px] text-slate-400">
                   ACS: /api/v1/auth/sso/saml/{activeSsoPanel.id}/acs
                 </div>

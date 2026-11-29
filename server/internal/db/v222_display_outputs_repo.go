@@ -21,6 +21,7 @@ type DisplayOutput struct {
 	OutputPort  string                    `json:"output_port"`
 	Name        string                    `json:"name"`
 	TemplateID  string                    `json:"template_id"`
+	PlaylistID  string                    `json:"playlist_id,omitempty"`
 	Resolution  string                    `json:"resolution"`
 	Orientation string                    `json:"orientation"`
 	XOffset     int                       `json:"x_offset"`
@@ -33,7 +34,7 @@ type DisplayOutput struct {
 }
 
 const displayOutputSelectCols = `id, workspace_id, device_id, output_port, COALESCE(name,''), COALESCE(template_id,''),
-	COALESCE(resolution,''), COALESCE(orientation,'landscape'), COALESCE(x_offset,0), COALESCE(y_offset,0),
+	COALESCE(playlist_id,''), COALESCE(resolution,''), COALESCE(orientation,'landscape'), COALESCE(x_offset,0), COALESCE(y_offset,0),
 	COALESCE(NULLIF(mode,''),'independent'), COALESCE(bezel_config_json,'{}'), COALESCE(enabled,1), created_at, updated_at`
 
 func scanDisplayOutput(sc interface{ Scan(...any) error }) (DisplayOutput, error) {
@@ -42,7 +43,7 @@ func scanDisplayOutput(sc interface{ Scan(...any) error }) (DisplayOutput, error
 	var bezelRaw string
 	err := sc.Scan(
 		&o.ID, &o.WorkspaceID, &o.DeviceID, &o.OutputPort, &o.Name,
-		&o.TemplateID, &o.Resolution, &o.Orientation, &o.XOffset, &o.YOffset,
+		&o.TemplateID, &o.PlaylistID, &o.Resolution, &o.Orientation, &o.XOffset, &o.YOffset,
 		&o.Mode, &bezelRaw, &enabledInt, &o.CreatedAt, &o.UpdatedAt,
 	)
 	o.Enabled = enabledInt != 0
@@ -89,10 +90,10 @@ func (r *Repository) SaveDisplayOutput(ctx context.Context, out *DisplayOutput) 
 	if out.ID != "" {
 		res, err := r.db.Exec(ctx, `
 			UPDATE display_outputs
-			SET output_port = ?, name = ?, template_id = ?, resolution = ?, orientation = ?,
+			SET output_port = ?, name = ?, template_id = ?, playlist_id = ?, resolution = ?, orientation = ?,
 			    x_offset = ?, y_offset = ?, mode = ?, bezel_config_json = ?, enabled = ?, updated_at = ?
 			WHERE id = ? AND device_id = ?`,
-			out.OutputPort, out.Name, out.TemplateID, out.Resolution, out.Orientation,
+			out.OutputPort, out.Name, out.TemplateID, out.PlaylistID, out.Resolution, out.Orientation,
 			out.XOffset, out.YOffset, out.Mode, bezelRaw, enabledInt, out.UpdatedAt, out.ID, out.DeviceID,
 		)
 		if err != nil {
@@ -115,10 +116,10 @@ func (r *Repository) SaveDisplayOutput(ctx context.Context, out *DisplayOutput) 
 	}
 	_, err := r.db.Exec(ctx, `
 		INSERT INTO display_outputs (
-			id, workspace_id, device_id, output_port, name, template_id,
+			id, workspace_id, device_id, output_port, name, template_id, playlist_id,
 			resolution, orientation, x_offset, y_offset, mode, bezel_config_json, enabled, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		out.ID, out.WorkspaceID, out.DeviceID, out.OutputPort, out.Name, out.TemplateID,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		out.ID, out.WorkspaceID, out.DeviceID, out.OutputPort, out.Name, out.TemplateID, out.PlaylistID,
 		out.Resolution, out.Orientation, out.XOffset, out.YOffset, out.Mode, bezelRaw, enabledInt, out.CreatedAt, out.UpdatedAt,
 	)
 	return err

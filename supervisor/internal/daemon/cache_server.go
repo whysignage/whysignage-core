@@ -60,6 +60,7 @@ type CacheServer struct {
 	lastPlayerDeviceID   string
 	lastPlayerTemplateID string
 	diagLogs             []LogEntry
+	shellSessions        map[string]*shellSessionState
 }
 
 // NewCacheServer initializes the Supervisor local cache & telemetry HTTP server.
@@ -205,8 +206,10 @@ func (cs *CacheServer) Handler() http.Handler {
 	mux.HandleFunc("POST /api/system/reboot", cs.handleSystemReboot)
 	mux.HandleFunc("POST /local/v1/system/reboot", cs.handleSystemReboot)
 	mux.HandleFunc("POST /local/v1/shell/exec", cs.handleShellExec)
+	mux.HandleFunc("POST /local/v1/shell/interrupt", cs.handleShellInterrupt)
 	mux.HandleFunc("GET /local/v1/logs", cs.handleLogs)
 	mux.HandleFunc("GET /local/v1/support-bundle.zip", cs.handleSupportBundle)
+	mux.HandleFunc("GET /local/v1/provisioning", cs.handleGetProvisioning)
 	return mux
 }
 
@@ -565,11 +568,13 @@ func (cs *CacheServer) handleCacheEnsure(w http.ResponseWriter, r *http.Request)
 	}
 	resp, err := cs.httpClient.Do(httpReq)
 	if err != nil {
+		cs.RecordLog("error", "cache", fmt.Sprintf("download error for %s: %v", expected, err))
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		cs.RecordLog("error", "cache", fmt.Sprintf("download HTTP %d for %s", resp.StatusCode, expected))
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": fmt.Sprintf("upstream returned %d", resp.StatusCode)})
 		return
 	}
@@ -578,11 +583,13 @@ func (cs *CacheServer) handleCacheEnsure(w http.ResponseWriter, r *http.Request)
 	bodyReader := storage.NewThrottledReader(r.Context(), resp.Body, rate)
 	meta, err := cs.cas.Put(r.Context(), bodyReader)
 	if err != nil {
+		cs.RecordLog("error", "cache", fmt.Sprintf("cas put error for %s: %v", expected, err))
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
 	if meta.SHA256 != expected {
 		qPath, _ := cs.cas.Quarantine(r.Context(), meta.SHA256, "download_hash_mismatch")
+		cs.RecordLog("error", "tamper", fmt.Sprintf("download hash mismatch expected=%s actual=%s", expected, meta.SHA256))
 		writeJSON(w, http.StatusConflict, map[string]any{
 			"error":           "TAMPER_DETECTED",
 			"expected_sha256": expected,
@@ -592,6 +599,7 @@ func (cs *CacheServer) handleCacheEnsure(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	cs.RecordLog("info", "cache", fmt.Sprintf("verified download %s (%d bytes)", meta.SHA256, meta.SizeBytes))
 	writeJSON(w, http.StatusCreated, map[string]any{"status": "downloaded", "sha256": meta.SHA256, "size_bytes": meta.SizeBytes})
 }
 
@@ -621,6 +629,7 @@ func (cs *CacheServer) handleServeBlob(w http.ResponseWriter, r *http.Request) {
 		cs.tamperLog = append(cs.tamperLog, rec)
 		cs.mu.Unlock()
 		cs.logger.Error("TAMPER_DETECTED on local cached blob", "expected", expected, "actual", actual, "quarantine", qPath)
+		cs.RecordLog("error", "tamper", fmt.Sprintf("pre-playback tamper expected=%s actual=%s quarantine=%s", expected, actual, qPath))
 		writeJSON(w, http.StatusConflict, map[string]any{
 			"error":            "TAMPER_DETECTED",
 			"expected_sha256":  expected,
@@ -701,8 +710,10 @@ func (cs *CacheServer) handleOTAApply(w http.ResponseWriter, r *http.Request) {
 
 	res, err := cs.ota.ApplyUpdate(r.Context(), req.Envelope, ed25519.PublicKey(pubBytes), binBytes, hc)
 	if err != nil {
+		cs.RecordLog("error", "ota", fmt.Sprintf("OTA apply failed: %v", err))
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
 		return
 	}
+	cs.RecordLog("info", "ota", fmt.Sprintf("OTA update applied version=%s active_slot=%s", res.ActiveVersion, res.ActiveSlot))
 	writeJSON(w, http.StatusOK, res)
 }

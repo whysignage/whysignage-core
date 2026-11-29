@@ -20,6 +20,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 }) => {
   const [name, setName] = useState(user.name || '');
   const [locale, setLocale] = useState(user.locale || 'it');
+  const [uiMode, setUiMode] = useState<'' | 'easy' | 'pro'>(user.ui_mode || '');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -42,6 +43,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       const res = await api.updateAuthMe({
         name: name.trim(),
         locale,
+        ui_mode: uiMode,
         ...(newPassword ? { current_password: currentPassword, new_password: newPassword } : {}),
       });
       onUpdated(res.user);
@@ -128,6 +130,20 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               </select>
             </label>
           </div>
+
+          <label className="block text-slate-400">
+            Modalità Interfaccia Personale
+            <select
+              aria-label="Modalità UI Personale"
+              value={uiMode}
+              onChange={(e) => setUiMode(e.target.value as '' | 'easy' | 'pro')}
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-2.5 py-1.5 text-white"
+            >
+              <option value="">Default workspace</option>
+              <option value="easy">Easy Mode</option>
+              <option value="pro">Pro Mode</option>
+            </select>
+          </label>
 
           <div className="pt-2 border-t border-slate-800 space-y-2">
             <div className="font-semibold text-slate-200 flex items-center gap-1.5">

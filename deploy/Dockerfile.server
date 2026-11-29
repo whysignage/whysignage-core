@@ -16,9 +16,10 @@ COPY server/ ./server/
 COPY --from=web-builder /src/server/webui/dist ./server/webui/dist
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/whysignage-server ./server/cmd/whysignage-server
 
-# Stage 3: Minimal non-root runtime
+# Stage 3: Minimal non-root runtime with FFmpeg & CA roots
 FROM alpine:3.21
-RUN addgroup -S whysignage && adduser -S -G whysignage whysignage \
+RUN apk add --no-cache ca-certificates ffmpeg tzdata \
+    && addgroup -S whysignage && adduser -S -G whysignage whysignage \
     && mkdir -p /data/cas && chown -R whysignage:whysignage /data
 COPY --from=go-builder /out/whysignage-server /usr/local/bin/whysignage-server
 USER whysignage

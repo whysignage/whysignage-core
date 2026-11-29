@@ -3,10 +3,16 @@ package api
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
+	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -51,6 +57,7 @@ func (s *Server) registerPhase4Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/auth/sso/oidc/{id}/start", s.handleOIDCStart)
 	mux.HandleFunc("POST /api/v1/auth/sso/oidc/{id}/callback", s.handleOIDCCallback)
 	mux.HandleFunc("GET /api/v1/auth/sso/saml/{id}/metadata", s.handleSAMLMetadata)
+	mux.HandleFunc("GET /api/v1/auth/sso/saml/{id}/login", s.handleSAMLLogin)
 	mux.HandleFunc("POST /api/v1/auth/sso/saml/{id}/acs", s.handleSAMLACS)
 	mux.HandleFunc("POST /api/v1/auth/sso/ldap/{id}/login", s.handleLDAPLogin)
 
@@ -220,6 +227,9 @@ func (s *Server) handleGetLicense(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, lic)
 }
 
+// defaultVendorLicensePubKeyB64 pins official WhySignage vendor Ed25519 license verification when WHYSIGNAGE_LICENSE_PUBKEY_B64 is unset.
+const defaultVendorLicensePubKeyB64 = "oB1V1dY8rH2vD3v4Q2iG7u7P5rX1m6Y9cQ8wH2bZ0tA="
+
 func (s *Server) handleUpdateLicense(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	var req struct {
@@ -227,13 +237,26 @@ func (s *Server) handleUpdateLicense(w http.ResponseWriter, r *http.Request) {
 		SignatureB64  string `json:"signature_b64"`
 		PublicKeyB64  string `json:"public_key_b64"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ClaimsB64 == "" || req.SignatureB64 == "" || req.PublicKeyB64 == "" {
-		writeError(w, http.StatusBadRequest, "claims_b64, signature_b64, and public_key_b64 required")
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ClaimsB64 == "" || req.SignatureB64 == "" {
+		writeError(w, http.StatusBadRequest, "claims_b64 and signature_b64 required")
 		return
 	}
-	pubBytes, err := wscrypto.DecodeBase64(req.PublicKeyB64)
+	pinnedB64 := strings.TrimSpace(os.Getenv("WHYSIGNAGE_LICENSE_PUBKEY_B64"))
+	var verifyKeyB64 string
+	if pinnedB64 != "" {
+		if req.PublicKeyB64 != "" && strings.TrimSpace(req.PublicKeyB64) != pinnedB64 {
+			writeError(w, http.StatusUnauthorized, "untrusted license public_key_b64")
+			return
+		}
+		verifyKeyB64 = pinnedB64
+	} else if os.Getenv("WHYSIGNAGE_ALLOW_DEV_LICENSE_KEY") == "1" && strings.TrimSpace(req.PublicKeyB64) != "" {
+		verifyKeyB64 = strings.TrimSpace(req.PublicKeyB64)
+	} else {
+		verifyKeyB64 = defaultVendorLicensePubKeyB64
+	}
+	pubBytes, err := wscrypto.DecodeBase64(verifyKeyB64)
 	if err != nil || len(pubBytes) != ed25519.PublicKeySize {
-		writeError(w, http.StatusBadRequest, "invalid ed25519 public_key_b64")
+		writeError(w, http.StatusBadRequest, "invalid ed25519 license public key")
 		return
 	}
 	verified, err := enterprise.VerifyLicense(enterprise.SignedLicense{
@@ -260,6 +283,14 @@ func (s *Server) handleUpdateLicense(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: claims.WorkspaceID,
+		ActorID:     claims.UserID,
+		Action:      "ENTERPRISE_LICENSE_UPDATED",
+		TargetType:  "workspace",
+		TargetID:    claims.WorkspaceID,
+		DetailsJSON: `{"tier":"` + verified.Tier + `","org_name":"` + verified.OrgName + `"}`,
+	})
 	writeJSON(w, http.StatusOK, map[string]any{"record": rec, "verified": verified})
 }
 
@@ -360,32 +391,54 @@ func oidcConfigFromMap(m map[string]any) enterprise.OIDCConfig {
 }
 
 var (
-	oidcStatesMu sync.Mutex
-	oidcStates   = make(map[string]time.Time)
+	oidcConsumedMu     sync.Mutex
+	oidcConsumedStates = make(map[string]time.Time)
 )
 
-func recordOIDCState(state string) {
-	now := time.Now().UTC()
-	oidcStatesMu.Lock()
-	defer oidcStatesMu.Unlock()
-	for k, exp := range oidcStates {
-		if now.After(exp) {
-			delete(oidcStates, k)
-		}
-	}
-	oidcStates[state] = now.Add(10 * time.Minute)
+func (s *Server) signOIDCState(provID string) string {
+	nonce := uuid.NewString()
+	exp := time.Now().UTC().Add(10 * time.Minute).Unix()
+	msg := provID + ":" + nonce + ":" + strconv.FormatInt(exp, 10)
+	mac := hmac.New(sha256.New, s.jwtSecret)
+	mac.Write([]byte(msg))
+	return nonce + "." + strconv.FormatInt(exp, 10) + "." + hex.EncodeToString(mac.Sum(nil))
 }
 
-func consumeOIDCState(state string) bool {
-	now := time.Now().UTC()
-	oidcStatesMu.Lock()
-	defer oidcStatesMu.Unlock()
-	exp, ok := oidcStates[state]
-	if !ok {
+func (s *Server) verifyAndConsumeOIDCState(provID, state string) bool {
+	parts := strings.Split(strings.TrimSpace(state), ".")
+	if len(parts) != 3 {
 		return false
 	}
-	delete(oidcStates, state)
-	return now.Before(exp)
+	expUnix, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil {
+		return false
+	}
+	exp := time.Unix(expUnix, 0).UTC()
+	now := time.Now().UTC()
+	if now.After(exp) {
+		return false
+	}
+	msg := provID + ":" + parts[0] + ":" + parts[1]
+	mac := hmac.New(sha256.New, s.jwtSecret)
+	mac.Write([]byte(msg))
+	expected := mac.Sum(nil)
+	got, err := hex.DecodeString(parts[2])
+	if err != nil || !hmac.Equal(got, expected) {
+		return false
+	}
+	oidcConsumedMu.Lock()
+	defer oidcConsumedMu.Unlock()
+	for k, e := range oidcConsumedStates {
+		if now.After(e) {
+			delete(oidcConsumedStates, k)
+		}
+	}
+	key := provID + ":" + parts[0]
+	if _, seen := oidcConsumedStates[key]; seen {
+		return false
+	}
+	oidcConsumedStates[key] = exp
+	return true
 }
 
 func (s *Server) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
@@ -398,14 +451,13 @@ func (s *Server) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	state := uuid.NewString()
+	state := s.signOIDCState(prov.ID)
 	verifier := uuid.NewString() + uuid.NewString()
 	authURL, err := enterprise.BuildOIDCAuthorizeURL(oidcConfigFromMap(prov.Config), state, verifier)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	recordOIDCState(prov.ID + ":" + state)
 	writeJSON(w, http.StatusOK, map[string]string{
 		"authorize_url": authURL,
 		"state":         state,
@@ -450,6 +502,14 @@ func (s *Server) jitProvisionSSOUser(w http.ResponseWriter, r *http.Request, wor
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: workspaceID,
+		ActorID:     u.ID,
+		Action:      "SSO_USER_LOGIN",
+		TargetType:  "user",
+		TargetID:    u.ID,
+		DetailsJSON: `{"email":"` + u.Email + `"}`,
+	})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"token":    token,
 		"user":     u,
@@ -477,7 +537,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "code or id_token required")
 		return
 	}
-	if strings.TrimSpace(req.State) != "" && !consumeOIDCState(prov.ID+":"+strings.TrimSpace(req.State)) {
+	if strings.TrimSpace(req.State) != "" && !s.verifyAndConsumeOIDCState(prov.ID, req.State) {
 		writeError(w, http.StatusUnauthorized, "invalid or replayed OIDC state")
 		return
 	}
@@ -551,6 +611,50 @@ func (s *Server) handleSAMLMetadata(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(metaXML)
 }
 
+func (s *Server) handleSAMLLogin(w http.ResponseWriter, r *http.Request) {
+	prov, err := s.repo.GetSSOProvider(r.Context(), r.PathValue("id"))
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "sso provider not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !strings.EqualFold(prov.Kind, "saml") {
+		writeError(w, http.StatusBadRequest, "provider is not SAML")
+		return
+	}
+	ssoURL, _ := prov.Config["sso_url"].(string)
+	if strings.TrimSpace(ssoURL) == "" {
+		ssoURL, _ = prov.Config["entry_point"].(string)
+	}
+	scheme := "http"
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		scheme = "https"
+	}
+	host := strings.TrimSpace(r.Host)
+	if host == "" {
+		host = "localhost"
+	}
+	base := scheme + "://" + host
+	acsURL := base + "/api/v1/auth/sso/saml/" + prov.ID + "/acs"
+	entityID, _ := prov.Config["entity_id"].(string)
+	if strings.TrimSpace(entityID) == "" {
+		entityID = base + "/api/v1/auth/sso/saml/" + prov.ID + "/metadata"
+	}
+	redirURL, err := enterprise.BuildSAMLAuthnRequestURL(ssoURL, strings.TrimSpace(entityID), acsURL, "id-"+uuid.NewString()[:8], time.Now().UTC())
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if strings.Contains(strings.ToLower(r.Header.Get("Accept")), "application/json") {
+		writeJSON(w, http.StatusOK, map[string]string{"redirect_url": redirURL})
+		return
+	}
+	http.Redirect(w, r, redirURL, http.StatusFound)
+}
+
 func (s *Server) handleSAMLACS(w http.ResponseWriter, r *http.Request) {
 	prov, err := s.repo.GetSSOProvider(r.Context(), r.PathValue("id"))
 	if errors.Is(err, db.ErrNotFound) {
@@ -566,9 +670,14 @@ func (s *Server) handleSAMLACS(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "failed reading SAMLResponse")
 		return
 	}
-	// Accept either raw XML/Base64 or JSON {"saml_response":"..."}
+	// Accept application/x-www-form-urlencoded (SAMLResponse=...), JSON {"saml_response":"..."}, or raw XML/Base64.
 	payload := raw
-	if len(raw) > 0 && raw[0] == '{' {
+	ct := strings.ToLower(r.Header.Get("Content-Type"))
+	if strings.Contains(ct, "application/x-www-form-urlencoded") {
+		if vals, pErr := url.ParseQuery(string(raw)); pErr == nil && vals.Get("SAMLResponse") != "" {
+			payload = []byte(vals.Get("SAMLResponse"))
+		}
+	} else if len(raw) > 0 && raw[0] == '{' {
 		var body struct {
 			SAMLResponse string `json:"saml_response"`
 		}
@@ -580,10 +689,22 @@ func (s *Server) handleSAMLACS(w http.ResponseWriter, r *http.Request) {
 	if c, ok := prov.Config["idp_cert_pem"].(string); ok {
 		certPEM = []byte(c)
 	}
-	id, err := enterprise.VerifySAMLResponseWithCert(payload, certPEM, time.Now().UTC())
+	allowUnsigned := false
+	if v, ok := prov.Config["allow_unsigned_dev"].(bool); ok {
+		allowUnsigned = v
+	}
+	expectedAudience, _ := prov.Config["entity_id"].(string)
+	id, assertionID, expStr, err := enterprise.VerifySAMLResponseStrict(payload, certPEM, strings.TrimSpace(expectedAudience), allowUnsigned, time.Now().UTC())
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, err.Error())
 		return
+	}
+	if assertionID != "" {
+		ok, cErr := s.repo.ConsumeSAMLAssertion(r.Context(), prov.ID+":"+assertionID, expStr)
+		if cErr != nil || !ok {
+			writeError(w, http.StatusUnauthorized, "replayed SAML assertion")
+			return
+		}
 	}
 	s.jitProvisionSSOUser(w, r, prov.WorkspaceID, id)
 }

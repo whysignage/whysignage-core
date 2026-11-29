@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -1317,9 +1318,13 @@ func (s *Server) handlePrometheusMetrics(w http.ResponseWriter, r *http.Request)
 			"# HELP whysignage_wayfinder_buildings_total Wayfinder buildings configured\n"+
 			"# TYPE whysignage_wayfinder_buildings_total gauge\nwhysignage_wayfinder_buildings_total %d\n"+
 			"# HELP whysignage_integrations_enabled_total Enabled open-source integrations\n"+
-			"# TYPE whysignage_integrations_enabled_total gauge\nwhysignage_integrations_enabled_total %d\n",
+			"# TYPE whysignage_integrations_enabled_total gauge\nwhysignage_integrations_enabled_total %d\n"+
+			"# HELP whysignage_go_goroutines Current runtime goroutine count\n"+
+			"# TYPE whysignage_go_goroutines gauge\nwhysignage_go_goroutines %d\n"+
+			"# HELP whysignage_ws_connections_active Active WebSocket connections\n"+
+			"# TYPE whysignage_ws_connections_active gauge\nwhysignage_ws_connections_active %d\n",
 		m.DevicesTotal, m.DevicesOnline, m.MediaAssetsTotal, m.ActiveOverrides,
 		m.ActiveCAPAlerts, m.InstalledPlugins, m.ProofOfPlayTotal,
-		m.WayfinderBuildings, m.IntegrationsEnabled,
+		m.WayfinderBuildings, m.IntegrationsEnabled, runtime.NumGoroutine(), s.hub.ActiveConnectionCount(),
 	)
 }

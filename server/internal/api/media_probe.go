@@ -17,10 +17,63 @@ import (
 type ffprobeResult struct {
 	Streams []struct {
 		CodecType string `json:"codec_type"`
+		CodecName string `json:"codec_name"`
+		Width     int    `json:"width"`
+		Height    int    `json:"height"`
+		BitRate   string `json:"bit_rate"`
 	} `json:"streams"`
 	Format struct {
 		Duration string `json:"duration"`
 	} `json:"format"`
+}
+
+// VideoStreamInfo describes probed video stream properties.
+type VideoStreamInfo struct {
+	Width      int
+	Height     int
+	Codec      string
+	BitRate    int64
+	DurationMs int64
+}
+
+// ProbeVideoStreamFile inspects a video file path using ffprobe when available.
+func ProbeVideoStreamFile(ctx context.Context, path string) (VideoStreamInfo, bool) {
+	ffprobeBin, err := exec.LookPath("ffprobe")
+	if err != nil {
+		return VideoStreamInfo{}, false
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(
+		probeCtx,
+		ffprobeBin,
+		"-v", "error",
+		"-select_streams", "v:0",
+		"-show_entries", "format=duration:stream=width,height,codec_name,bit_rate",
+		"-of", "json",
+		path,
+	)
+	out, err := cmd.Output()
+	if err != nil {
+		return VideoStreamInfo{}, false
+	}
+	var res ffprobeResult
+	if json.Unmarshal(out, &res) != nil {
+		return VideoStreamInfo{}, false
+	}
+	var info VideoStreamInfo
+	if len(res.Streams) > 0 {
+		info.Width = res.Streams[0].Width
+		info.Height = res.Streams[0].Height
+		info.Codec = strings.ToLower(strings.TrimSpace(res.Streams[0].CodecName))
+		if br, pErr := strconv.ParseInt(strings.TrimSpace(res.Streams[0].BitRate), 10, 64); pErr == nil {
+			info.BitRate = br
+		}
+	}
+	if sec, pErr := strconv.ParseFloat(strings.TrimSpace(res.Format.Duration), 64); pErr == nil && sec > 0 {
+		info.DurationMs = int64(sec*1000.0 + 0.5)
+	}
+	return info, info.Width > 0 && info.Height > 0
 }
 
 // probeMediaCAS inspects a video or audio CAS blob using ffprobe (if installed)

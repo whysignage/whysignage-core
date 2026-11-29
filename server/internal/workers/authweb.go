@@ -10,14 +10,17 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"net"
 	"net/http"
+	"net/http/cookiejar"
+	"net/url"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 
+	"github.com/gorilla/websocket"
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
 	"github.com/whysignage/whysignage-core/pkg/storage"
 	"github.com/whysignage/whysignage-core/server/internal/db"
@@ -26,12 +29,16 @@ import (
 
 // AuthWebSecretPayload stores encrypted dashboard credentials in auth_web_sources.secret_enc.
 type AuthWebSecretPayload struct {
-	Token    string            `json:"token,omitempty"`
-	Username string            `json:"username,omitempty"`
-	Password string            `json:"password,omitempty"`
-	Cookie   string            `json:"cookie,omitempty"`
-	Headers  map[string]string `json:"headers,omitempty"`
-	Script   string            `json:"script,omitempty"`
+	Token       string              `json:"token,omitempty"`
+	Username    string              `json:"username,omitempty"`
+	Password    string              `json:"password,omitempty"`
+	Cookie      string              `json:"cookie,omitempty"`
+	HeaderName  string              `json:"header_name,omitempty"`
+	HeaderValue string              `json:"header_value,omitempty"`
+	Headers     map[string]string   `json:"headers,omitempty"`
+	Script      string              `json:"script,omitempty"`
+	LoginURL    string              `json:"login_url,omitempty"`
+	Steps       []db.AuthScriptStep `json:"steps,omitempty"`
 }
 
 func deriveVaultKey(secret []byte) []byte {
@@ -75,32 +82,45 @@ func DecryptVaultSecret(secret []byte, workspaceID, sourceID, encoded string) (s
 	return string(plain), nil
 }
 
-// ApplyAuthWebCredentials injects decrypted credentials into an outbound HTTP request.
-func ApplyAuthWebCredentials(req *http.Request, authType string, creds AuthWebSecretPayload) {
+// BuildAuthHeaders returns normalized HTTP headers derived from AuthType + credentials.
+func BuildAuthHeaders(authType string, creds AuthWebSecretPayload) map[string]string {
+	out := make(map[string]string)
 	for k, v := range creds.Headers {
 		if strings.TrimSpace(k) != "" && v != "" {
-			req.Header.Set(k, v)
+			out[k] = v
 		}
+	}
+	if strings.TrimSpace(creds.HeaderName) != "" && creds.HeaderValue != "" {
+		out[strings.TrimSpace(creds.HeaderName)] = creds.HeaderValue
 	}
 	switch strings.ToLower(strings.TrimSpace(authType)) {
 	case "bearer":
 		if creds.Token != "" {
-			req.Header.Set("Authorization", "Bearer "+creds.Token)
+			out["Authorization"] = "Bearer " + creds.Token
 		}
 	case "basic":
 		if creds.Username != "" || creds.Password != "" {
-			req.SetBasicAuth(creds.Username, creds.Password)
+			enc := base64.StdEncoding.EncodeToString([]byte(creds.Username + ":" + creds.Password))
+			out["Authorization"] = "Basic " + enc
 		}
 	case "cookie":
 		if creds.Cookie != "" {
-			req.Header.Set("Cookie", creds.Cookie)
+			out["Cookie"] = creds.Cookie
 		}
 	default:
 		if creds.Token != "" {
-			req.Header.Set("Authorization", "Bearer "+creds.Token)
+			out["Authorization"] = "Bearer " + creds.Token
 		} else if creds.Cookie != "" {
-			req.Header.Set("Cookie", creds.Cookie)
+			out["Cookie"] = creds.Cookie
 		}
+	}
+	return out
+}
+
+// ApplyAuthWebCredentials injects decrypted credentials into an outbound HTTP request.
+func ApplyAuthWebCredentials(req *http.Request, authType string, creds AuthWebSecretPayload) {
+	for k, v := range BuildAuthHeaders(authType, creds) {
+		req.Header.Set(k, v)
 	}
 }
 
@@ -201,19 +221,47 @@ func SyncAuthWebSourceWithClient(
 			}
 		}
 	}
+	steps := src.ScriptSteps
+	if len(steps) == 0 && len(creds.Steps) > 0 {
+		steps = creds.Steps
+	}
+	if len(steps) == 0 && strings.TrimSpace(creds.Script) != "" {
+		_ = json.Unmarshal([]byte(creds.Script), &steps)
+	}
 
-	// Prefer headless Chromium screenshot when binary exists and no custom HTTP client mock is active.
+	// Headless Chromium CDP capture works WITH full auth headers, cookies, and web scripting steps when Chrome/Chromium is present.
 	var snapBytes []byte
 	var snapMime, snapExt string
-	if chromeBin := findChromiumBin(); chromeBin != "" && client.Transport == nil && creds.Token == "" && creds.Cookie == "" && len(creds.Headers) == 0 {
-		if pngData, cErr := captureChromiumScreenshot(ctx, chromeBin, src.TargetURL, src.ViewportWidth, src.ViewportHeight); cErr == nil && len(pngData) > 0 {
-			snapBytes = pngData
-			snapMime = "image/png"
-			snapExt = ".png"
+	if chromeBin := findChromiumBin(); chromeBin != "" && client.Transport == nil {
+		if data, mime, ext, cErr := captureChromiumCDP(ctx, chromeBin, src, creds, steps); cErr == nil && len(data) > 0 {
+			snapBytes, snapMime, snapExt = data, mime, ext
 		}
 	}
 
 	if len(snapBytes) == 0 {
+		// Handle form-based login cookie jar if auth_type=form
+		doClient := client
+		if strings.EqualFold(src.AuthType, "form") && creds.Username != "" {
+			jar, _ := cookiejar.New(nil)
+			formClient := &http.Client{Timeout: 20 * time.Second, Transport: client.Transport, Jar: jar}
+			loginURL := strings.TrimSpace(creds.LoginURL)
+			if loginURL == "" {
+				loginURL = src.TargetURL
+			}
+			formVals := url.Values{
+				"username": {creds.Username},
+				"email":    {creds.Username},
+				"password": {creds.Password},
+			}
+			if lReq, lErr := http.NewRequestWithContext(ctx, http.MethodPost, loginURL, strings.NewReader(formVals.Encode())); lErr == nil {
+				lReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				if lResp, err := formClient.Do(lReq); err == nil {
+					_ = lResp.Body.Close()
+				}
+			}
+			doClient = formClient
+		}
+
 		reqCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
 		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, src.TargetURL, nil)
@@ -222,7 +270,7 @@ func SyncAuthWebSourceWithClient(
 			return nil, err
 		}
 		ApplyAuthWebCredentials(req, src.AuthType, creds)
-		resp, err := client.Do(req)
+		resp, err := doClient.Do(req)
 		if err != nil {
 			_ = repo.UpdateAuthWebSourceSync(ctx, src.ID, src.LastSnapshotMediaID, time.Now().UTC().Format(time.RFC3339), err.Error())
 			return nil, err
@@ -297,35 +345,242 @@ func findChromiumBin() string {
 	return ""
 }
 
-func captureChromiumScreenshot(ctx context.Context, binPath, targetURL string, w, h int) ([]byte, error) {
+func freeLocalPort() (int, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	defer ln.Close()
+	return ln.Addr().(*net.TCPAddr).Port, nil
+}
+
+type cdpSession struct {
+	conn *websocket.Conn
+	seq  int
+}
+
+func (c *cdpSession) call(method string, params map[string]any) (json.RawMessage, error) {
+	c.seq++
+	id := c.seq
+	msg := map[string]any{"id": id, "method": method}
+	if params != nil {
+		msg["params"] = params
+	}
+	if err := c.conn.WriteJSON(msg); err != nil {
+		return nil, err
+	}
+	_ = c.conn.SetReadDeadline(time.Now().Add(15 * time.Second))
+	for {
+		var resp struct {
+			ID     int             `json:"id"`
+			Result json.RawMessage `json:"result"`
+			Error  *struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if err := c.conn.ReadJSON(&resp); err != nil {
+			return nil, err
+		}
+		if resp.ID != id {
+			continue
+		}
+		if resp.Error != nil {
+			return nil, errors.New(resp.Error.Message)
+		}
+		return resp.Result, nil
+	}
+}
+
+func captureChromiumCDP(
+	ctx context.Context,
+	binPath string,
+	src *db.AuthWebSource,
+	creds AuthWebSecretPayload,
+	steps []db.AuthScriptStep,
+) ([]byte, string, string, error) {
+	w, h := src.ViewportWidth, src.ViewportHeight
 	if w <= 0 {
 		w = 1920
 	}
 	if h <= 0 {
 		h = 1080
 	}
-	tmpDir, err := os.MkdirTemp("", "ws-chrome-*")
+	port, err := freeLocalPort()
 	if err != nil {
-		return nil, err
+		return nil, "", "", err
 	}
-	defer os.RemoveAll(tmpDir)
-	outPng := filepath.Join(tmpDir, "shot.png")
-	runCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	userDataDir, err := os.MkdirTemp("", "ws-cdp-*")
+	if err != nil {
+		return nil, "", "", err
+	}
+	defer os.RemoveAll(userDataDir)
+
+	runCtx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
+
 	cmd := exec.CommandContext(
 		runCtx,
 		binPath,
 		"--headless=new",
 		"--disable-gpu",
 		"--no-sandbox",
+		fmt.Sprintf("--remote-debugging-port=%d", port),
+		"--user-data-dir="+userDataDir,
 		fmt.Sprintf("--window-size=%d,%d", w, h),
-		"--screenshot="+outPng,
-		targetURL,
+		"about:blank",
 	)
-	if err := cmd.Run(); err != nil {
-		return nil, err
+	if err := cmd.Start(); err != nil {
+		return nil, "", "", err
 	}
-	return os.ReadFile(outPng)
+	defer func() {
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+			_, _ = cmd.Process.Wait()
+		}
+	}()
+
+	var wsURL string
+	listEndpoint := fmt.Sprintf("http://127.0.0.1:%d/json/list", port)
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) && wsURL == "" {
+		if resp, gErr := http.Get(listEndpoint); gErr == nil {
+			var tabs []struct {
+				Type                 string `json:"type"`
+				WebSocketDebuggerURL string `json:"webSocketDebuggerUrl"`
+			}
+			_ = json.NewDecoder(resp.Body).Decode(&tabs)
+			_ = resp.Body.Close()
+			for _, t := range tabs {
+				if t.Type == "page" && t.WebSocketDebuggerURL != "" {
+					wsURL = t.WebSocketDebuggerURL
+					break
+				}
+			}
+		}
+		if wsURL == "" {
+			time.Sleep(150 * time.Millisecond)
+		}
+	}
+	if wsURL == "" {
+		return nil, "", "", errors.New("chromium CDP debugger endpoint unavailable")
+	}
+
+	conn, _, err := websocket.DefaultDialer.DialContext(runCtx, wsURL, nil)
+	if err != nil {
+		return nil, "", "", err
+	}
+	defer conn.Close()
+	cdp := &cdpSession{conn: conn}
+
+	_, _ = cdp.call("Page.enable", nil)
+	_, _ = cdp.call("Network.enable", nil)
+	_, _ = cdp.call("Emulation.setDeviceMetricsOverride", map[string]any{
+		"width": w, "height": h, "deviceScaleFactor": 1, "mobile": false,
+	})
+
+	headers := BuildAuthHeaders(src.AuthType, creds)
+	if len(headers) > 0 {
+		hdrMap := make(map[string]any, len(headers))
+		for k, v := range headers {
+			if strings.EqualFold(k, "Cookie") {
+				continue
+			}
+			hdrMap[k] = v
+		}
+		if len(hdrMap) > 0 {
+			_, _ = cdp.call("Network.setExtraHTTPHeaders", map[string]any{"headers": hdrMap})
+		}
+	}
+	if cookieStr := headers["Cookie"]; cookieStr != "" {
+		for _, kv := range strings.Split(cookieStr, ";") {
+			parts := strings.SplitN(strings.TrimSpace(kv), "=", 2)
+			if len(parts) == 2 {
+				_, _ = cdp.call("Network.setCookie", map[string]any{
+					"name":  strings.TrimSpace(parts[0]),
+					"value": strings.TrimSpace(parts[1]),
+					"url":   src.TargetURL,
+				})
+			}
+		}
+	}
+
+	if _, err := cdp.call("Page.navigate", map[string]any{"url": src.TargetURL}); err != nil {
+		return nil, "", "", err
+	}
+	time.Sleep(1500 * time.Millisecond)
+
+	outputPDF := false
+	for _, st := range steps {
+		switch strings.ToLower(strings.TrimSpace(st.Action)) {
+		case "navigate":
+			if st.URL != "" {
+				_, _ = cdp.call("Page.navigate", map[string]any{"url": st.URL})
+				time.Sleep(1200 * time.Millisecond)
+			}
+		case "wait_ms":
+			ms := st.WaitMs
+			if ms <= 0 {
+				ms = 1000
+			}
+			time.Sleep(time.Duration(min(ms, 15000)) * time.Millisecond)
+		case "fill":
+			val := st.Value
+			val = strings.ReplaceAll(val, "{{username}}", creds.Username)
+			val = strings.ReplaceAll(val, "{{password}}", creds.Password)
+			js := fmt.Sprintf(`(function(){var el=document.querySelector(%q);if(!el)return false;el.focus();el.value=%q;el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));return true;})()`, st.Selector, val)
+			_, _ = cdp.call("Runtime.evaluate", map[string]any{"expression": js})
+		case "click":
+			js := fmt.Sprintf(`(function(){var el=document.querySelector(%q);if(!el)return false;el.click();return true;})()`, st.Selector)
+			_, _ = cdp.call("Runtime.evaluate", map[string]any{"expression": js})
+			time.Sleep(500 * time.Millisecond)
+		case "dismiss_cookies":
+			js := `(function(){var els=document.querySelectorAll('button,a,[role=button]');for(var i=0;i<els.length;i++){var t=(els[i].innerText||'').toLowerCase();if(/accept|accetta|agree|ok|chiudi|dismiss/.test(t)){els[i].click();return true;}}return false;})()`
+			_, _ = cdp.call("Runtime.evaluate", map[string]any{"expression": js})
+		case "wait_selector":
+			js := fmt.Sprintf(`(function(){return !!document.querySelector(%q);})()`, st.Selector)
+			for i := 0; i < 15; i++ {
+				res, _ := cdp.call("Runtime.evaluate", map[string]any{"expression": js, "returnByValue": true})
+				if strings.Contains(string(res), "true") {
+					break
+				}
+				time.Sleep(300 * time.Millisecond)
+			}
+		case "pdf":
+			outputPDF = true
+		}
+	}
+
+	if outputPDF {
+		resRaw, err := cdp.call("Page.printToPDF", map[string]any{"printBackground": true})
+		if err != nil {
+			return nil, "", "", err
+		}
+		var out struct {
+			Data string `json:"data"`
+		}
+		if json.Unmarshal(resRaw, &out) == nil && out.Data != "" {
+			b, dErr := base64.StdEncoding.DecodeString(out.Data)
+			if dErr == nil {
+				return b, "application/pdf", ".pdf", nil
+			}
+		}
+	}
+
+	resRaw, err := cdp.call("Page.captureScreenshot", map[string]any{"format": "png"})
+	if err != nil {
+		return nil, "", "", err
+	}
+	var out struct {
+		Data string `json:"data"`
+	}
+	if err := json.Unmarshal(resRaw, &out); err != nil || out.Data == "" {
+		return nil, "", "", errors.New("empty CDP screenshot response")
+	}
+	pngBytes, err := base64.StdEncoding.DecodeString(out.Data)
+	if err != nil {
+		return nil, "", "", err
+	}
+	return pngBytes, "image/png", ".png", nil
 }
 
 func renderCapturedHTMLSnapshotSVG(name, targetURL, rawBody string, w, h int) []byte {

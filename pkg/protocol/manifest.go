@@ -54,6 +54,7 @@ type DisplayOutputSpec struct {
 	OutputPort  string           `json:"output_port"`
 	Name        string           `json:"name,omitempty"`
 	TemplateID  string           `json:"template_id,omitempty"`
+	PlaylistID  string           `json:"playlist_id,omitempty"`
 	Resolution  string           `json:"resolution,omitempty"`
 	Orientation string           `json:"orientation,omitempty"`
 	XOffset     int              `json:"x_offset,omitempty"`
@@ -292,9 +293,11 @@ type AssetSpec struct {
 	DownloadPath string         `json:"download_path"`
 	Tags         []string       `json:"tags,omitempty"`
 	HasAudio     bool           `json:"has_audio,omitempty"`
-	ChromaKey    *ChromaKeySpec `json:"chroma_key,omitempty"`
-	ValidFrom    string         `json:"valid_from,omitempty"`
-	ExpiresAt    string         `json:"expires_at,omitempty"`
+	ChromaKey      *ChromaKeySpec `json:"chroma_key,omitempty"`
+	ValidFrom      string         `json:"valid_from,omitempty"`
+	ExpiresAt      string         `json:"expires_at,omitempty"`
+	ImpressionURLs []string       `json:"impression_urls,omitempty"`
+	NURL           string         `json:"nurl,omitempty"`
 }
 
 // SignedManifestEnvelope wraps canonical manifest JSON bytes with an Ed25519 signature.

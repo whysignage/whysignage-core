@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, getHTML5BundleUrl, getMediaContentUrl } from '../api';
-import type { ChromaKeySpec, MediaAsset, Playlist, Template } from '../types';
+import type { ChromaKeySpec, MediaAsset, Playlist, Template, TranscodeJob } from '../types';
 import {
   applyChromaKeyToImageData,
   formatDuration,
@@ -27,9 +27,13 @@ interface MediaViewProps {
   media: MediaAsset[];
   playlists?: Playlist[];
   templates?: Template[];
+  transcodeRevision?: number;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
+
+const isOfficeMime = (mime: string) =>
+  /officedocument|ms-powerpoint|msword|ms-excel|opendocument/i.test(mime);
 
 const CHROMA_PRESETS: Array<{ label: string; color: string }> = [
   { label: 'Verde Chroma', color: '#00FF00' },
@@ -51,6 +55,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
   media,
   playlists = [],
   templates = [],
+  transcodeRevision = 0,
   onRefresh,
   onNotify,
 }) => {
@@ -67,12 +72,27 @@ export const MediaView: React.FC<MediaViewProps> = ({
   const [lcExpiresAtDraft, setLcExpiresAtDraft] = useState('');
   const [lcAutoArchiveDraft, setLcAutoArchiveDraft] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [typeFilter, setTypeFilter] = useState<'all' | 'video' | 'image' | 'pdf' | 'audio' | 'html5'>('all');
+  const [typeFilter, setTypeFilter] = useState<'all' | 'video' | 'image' | 'pdf' | 'audio' | 'html5' | 'office'>('all');
   const [selectedTagFilter, setSelectedTagFilter] = useState<string>('');
   const [newTagDrafts, setNewTagDrafts] = useState<Record<string, string>>({});
   const [html5PreviewAsset, setHtml5PreviewAsset] = useState<MediaAsset | null>(null);
   const [transcodingId, setTranscodingId] = useState<string | null>(null);
   const [transcodeProfiles, setTranscodeProfiles] = useState<Record<string, string>>({});
+  const [transcodeJobs, setTranscodeJobs] = useState<TranscodeJob[]>([]);
+
+  const loadTranscodeJobs = async () => {
+    try {
+      if (!api.listTranscodeJobs) return;
+      const jobs = await api.listTranscodeJobs();
+      setTranscodeJobs(Array.isArray(jobs) ? jobs : []);
+    } catch {
+      // ignore if RBAC/endpoint unavailable
+    }
+  };
+
+  useEffect(() => {
+    void loadTranscodeJobs();
+  }, [transcodeRevision]);
 
   // Chroma key modal state
   const [chromaTarget, setChromaTarget] = useState<MediaAsset | null>(null);
@@ -107,6 +127,8 @@ export const MediaView: React.FC<MediaViewProps> = ({
           if (m.mime_type !== 'application/pdf') return false;
         } else if (typeFilter === 'html5') {
           if (m.mime_type !== 'application/vnd.whysignage.html5+zip') return false;
+        } else if (typeFilter === 'office') {
+          if (!isOfficeMime(m.mime_type)) return false;
         } else if (!m.mime_type.startsWith(`${typeFilter}/`)) {
           return false;
         }
@@ -434,6 +456,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
                 { id: 'video', label: 'Video' },
                 { id: 'image', label: 'Immagini' },
                 { id: 'pdf', label: 'PDF' },
+                { id: 'office', label: 'Office' },
                 { id: 'audio', label: 'Audio' },
                 { id: 'html5', label: 'HTML5 .ZIP' },
               ] as const
@@ -567,6 +590,16 @@ export const MediaView: React.FC<MediaViewProps> = ({
                     {isHtml5 && (
                       <span className="rounded bg-sky-700 border border-sky-500/50 px-1.5 py-0.5 text-[10px] font-semibold text-white flex items-center gap-0.5">
                         <Globe className="w-3 h-3" /> HTML5 Offline
+                      </span>
+                    )}
+                    {isOfficeMime(m.mime_type) && (
+                      <span className="rounded bg-blue-700 border border-blue-500/50 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                        Office
+                      </span>
+                    )}
+                    {m.variants && m.variants.length > 0 && (
+                      <span className="rounded bg-cyan-800/90 border border-cyan-500/40 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-100">
+                        {m.variants.map((v) => v.profile).join(', ')}
                       </span>
                     )}
                     {m.has_audio && (
@@ -785,6 +818,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
                                 sync: true,
                               });
                               await refreshMediaLists();
+                              await loadTranscodeJobs();
                               onNotify(
                                 job.status === 'failed'
                                   ? `Transcodifica fallita: ${job.error_log || 'errore'}`
@@ -929,6 +963,80 @@ export const MediaView: React.FC<MediaViewProps> = ({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Coda Transcodifica */}
+      {transcodeJobs.length > 0 && (
+        <div className="rounded-2xl border border-slate-800 bg-[var(--ws-panel)] p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-bold uppercase tracking-wide text-slate-300 flex items-center gap-1.5">
+              <Film className="w-3.5 h-3.5 text-cyan-400" />
+              Coda Transcodifica ({transcodeJobs.length})
+            </h3>
+            <button
+              type="button"
+              onClick={() => void loadTranscodeJobs()}
+              className="rounded-lg border border-slate-700 px-2.5 py-1 text-[11px] font-semibold text-slate-300 hover:text-white"
+            >
+              Aggiorna coda
+            </button>
+          </div>
+          <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+            {transcodeJobs.slice(0, 12).map((job) => (
+              <div
+                key={job.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-[var(--ws-recessed)] px-3 py-2 text-xs"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono font-semibold text-white">{job.target_profile}</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                        job.status === 'done' || job.status === 'completed'
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : job.status === 'failed'
+                            ? 'bg-rose-500/20 text-rose-300'
+                            : 'bg-cyan-500/20 text-cyan-300'
+                      }`}
+                    >
+                      {job.status}
+                    </span>
+                    <span className="text-[11px] text-slate-400 tabular-nums">
+                      {job.progress_pct}%
+                    </span>
+                  </div>
+                  <div className="mt-1 h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                    <div
+                      className={`h-full transition-all ${
+                        job.status === 'failed' ? 'bg-rose-500' : 'bg-cyan-500'
+                      }`}
+                      style={{ width: `${Math.max(0, Math.min(100, job.progress_pct))}%` }}
+                    />
+                  </div>
+                  {job.error_log && (
+                    <p className="mt-1 text-[11px] text-rose-300 truncate">{job.error_log}</p>
+                  )}
+                </div>
+                {job.status === 'failed' && api.triggerTranscode && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await api.triggerTranscode(job.media_id, {
+                        target_profile: job.target_profile,
+                        sync: true,
+                      });
+                      await loadTranscodeJobs();
+                      await refreshMediaLists();
+                    }}
+                    className="rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25"
+                  >
+                    Riprova
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
         </div>
       )}
 

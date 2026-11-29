@@ -9,7 +9,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { api, getMediaContentUrl } from '../api';
-import type { AuthWebSource } from '../types';
+import type { AuthScriptStep, AuthWebSource } from '../types';
 
 interface AuthDashboardsViewProps {
   onNotify: (msg: string) => void;
@@ -24,6 +24,7 @@ export const AuthDashboardsView: React.FC<AuthDashboardsViewProps> = ({
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   const [name, setName] = useState('');
   const [targetUrl, setTargetUrl] = useState('');
@@ -36,11 +37,13 @@ export const AuthDashboardsView: React.FC<AuthDashboardsViewProps> = ({
   const [viewportHeight, setViewportHeight] = useState(1080);
 
   const [tokenSecret, setTokenSecret] = useState('');
+  const [loginUrlSecret, setLoginUrlSecret] = useState('');
   const [usernameSecret, setUsernameSecret] = useState('');
   const [passwordSecret, setPasswordSecret] = useState('');
   const [cookieSecret, setCookieSecret] = useState('');
   const [headerNameSecret, setHeaderNameSecret] = useState('X-API-Key');
   const [headerValueSecret, setHeaderValueSecret] = useState('');
+  const [scriptSteps, setScriptSteps] = useState<AuthScriptStep[]>([]);
 
   const loadSources = async () => {
     setLoading(true);
@@ -58,47 +61,65 @@ export const AuthDashboardsView: React.FC<AuthDashboardsViewProps> = ({
     void loadSources();
   }, []);
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const resetForm = () => {
+    setEditingId(null);
+    setName('');
+    setTargetUrl('');
+    setTokenSecret('');
+    setLoginUrlSecret('');
+    setUsernameSecret('');
+    setPasswordSecret('');
+    setCookieSecret('');
+    setHeaderValueSecret('');
+    setScriptSteps([]);
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!targetUrl.trim()) return;
     setCreating(true);
     try {
-      const credentials: Record<string, string> = {};
+      const credentials: Record<string, unknown> = {};
       if (authType === 'bearer' && tokenSecret.trim()) {
         credentials.token = tokenSecret.trim();
-      } else if ((authType === 'basic' || authType === 'form') && usernameSecret.trim()) {
-        credentials.username = usernameSecret.trim();
+      } else if ((authType === 'basic' || authType === 'form') && (usernameSecret.trim() || loginUrlSecret.trim())) {
+        if (loginUrlSecret.trim()) credentials.login_url = loginUrlSecret.trim();
+        if (usernameSecret.trim()) credentials.username = usernameSecret.trim();
         credentials.password = passwordSecret;
       } else if (authType === 'cookie' && cookieSecret.trim()) {
         credentials.cookie = cookieSecret.trim();
-      } else if (authType === 'custom_header' && headerNameSecret.trim()) {
-        credentials.header_name = headerNameSecret.trim();
+      } else if (authType === 'custom_header' && headerNameSecret.trim() && headerValueSecret) {
+        const hdrName = headerNameSecret.trim();
+        credentials.header_name = hdrName;
         credentials.header_value = headerValueSecret;
+        credentials.headers = { [hdrName]: headerValueSecret };
       }
 
-      await api.createAuthWebSource({
+      const payload: Record<string, unknown> = {
         name: name.trim() || targetUrl.trim(),
         target_url: targetUrl.trim(),
         auth_type: authType,
-        credentials,
         refresh_interval_s: Number(refreshIntervalS) || 300,
         mode,
         viewport_width: Number(viewportWidth) || 1920,
         viewport_height: Number(viewportHeight) || 1080,
+        script_steps: scriptSteps,
         enabled: true,
-      });
+        ...(Object.keys(credentials).length > 0 ? { credentials } : {}),
+      };
 
-      setName('');
-      setTargetUrl('');
-      setTokenSecret('');
-      setUsernameSecret('');
-      setPasswordSecret('');
-      setCookieSecret('');
-      setHeaderValueSecret('');
+      if (editingId) {
+        await api.updateAuthWebSource(editingId, payload);
+        onNotify('Dashboard autenticata aggiornata');
+      } else {
+        await api.createAuthWebSource(payload);
+        onNotify('Dashboard autenticata creata (credenziali cifrate AES-GCM nel vault)');
+      }
+
+      resetForm();
       await loadSources();
-      onNotify('Dashboard autenticata creata (credenziali cifrate AES-GCM nel vault)');
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Creazione fallita');
+      onNotify(err instanceof Error ? err.message : 'Salvataggio fallito');
     } finally {
       setCreating(false);
     }
@@ -127,12 +148,23 @@ export const AuthDashboardsView: React.FC<AuthDashboardsViewProps> = ({
       </div>
 
       <form
-        onSubmit={handleCreate}
+        onSubmit={handleSave}
         className="rounded-2xl border border-slate-800 bg-[var(--ws-panel)] p-5 space-y-4"
       >
-        <div className="text-sm font-semibold text-white flex items-center gap-2">
-          <Plus className="w-4 h-4 text-emerald-400" />
-          Nuova Sorgente Dashboard Autenticata
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-sm font-semibold text-white flex items-center gap-2">
+            <Plus className="w-4 h-4 text-emerald-400" />
+            {editingId ? 'Modifica Sorgente Dashboard Autenticata' : 'Nuova Sorgente Dashboard Autenticata'}
+          </div>
+          {editingId && (
+            <button
+              type="button"
+              onClick={resetForm}
+              className="rounded-lg border border-slate-700 px-2.5 py-1 text-xs font-semibold text-slate-300"
+            >
+              Annulla modifica
+            </button>
+          )}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
@@ -243,6 +275,19 @@ export const AuthDashboardsView: React.FC<AuthDashboardsViewProps> = ({
           )}
           {(authType === 'basic' || authType === 'form') && (
             <>
+              {authType === 'form' && (
+                <label className="block text-slate-200 md:col-span-2">
+                  URL Form Login
+                  <input
+                    aria-label="Login URL Form"
+                    type="url"
+                    value={loginUrlSecret}
+                    onChange={(e) => setLoginUrlSecret(e.target.value)}
+                    placeholder="https://erp.internal/login"
+                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white font-mono"
+                  />
+                </label>
+              )}
               <label className="block text-slate-200">
                 Username
                 <input
@@ -304,13 +349,97 @@ export const AuthDashboardsView: React.FC<AuthDashboardsViewProps> = ({
           )}
         </div>
 
+        <div className="space-y-2 rounded-xl border border-slate-800 bg-[var(--ws-recessed)] p-3 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold text-slate-200">
+              Script Steps Browser ({scriptSteps.length})
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                setScriptSteps((prev) => [
+                  ...prev,
+                  { action: 'wait_selector', selector: '#ready', value: '', timeout_ms: 2000 },
+                ])
+              }
+              className="rounded border border-slate-700 bg-slate-900 hover:border-indigo-500 px-2 py-1 text-[11px] font-semibold text-indigo-200"
+            >
+              + Step CDP
+            </button>
+          </div>
+          {scriptSteps.map((st, idx) => (
+            <div key={`step-${idx}`} className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+              <select
+                aria-label={`Azione Step ${idx + 1}`}
+                value={st.action}
+                onChange={(e) =>
+                  setScriptSteps((prev) =>
+                    prev.map((item, i) => (i === idx ? { ...item, action: e.target.value } : item))
+                  )
+                }
+                className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white"
+              >
+                <option value="wait_selector">wait_selector</option>
+                <option value="fill">fill</option>
+                <option value="click">click</option>
+                <option value="wait">wait</option>
+              </select>
+              <input
+                aria-label={`Selettore Step ${idx + 1}`}
+                type="text"
+                placeholder="CSS selector"
+                value={st.selector || ''}
+                onChange={(e) =>
+                  setScriptSteps((prev) =>
+                    prev.map((item, i) => (i === idx ? { ...item, selector: e.target.value } : item))
+                  )
+                }
+                className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white font-mono"
+              />
+              <input
+                aria-label={`Valore Step ${idx + 1}`}
+                type="text"
+                placeholder="value / text"
+                value={st.value || ''}
+                onChange={(e) =>
+                  setScriptSteps((prev) =>
+                    prev.map((item, i) => (i === idx ? { ...item, value: e.target.value } : item))
+                  )
+                }
+                className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white"
+              />
+              <input
+                aria-label={`Timeout Step ${idx + 1}`}
+                type="number"
+                min={0}
+                value={st.timeout_ms ?? 1500}
+                onChange={(e) =>
+                  setScriptSteps((prev) =>
+                    prev.map((item, i) =>
+                      i === idx ? { ...item, timeout_ms: Number(e.target.value) } : item
+                    )
+                  )
+                }
+                className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white font-mono"
+              />
+              <button
+                type="button"
+                onClick={() => setScriptSteps((prev) => prev.filter((_, i) => i !== idx))}
+                className="rounded border border-rose-500/40 bg-rose-500/10 px-2 py-1 text-rose-300"
+              >
+                Rimuovi
+              </button>
+            </div>
+          ))}
+        </div>
+
         <button
           type="submit"
           disabled={creating || !targetUrl.trim()}
           className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-white"
         >
           <ShieldCheck className="w-4 h-4" />
-          {creating ? 'Salvataggio nel Vault...' : 'Salva Dashboard Autenticata'}
+          {creating ? 'Salvataggio nel Vault...' : editingId ? 'Aggiorna Dashboard' : 'Salva Dashboard Autenticata'}
         </button>
       </form>
 
@@ -365,6 +494,27 @@ export const AuthDashboardsView: React.FC<AuthDashboardsViewProps> = ({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      aria-label={`Modifica sorgente ${src.name}`}
+                      onClick={() => {
+                        setEditingId(src.id);
+                        setName(src.name);
+                        setTargetUrl(src.target_url);
+                        setMode((src.mode as 'snapshot' | 'proxy') || 'snapshot');
+                        setAuthType(
+                          (src.auth_type as 'bearer' | 'basic' | 'cookie' | 'custom_header' | 'form') || 'bearer'
+                        );
+                        setRefreshIntervalS(src.refresh_interval_s || 300);
+                        setViewportWidth(src.viewport_width || 1920);
+                        setViewportHeight(src.viewport_height || 1080);
+                        setScriptSteps(src.script_steps || []);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 px-2.5 py-1.5 font-semibold text-sky-200"
+                    >
+                      Modifica
+                    </button>
+
                     <button
                       type="button"
                       disabled={busyId === src.id}

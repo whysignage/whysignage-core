@@ -322,7 +322,7 @@ func TestV223AddendumTranscodeShellApplianceAuthWebAndDOOH(t *testing.T) {
 	})
 	sspMux.HandleFunc("/ad.jpg", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/jpeg")
-		_, _ = w.Write([]byte("jpeg-vast-creative"))
+		_, _ = w.Write(append([]byte{0xFF, 0xD8, 0xFF, 0xE0}, []byte("jpeg-vast-creative")...))
 	})
 
 	bfRec := doJSON(t, h, http.MethodPost, "/api/v1/dooh/backfill", adminToken, map[string]any{

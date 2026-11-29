@@ -1,8 +1,14 @@
 package api_test
 
 import (
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -82,6 +88,7 @@ func TestPhase4EnterpriseEdgeAIDataBoundAndVideowall(t *testing.T) {
 	}
 
 	licPub, licPriv, _ := wscrypto.GenerateEd25519KeyPair()
+	t.Setenv("WHYSIGNAGE_LICENSE_PUBKEY_B64", wscrypto.EncodeBase64(licPub))
 	signedLic, _ := enterprise.SignLicense(enterprise.LicenseClaims{
 		LicenseID:    "lic-retail-01",
 		OrgName:      "Retail Italia Srl",
@@ -92,9 +99,8 @@ func TestPhase4EnterpriseEdgeAIDataBoundAndVideowall(t *testing.T) {
 		ExpiresAtUTC: time.Now().UTC().Add(365 * 24 * time.Hour).Format(time.RFC3339),
 	}, licPriv)
 	licRec := doJSON(t, h, http.MethodPut, "/api/v1/enterprise/license", switched.Token, map[string]string{
-		"claims_b64":     signedLic.ClaimsB64,
-		"signature_b64":  signedLic.SignatureB64,
-		"public_key_b64": wscrypto.EncodeBase64(licPub),
+		"claims_b64":    signedLic.ClaimsB64,
+		"signature_b64": signedLic.SignatureB64,
 	})
 	if licRec.Code != http.StatusOK || !strings.Contains(licRec.Body.String(), "Retail Italia Srl") {
 		t.Fatalf("enterprise license activation failed: %d %s", licRec.Code, licRec.Body.String())
@@ -138,16 +144,29 @@ func TestPhase4EnterpriseEdgeAIDataBoundAndVideowall(t *testing.T) {
 		t.Fatalf("OIDC SSO callback failed: %d %s", oidcLoginRec.Code, oidcLoginRec.Body.String())
 	}
 
+	rsaPriv, _ := rsa.GenerateKey(rand.Reader, 2048)
+	certTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "okta.whysignage.local"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(24 * time.Hour),
+	}
+	certDER, _ := x509.CreateCertificate(rand.Reader, certTmpl, certTmpl, &rsaPriv.PublicKey, rsaPriv)
+	certPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER}))
+
 	samlProvRec := doJSON(t, h, http.MethodPost, "/api/v1/enterprise/sso/providers", adminToken, map[string]any{
 		"kind":   "saml",
 		"name":   "Okta SAML",
-		"config": map[string]any{"entity_id": "urn:okta:whysignage"},
+		"config": map[string]any{"entity_id": "urn:okta:whysignage", "idp_cert_pem": certPEM},
 	})
 	var samlProv db.SSOProviderRecord
 	_ = json.Unmarshal(samlProvRec.Body.Bytes(), &samlProv)
 
-	samlXML := `<Response><Assertion><Subject><NameID>saml.mgr@whysignage.com</NameID></Subject><Conditions NotOnOrAfter="` +
-		time.Now().UTC().Add(20*time.Minute).Format(time.RFC3339) + `"/></Assertion></Response>`
+	samlXML := enterprise.SignSAMLAssertionForTest(
+		`<Subject><NameID>saml.mgr@whysignage.com</NameID></Subject><Conditions NotOnOrAfter="`+
+			time.Now().UTC().Add(20*time.Minute).Format(time.RFC3339)+`"/>`,
+		rsaPriv,
+	)
 	samlACSRec := doJSON(t, h, http.MethodPost, "/api/v1/auth/sso/saml/"+samlProv.ID+"/acs", "", map[string]string{
 		"saml_response": base64.StdEncoding.EncodeToString([]byte(samlXML)),
 	})

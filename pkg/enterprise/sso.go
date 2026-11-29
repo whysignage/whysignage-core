@@ -1,6 +1,8 @@
 package enterprise
 
 import (
+	"bytes"
+	"compress/flate"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -115,20 +117,7 @@ func ExchangeOIDCCode(ctx context.Context, client *http.Client, cfg OIDCConfig, 
 		}
 	}
 
-	// Fallback: inspect id_token JWT claims
-	if parts := strings.Split(tok.IDToken, "."); len(parts) == 3 {
-		payload, err := base64.RawURLEncoding.DecodeString(parts[1])
-		if err == nil {
-			var claims SSOIdentity
-			if err := json.Unmarshal(payload, &claims); err == nil && claims.Email != "" {
-				if claims.Name == "" {
-					claims.Name = strings.Split(claims.Email, "@")[0]
-				}
-				return claims, nil
-			}
-		}
-	}
-	return SSOIdentity{}, errors.New("oidc identity missing email claim")
+	return SSOIdentity{}, errors.New("oidc userinfo or verified JWKS id_token required")
 }
 
 type samlResponseXML struct {
@@ -137,11 +126,16 @@ type samlResponseXML struct {
 }
 
 type samlAssertionXML struct {
+	ID      string `xml:"ID,attr"`
 	Subject struct {
 		NameID string `xml:"NameID"`
 	} `xml:"Subject"`
 	Conditions struct {
-		NotOnOrAfter string `xml:"NotOnOrAfter,attr"`
+		NotBefore           string `xml:"NotBefore,attr"`
+		NotOnOrAfter        string `xml:"NotOnOrAfter,attr"`
+		AudienceRestriction struct {
+			Audiences []string `xml:"Audience"`
+		} `xml:"AudienceRestriction"`
 	} `xml:"Conditions"`
 	AttributeStatement struct {
 		Attributes []struct {
@@ -151,32 +145,61 @@ type samlAssertionXML struct {
 	} `xml:"AttributeStatement"`
 }
 
-// ParseSAMLResponse parses raw or base64-encoded SAML 2.0 XML responses and validates NotOnOrAfter condition.
+// ParseSAMLResponse parses raw or base64-encoded SAML 2.0 XML responses and validates NotBefore / NotOnOrAfter.
 func ParseSAMLResponse(rawOrB64 []byte, now time.Time) (SSOIdentity, error) {
+	id, _, _, err := ParseSAMLResponseDetailed(rawOrB64, "", now)
+	return id, err
+}
+
+// ParseSAMLResponseDetailed parses a SAML 2.0 Response, enforcing NotBefore, NotOnOrAfter, optional AudienceRestriction,
+// and returning assertion ID + expiry timestamp for anti-replay protection.
+func ParseSAMLResponseDetailed(rawOrB64 []byte, expectedAudience string, now time.Time) (SSOIdentity, string, string, error) {
 	trimmed := strings.TrimSpace(string(rawOrB64))
 	if trimmed == "" {
-		return SSOIdentity{}, errors.New("empty SAMLResponse")
+		return SSOIdentity{}, "", "", errors.New("empty SAMLResponse")
 	}
 	xmlBytes := []byte(trimmed)
 	if !strings.HasPrefix(trimmed, "<") {
 		decoded, err := base64.StdEncoding.DecodeString(trimmed)
 		if err != nil {
-			return SSOIdentity{}, fmt.Errorf("invalid base64 SAMLResponse: %w", err)
+			return SSOIdentity{}, "", "", fmt.Errorf("invalid base64 SAMLResponse: %w", err)
 		}
 		xmlBytes = decoded
 	}
 
 	var doc samlResponseXML
 	if err := xml.Unmarshal(xmlBytes, &doc); err != nil {
-		return SSOIdentity{}, fmt.Errorf("invalid SAMLResponse XML: %w", err)
+		return SSOIdentity{}, "", "", fmt.Errorf("invalid SAMLResponse XML: %w", err)
 	}
-	if notAfter := strings.TrimSpace(doc.Assertion.Conditions.NotOnOrAfter); notAfter != "" {
-		exp, err := time.Parse(time.RFC3339, notAfter)
+	if notBefore := strings.TrimSpace(doc.Assertion.Conditions.NotBefore); notBefore != "" {
+		nb, err := time.Parse(time.RFC3339, notBefore)
 		if err != nil {
-			return SSOIdentity{}, fmt.Errorf("invalid SAML NotOnOrAfter: %w", err)
+			return SSOIdentity{}, "", "", fmt.Errorf("invalid SAML NotBefore: %w", err)
+		}
+		if now.UTC().Add(2 * time.Minute).Before(nb) {
+			return SSOIdentity{}, "", "", errors.New("SAML assertion not yet valid")
+		}
+	}
+	notAfterStr := strings.TrimSpace(doc.Assertion.Conditions.NotOnOrAfter)
+	if notAfterStr != "" {
+		exp, err := time.Parse(time.RFC3339, notAfterStr)
+		if err != nil {
+			return SSOIdentity{}, "", "", fmt.Errorf("invalid SAML NotOnOrAfter: %w", err)
 		}
 		if !now.UTC().Before(exp) {
-			return SSOIdentity{}, errors.New("SAML assertion expired")
+			return SSOIdentity{}, "", "", errors.New("SAML assertion expired")
+		}
+	}
+	if expAud := strings.TrimSpace(expectedAudience); expAud != "" && len(doc.Assertion.Conditions.AudienceRestriction.Audiences) > 0 {
+		matched := false
+		for _, aud := range doc.Assertion.Conditions.AudienceRestriction.Audiences {
+			if strings.TrimSpace(aud) == expAud {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return SSOIdentity{}, "", "", errors.New("SAML assertion audience mismatch")
 		}
 	}
 
@@ -202,12 +225,39 @@ func ParseSAMLResponse(rawOrB64 []byte, now time.Time) (SSOIdentity, error) {
 		}
 	}
 	if id.Email == "" {
-		return SSOIdentity{}, errors.New("SAML assertion missing NameID/email")
+		return SSOIdentity{}, "", "", errors.New("SAML assertion missing NameID/email")
 	}
 	if id.Name == "" {
 		id.Name = strings.Split(id.Email, "@")[0]
 	}
-	return id, nil
+	return id, strings.TrimSpace(doc.Assertion.ID), notAfterStr, nil
+}
+
+// BuildSAMLAuthnRequestURL constructs a SAML 2.0 HTTP-Redirect AuthnRequest URL pointing to ssoURL.
+func BuildSAMLAuthnRequestURL(ssoURL, issuerEntityID, acsURL, requestID string, now time.Time) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(ssoURL))
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "", errors.New("invalid SAML sso_url")
+	}
+	if requestID == "" {
+		requestID = "id-ws-req"
+	}
+	reqXML := fmt.Sprintf(
+		`<samlp:AuthnRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="%s" Version="2.0" IssueInstant="%s" ProtocolBinding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" AssertionConsumerServiceURL="%s"><saml:Issuer>%s</saml:Issuer></samlp:AuthnRequest>`,
+		requestID, now.UTC().Format(time.RFC3339), acsURL, issuerEntityID,
+	)
+	var compressed bytes.Buffer
+	fw, err := flate.NewWriter(&compressed, flate.DefaultCompression)
+	if err != nil {
+		return "", err
+	}
+	_, _ = fw.Write([]byte(reqXML))
+	_ = fw.Close()
+
+	q := u.Query()
+	q.Set("SAMLRequest", base64.StdEncoding.EncodeToString(compressed.Bytes()))
+	u.RawQuery = q.Encode()
+	return u.String(), nil
 }
 
 type samlEntityDescriptor struct {

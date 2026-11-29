@@ -37,55 +37,64 @@ type samlSignedDoc struct {
 }
 
 // VerifySAMLResponseWithCert verifies RSA-SHA256 XML-DSig on a SAML 2.0 Assertion against certPEM.
-// If certPEM is empty, it falls back to standard ParseSAMLResponse expiration checks.
 func VerifySAMLResponseWithCert(rawOrB64 []byte, certPEM []byte, now time.Time) (SSOIdentity, error) {
+	id, _, _, err := VerifySAMLResponseStrict(rawOrB64, certPEM, "", true, now)
+	return id, err
+}
+
+// VerifySAMLResponseStrict enforces XML-DSig unless allowUnsigned is explicitly set, validates Audience/NotBefore/NotOnOrAfter,
+// and returns the parsed identity plus Assertion ID and NotOnOrAfter for anti-replay tracking.
+func VerifySAMLResponseStrict(rawOrB64, certPEM []byte, expectedAudience string, allowUnsigned bool, now time.Time) (SSOIdentity, string, string, error) {
 	if len(strings.TrimSpace(string(certPEM))) == 0 {
-		return ParseSAMLResponse(rawOrB64, now)
+		if !allowUnsigned {
+			return SSOIdentity{}, "", "", errors.New("SAML IdP certificate (idp_cert_pem) required")
+		}
+		return ParseSAMLResponseDetailed(rawOrB64, expectedAudience, now)
 	}
 
 	trimmed := strings.TrimSpace(string(rawOrB64))
 	if trimmed == "" {
-		return SSOIdentity{}, errors.New("empty SAMLResponse")
+		return SSOIdentity{}, "", "", errors.New("empty SAMLResponse")
 	}
 	xmlBytes := []byte(trimmed)
 	if !strings.HasPrefix(trimmed, "<") {
 		decoded, err := base64.StdEncoding.DecodeString(trimmed)
 		if err != nil {
-			return SSOIdentity{}, fmt.Errorf("invalid base64 SAMLResponse: %w", err)
+			return SSOIdentity{}, "", "", fmt.Errorf("invalid base64 SAMLResponse: %w", err)
 		}
 		xmlBytes = decoded
 	}
 
 	cert, err := parsePEMCert(certPEM)
 	if err != nil {
-		return SSOIdentity{}, err
+		return SSOIdentity{}, "", "", err
 	}
 	rsaPub, ok := cert.PublicKey.(*rsa.PublicKey)
 	if !ok {
-		return SSOIdentity{}, errors.New("IdP certificate is not RSA")
+		return SSOIdentity{}, "", "", errors.New("IdP certificate is not RSA")
 	}
 
 	var doc samlSignedDoc
 	if err := xml.Unmarshal(xmlBytes, &doc); err != nil {
-		return SSOIdentity{}, fmt.Errorf("invalid SAML XML: %w", err)
+		return SSOIdentity{}, "", "", fmt.Errorf("invalid SAML XML: %w", err)
 	}
 	if doc.Assertion.Signature == nil {
-		return SSOIdentity{}, errors.New("missing XML-DSig <Signature> inside SAML Assertion")
+		return SSOIdentity{}, "", "", errors.New("missing XML-DSig <Signature> inside SAML Assertion")
 	}
 
 	sigBytes, err := base64.StdEncoding.DecodeString(strings.TrimSpace(doc.Assertion.Signature.SignatureValue))
 	if err != nil {
-		return SSOIdentity{}, fmt.Errorf("invalid SAML SignatureValue encoding: %w", err)
+		return SSOIdentity{}, "", "", fmt.Errorf("invalid SAML SignatureValue encoding: %w", err)
 	}
 
 	// Extract canonical <SignedInfo>...</SignedInfo> span cleanly
 	signedInfoXML, err := extractElement(string(xmlBytes), "SignedInfo")
 	if err != nil {
-		return SSOIdentity{}, err
+		return SSOIdentity{}, "", "", err
 	}
 	sum := sha256.Sum256([]byte(signedInfoXML))
 	if err := rsa.VerifyPKCS1v15(rsaPub, crypto.SHA256, sum[:], sigBytes); err != nil {
-		return SSOIdentity{}, errors.New("SAML XML-DSig RSA-SHA256 signature verification failed")
+		return SSOIdentity{}, "", "", errors.New("SAML XML-DSig RSA-SHA256 signature verification failed")
 	}
 
 	// Verify Reference DigestValue if present against canonical assertion without Signature
@@ -94,11 +103,11 @@ func VerifySAMLResponseWithCert(rawOrB64 []byte, certPEM []byte, now time.Time) 
 		assertionWithoutSig, _ := extractElement(strings.Replace(string(xmlBytes), sigBlock, "", 1), "Assertion")
 		aSum := sha256.Sum256([]byte(strings.TrimSpace(assertionWithoutSig)))
 		if base64.StdEncoding.EncodeToString(aSum[:]) != digestB64 {
-			return SSOIdentity{}, errors.New("SAML Assertion digest mismatch (XML tampered)")
+			return SSOIdentity{}, "", "", errors.New("SAML Assertion digest mismatch (XML tampered)")
 		}
 	}
 
-	return ParseSAMLResponse(xmlBytes, now)
+	return ParseSAMLResponseDetailed(xmlBytes, expectedAudience, now)
 }
 
 // SignSAMLAssertionForTest wraps an <Assertion> body inside a signed <Response> using RSA-SHA256.

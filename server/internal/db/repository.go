@@ -30,6 +30,7 @@ type Workspace struct {
 	KioskUnlockPasswordHash string `json:"-"`
 	KioskPasswordSet        bool   `json:"kiosk_password_set"`
 	MapTileURL              string `json:"map_tile_url,omitempty"`
+	RetentionDays           int    `json:"retention_days"`
 	CreatedAt               string `json:"created_at"`
 }
 
@@ -42,6 +43,7 @@ type User struct {
 	Role         string `json:"role"`
 	RoleID       string `json:"role_id"`
 	Locale       string `json:"locale"`
+	UIMode       string `json:"ui_mode,omitempty"`
 	CreatedAt    string `json:"created_at"`
 }
 
@@ -113,6 +115,9 @@ type MediaAsset struct {
 	ExpiryNotifiedAt string                  `json:"expiry_notified_at,omitempty"`
 	SourceAssetID    string                  `json:"source_asset_id,omitempty"`
 	Variants         []MediaVariant          `json:"variants,omitempty"`
+	ApprovalStatus   string                  `json:"approval_status,omitempty"`
+	ImpressionURLs   []string                `json:"impression_urls,omitempty"`
+	NURL             string                  `json:"nurl,omitempty"`
 	CreatedAt        string                  `json:"created_at"`
 }
 
@@ -240,19 +245,30 @@ func (r *Repository) GetDefaultWorkspace(ctx context.Context) (*Workspace, error
 		SELECT id, name, server_id, ui_mode, default_locale,
 		       server_pub_ed25519, server_priv_ed25519, server_pub_x25519, server_priv_x25519,
 		       COALESCE(pairing_window_until, ''), max_pending_devices,
-		       COALESCE(kiosk_unlock_password_hash, ''), COALESCE(map_tile_url, ''), created_at
+		       COALESCE(kiosk_unlock_password_hash, ''), COALESCE(map_tile_url, ''), COALESCE(retention_days, 30), created_at
 		FROM workspaces ORDER BY created_at ASC LIMIT 1`)
 	var ws Workspace
 	err := row.Scan(
 		&ws.ID, &ws.Name, &ws.ServerID, &ws.UIMode, &ws.DefaultLocale,
 		&ws.ServerPubEd25519, &ws.ServerPrivEd25519, &ws.ServerPubX25519, &ws.ServerPrivX25519,
-		&ws.PairingWindowUntil, &ws.MaxPendingDevices, &ws.KioskUnlockPasswordHash, &ws.MapTileURL, &ws.CreatedAt,
+		&ws.PairingWindowUntil, &ws.MaxPendingDevices, &ws.KioskUnlockPasswordHash, &ws.MapTileURL, &ws.RetentionDays, &ws.CreatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	ws.KioskPasswordSet = ws.KioskUnlockPasswordHash != ""
+	if ws.RetentionDays <= 0 {
+		ws.RetentionDays = 30
+	}
 	return &ws, err
+}
+
+func (r *Repository) SetWorkspaceRetentionDays(ctx context.Context, id string, days int) error {
+	if days < 1 {
+		days = 1
+	}
+	_, err := r.db.Exec(ctx, `UPDATE workspaces SET retention_days = ? WHERE id = ?`, days, id)
+	return err
 }
 
 func (r *Repository) UpdateWorkspace(ctx context.Context, id, name, uiMode, locale string, maxPending int) error {
@@ -317,19 +333,19 @@ func (r *Repository) CreateUser(ctx context.Context, u *User) error {
 		}
 	}
 	_, err := r.db.Exec(ctx, `
-		INSERT INTO users (id, workspace_id, email, name, password_hash, role, role_id, locale, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		u.ID, u.WorkspaceID, u.Email, u.Name, u.PasswordHash, u.Role, u.RoleID, u.Locale, u.CreatedAt,
+		INSERT INTO users (id, workspace_id, email, name, password_hash, role, role_id, locale, ui_mode, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		u.ID, u.WorkspaceID, u.Email, u.Name, u.PasswordHash, u.Role, u.RoleID, u.Locale, u.UIMode, u.CreatedAt,
 	)
 	return err
 }
 
 func (r *Repository) GetUserByEmail(ctx context.Context, email string) (*User, error) {
 	row := r.db.QueryRow(ctx, `
-		SELECT id, workspace_id, email, name, password_hash, role, COALESCE(role_id, ''), locale, created_at
+		SELECT id, workspace_id, email, name, password_hash, role, COALESCE(role_id, ''), locale, COALESCE(ui_mode, ''), created_at
 		FROM users WHERE email = ?`, email)
 	var u User
-	err := row.Scan(&u.ID, &u.WorkspaceID, &u.Email, &u.Name, &u.PasswordHash, &u.Role, &u.RoleID, &u.Locale, &u.CreatedAt)
+	err := row.Scan(&u.ID, &u.WorkspaceID, &u.Email, &u.Name, &u.PasswordHash, &u.Role, &u.RoleID, &u.Locale, &u.UIMode, &u.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -501,6 +517,15 @@ func (r *Repository) MarkDeviceOffline(ctx context.Context, id string) error {
 
 func (r *Repository) UpdateDeviceResolution(ctx context.Context, id, resolution string) error {
 	_, err := r.db.Exec(ctx, `UPDATE devices SET resolution = ? WHERE id = ?`, resolution, id)
+	return err
+}
+
+func (r *Repository) UpdateDeviceAppVersion(ctx context.Context, id, appVersion string) error {
+	clean := strings.TrimSpace(appVersion)
+	if clean == "" {
+		return nil
+	}
+	_, err := r.db.Exec(ctx, `UPDATE devices SET app_version = ? WHERE id = ?`, clean, id)
 	return err
 }
 
@@ -696,19 +721,21 @@ const mediaSelectCols = `id, workspace_id, filename, mime_type, size_bytes, dura
 	COALESCE(tags_json, '[]'), COALESCE(chroma_key_json, ''), COALESCE(has_audio, 0),
 	COALESCE(valid_from, ''), COALESCE(expires_at, ''), COALESCE(auto_archive, 0),
 	COALESCE(archived_at, ''), COALESCE(expiry_notified_at, ''), COALESCE(source_asset_id, ''),
-	COALESCE(variants_json, '[]'), created_at`
+	COALESCE(variants_json, '[]'), COALESCE(NULLIF(approval_status, ''), 'approved'),
+	COALESCE(impression_urls_json, '[]'), COALESCE(nurl, ''), created_at`
 
 func scanMediaRow(scan func(dest ...any) error) (MediaAsset, error) {
 	var m MediaAsset
 	var tagsRaw string
 	var chromaRaw string
 	var variantsRaw string
+	var impRaw string
 	var autoArchiveInt int
 	if err := scan(
 		&m.ID, &m.WorkspaceID, &m.Filename, &m.MimeType, &m.SizeBytes,
 		&m.DurationMs, &m.SHA256Hash, &tagsRaw, &chromaRaw, &m.HasAudio,
 		&m.ValidFrom, &m.ExpiresAt, &autoArchiveInt, &m.ArchivedAt, &m.ExpiryNotifiedAt,
-		&m.SourceAssetID, &variantsRaw, &m.CreatedAt,
+		&m.SourceAssetID, &variantsRaw, &m.ApprovalStatus, &impRaw, &m.NURL, &m.CreatedAt,
 	); err != nil {
 		return MediaAsset{}, err
 	}
@@ -729,6 +756,9 @@ func scanMediaRow(scan func(dest ...any) error) (MediaAsset, error) {
 	if variantsRaw != "" && variantsRaw != "[]" && variantsRaw != "null" {
 		_ = json.Unmarshal([]byte(variantsRaw), &m.Variants)
 	}
+	if impRaw != "" && impRaw != "[]" && impRaw != "null" {
+		_ = json.Unmarshal([]byte(impRaw), &m.ImpressionURLs)
+	}
 	return m, nil
 }
 
@@ -739,12 +769,21 @@ func (r *Repository) CreateMediaAsset(ctx context.Context, m *MediaAsset) error 
 	if m.CreatedAt == "" {
 		m.CreatedAt = nowRFC3339()
 	}
+	if strings.TrimSpace(m.ApprovalStatus) == "" {
+		m.ApprovalStatus = "approved"
+	}
 	m.Tags = NormalizeMediaTags(m.Tags)
 	tagsRaw, _ := json.Marshal(m.Tags)
 	variantsRaw := "[]"
 	if len(m.Variants) > 0 {
 		if b, err := json.Marshal(m.Variants); err == nil {
 			variantsRaw = string(b)
+		}
+	}
+	impRaw := "[]"
+	if len(m.ImpressionURLs) > 0 {
+		if b, err := json.Marshal(m.ImpressionURLs); err == nil {
+			impRaw = string(b)
 		}
 	}
 	chromaRaw := ""
@@ -758,16 +797,19 @@ func (r *Repository) CreateMediaAsset(ctx context.Context, m *MediaAsset) error 
 		autoArchInt = 1
 	}
 	_, err := r.db.Exec(ctx, `
-		INSERT INTO media_assets (id, workspace_id, filename, mime_type, size_bytes, duration_ms, sha256_hash, tags_json, chroma_key_json, has_audio, valid_from, expires_at, auto_archive, archived_at, expiry_notified_at, source_asset_id, variants_json, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT INTO media_assets (id, workspace_id, filename, mime_type, size_bytes, duration_ms, sha256_hash, tags_json, chroma_key_json, has_audio, valid_from, expires_at, auto_archive, archived_at, expiry_notified_at, source_asset_id, variants_json, approval_status, impression_urls_json, nurl, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		m.ID, m.WorkspaceID, m.Filename, m.MimeType, m.SizeBytes, m.DurationMs, m.SHA256Hash,
-		string(tagsRaw), chromaRaw, m.HasAudio, m.ValidFrom, m.ExpiresAt, autoArchInt, m.ArchivedAt, m.ExpiryNotifiedAt, m.SourceAssetID, variantsRaw, m.CreatedAt,
+		string(tagsRaw), chromaRaw, m.HasAudio, m.ValidFrom, m.ExpiresAt, autoArchInt, m.ArchivedAt, m.ExpiryNotifiedAt, m.SourceAssetID, variantsRaw, m.ApprovalStatus, impRaw, m.NURL, m.CreatedAt,
 	)
 	return err
 }
 
 func (r *Repository) UpdateMediaAsset(ctx context.Context, m *MediaAsset) error {
 	m.Tags = NormalizeMediaTags(m.Tags)
+	if strings.TrimSpace(m.ApprovalStatus) == "" {
+		m.ApprovalStatus = "approved"
+	}
 	tagsRaw, _ := json.Marshal(m.Tags)
 	variantsRaw := "[]"
 	if len(m.Variants) > 0 {
@@ -786,8 +828,8 @@ func (r *Repository) UpdateMediaAsset(ctx context.Context, m *MediaAsset) error 
 		autoArchInt = 1
 	}
 	_, err := r.db.Exec(ctx, `
-		UPDATE media_assets SET tags_json = ?, duration_ms = ?, has_audio = ?, chroma_key_json = ?, valid_from = ?, expires_at = ?, auto_archive = ?, archived_at = ?, expiry_notified_at = ?, variants_json = ? WHERE id = ?`,
-		string(tagsRaw), m.DurationMs, m.HasAudio, chromaRaw, m.ValidFrom, m.ExpiresAt, autoArchInt, m.ArchivedAt, m.ExpiryNotifiedAt, variantsRaw, m.ID,
+		UPDATE media_assets SET tags_json = ?, duration_ms = ?, has_audio = ?, chroma_key_json = ?, valid_from = ?, expires_at = ?, auto_archive = ?, archived_at = ?, expiry_notified_at = ?, variants_json = ?, approval_status = ? WHERE id = ?`,
+		string(tagsRaw), m.DurationMs, m.HasAudio, chromaRaw, m.ValidFrom, m.ExpiresAt, autoArchInt, m.ArchivedAt, m.ExpiryNotifiedAt, variantsRaw, m.ApprovalStatus, m.ID,
 	)
 	return err
 }
@@ -1043,14 +1085,35 @@ func (r *Repository) AddAuditLog(ctx context.Context, entry *AuditLog) error {
 }
 
 func (r *Repository) ListAuditLogs(ctx context.Context, workspaceID string, limit int) ([]AuditLog, error) {
+	return r.ListAuditLogsFiltered(ctx, workspaceID, "", "", "", limit, 0)
+}
+
+func (r *Repository) ListAuditLogsFiltered(ctx context.Context, workspaceID, fromUTC, toUTC, actorID string, limit, offset int) ([]AuditLog, error) {
 	if limit <= 0 {
-		limit = 100
+		limit = 200
 	} else if limit > 1000 {
 		limit = 1000
 	}
-	rows, err := r.db.Query(ctx, `
-		SELECT id, workspace_id, actor_id, action, target_type, target_id, severity, details_json, created_at
-		FROM audit_logs WHERE workspace_id = ? ORDER BY created_at DESC LIMIT ?`, workspaceID, limit)
+	if offset < 0 {
+		offset = 0
+	}
+	q := `SELECT id, workspace_id, actor_id, action, target_type, target_id, severity, details_json, created_at FROM audit_logs WHERE workspace_id = ?`
+	args := []any{workspaceID}
+	if clean := strings.TrimSpace(fromUTC); clean != "" {
+		q += ` AND created_at >= ?`
+		args = append(args, clean)
+	}
+	if clean := strings.TrimSpace(toUTC); clean != "" {
+		q += ` AND created_at <= ?`
+		args = append(args, clean)
+	}
+	if clean := strings.TrimSpace(actorID); clean != "" {
+		q += ` AND actor_id = ?`
+		args = append(args, clean)
+	}
+	q += ` ORDER BY created_at DESC LIMIT ? OFFSET ?`
+	args = append(args, limit, offset)
+	rows, err := r.db.Query(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1064,4 +1127,27 @@ func (r *Repository) ListAuditLogs(ctx context.Context, workspaceID string, limi
 		out = append(out, a)
 	}
 	return out, rows.Err()
+}
+
+// ConsumeSAMLAssertion records a SAML Assertion ID once to prevent replay attacks; returns false if already used.
+func (r *Repository) ConsumeSAMLAssertion(ctx context.Context, assertionID, expiresAt string) (bool, error) {
+	clean := strings.TrimSpace(assertionID)
+	if clean == "" {
+		return true, nil
+	}
+	now := nowRFC3339()
+	_, _ = r.db.Exec(ctx, `DELETE FROM consumed_saml_assertions WHERE expires_at != '' AND expires_at < ?`, now)
+	if strings.TrimSpace(expiresAt) == "" {
+		expiresAt = time.Now().UTC().Add(15 * time.Minute).Format(time.RFC3339)
+	}
+	res, err := r.db.Exec(ctx, `INSERT INTO consumed_saml_assertions (assertion_id, expires_at) VALUES (?, ?)`, clean, expiresAt)
+	if err != nil {
+		var exists int
+		if qErr := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM consumed_saml_assertions WHERE assertion_id = ?`, clean).Scan(&exists); qErr == nil && exists > 0 {
+			return false, nil
+		}
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
 }

@@ -57,7 +57,9 @@ type DeviceLogEntry struct {
 // ShellExecResult carries output from a device remote shell execution round-trip.
 type ShellExecResult struct {
 	RequestID  string `json:"request_id"`
+	SessionID  string `json:"session_id,omitempty"`
 	DeviceID   string `json:"device_id,omitempty"`
+	Cwd        string `json:"cwd,omitempty"`
 	ExitCode   int    `json:"exit_code"`
 	Stdout     string `json:"stdout"`
 	Stderr     string `json:"stderr"`
@@ -180,8 +182,26 @@ func (h *Hub) RegisterDevice(ctx context.Context, dev *db.Device, conn *websocke
 		switch msg.Type {
 		case "heartbeat":
 			_ = h.repo.UpdateDeviceStatus(ctx, dev.ID, "online", "")
+			var hb struct {
+				AppVersion string `json:"app_version"`
+			}
+			if len(msg.Payload) > 0 && json.Unmarshal(msg.Payload, &hb) == nil {
+				if cleanVer := hb.AppVersion; cleanVer != "" && cleanVer != dev.AppVersion {
+					_ = h.repo.UpdateDeviceAppVersion(ctx, dev.ID, cleanVer)
+					dev.AppVersion = cleanVer
+				}
+			}
 		case "telemetry":
 			_ = h.repo.UpdateDeviceStatus(ctx, dev.ID, "online", string(msg.Payload))
+			var tel struct {
+				AppVersion string `json:"app_version"`
+			}
+			if len(msg.Payload) > 0 && json.Unmarshal(msg.Payload, &tel) == nil {
+				if cleanVer := tel.AppVersion; cleanVer != "" && cleanVer != dev.AppVersion {
+					_ = h.repo.UpdateDeviceAppVersion(ctx, dev.ID, cleanVer)
+					dev.AppVersion = cleanVer
+				}
+			}
 			h.BroadcastWorkspace(dev.WorkspaceID, "device_telemetry", map[string]any{
 				"device_id": dev.ID,
 				"telemetry": json.RawMessage(msg.Payload),
@@ -459,6 +479,11 @@ func (h *Hub) BroadcastDashboardPermission(workspaceID, requiredPerm, msgType st
 
 // ExecuteDeviceShell sends a remote shell command over the device WS tunnel and waits for stdout/stderr.
 func (h *Hub) ExecuteDeviceShell(ctx context.Context, deviceID, command string, timeoutSec int) (*ShellExecResult, bool, error) {
+	return h.ExecuteDeviceShellWithSession(ctx, deviceID, command, "", timeoutSec)
+}
+
+// ExecuteDeviceShellWithSession sends a stateful session remote shell command over the device WS tunnel.
+func (h *Hub) ExecuteDeviceShellWithSession(ctx context.Context, deviceID, command, sessionID string, timeoutSec int) (*ShellExecResult, bool, error) {
 	if timeoutSec <= 0 {
 		timeoutSec = 10
 	}
@@ -477,11 +502,15 @@ func (h *Hub) ExecuteDeviceShell(ctx context.Context, deviceID, command string, 
 		h.mu.Unlock()
 	}()
 
-	if !h.SendToDevice(deviceID, "shell_exec", map[string]any{
+	payload := map[string]any{
 		"request_id":  reqID,
 		"command":     command,
 		"timeout_sec": timeoutSec,
-	}) {
+	}
+	if sessionID != "" {
+		payload["session_id"] = sessionID
+	}
+	if !h.SendToDevice(deviceID, "shell_exec", payload) {
 		return nil, false, nil
 	}
 
@@ -554,4 +583,11 @@ func (h *Hub) RequestSupportBundle(ctx context.Context, deviceID string, timeout
 	case <-waitCtx.Done():
 		return nil, "", false
 	}
+}
+
+// ActiveConnectionCount returns the total number of active device + dashboard WebSocket connections.
+func (h *Hub) ActiveConnectionCount() int {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return len(h.devices) + len(h.dashboards)
 }

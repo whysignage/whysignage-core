@@ -175,6 +175,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
   const [publishConfirmOpen, setPublishConfirmOpen] = useState(false);
   const [targetDeviceIds, setTargetDeviceIds] = useState<string[]>([]);
   const [targetGroupIds, setTargetGroupIds] = useState<string[]>([]);
+  const [publishTagExpr, setPublishTagExpr] = useState('');
   const [publishing, setPublishing] = useState(false);
 
   const commitZones = (next: ZoneSpec[]) => {
@@ -362,6 +363,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
         template_id: saved.id,
         device_ids: targetDeviceIds,
         group_ids: targetGroupIds,
+        ...(publishTagExpr.trim() ? { target_tag_expr: publishTagExpr.trim() } : {}),
       });
       setPublishConfirmOpen(false);
       setPublishModalOpen(false);
@@ -1647,6 +1649,20 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
               )}
             </div>
 
+            <div className="space-y-1 text-xs">
+              <label className="block text-slate-300 font-medium">
+                Target Tag Expression (opzionale, es. floor == 1)
+                <input
+                  aria-label="Target Tag Expression Publish"
+                  type="text"
+                  value={publishTagExpr}
+                  onChange={(e) => setPublishTagExpr(e.target.value)}
+                  placeholder='zone == "ingresso" && outdoor == false'
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white font-mono"
+                />
+              </label>
+            </div>
+
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-800 text-xs">
               <button
                 type="button"
@@ -1657,7 +1673,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
               </button>
               <button
                 type="button"
-                disabled={publishing || targetSummary.unlocked.length === 0}
+                disabled={publishing || (targetSummary.unlocked.length === 0 && !publishTagExpr.trim())}
                 onClick={() => setPublishConfirmOpen(true)}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 px-4 py-1.5 font-semibold text-white"
               >

@@ -41,6 +41,7 @@ import type {
   EmergencyArrowDirection,
   EnrollmentTokenInfo,
   LiveFrameEvent,
+  Playlist,
   PowerSchedule,
   ScheduleTimeMode,
   ScreenshotUpdateEvent,
@@ -155,12 +156,14 @@ interface DevicesViewProps {
   devices: Device[];
   groups: DeviceGroup[];
   templates: Template[];
+  playlists?: Playlist[];
   tokens: EnrollmentTokenInfo[];
   canPreview?: boolean;
   canStream?: boolean;
   canShell?: boolean;
   liveScreenshots?: Record<string, ScreenshotUpdateEvent>;
   liveFrames?: Record<string, LiveFrameEvent>;
+  liveLogsByDevice?: Record<string, DeviceLogEntry[]>;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
@@ -170,12 +173,14 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
   devices,
   groups,
   templates,
+  playlists = [],
   tokens,
   canPreview = true,
   canStream = true,
   canShell = true,
   liveScreenshots = {},
   liveFrames = {},
+  liveLogsByDevice = {},
   onRefresh,
   onNotify,
 }) => {
@@ -238,22 +243,30 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
   const [tagPublishPreview, setTagPublishPreview] = useState<{ count?: number; error?: string } | null>(null);
   const [tagsDraft, setTagsDraft] = useState('');
   const [outputsByDevice, setOutputsByDevice] = useState<Record<string, DisplayOutput[]>>({});
+  const [editingOutputId, setEditingOutputId] = useState<string | null>(null);
   const [outPortDraft, setOutPortDraft] = useState('HDMI-2');
   const [outNameDraft, setOutNameDraft] = useState('');
   const [outTplDraft, setOutTplDraft] = useState('');
+  const [outPlaylistDraft, setOutPlaylistDraft] = useState('');
   const [outResDraft, setOutResDraft] = useState('1920x1080');
   const [outOrientDraft, setOutOrientDraft] = useState<DisplayOutput['orientation']>('landscape');
   const [outXDraft, setOutXDraft] = useState(1920);
   const [outYDraft, setOutYDraft] = useState(0);
   const [outModeDraft, setOutModeDraft] = useState<'independent' | 'extended_videowall'>('independent');
+  const [outBezelTopMm, setOutBezelTopMm] = useState(0);
   const [outBezelRightMm, setOutBezelRightMm] = useState(12);
+  const [outBezelBottomMm, setOutBezelBottomMm] = useState(0);
+  const [outBezelLeftMm, setOutBezelLeftMm] = useState(0);
   const [outCanvasWidthPx, setOutCanvasWidthPx] = useState(3840);
   const [outCanvasHeightPx, setOutCanvasHeightPx] = useState(1080);
 
-  // v2.23: Appliance USB Provisioning & Remote Diagnostics (Shell / Live Logs / Support Bundle)
+  // v2.23/v2.24: Appliance USB Provisioning & Remote Diagnostics (Shell / Live Logs / Support Bundle)
   const [usbOpen, setUsbOpen] = useState(false);
   const [usbWifiSsid, setUsbWifiSsid] = useState('');
   const [usbWifiPsk, setUsbWifiPsk] = useState('');
+  const [usbWifiCountry, setUsbWifiCountry] = useState('IT');
+  const [usbNtpServer, setUsbNtpServer] = useState('');
+  const [usbDisplayRotation, setUsbDisplayRotation] = useState(0);
   const [usbHostnamePrefix, setUsbHostnamePrefix] = useState('ws-player');
   const [usbTimezone, setUsbTimezone] = useState('Europe/Rome');
   const [usbReadOnly, setUsbReadOnly] = useState(true);
@@ -263,6 +276,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
   const [diagOpenDeviceId, setDiagOpenDeviceId] = useState<string | null>(null);
   const [shellCmdDraft, setShellCmdDraft] = useState('uptime');
   const [shellBusy, setShellBusy] = useState(false);
+  const [shellSessionByDevice, setShellSessionByDevice] = useState<Record<string, string>>({});
+  const [shellHistoryByDevice, setShellHistoryByDevice] = useState<Record<string, string[]>>({});
+  const [shellHistoryIdx, setShellHistoryIdx] = useState(-1);
   const [shellResultByDevice, setShellResultByDevice] = useState<Record<string, ShellExecResult>>({});
   const [logsByDevice, setLogsByDevice] = useState<Record<string, DeviceLogEntry[]>>({});
   const [logsBusy, setLogsBusy] = useState(false);
@@ -652,6 +668,42 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                         className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white"
                       />
                     </label>
+                    <label className="block text-slate-300">
+                      Paese Wi-Fi (ISO)
+                      <input
+                        aria-label="Paese Wi-Fi Appliance"
+                        type="text"
+                        value={usbWifiCountry}
+                        onChange={(e) => setUsbWifiCountry(e.target.value)}
+                        placeholder="IT"
+                        className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white font-mono"
+                      />
+                    </label>
+                    <label className="block text-slate-300">
+                      Server NTP (opzionale)
+                      <input
+                        aria-label="NTP Server Appliance"
+                        type="text"
+                        value={usbNtpServer}
+                        onChange={(e) => setUsbNtpServer(e.target.value)}
+                        placeholder="pool.ntp.org:123"
+                        className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white font-mono"
+                      />
+                    </label>
+                    <label className="block text-slate-300">
+                      Rotazione Display
+                      <select
+                        aria-label="Rotazione Display Appliance"
+                        value={usbDisplayRotation}
+                        onChange={(e) => setUsbDisplayRotation(Number(e.target.value))}
+                        className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white"
+                      >
+                        <option value={0}>0°</option>
+                        <option value={90}>90°</option>
+                        <option value={180}>180°</option>
+                        <option value={270}>270°</option>
+                      </select>
+                    </label>
                   </div>
                   <label className="flex items-center gap-2 text-slate-300 cursor-pointer">
                     <input
@@ -673,6 +725,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                           target_group_id: tokenGroupId || undefined,
                           wifi_ssid: usbWifiSsid.trim() || undefined,
                           wifi_psk: usbWifiPsk || undefined,
+                          wifi_country: usbWifiCountry.trim() || undefined,
+                          ntp_server: usbNtpServer.trim() || undefined,
+                          display_rotation: usbDisplayRotation || undefined,
                           hostname_prefix: usbHostnamePrefix.trim() || 'ws-player',
                           timezone: usbTimezone.trim() || 'Europe/Rome',
                           read_only_rootfs: usbReadOnly,
@@ -1497,9 +1552,23 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                           <button
                             type="button"
                             aria-label={`Terminale e Log ${d.name || d.id}`}
-                            onClick={() =>
-                              setDiagOpenDeviceId((cur) => (cur === d.id ? null : d.id))
-                            }
+                            onClick={() => {
+                              const opening = diagOpenDeviceId !== d.id;
+                              setDiagOpenDeviceId(opening ? d.id : null);
+                              if (api.getDeviceLogs) {
+                                void api
+                                  .getDeviceLogs(d.id, { subscribe: opening, tail: 100 })
+                                  .then((res) => {
+                                    if (opening) {
+                                      setLogsByDevice((prev) => ({
+                                        ...prev,
+                                        [d.id]: res.entries || [],
+                                      }));
+                                    }
+                                  })
+                                  .catch(() => {});
+                              }
+                            }}
                             className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/35 bg-cyan-500/10 hover:bg-cyan-500/20 px-2 py-1.5 text-xs font-semibold text-cyan-200"
                           >
                             <Terminal className="w-3.5 h-3.5 text-cyan-300" />
@@ -2091,7 +2160,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                         </span>
                                         {out.name && <span className="text-white">{out.name}</span>}
                                         <span className="text-slate-400">
-                                          Template: {outTpl?.name || out.template_id || 'Principale'}
+                                          {out.playlist_id
+                                            ? `Playlist: ${playlists.find((p) => p.id === out.playlist_id)?.name || out.playlist_id}`
+                                            : `Template: ${outTpl?.name || out.template_id || 'Principale'}`}
                                         </span>
                                         <span className="text-slate-500 font-mono">
                                           {out.resolution || 'auto'} • {out.orientation} ({out.x_offset},{out.y_offset})
@@ -2102,19 +2173,46 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                           </span>
                                         )}
                                       </div>
-                                      <button
-                                        type="button"
-                                        aria-label={`Elimina uscita ${out.output_port}`}
-                                        onClick={async () => {
-                                          await api.deleteDeviceOutput(d.id, out.id);
-                                          const refreshed = await api.listDeviceOutputs(d.id);
-                                          setOutputsByDevice((prev) => ({ ...prev, [d.id]: refreshed }));
-                                          onNotify(`Uscita ${out.output_port} rimossa`);
-                                        }}
-                                        className="rounded border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 px-2 py-0.5 text-[11px] font-semibold text-rose-300"
-                                      >
-                                        Rimuovi
-                                      </button>
+                                      <div className="flex items-center gap-1.5">
+                                        <button
+                                          type="button"
+                                          aria-label={`Modifica uscita ${out.output_port}`}
+                                          onClick={() => {
+                                            setEditingOutputId(out.id);
+                                            setOutPortDraft(out.output_port);
+                                            setOutNameDraft(out.name || '');
+                                            setOutTplDraft(out.template_id || '');
+                                            setOutPlaylistDraft(out.playlist_id || '');
+                                            setOutResDraft(out.resolution || '1920x1080');
+                                            setOutOrientDraft(out.orientation || 'landscape');
+                                            setOutXDraft(out.x_offset || 0);
+                                            setOutYDraft(out.y_offset || 0);
+                                            setOutModeDraft(out.mode || 'independent');
+                                            setOutBezelTopMm(out.bezel_config?.top_mm ?? 0);
+                                            setOutBezelRightMm(out.bezel_config?.right_mm ?? 12);
+                                            setOutBezelBottomMm(out.bezel_config?.bottom_mm ?? 0);
+                                            setOutBezelLeftMm(out.bezel_config?.left_mm ?? 0);
+                                            setOutCanvasWidthPx(out.bezel_config?.total_canvas_width_px ?? 3840);
+                                            setOutCanvasHeightPx(out.bezel_config?.total_canvas_height_px ?? 1080);
+                                          }}
+                                          className="rounded border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 px-2 py-0.5 text-[11px] font-semibold text-sky-200"
+                                        >
+                                          Modifica
+                                        </button>
+                                        <button
+                                          type="button"
+                                          aria-label={`Elimina uscita ${out.output_port}`}
+                                          onClick={async () => {
+                                            await api.deleteDeviceOutput(d.id, out.id);
+                                            const refreshed = await api.listDeviceOutputs(d.id);
+                                            setOutputsByDevice((prev) => ({ ...prev, [d.id]: refreshed }));
+                                            onNotify(`Uscita ${out.output_port} rimossa`);
+                                          }}
+                                          className="rounded border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 px-2 py-0.5 text-[11px] font-semibold text-rose-300"
+                                        >
+                                          Rimuovi
+                                        </button>
+                                      </div>
                                     </div>
                                   );
                                 })}
@@ -2151,6 +2249,19 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                   </option>
                                 ))}
                               </select>
+                              <select
+                                aria-label="Playlist Diretta Uscita"
+                                value={outPlaylistDraft}
+                                onChange={(e) => setOutPlaylistDraft(e.target.value)}
+                                className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-white"
+                              >
+                                <option value="">-- Playlist Diretta --</option>
+                                {playlists.map((pl) => (
+                                  <option key={pl.id} value={pl.id}>
+                                    {pl.name}
+                                  </option>
+                                ))}
+                              </select>
                               <input
                                 aria-label="Risoluzione Uscita"
                                 type="text"
@@ -2172,6 +2283,8 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                 <option value="landscape_inverted">Landscape 180°</option>
                                 <option value="portrait_inverted">Portrait 270°</option>
                               </select>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
                               <select
                                 aria-label="Modalità Uscita"
                                 value={outModeDraft}
@@ -2185,9 +2298,40 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                 <option value="independent">Indipendente</option>
                                 <option value="extended_videowall">Videowall Esteso</option>
                               </select>
+                              <label className="flex items-center gap-1.5 text-slate-300">
+                                <span>X Offset (px)</span>
+                                <input
+                                  aria-label="X Offset Uscita"
+                                  type="number"
+                                  value={outXDraft}
+                                  onChange={(e) => setOutXDraft(Number(e.target.value))}
+                                  className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white font-mono"
+                                />
+                              </label>
+                              <label className="flex items-center gap-1.5 text-slate-300">
+                                <span>Y Offset (px)</span>
+                                <input
+                                  aria-label="Y Offset Uscita"
+                                  type="number"
+                                  value={outYDraft}
+                                  onChange={(e) => setOutYDraft(Number(e.target.value))}
+                                  className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white font-mono"
+                                />
+                              </label>
                             </div>
                             {outModeDraft === 'extended_videowall' && (
-                              <div className="grid grid-cols-3 gap-2 pt-1">
+                              <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 pt-1">
+                                <label className="text-slate-300">
+                                  Bezel Top (mm)
+                                  <input
+                                    aria-label="Bezel Top mm"
+                                    type="number"
+                                    min={0}
+                                    value={outBezelTopMm}
+                                    onChange={(e) => setOutBezelTopMm(Number(e.target.value))}
+                                    className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white font-mono"
+                                  />
+                                </label>
                                 <label className="text-slate-300">
                                   Bezel Destro (mm)
                                   <input
@@ -2196,6 +2340,28 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                     min={0}
                                     value={outBezelRightMm}
                                     onChange={(e) => setOutBezelRightMm(Number(e.target.value))}
+                                    className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white font-mono"
+                                  />
+                                </label>
+                                <label className="text-slate-300">
+                                  Bezel Bottom (mm)
+                                  <input
+                                    aria-label="Bezel Bottom mm"
+                                    type="number"
+                                    min={0}
+                                    value={outBezelBottomMm}
+                                    onChange={(e) => setOutBezelBottomMm(Number(e.target.value))}
+                                    className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white font-mono"
+                                  />
+                                </label>
+                                <label className="text-slate-300">
+                                  Bezel Sinistro (mm)
+                                  <input
+                                    aria-label="Bezel Sinistro mm"
+                                    type="number"
+                                    min={0}
+                                    value={outBezelLeftMm}
+                                    onChange={(e) => setOutBezelLeftMm(Number(e.target.value))}
                                     className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white font-mono"
                                   />
                                 </label>
@@ -2223,15 +2389,31 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                 </label>
                               </div>
                             )}
-                            <div className="flex justify-end pt-1">
+                            <div className="flex justify-end gap-2 pt-1">
+                              {editingOutputId && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingOutputId(null);
+                                    setOutPortDraft('HDMI-2');
+                                    setOutNameDraft('');
+                                    setOutTplDraft('');
+                                    setOutPlaylistDraft('');
+                                  }}
+                                  className="rounded-lg border border-slate-700 px-3 py-1.5 font-semibold text-slate-300"
+                                >
+                                  Annulla Modifica
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 disabled={!outPortDraft.trim()}
                                 onClick={async () => {
-                                  await api.upsertDeviceOutput(d.id, {
+                                  const outPayload: Partial<DisplayOutput> = {
                                     output_port: outPortDraft.trim(),
                                     name: outNameDraft.trim(),
                                     template_id: outTplDraft,
+                                    ...(outPlaylistDraft ? { playlist_id: outPlaylistDraft } : {}),
                                     resolution: outResDraft.trim(),
                                     orientation: outOrientDraft,
                                     x_offset: Number(outXDraft) || 0,
@@ -2240,22 +2422,31 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                     ...(outModeDraft === 'extended_videowall'
                                       ? {
                                           bezel_config: {
+                                            top_mm: outBezelTopMm,
                                             right_mm: outBezelRightMm,
+                                            bottom_mm: outBezelBottomMm,
+                                            left_mm: outBezelLeftMm,
                                             total_canvas_width_px: outCanvasWidthPx,
                                             total_canvas_height_px: outCanvasHeightPx,
                                           },
                                         }
                                       : {}),
                                     enabled: true,
-                                  });
+                                  };
+                                  if (editingOutputId) {
+                                    await api.upsertDeviceOutput(d.id, outPayload, editingOutputId);
+                                  } else {
+                                    await api.upsertDeviceOutput(d.id, outPayload);
+                                  }
                                   const refreshed = await api.listDeviceOutputs(d.id);
                                   setOutputsByDevice((prev) => ({ ...prev, [d.id]: refreshed }));
+                                  setEditingOutputId(null);
                                   setOutNameDraft('');
                                   onNotify(`Uscita ${outPortDraft.trim()} salvata`);
                                 }}
                                 className="rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 px-3 py-1.5 font-semibold text-white"
                               >
-                                Salva Uscita
+                                {editingOutputId ? 'Aggiorna Uscita' : 'Salva Uscita'}
                               </button>
                             </div>
                           </div>
@@ -2362,7 +2553,12 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                           </button>
                           <button
                             type="button"
-                            onClick={() => setDiagOpenDeviceId(null)}
+                            onClick={() => {
+                              setDiagOpenDeviceId(null);
+                              if (api.getDeviceLogs) {
+                                void api.getDeviceLogs(d.id, { subscribe: false }).catch(() => {});
+                              }
+                            }}
                             className="text-slate-400 hover:text-white"
                           >
                             Chiudi
@@ -2372,12 +2568,52 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
 
                       <div className="flex flex-col sm:flex-row gap-2">
                         <label className="flex-1 text-slate-300">
-                          Comando Shell Remoto
+                          <span className="flex items-center justify-between gap-2">
+                            <span>
+                              Comando Shell Remoto
+                              {shellResultByDevice[d.id]?.cwd && (
+                                <span className="ml-2 font-mono text-[10px] text-cyan-300">
+                                  cwd: {shellResultByDevice[d.id].cwd}
+                                </span>
+                              )}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const nextId = `sess-${Date.now()}`;
+                                setShellSessionByDevice((prev) => ({ ...prev, [d.id]: nextId }));
+                                onNotify(`Nuova sessione shell avviata (${nextId})`);
+                              }}
+                              className="text-[10px] text-slate-400 hover:text-cyan-300 underline"
+                            >
+                              Nuova sessione
+                            </button>
+                          </span>
                           <input
                             aria-label={`Comando shell remoto ${d.name || d.id}`}
                             type="text"
                             value={shellCmdDraft}
                             onChange={(e) => setShellCmdDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              const hist = shellHistoryByDevice[d.id] || [];
+                              if (hist.length === 0) return;
+                              if (e.key === 'ArrowUp') {
+                                e.preventDefault();
+                                const nextIdx = Math.min(shellHistoryIdx + 1, hist.length - 1);
+                                setShellHistoryIdx(nextIdx);
+                                setShellCmdDraft(hist[hist.length - 1 - nextIdx] || '');
+                              } else if (e.key === 'ArrowDown') {
+                                e.preventDefault();
+                                const nextIdx = shellHistoryIdx - 1;
+                                if (nextIdx < 0) {
+                                  setShellHistoryIdx(-1);
+                                  setShellCmdDraft('');
+                                } else {
+                                  setShellHistoryIdx(nextIdx);
+                                  setShellCmdDraft(hist[hist.length - 1 - nextIdx] || '');
+                                }
+                              }
+                            }}
                             placeholder="es. df -h | systemctl status whysignage"
                             className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white font-mono"
                           />
@@ -2387,13 +2623,24 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                           disabled={shellBusy || !shellCmdDraft.trim()}
                           onClick={async () => {
                             if (!api.execDeviceShell) return;
+                            const cmd = shellCmdDraft.trim();
+                            const sid = shellSessionByDevice[d.id];
                             setShellBusy(true);
                             try {
                               const res = await api.execDeviceShell(d.id, {
-                                command: shellCmdDraft.trim(),
+                                command: cmd,
                                 timeout_sec: 15,
+                                ...(sid ? { session_id: sid } : {}),
                               });
+                              if (res.session_id) {
+                                setShellSessionByDevice((prev) => ({ ...prev, [d.id]: res.session_id! }));
+                              }
                               setShellResultByDevice((prev) => ({ ...prev, [d.id]: res }));
+                              setShellHistoryByDevice((prev) => ({
+                                ...prev,
+                                [d.id]: [...(prev[d.id] || []), cmd].slice(-30),
+                              }));
+                              setShellHistoryIdx(-1);
                               onNotify(`Comando eseguito (exit=${res.exit_code})`);
                             } catch (err) {
                               onNotify(err instanceof Error ? err.message : 'Errore remote shell');
@@ -2454,22 +2701,31 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                             {logsBusy ? 'Caricamento...' : 'Aggiorna Log Live'}
                           </button>
                         </div>
-                        {(logsByDevice[d.id] || []).length === 0 ? (
-                          <div className="text-slate-400 text-[11px]">
-                            Nessuna riga di log acquisita. Premi &quot;Aggiorna Log Live&quot; per sottoscrivere lo stream.
-                          </div>
-                        ) : (
-                          <div className="max-h-36 overflow-y-auto rounded-lg border border-slate-800 bg-slate-950 p-2 font-mono text-[10px] space-y-1">
-                            {(logsByDevice[d.id] || []).map((entry, idx) => (
-                              <div key={`${d.id}-log-${idx}`} className="text-slate-200">
-                                <span className="text-slate-500">{entry.timestamp}</span>{' '}
-                                <span className="text-cyan-300">[{entry.level}]</span>{' '}
-                                <span className="text-indigo-300">{entry.source}:</span>{' '}
-                                {entry.message}
+                        {(() => {
+                          const mergedLogs = [
+                            ...(logsByDevice[d.id] || []),
+                            ...(liveLogsByDevice[d.id] || []),
+                          ].slice(-200);
+                          if (mergedLogs.length === 0) {
+                            return (
+                              <div className="text-slate-400 text-[11px]">
+                                Nessuna riga di log acquisita. Premi &quot;Aggiorna Log Live&quot; per sottoscrivere lo stream.
                               </div>
-                            ))}
-                          </div>
-                        )}
+                            );
+                          }
+                          return (
+                            <div className="max-h-36 overflow-y-auto rounded-lg border border-slate-800 bg-slate-950 p-2 font-mono text-[10px] space-y-1">
+                              {mergedLogs.map((entry, idx) => (
+                                <div key={`${d.id}-log-${idx}`} className="text-slate-200">
+                                  <span className="text-slate-500">{entry.timestamp}</span>{' '}
+                                  <span className="text-cyan-300">[{entry.level}]</span>{' '}
+                                  <span className="text-indigo-300">{entry.source}:</span>{' '}
+                                  {entry.message}
+                                </div>
+                              ))}
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
                   )}

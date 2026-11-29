@@ -304,12 +304,25 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  listAuditLogs: (filters?: { q?: string; severity?: string; action?: string; limit?: number }) => {
+  listAuditLogs: (filters?: {
+    q?: string;
+    severity?: string;
+    action?: string;
+    from?: string;
+    to?: string;
+    actor_id?: string;
+    limit?: number;
+    offset?: number;
+  }) => {
     const params = new URLSearchParams();
     if (filters?.q) params.set('q', filters.q);
     if (filters?.severity) params.set('severity', filters.severity);
     if (filters?.action) params.set('action', filters.action);
+    if (filters?.from) params.set('from', filters.from);
+    if (filters?.to) params.set('to', filters.to);
+    if (filters?.actor_id) params.set('actor_id', filters.actor_id);
     if (filters?.limit) params.set('limit', String(filters.limit));
+    if (filters?.offset) params.set('offset', String(filters.offset));
     const qs = params.toString();
     return request<AuditLog[]>(`/api/v1/audit-logs${qs ? `?${qs}` : ''}`);
   },
@@ -745,6 +758,7 @@ export const api = {
   updateAuthMe: (payload: {
     name?: string;
     locale?: string;
+    ui_mode?: '' | 'easy' | 'pro';
     current_password?: string;
     new_password?: string;
   }) =>
@@ -877,7 +891,10 @@ export const api = {
       }
     ),
 
-  execDeviceShell: (deviceId: string, payload: { command: string; timeout_sec?: number }) =>
+  execDeviceShell: (
+    deviceId: string,
+    payload: { command: string; timeout_sec?: number; session_id?: string }
+  ) =>
     request<import('./types').ShellExecResult>(
       `/api/v1/devices/${encodeURIComponent(deviceId)}/shell`,
       {
@@ -885,10 +902,15 @@ export const api = {
         body: JSON.stringify(payload),
       }
     ),
-  getDeviceLogs: (deviceId: string) =>
-    request<{ device_id: string; subscribed: boolean; entries: import('./types').DeviceLogEntry[] }>(
-      `/api/v1/devices/${encodeURIComponent(deviceId)}/logs`
-    ),
+  getDeviceLogs: (deviceId: string, opts?: { subscribe?: boolean; tail?: number }) => {
+    const params = new URLSearchParams();
+    if (opts?.subscribe !== undefined) params.set('subscribe', opts.subscribe ? 'true' : 'false');
+    if (opts?.tail !== undefined) params.set('tail', String(opts.tail));
+    const qs = params.toString();
+    return request<{ device_id: string; subscribed: boolean; entries: import('./types').DeviceLogEntry[] }>(
+      `/api/v1/devices/${encodeURIComponent(deviceId)}/logs${qs ? `?${qs}` : ''}`
+    );
+  },
   downloadSupportBundle: async (deviceId: string): Promise<Blob> => {
     const token = getStoredToken();
     const res = await fetch(`/api/v1/devices/${encodeURIComponent(deviceId)}/support-bundle`, {
@@ -962,6 +984,23 @@ export const api = {
     }),
   getDoohReports: () =>
     request<import('./types').DOOHReportResponse>('/api/v1/dooh/reports'),
+  exportDoohReport: async (
+    format: 'csv' | 'pdf',
+    fromUtc?: string,
+    toUtc?: string
+  ): Promise<Blob> => {
+    const params = new URLSearchParams({ format });
+    if (fromUtc) params.set('from_utc', fromUtc);
+    if (toUtc) params.set('to_utc', toUtc);
+    const token = getStoredToken();
+    const res = await fetch(`/api/v1/dooh/reports?${params.toString()}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    return res.blob();
+  },
 
   listDoohBackfill: () =>
     request<import('./types').DOOHBackfillSource[]>('/api/v1/dooh/backfill'),

@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"strconv"
@@ -82,6 +83,7 @@ func (s *Scheduler) SetOfflineThreshold(d time.Duration) {
 
 // Start launches background polling and MQTT listener goroutines until ctx is cancelled.
 func (s *Scheduler) Start(ctx context.Context) {
+	_, _ = s.repo.ResetStaleRunningTranscodeJobs(ctx)
 	pollSec := 60
 	if raw := strings.TrimSpace(os.Getenv("DATABOUND_POLL_SEC")); raw != "" {
 		if v, err := strconv.Atoi(raw); err == nil && v >= 5 {
@@ -104,6 +106,7 @@ func (s *Scheduler) Start(ctx context.Context) {
 				s.ProcessMediaLifecycleAll(ctx)
 				s.ProcessTranscodeJobs(ctx)
 				s.SyncAuthWebSourcesAll(ctx)
+				s.ProcessDOOHBackfillAll(ctx)
 			}
 		}
 	}()
@@ -379,7 +382,8 @@ func (s *Scheduler) ProcessMQTTMessage(ctx context.Context, topic string, payloa
 			if !rule.Enabled || !strings.EqualFold(rule.SourceType, "mqtt") {
 				continue
 			}
-			if rule.Name != topic && rule.URL != topic && !strings.Contains(bodyStr, rule.Name) {
+			if !matchMQTTTopic(rule.Name, topic) && !matchMQTTTopic(rule.URL, topic) &&
+				rule.Name != topic && rule.URL != topic && !strings.Contains(bodyStr, rule.Name) {
 				continue
 			}
 			now := time.Now().UTC()
@@ -438,7 +442,12 @@ func (s *Scheduler) SyncTriggerFeedsAll(ctx context.Context) int {
 			srcType := strings.ToLower(strings.TrimSpace(rule.SourceType))
 			switch srcType {
 			case "ical", "caldav":
-				events, err := integrations.FetchCalDAVEvents(ctx, client, rule.URL, "", "")
+				calUser, calPass := "", ""
+				if parsedCal, pErr := url.Parse(rule.URL); pErr == nil && parsedCal.User != nil {
+					calUser = parsedCal.User.Username()
+					calPass, _ = parsedCal.User.Password()
+				}
+				events, err := integrations.FetchCalDAVEvents(ctx, client, rule.URL, calUser, calPass)
 				if err != nil {
 					continue
 				}
@@ -701,12 +710,45 @@ func (s *Scheduler) ProcessMediaLifecycleAll(ctx context.Context) (archived int,
 	nowStr := now.Format(time.RFC3339)
 
 	for _, t := range tenants {
-		assets, err := s.repo.ListMediaAssets(ctx, t.ID)
+		assets, err := s.repo.ListMediaAssetsWithOptions(ctx, t.ID, true)
 		if err != nil {
 			continue
 		}
+		retDays := 30
+		if ws, wErr := s.repo.GetWorkspaceByID(ctx, t.ID); wErr == nil && ws.RetentionDays > 0 {
+			retDays = ws.RetentionDays
+		}
 		workspaceArchived := false
 		for _, m := range assets {
+			if m.ArchivedAt != "" {
+				if archAt, ok := protocol.ParseAssetTimestampUTC(m.ArchivedAt); ok && now.Sub(archAt) >= time.Duration(retDays)*24*time.Hour {
+					sha := m.SHA256Hash
+					if delErr := s.repo.DeleteMediaAsset(ctx, m.ID); delErr == nil {
+						if cnt, cErr := s.repo.CountMediaAssetsBySHA256(ctx, sha); cErr == nil && cnt == 0 {
+							_ = s.repo.RecordPurgedMediaHash(ctx, t.ID, sha, m.ID)
+							if s.cas != nil {
+								_ = s.cas.Delete(ctx, sha)
+							}
+							if s.hub != nil {
+								purgePayload := map[string]any{
+									"sha256":        sha,
+									"sha256_hashes": []string{strings.ToLower(sha)},
+									"media_id":      m.ID,
+								}
+								s.hub.BroadcastWorkspace(t.ID, "cache_purge", purgePayload)
+								if devs, dErr := s.repo.ListDevices(ctx, t.ID); dErr == nil {
+									for _, d := range devs {
+										if d.PairingStatus == "approved" {
+											s.hub.SendToDevice(d.ID, "cache_purge", purgePayload)
+										}
+									}
+								}
+							}
+						}
+					}
+				}
+				continue
+			}
 			if m.ExpiresAt == "" {
 				continue
 			}
@@ -719,6 +761,15 @@ func (s *Scheduler) ProcessMediaLifecycleAll(ctx context.Context) (archived int,
 					if err := s.repo.ArchiveMediaAsset(ctx, m.ID, nowStr); err == nil {
 						if cnt, cErr := s.repo.CountMediaAssetsBySHA256(ctx, m.SHA256Hash); cErr == nil && cnt == 0 {
 							_ = s.repo.RecordPurgedMediaHash(ctx, t.ID, m.SHA256Hash, m.ID)
+							if s.hub != nil {
+								if devs, dErr := s.repo.ListDevices(ctx, t.ID); dErr == nil {
+									for _, d := range devs {
+										if d.PairingStatus == "approved" {
+											s.hub.SendToDevice(d.ID, "cache_purge", map[string]string{"sha256": m.SHA256Hash})
+										}
+									}
+								}
+							}
 						}
 						workspaceArchived = true
 						archived++
@@ -795,6 +846,35 @@ func (s *Scheduler) dispatchWorkspaceWebhooks(ctx context.Context, workspaceID, 
 	if len(targets) > 0 || smtpOverride != nil || hasEnvSMTP {
 		s.notifier.SendWithSMTP(ctx, targets, smtpOverride, event, payload)
 	}
+}
+
+func matchMQTTTopic(filter, topic string) bool {
+	if filter == "" {
+		return false
+	}
+	if filter == topic {
+		return true
+	}
+	if !strings.ContainsAny(filter, "+#") {
+		return false
+	}
+	fParts := strings.Split(filter, "/")
+	tParts := strings.Split(topic, "/")
+	for i := 0; i < len(fParts); i++ {
+		if fParts[i] == "#" {
+			return i == len(fParts)-1
+		}
+		if i >= len(tParts) {
+			return false
+		}
+		if fParts[i] == "+" {
+			continue
+		}
+		if fParts[i] != tParts[i] {
+			return false
+		}
+	}
+	return len(fParts) == len(tParts)
 }
 
 func hasString(list []string, target string) bool {

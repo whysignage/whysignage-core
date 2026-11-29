@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
 	"path"
 	"strconv"
 	"strings"
@@ -311,6 +312,9 @@ func (s *Server) handleDeviceTelemetry(w http.ResponseWriter, r *http.Request) {
 	if cleanRes != "" && cleanRes != dev.Resolution && isValidResolutionString(cleanRes) {
 		_ = s.repo.UpdateDeviceResolution(r.Context(), dev.ID, cleanRes)
 	}
+	if cleanVer := strings.TrimSpace(tel.AppVersion); cleanVer != "" && cleanVer != dev.AppVersion {
+		_ = s.repo.UpdateDeviceAppVersion(r.Context(), dev.ID, cleanVer)
+	}
 	s.hub.BroadcastWorkspace(dev.WorkspaceID, "device_telemetry", map[string]any{
 		"device_id": dev.ID,
 		"telemetry": tel,
@@ -367,7 +371,11 @@ func (s *Server) handleVerifyPluginRegistry(w http.ResponseWriter, r *http.Reque
 	}
 	pubB64 := strings.TrimSpace(req.TrustedPublicKeyB64)
 	if pubB64 == "" {
-		pubB64 = strings.TrimSpace(req.Envelope.PublisherPublicKey)
+		pubB64 = strings.TrimSpace(os.Getenv("WHYSIGNAGE_OFFICIAL_PLUGIN_PUBKEY_B64"))
+	}
+	if pubB64 == "" {
+		writeError(w, http.StatusBadRequest, "trusted_public_key_b64 or WHYSIGNAGE_OFFICIAL_PLUGIN_PUBKEY_B64 is required")
+		return
 	}
 	pub, err := wscrypto.DecodeBase64(pubB64)
 	if err != nil {

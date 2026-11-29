@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -25,7 +26,19 @@ func main() {
 	playerArgs := flag.String("player-args", "", "Space-separated arguments passed to player-bin")
 	watchdogFreezeSec := flag.Int("watchdog-freeze-sec", 90, "Kill and restart supervised player if no UI heartbeat is received within N seconds (0 disables freeze detection)")
 	otaHealthCmd := flag.String("ota-health-cmd", os.Getenv("OTA_HEALTH_CMD"), "Optional shell command executed with new OTA binary path as $1 and WHYSIGNAGE_OTA_BIN; non-zero exit triggers automatic A/B rollback")
+	verifyInitPath := flag.String("verify-init", "", "Verify Ed25519 signature of whysignage-init.json and print verified JSON payload to stdout")
 	flag.Parse()
+
+	if cleanInit := strings.TrimSpace(*verifyInitPath); cleanInit != "" {
+		prov, vErr := daemon.VerifyApplianceInitFile(cleanInit)
+		if vErr != nil {
+			fmt.Fprintf(os.Stderr, "whysignage-init verification failed: %v\n", vErr)
+			os.Exit(1)
+		}
+		out, _ := json.MarshalIndent(prov.Payload, "", "  ")
+		fmt.Println(string(out))
+		return
+	}
 
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

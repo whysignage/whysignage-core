@@ -314,6 +314,21 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	u, err := s.repo.GetUserByEmail(r.Context(), strings.ToLower(strings.TrimSpace(req.Email)))
 	if err != nil || !wscrypto.VerifyPassword(req.Password, u.PasswordHash) {
+		wsID := "ws-default"
+		targetID := strings.ToLower(strings.TrimSpace(req.Email))
+		if u != nil && u.WorkspaceID != "" {
+			wsID = u.WorkspaceID
+			targetID = u.ID
+		}
+		_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+			WorkspaceID: wsID,
+			ActorID:     targetID,
+			Action:      "AUTH_LOGIN_FAILED",
+			TargetType:  "user",
+			TargetID:    targetID,
+			Severity:    "warning",
+			DetailsJSON: fmt.Sprintf(`{"ip":%q}`, clientIP(r)),
+		})
 		writeError(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
@@ -435,6 +450,7 @@ func (s *Server) handleUpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 		UIMode              string  `json:"ui_mode"`
 		DefaultLocale       string  `json:"default_locale"`
 		MaxPendingDevices   int     `json:"max_pending_devices"`
+		RetentionDays       int     `json:"retention_days"`
 		KioskUnlockPassword *string `json:"kiosk_unlock_password"`
 		MapTileURL          *string `json:"map_tile_url"`
 	}
@@ -513,6 +529,12 @@ func (s *Server) handleUpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 	if err := s.repo.UpdateWorkspace(r.Context(), wsModel.ID, req.Name, req.UIMode, req.DefaultLocale, req.MaxPendingDevices); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if req.RetentionDays > 0 {
+		if err := s.repo.SetWorkspaceRetentionDays(r.Context(), wsModel.ID, req.RetentionDays); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 	}
 	updated, _ := s.repo.GetWorkspaceByID(r.Context(), wsModel.ID)
 	writeJSON(w, http.StatusOK, updated)
@@ -755,6 +777,14 @@ func (s *Server) handleDeleteDevice(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: claims.WorkspaceID,
+		ActorID:     claims.UserID,
+		Action:      "DEVICE_DELETED",
+		TargetType:  "device",
+		TargetID:    id,
+		DetailsJSON: fmt.Sprintf(`{"name":%q}`, existing.Name),
+	})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -1520,6 +1550,14 @@ func (s *Server) handleDeleteMedia(w http.ResponseWriter, r *http.Request) {
 			"sha256_hash": asset.SHA256Hash,
 		})
 	}
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: claims.WorkspaceID,
+		ActorID:     claims.UserID,
+		Action:      "MEDIA_DELETED",
+		TargetType:  "media",
+		TargetID:    id,
+		DetailsJSON: fmt.Sprintf(`{"filename":%q}`, asset.Filename),
+	})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -1608,9 +1646,16 @@ func (s *Server) computeZoneRequiredApprovals(ctx context.Context, workspaceID s
 		if len(z.ApproverRoleIDs) > 0 {
 			return len(z.ApproverRoleIDs)
 		}
-		reqApprovals := 2
-		if roles, err := s.repo.ListRoles(ctx, workspaceID); err == nil && len(roles) > reqApprovals {
-			reqApprovals = len(roles)
+		reqApprovals := 0
+		if roles, err := s.repo.ListRoles(ctx, workspaceID); err == nil {
+			for _, role := range roles {
+				if rbac.HasPermission(role.Permissions, rbac.PermApprovalsReview) {
+					reqApprovals++
+				}
+			}
+		}
+		if reqApprovals < 2 {
+			reqApprovals = 2
 		}
 		return reqApprovals
 	default:
@@ -1767,6 +1812,14 @@ func (s *Server) handleDeleteTemplate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: claims.WorkspaceID,
+		ActorID:     claims.UserID,
+		Action:      "TEMPLATE_DELETED",
+		TargetType:  "template",
+		TargetID:    id,
+		DetailsJSON: fmt.Sprintf(`{"name":%q}`, tpl.Name),
+	})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -1809,11 +1862,6 @@ func (s *Server) handleCreatePlaylist(w http.ResponseWriter, r *http.Request) {
 	if err := s.repo.SavePlaylist(r.Context(), &p); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
-	}
-	if p.SmartRule != "" {
-		if resolved, rErr := resolveSmartPlaylistItems(r.Context(), s.repo, claims.WorkspaceID, &p); rErr == nil {
-			p.Items = resolved
-		}
 	}
 	if p.SmartRule != "" {
 		if resolved, rErr := resolveSmartPlaylistItems(r.Context(), s.repo, claims.WorkspaceID, &p); rErr == nil {
@@ -1970,6 +2018,14 @@ func (s *Server) handleDeletePlaylist(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: claims.WorkspaceID,
+		ActorID:     claims.UserID,
+		Action:      "PLAYLIST_DELETED",
+		TargetType:  "playlist",
+		TargetID:    id,
+		DetailsJSON: fmt.Sprintf(`{"name":%q}`, pl.Name),
+	})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -2166,15 +2222,30 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleListAuditLogs(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	limit := 200
+	offset := 0
 	if rawLimit := strings.TrimSpace(r.URL.Query().Get("limit")); rawLimit != "" {
 		if parsed, err := strconv.Atoi(rawLimit); err == nil && parsed > 0 {
 			limit = parsed
 		}
 	}
+	if rawOffset := strings.TrimSpace(r.URL.Query().Get("offset")); rawOffset != "" {
+		if parsed, err := strconv.Atoi(rawOffset); err == nil && parsed >= 0 {
+			offset = parsed
+		}
+	}
 	if limit > 1000 {
 		limit = 1000
 	}
-	logs, err := s.repo.ListAuditLogs(r.Context(), claims.WorkspaceID, limit)
+	fromUTC := strings.TrimSpace(r.URL.Query().Get("from"))
+	toUTC := strings.TrimSpace(r.URL.Query().Get("to"))
+	if len(fromUTC) == 10 {
+		fromUTC += "T00:00:00Z"
+	}
+	if len(toUTC) == 10 {
+		toUTC += "T23:59:59Z"
+	}
+	actorID := strings.TrimSpace(r.URL.Query().Get("actor_id"))
+	logs, err := s.repo.ListAuditLogsFiltered(r.Context(), claims.WorkspaceID, fromUTC, toUTC, actorID, limit, offset)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -2331,18 +2402,20 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		if asset, err := s.repo.GetMediaAsset(r.Context(), item.MediaID); err == nil && asset.ArchivedAt == "" {
 			selMime, selSHA, selSize := selectBestAssetVariant(*asset, dev.TelemetryJSON, dev.Resolution)
 			assetMap[item.MediaID] = protocol.AssetSpec{
-				ID:           asset.ID,
-				Filename:     asset.Filename,
-				MimeType:     selMime,
-				SizeBytes:    selSize,
-				DurationMs:   asset.DurationMs,
-				SHA256Hash:   selSHA,
-				DownloadPath: "/api/v1/device/blobs/" + selSHA,
-				Tags:         asset.Tags,
-				HasAudio:     asset.HasAudio,
-				ChromaKey:    asset.ChromaKey,
-				ValidFrom:    asset.ValidFrom,
-				ExpiresAt:    asset.ExpiresAt,
+				ID:             asset.ID,
+				Filename:       asset.Filename,
+				MimeType:       selMime,
+				SizeBytes:      selSize,
+				DurationMs:     asset.DurationMs,
+				SHA256Hash:     selSHA,
+				DownloadPath:   "/api/v1/device/blobs/" + selSHA,
+				Tags:           asset.Tags,
+				HasAudio:       asset.HasAudio,
+				ChromaKey:      asset.ChromaKey,
+				ValidFrom:      asset.ValidFrom,
+				ExpiresAt:      asset.ExpiresAt,
+				ImpressionURLs: asset.ImpressionURLs,
+				NURL:           asset.NURL,
 			}
 		}
 	}
@@ -2392,12 +2465,15 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 	displayOutputSpecs := make([]protocol.DisplayOutputSpec, 0, len(outputs))
 	outputQuery := strings.TrimSpace(r.URL.Query().Get("output"))
 	matchedOutputTemplateID := ""
-	for _, o := range outputs {
+	var matchedOutput *db.DisplayOutput
+	for i := range outputs {
+		o := outputs[i]
 		displayOutputSpecs = append(displayOutputSpecs, protocol.DisplayOutputSpec{
 			ID:          o.ID,
 			OutputPort:  o.OutputPort,
 			Name:        o.Name,
 			TemplateID:  o.TemplateID,
+			PlaylistID:  o.PlaylistID,
 			Resolution:  o.Resolution,
 			Orientation: o.Orientation,
 			XOffset:     o.XOffset,
@@ -2407,6 +2483,8 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 			Enabled:     o.Enabled,
 		})
 		if outputQuery != "" && o.Enabled && (strings.EqualFold(o.OutputPort, outputQuery) || o.ID == outputQuery) {
+			cp := o
+			matchedOutput = &cp
 			if o.TemplateID != "" {
 				matchedOutputTemplateID = o.TemplateID
 			}
@@ -2417,7 +2495,34 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 	if matchedOutputTemplateID != "" {
 		activeTemplateID = matchedOutputTemplateID
 	}
-	if activeTemplateID != "" {
+	if matchedOutput != nil && matchedOutput.TemplateID == "" && matchedOutput.PlaylistID != "" {
+		tw, th := videowall.ParseResolutionPx(matchedOutput.Resolution)
+		if tw <= 0 || th <= 0 {
+			tw, th = 1920, 1080
+		}
+		tplSpec = protocol.TemplateSpec{
+			ID:     "out-tpl-" + matchedOutput.ID,
+			Name:   matchedOutput.Name,
+			Width:  tw,
+			Height: th,
+			Zones: []protocol.ZoneSpec{
+				{
+					ID:           "out-main-" + matchedOutput.ID,
+					Name:         matchedOutput.OutputPort,
+					X:            0,
+					Y:            0,
+					W:            1,
+					H:            1,
+					ZIndex:       1,
+					Fit:          "cover",
+					AudioEnabled: matchedOutput.XOffset == 0 && matchedOutput.YOffset == 0,
+					Volume:       100,
+					PlaylistID:   matchedOutput.PlaylistID,
+				},
+			},
+		}
+		collectTemplateAssets(tplSpec.Zones)
+	} else if activeTemplateID != "" {
 		if tpl, err := s.repo.GetTemplate(r.Context(), activeTemplateID); err == nil {
 			tplSpec = protocol.TemplateSpec{
 				ID:     tpl.ID,
@@ -2430,9 +2535,45 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Videowall tile orchestration: match device ID in workspace videowalls (grid or mixed orientation canvas)
+	// Videowall tile orchestration: compute crop geometry for extended_videowall output OR workspace videowalls
 	var videowallTileSpec *protocol.VideowallTileSpec
-	if walls, vwErr := s.repo.ListVideowalls(r.Context(), wsModel.ID); vwErr == nil && matchedOutputTemplateID == "" {
+	if matchedOutput != nil && matchedOutput.Mode == "extended_videowall" {
+		tileW, tileH := videowall.ParseResolutionPx(matchedOutput.Resolution)
+		if tileW <= 0 || tileH <= 0 {
+			tileW, tileH = 1920, 1080
+		}
+		totalW := tileW
+		totalH := tileH
+		if matchedOutput.BezelConfig != nil {
+			if matchedOutput.BezelConfig.TotalCanvasWidthPx > 0 {
+				totalW = matchedOutput.BezelConfig.TotalCanvasWidthPx
+			}
+			if matchedOutput.BezelConfig.TotalCanvasHeightPx > 0 {
+				totalH = matchedOutput.BezelConfig.TotalCanvasHeightPx
+			}
+		}
+		if matchedOutput.XOffset+tileW > totalW {
+			totalW = matchedOutput.XOffset + tileW
+		}
+		if matchedOutput.YOffset+tileH > totalH {
+			totalH = matchedOutput.YOffset + tileH
+		}
+		cropX := math.Max(0, math.Min(1, float64(matchedOutput.XOffset)/float64(totalW)))
+		cropY := math.Max(0, math.Min(1, float64(matchedOutput.YOffset)/float64(totalH)))
+		cropW := math.Max(0.05, math.Min(1-cropX, float64(tileW)/float64(totalW)))
+		cropH := math.Max(0.05, math.Min(1-cropY, float64(tileH)/float64(totalH)))
+		videowallTileSpec = &protocol.VideowallTileSpec{
+			WallID:       "ext-" + matchedOutput.ID,
+			WallName:     matchedOutput.Name,
+			Orientation:  matchedOutput.Orientation,
+			TileWidthPx:  tileW,
+			TileHeightPx: tileH,
+			CropX:        cropX,
+			CropY:        cropY,
+			CropW:        cropW,
+			CropH:        cropH,
+		}
+	} else if walls, vwErr := s.repo.ListVideowalls(r.Context(), wsModel.ID); vwErr == nil && matchedOutputTemplateID == "" {
 		for _, wall := range walls {
 			wallForDevice := wall
 			if len(wall.Tiles) > 0 {
@@ -2558,7 +2699,44 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for _, o := range outputs {
-		if !o.Enabled || o.TemplateID == "" || extraTplSeen[o.TemplateID] {
+		if !o.Enabled {
+			continue
+		}
+		if o.TemplateID == "" && o.PlaylistID != "" {
+			synID := "out-tpl-" + o.ID
+			if !extraTplSeen[synID] {
+				extraTplSeen[synID] = true
+				tw, th := videowall.ParseResolutionPx(o.Resolution)
+				if tw <= 0 || th <= 0 {
+					tw, th = 1920, 1080
+				}
+				synTpl := protocol.TemplateSpec{
+					ID:     synID,
+					Name:   o.Name,
+					Width:  tw,
+					Height: th,
+					Zones: []protocol.ZoneSpec{
+						{
+							ID:           "out-main-" + o.ID,
+							Name:         o.OutputPort,
+							X:            0,
+							Y:            0,
+							W:            1,
+							H:            1,
+							ZIndex:       1,
+							Fit:          "cover",
+							AudioEnabled: o.XOffset == 0 && o.YOffset == 0,
+							Volume:       100,
+							PlaylistID:   o.PlaylistID,
+						},
+					},
+				}
+				extraTemplates = append(extraTemplates, synTpl)
+				collectTemplateAssets(synTpl.Zones)
+			}
+			continue
+		}
+		if o.TemplateID == "" || extraTplSeen[o.TemplateID] {
 			continue
 		}
 		if extraTpl, err := s.repo.GetTemplate(r.Context(), o.TemplateID); err == nil {

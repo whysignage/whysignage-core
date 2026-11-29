@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/hmac"
@@ -997,9 +998,18 @@ func (s *Server) handleQuickApprovalSubmit(w http.ResponseWriter, r *http.Reques
 		}
 		return
 	}
+	if ar.RequiredApprovals > 1 && strings.EqualFold(ar.Policy, "unanimous") {
+		if wantsJSON {
+			writeError(w, http.StatusForbidden, "multi-reviewer unanimous approvals require authenticated console sign-in")
+		} else {
+			http.Error(w, "Multi-reviewer unanimous approvals require authenticated login", http.StatusForbidden)
+		}
+		return
+	}
 
-	sum := sha256.Sum256([]byte(token + ":" + reviewerLabel))
-	reviewerID := fmt.Sprintf("quick:%s:%x", reviewerLabel, sum[:4])
+	// Tie quick-link voter identity strictly to token (not mutable reviewer_label) so one link casts at most 1 vote.
+	sum := sha256.Sum256([]byte(token))
+	reviewerID := fmt.Sprintf("quick:%x", sum[:8])
 	rev := &db.ApprovalReview{
 		RequestID:  ar.ID,
 		ReviewerID: reviewerID,
@@ -1114,6 +1124,14 @@ func (s *Server) handleDeleteWebhook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: claims.WorkspaceID,
+		ActorID:     claims.UserID,
+		Action:      "WEBHOOK_DELETED",
+		TargetType:  "webhook",
+		TargetID:    id,
+		DetailsJSON: fmt.Sprintf(`{"name":%q}`, hook.Name),
+	})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -1276,6 +1294,14 @@ func (s *Server) handleDeleteOverride(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: claims.WorkspaceID,
+		ActorID:     claims.UserID,
+		Action:      "OVERRIDE_DELETED",
+		TargetType:  "override",
+		TargetID:    id,
+		DetailsJSON: fmt.Sprintf(`{"name":%q,"zone_id":%q}`, prev.Name, prev.ZoneID),
+	})
 	s.notifyOverrideDevices(r.Context(), claims.WorkspaceID, nil, id)
 	s.hub.BroadcastWorkspace(claims.WorkspaceID, "override_updated", map[string]string{"deleted_id": id})
 	w.WriteHeader(http.StatusNoContent)
@@ -1786,12 +1812,41 @@ func (s *Server) handleDeviceProofOfPlay(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "expected array of proof-of-play records")
 		return
 	}
+	mediaTrackers := make(map[string][]string)
 	for i := range records {
 		records[i].DeviceID = dev.ID
+		mid := strings.TrimSpace(records[i].MediaID)
+		if mid != "" {
+			if _, seen := mediaTrackers[mid]; !seen {
+				if asset, err := s.repo.GetMediaAsset(r.Context(), mid); err == nil && len(asset.ImpressionURLs) > 0 {
+					mediaTrackers[mid] = asset.ImpressionURLs
+				} else {
+					mediaTrackers[mid] = nil
+				}
+			}
+		}
 	}
 	if err := s.repo.InsertProofOfPlayBatch(r.Context(), dev.WorkspaceID, records); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	for _, rec := range records {
+		if urls := mediaTrackers[strings.TrimSpace(rec.MediaID)]; len(urls) > 0 {
+			for _, u := range urls {
+				target := strings.TrimSpace(u)
+				if strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "https://") {
+					go func(beaconURL string) {
+						ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+						defer cancel()
+						if req, err := http.NewRequestWithContext(ctx, http.MethodGet, beaconURL, nil); err == nil {
+							if resp, err := http.DefaultClient.Do(req); err == nil {
+								_ = resp.Body.Close()
+							}
+						}
+					}(target)
+				}
+			}
+		}
 	}
 	writeJSON(w, http.StatusAccepted, map[string]int{"recorded": len(records)})
 }
@@ -1809,7 +1864,7 @@ func (s *Server) handleListProofOfPlay(w http.ResponseWriter, r *http.Request) {
 		toDate += "T23:59:59Z"
 	}
 	format := strings.TrimSpace(r.URL.Query().Get("format"))
-	items, err := s.repo.ListProofOfPlayFiltered(r.Context(), claims.WorkspaceID, deviceID, mediaID, fromDate, toDate, 1000)
+	items, err := s.repo.ListProofOfPlayFiltered(r.Context(), claims.WorkspaceID, deviceID, mediaID, fromDate, toDate, 50000)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1818,9 +1873,13 @@ func (s *Server) handleListProofOfPlay(w http.ResponseWriter, r *http.Request) {
 		items = []protocol.ProofOfPlayRecord{}
 	}
 	if strings.EqualFold(format, "pdf") {
+		wsLabel := claims.WorkspaceID
+		if wsModel, wErr := s.repo.GetWorkspaceByID(r.Context(), claims.WorkspaceID); wErr == nil && wsModel.Name != "" {
+			wsLabel = wsModel.Name
+		}
 		w.Header().Set("Content-Type", "application/pdf")
 		w.Header().Set("Content-Disposition", `attachment; filename="whysignage-proof-of-play.pdf"`)
-		_, _ = w.Write(RenderProofOfPlayPDF(claims.WorkspaceID, items))
+		_, _ = w.Write(RenderProofOfPlayPDF(wsLabel, items))
 		return
 	}
 	if strings.EqualFold(format, "csv") {
@@ -2025,6 +2084,24 @@ func (s *Server) handleInstallPlugin(w http.ResponseWriter, r *http.Request) {
 	wasmSHA := ""
 	if man.Layers.BackendWASM != nil {
 		wasmSHA = man.Layers.BackendWASM.SHA256
+	}
+	if s.cas != nil {
+		if entry, ok := pluginstore.FindByID(man.ID); ok {
+			for _, f := range pluginstore.CatalogPluginAssets(entry) {
+				if meta, pErr := s.cas.Put(r.Context(), bytes.NewReader(f.Content)); pErr == nil {
+					_ = s.repo.UpsertPluginAsset(r.Context(), &db.PluginAsset{
+						WorkspaceID: claims.WorkspaceID,
+						PluginID:    man.ID,
+						AssetPath:   f.Path,
+						SHA256:      meta.SHA256,
+						MimeType:    f.MimeType,
+					})
+					if f.MimeType == "application/wasm" && wasmSHA == "" {
+						wasmSHA = meta.SHA256
+					}
+				}
+			}
+		}
 	}
 
 	configJSON := "{}"

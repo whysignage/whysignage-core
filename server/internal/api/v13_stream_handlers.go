@@ -46,14 +46,26 @@ func (s *Server) handleUpdateAuthMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Name            string `json:"name"`
-		Locale          string `json:"locale"`
-		CurrentPassword string `json:"current_password"`
-		NewPassword     string `json:"new_password"`
+		Name            string  `json:"name"`
+		Locale          string  `json:"locale"`
+		UIMode          *string `json:"ui_mode"`
+		CurrentPassword string  `json:"current_password"`
+		NewPassword     string  `json:"new_password"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
+	}
+	if req.UIMode != nil {
+		cleanMode := strings.ToLower(strings.TrimSpace(*req.UIMode))
+		if cleanMode != "" && cleanMode != "easy" && cleanMode != "pro" {
+			writeError(w, http.StatusBadRequest, "ui_mode must be easy, pro, or empty")
+			return
+		}
+		if err := s.repo.UpdateUserUIMode(r.Context(), u.ID, cleanMode); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 	}
 	newHash := ""
 	if strings.TrimSpace(req.NewPassword) != "" {

@@ -4,13 +4,15 @@ import "errors"
 
 // Config configures the active CAS backend ("local" or "s3").
 type Config struct {
-	Driver      string
-	LocalRoot   string
-	S3Bucket    string
-	S3Region    string
-	S3Endpoint  string
-	S3AccessKey string
-	S3SecretKey string
+	Driver         string
+	LocalRoot      string
+	S3Bucket       string
+	S3Region       string
+	S3Endpoint     string
+	S3AccessKey    string
+	S3SecretKey    string
+	S3SessionToken string
+	S3UsePathStyle *bool
 }
 
 // NewStore instantiates the configured CASStore backend.

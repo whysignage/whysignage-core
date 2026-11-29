@@ -26,25 +26,35 @@ type TranscodeJob struct {
 	UpdatedAt       string `json:"updated_at"`
 }
 
+// AuthScriptStep defines a headless browser automation step executed during snapshot capture.
+type AuthScriptStep struct {
+	Action   string `json:"action"` // navigate | fill | click | wait_ms | wait_selector | dismiss_cookies | screenshot | pdf
+	Selector string `json:"selector,omitempty"`
+	Value    string `json:"value,omitempty"`
+	URL      string `json:"url,omitempty"`
+	WaitMs   int    `json:"wait_ms,omitempty"`
+}
+
 // AuthWebSource represents a server-side authenticated web dashboard (Power BI, Grafana, ERP).
 type AuthWebSource struct {
-	ID                  string `json:"id"`
-	WorkspaceID         string `json:"workspace_id"`
-	Name                string `json:"name"`
-	TargetURL           string `json:"target_url"`
-	AuthType            string `json:"auth_type"`
-	SecretEnc           string `json:"-"`
-	HasSecret           bool   `json:"has_secret"`
-	RefreshIntervalS    int    `json:"refresh_interval_s"`
-	Mode                string `json:"mode"`
-	ViewportWidth       int    `json:"viewport_width"`
-	ViewportHeight      int    `json:"viewport_height"`
-	LastSnapshotMediaID string `json:"last_snapshot_media_id,omitempty"`
-	LastSyncAt          string `json:"last_sync_at,omitempty"`
-	LastError           string `json:"last_error,omitempty"`
-	Enabled             bool   `json:"enabled"`
-	CreatedAt           string `json:"created_at"`
-	UpdatedAt           string `json:"updated_at"`
+	ID                  string           `json:"id"`
+	WorkspaceID         string           `json:"workspace_id"`
+	Name                string           `json:"name"`
+	TargetURL           string           `json:"target_url"`
+	AuthType            string           `json:"auth_type"`
+	SecretEnc           string           `json:"-"`
+	HasSecret           bool             `json:"has_secret"`
+	RefreshIntervalS    int              `json:"refresh_interval_s"`
+	Mode                string           `json:"mode"`
+	ViewportWidth       int              `json:"viewport_width"`
+	ViewportHeight      int              `json:"viewport_height"`
+	ScriptSteps         []AuthScriptStep `json:"script_steps,omitempty"`
+	LastSnapshotMediaID string           `json:"last_snapshot_media_id,omitempty"`
+	LastSyncAt          string           `json:"last_sync_at,omitempty"`
+	LastError           string           `json:"last_error,omitempty"`
+	Enabled             bool             `json:"enabled"`
+	CreatedAt           string           `json:"created_at"`
+	UpdatedAt           string           `json:"updated_at"`
 }
 
 // CampaignSoV represents a Share-of-Voice DOOH campaign with guaranteed loop share & competitor separation.
@@ -169,6 +179,36 @@ func (r *Repository) ListTranscodeJobs(ctx context.Context, workspaceID, mediaID
 	return out, rows.Err()
 }
 
+func (r *Repository) ClaimTranscodeJob(ctx context.Context, id string) (bool, error) {
+	now := nowRFC3339()
+	res, err := r.db.Exec(ctx, `
+		UPDATE transcode_jobs
+		SET status = 'running', progress_pct = 5, error_log = '', updated_at = ?
+		WHERE id = ? AND status = 'queued'`,
+		now, id,
+	)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+func (r *Repository) ResetStaleRunningTranscodeJobs(ctx context.Context) (int64, error) {
+	now := nowRFC3339()
+	res, err := r.db.Exec(ctx, `
+		UPDATE transcode_jobs
+		SET status = 'queued', progress_pct = 0, updated_at = ?
+		WHERE status = 'running'`,
+		now,
+	)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
+}
+
 func (r *Repository) ListPendingTranscodeJobs(ctx context.Context, limit int) ([]TranscodeJob, error) {
 	if limit <= 0 {
 		limit = 20
@@ -209,19 +249,23 @@ func (r *Repository) UpdateMediaVariants(ctx context.Context, mediaID string, va
 // --- AuthWebSource ---
 
 const authWebSelectCols = `id, workspace_id, name, target_url, auth_type, COALESCE(secret_enc,''),
-	refresh_interval_s, mode, viewport_width, viewport_height, COALESCE(last_snapshot_media_id,''),
+	refresh_interval_s, mode, viewport_width, viewport_height, COALESCE(script_steps_json,'[]'), COALESCE(last_snapshot_media_id,''),
 	COALESCE(last_sync_at,''), COALESCE(last_error,''), COALESCE(enabled,1), created_at, updated_at`
 
 func scanAuthWebSource(sc interface{ Scan(...any) error }) (AuthWebSource, error) {
 	var a AuthWebSource
 	var enabledInt int
+	var stepsRaw string
 	err := sc.Scan(
 		&a.ID, &a.WorkspaceID, &a.Name, &a.TargetURL, &a.AuthType, &a.SecretEnc,
-		&a.RefreshIntervalS, &a.Mode, &a.ViewportWidth, &a.ViewportHeight, &a.LastSnapshotMediaID,
+		&a.RefreshIntervalS, &a.Mode, &a.ViewportWidth, &a.ViewportHeight, &stepsRaw, &a.LastSnapshotMediaID,
 		&a.LastSyncAt, &a.LastError, &enabledInt, &a.CreatedAt, &a.UpdatedAt,
 	)
 	a.Enabled = enabledInt != 0
 	a.HasSecret = strings.TrimSpace(a.SecretEnc) != ""
+	if stepsRaw != "" && stepsRaw != "[]" && stepsRaw != "null" {
+		_ = json.Unmarshal([]byte(stepsRaw), &a.ScriptSteps)
+	}
 	return a, err
 }
 
@@ -243,6 +287,12 @@ func (r *Repository) SaveAuthWebSource(ctx context.Context, s *AuthWebSource) er
 	if s.ViewportHeight <= 0 {
 		s.ViewportHeight = 1080
 	}
+	stepsRaw := "[]"
+	if len(s.ScriptSteps) > 0 {
+		if b, err := json.Marshal(s.ScriptSteps); err == nil {
+			stepsRaw = string(b)
+		}
+	}
 	enabledInt := 0
 	if s.Enabled {
 		enabledInt = 1
@@ -253,11 +303,11 @@ func (r *Repository) SaveAuthWebSource(ctx context.Context, s *AuthWebSource) er
 		_, err := r.db.Exec(ctx, `
 			INSERT INTO auth_web_sources (
 				id, workspace_id, name, target_url, auth_type, secret_enc,
-				refresh_interval_s, mode, viewport_width, viewport_height,
+				refresh_interval_s, mode, viewport_width, viewport_height, script_steps_json,
 				last_snapshot_media_id, last_sync_at, last_error, enabled, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			s.ID, s.WorkspaceID, s.Name, s.TargetURL, s.AuthType, s.SecretEnc,
-			s.RefreshIntervalS, s.Mode, s.ViewportWidth, s.ViewportHeight,
+			s.RefreshIntervalS, s.Mode, s.ViewportWidth, s.ViewportHeight, stepsRaw,
 			s.LastSnapshotMediaID, s.LastSyncAt, s.LastError, enabledInt, s.CreatedAt, s.UpdatedAt,
 		)
 		s.HasSecret = strings.TrimSpace(s.SecretEnc) != ""
@@ -266,10 +316,10 @@ func (r *Repository) SaveAuthWebSource(ctx context.Context, s *AuthWebSource) er
 	_, err := r.db.Exec(ctx, `
 		UPDATE auth_web_sources
 		SET name = ?, target_url = ?, auth_type = ?, secret_enc = ?, refresh_interval_s = ?,
-		    mode = ?, viewport_width = ?, viewport_height = ?, enabled = ?, updated_at = ?
+		    mode = ?, viewport_width = ?, viewport_height = ?, script_steps_json = ?, enabled = ?, updated_at = ?
 		WHERE id = ?`,
 		s.Name, s.TargetURL, s.AuthType, s.SecretEnc, s.RefreshIntervalS,
-		s.Mode, s.ViewportWidth, s.ViewportHeight, enabledInt, s.UpdatedAt, s.ID,
+		s.Mode, s.ViewportWidth, s.ViewportHeight, stepsRaw, enabledInt, s.UpdatedAt, s.ID,
 	)
 	s.HasSecret = strings.TrimSpace(s.SecretEnc) != ""
 	return err

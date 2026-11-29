@@ -1,6 +1,7 @@
 package rbac
 
 import (
+	"encoding/json"
 	"fmt"
 
 	"github.com/whysignage/whysignage-core/pkg/protocol"
@@ -147,7 +148,9 @@ func ValidateZoneOwnership(userRoleID string, isAdmin bool, existingZones, updat
 	for _, z := range existingZones {
 		existingByID[z.ID] = z
 	}
+	updatedByID := make(map[string]struct{}, len(updatedZones))
 	for _, next := range updatedZones {
+		updatedByID[next.ID] = struct{}{}
 		prev, existed := existingByID[next.ID]
 		if !existed {
 			continue
@@ -158,16 +161,28 @@ func ValidateZoneOwnership(userRoleID string, isAdmin bool, existingZones, updat
 			}
 		}
 	}
+	for _, prev := range existingZones {
+		if prev.OwnerRoleID != "" && prev.OwnerRoleID != userRoleID {
+			if _, ok := updatedByID[prev.ID]; !ok {
+				return fmt.Errorf("cannot delete zone %q owned by role %q", prev.Name, prev.OwnerRoleID)
+			}
+		}
+	}
 	return nil
 }
 
 func zoneChanged(a, b protocol.ZoneSpec) bool {
-	return a.Name != b.Name ||
-		a.X != b.X || a.Y != b.Y || a.W != b.W || a.H != b.H ||
-		a.ZIndex != b.ZIndex ||
-		a.AudioEnabled != b.AudioEnabled ||
-		a.Volume != b.Volume ||
-		a.Interactive != b.Interactive ||
-		a.PlaylistID != b.PlaylistID ||
-		a.OwnerRoleID != b.OwnerRoleID
+	ab, errA := json.Marshal(a)
+	bb, errB := json.Marshal(b)
+	if errA != nil || errB != nil {
+		return a.Name != b.Name ||
+			a.X != b.X || a.Y != b.Y || a.W != b.W || a.H != b.H ||
+			a.ZIndex != b.ZIndex ||
+			a.AudioEnabled != b.AudioEnabled ||
+			a.Volume != b.Volume ||
+			a.Interactive != b.Interactive ||
+			a.PlaylistID != b.PlaylistID ||
+			a.OwnerRoleID != b.OwnerRoleID
+	}
+	return string(ab) != string(bb)
 }

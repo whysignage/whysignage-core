@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Compass, Link2, MapPin, MousePointer, Navigation, Plus, Save, Trash2 } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 import { Circle, Layer, Line, Rect, Stage, Text } from 'react-konva';
 import { api } from '../api';
 import { WayfinderBuildingGraph, WayfinderBuildingRecord, WayfinderNode, WayfinderRouteResult } from '../types';
@@ -779,14 +780,25 @@ export const WayfinderEditorView: React.FC = () => {
               </button>
 
               {current && (
-                <a
-                  href={`/wayfinder/pwa/${encodeURIComponent(current.id)}?locale=${simLocale}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex items-center justify-center gap-1.5 w-full bg-slate-800 hover:bg-slate-700 text-slate-200 py-2 rounded-lg text-xs"
-                >
-                  <MapPin className="w-3.5 h-3.5" /> Apri Mobile PWA Handoff (/wayfinder/pwa/{current.id})
-                </a>
+                <div className="space-y-2">
+                  <a
+                    href={`/wayfinder/pwa/${encodeURIComponent(current.id)}?locale=${simLocale}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex items-center justify-center gap-1.5 w-full bg-slate-800 hover:bg-slate-700 text-slate-200 py-2 rounded-lg text-xs"
+                  >
+                    <MapPin className="w-3.5 h-3.5" /> Apri Mobile PWA Handoff (/wayfinder/pwa/{current.id})
+                  </a>
+                  <div className="flex flex-col items-center gap-1.5 rounded-xl border border-slate-800 bg-white p-3">
+                    <QRCodeSVG
+                      value={`${typeof window !== 'undefined' ? window.location.origin : ''}/wayfinder/pwa/${encodeURIComponent(current.id)}?locale=${simLocale}`}
+                      size={112}
+                    />
+                    <span className="text-[10px] font-medium text-slate-700">
+                      QR Handoff Mobile ({current.name})
+                    </span>
+                  </div>
+                </div>
               )}
             </div>
 

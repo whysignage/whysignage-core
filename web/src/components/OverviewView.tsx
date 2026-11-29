@@ -47,6 +47,24 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   // Audit log filter & export state
   const [auditQuery, setAuditQuery] = useState('');
   const [auditSeverity, setAuditSeverity] = useState<'all' | 'info' | 'warning' | 'critical'>('all');
+  const [auditFrom, setAuditFrom] = useState('');
+  const [auditTo, setAuditTo] = useState('');
+  const [auditOffset, setAuditOffset] = useState(0);
+  const [pagedAuditLogs, setPagedAuditLogs] = useState<AuditLog[] | null>(null);
+
+  const loadFilteredAudit = async (nextFrom: string, nextTo: string, nextOffset: number) => {
+    try {
+      const res = await api.listAuditLogs({
+        from: nextFrom || undefined,
+        to: nextTo || undefined,
+        offset: nextOffset,
+        limit: 50,
+      });
+      setPagedAuditLogs(res || []);
+    } catch {
+      // keep prop auditLogs fallback
+    }
+  };
 
   const approvedDevices = devices.filter((d) => d.pairing_status === 'approved');
   const approvedCount = approvedDevices.length;
@@ -60,16 +78,18 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     [overrides]
   );
 
+  const activeLogs = pagedAuditLogs ?? auditLogs;
+
   const filteredLogs = useMemo(() => {
     const q = auditQuery.trim().toLowerCase();
-    return auditLogs.filter((log) => {
+    return activeLogs.filter((log) => {
       if (auditSeverity !== 'all' && log.severity !== auditSeverity) return false;
       if (!q) return true;
       return `${log.action} ${log.actor_id} ${log.target_type} ${log.target_id} ${log.details_json}`
         .toLowerCase()
         .includes(q);
     });
-  }, [auditLogs, auditQuery, auditSeverity]);
+  }, [activeLogs, auditQuery, auditSeverity]);
 
   const copyServerId = () => {
     if (!workspace?.server_id) return;
@@ -390,6 +410,53 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               <option value="warning">Warning</option>
               <option value="critical">Critical</option>
             </select>
+            <input
+              aria-label="Data inizio audit"
+              type="date"
+              value={auditFrom}
+              onChange={(e) => {
+                const v = e.target.value;
+                setAuditFrom(v);
+                setAuditOffset(0);
+                void loadFilteredAudit(v, auditTo, 0);
+              }}
+              className="rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-2 py-1 text-xs text-white font-mono"
+            />
+            <input
+              aria-label="Data fine audit"
+              type="date"
+              value={auditTo}
+              onChange={(e) => {
+                const v = e.target.value;
+                setAuditTo(v);
+                setAuditOffset(0);
+                void loadFilteredAudit(auditFrom, v, 0);
+              }}
+              className="rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-2 py-1 text-xs text-white font-mono"
+            />
+            <button
+              type="button"
+              disabled={auditOffset <= 0}
+              onClick={() => {
+                const next = Math.max(0, auditOffset - 50);
+                setAuditOffset(next);
+                void loadFilteredAudit(auditFrom, auditTo, next);
+              }}
+              className="rounded-lg border border-slate-700 bg-[var(--ws-recessed)] disabled:opacity-40 px-2 py-1 text-xs text-slate-200"
+            >
+              Precedente
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const next = auditOffset + 50;
+                setAuditOffset(next);
+                void loadFilteredAudit(auditFrom, auditTo, next);
+              }}
+              className="rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-2 py-1 text-xs text-slate-200"
+            >
+              Successiva
+            </button>
             <button
               type="button"
               onClick={() => void handleExportAuditCsv()}

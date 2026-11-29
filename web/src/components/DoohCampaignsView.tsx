@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   BarChart3,
+  Download,
   Layers,
   Megaphone,
   Play,
@@ -36,13 +37,16 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
   const [reports, setReports] = useState<DOOHReportResponse | null>(null);
   const [compiled, setCompiled] = useState<DOOHCompileResponse | null>(null);
 
-  // Campaign creation form
+  // Campaign creation/edit form
+  const [editingCampId, setEditingCampId] = useState<string | null>(null);
   const [campName, setCampName] = useState('');
   const [advertiserId, setAdvertiserId] = useState('');
   const [advertiserName, setAdvertiserName] = useState('');
   const [category, setCategory] = useState('');
   const [sharePercent, setSharePercent] = useState(25);
   const [slotDurationMs, setSlotDurationMs] = useState(10000);
+  const [campStartDate, setCampStartDate] = useState('');
+  const [campEndDate, setCampEndDate] = useState('');
   const [targetTagExpr, setTargetTagExpr] = useState('');
   const [selectedMediaIds, setSelectedMediaIds] = useState<string[]>([]);
   const [creatingCamp, setCreatingCamp] = useState(false);
@@ -53,12 +57,14 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
   const [totalSlots, setTotalSlots] = useState(20);
   const [compiling, setCompiling] = useState(false);
 
-  // Backfill creation form
+  // Backfill creation/edit form
+  const [editingBfId, setEditingBfId] = useState<string | null>(null);
   const [bfName, setBfName] = useState('');
   const [bfProtocol, setBfProtocol] = useState<'vast' | 'openrtb'>('vast');
   const [bfUrl, setBfUrl] = useState('');
   const [bfPublisherId, setBfPublisherId] = useState('');
   const [bfMinCpm, setBfMinCpm] = useState(2.5);
+  const [bfTimeoutMs, setBfTimeoutMs] = useState(4000);
   const [fetchingBfId, setFetchingBfId] = useState<string | null>(null);
 
   const loadAll = async () => {
@@ -84,32 +90,47 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
     .filter((c) => c.enabled)
     .reduce((acc, c) => acc + c.share_percent, 0);
 
-  const handleCreateCampaign = async (e: React.FormEvent) => {
+  const resetCampForm = () => {
+    setEditingCampId(null);
+    setCampName('');
+    setAdvertiserId('');
+    setAdvertiserName('');
+    setCategory('');
+    setCampStartDate('');
+    setCampEndDate('');
+    setTargetTagExpr('');
+    setSelectedMediaIds([]);
+  };
+
+  const handleSaveCampaign = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!campName.trim() || !advertiserId.trim()) return;
     setCreatingCamp(true);
     try {
-      await api.createDoohCampaign({
+      const payload = {
         name: campName.trim(),
         advertiser_id: advertiserId.trim(),
         advertiser_name: advertiserName.trim() || undefined,
         category: category.trim() || undefined,
         share_percent: Number(sharePercent) || 0,
         slot_duration_ms: Number(slotDurationMs) || 10000,
+        start_date: campStartDate.trim() || undefined,
+        end_date: campEndDate.trim() || undefined,
         target_tag_expr: targetTagExpr.trim() || undefined,
         media_ids: selectedMediaIds,
         enabled: true,
-      });
-      setCampName('');
-      setAdvertiserId('');
-      setAdvertiserName('');
-      setCategory('');
-      setTargetTagExpr('');
-      setSelectedMediaIds([]);
+      };
+      if (editingCampId) {
+        await api.updateDoohCampaign(editingCampId, payload);
+        onNotify('Campagna DOOH Share-of-Voice aggiornata');
+      } else {
+        await api.createDoohCampaign(payload);
+        onNotify('Campagna DOOH Share-of-Voice creata');
+      }
+      resetCampForm();
       await loadAll();
-      onNotify('Campagna DOOH Share-of-Voice creata');
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Creazione campagna fallita');
+      onNotify(err instanceof Error ? err.message : 'Salvataggio campagna fallito');
     } finally {
       setCreatingCamp(false);
     }
@@ -137,24 +158,32 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
     }
   };
 
-  const handleCreateBackfill = async (e: React.FormEvent) => {
+  const handleSaveBackfill = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!bfUrl.trim()) return;
     try {
-      await api.createDoohBackfill({
+      const payload = {
         name: bfName.trim() || bfUrl.trim(),
         protocol: bfProtocol,
         endpoint_url: bfUrl.trim(),
         publisher_id: bfPublisherId.trim() || undefined,
         min_cpm: Number(bfMinCpm) || 0,
-        timeout_ms: 4000,
+        timeout_ms: Number(bfTimeoutMs) || 4000,
         enabled: true,
-      });
+      };
+      if (editingBfId) {
+        await api.updateDoohBackfill(editingBfId, payload);
+        onNotify('Sorgente Programmatic Backfill aggiornata');
+      } else {
+        await api.createDoohBackfill(payload);
+        onNotify('Sorgente Programmatic Backfill aggiunta');
+      }
+      setEditingBfId(null);
       setBfName('');
       setBfUrl('');
       setBfPublisherId('');
+      setBfTimeoutMs(4000);
       await loadAll();
-      onNotify('Sorgente Programmatic Backfill aggiunta');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Salvataggio backfill fallito');
     }
@@ -175,12 +204,23 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
       {/* 1. Share-of-Voice Budget & Campaigns */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <form
-          onSubmit={handleCreateCampaign}
+          onSubmit={handleSaveCampaign}
           className="rounded-2xl border border-slate-800 bg-[var(--ws-panel)] p-5 space-y-3 text-xs"
         >
-          <div className="text-sm font-semibold text-white flex items-center gap-2">
-            <Plus className="w-4 h-4 text-emerald-400" />
-            Nuova Campagna Share-of-Voice
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-sm font-semibold text-white flex items-center gap-2">
+              <Plus className="w-4 h-4 text-emerald-400" />
+              {editingCampId ? 'Modifica Campagna Share-of-Voice' : 'Nuova Campagna Share-of-Voice'}
+            </div>
+            {editingCampId && (
+              <button
+                type="button"
+                onClick={resetCampForm}
+                className="rounded-lg border border-slate-700 px-2.5 py-1 font-semibold text-slate-300"
+              >
+                Annulla
+              </button>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -254,6 +294,26 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
                 className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white font-mono"
               />
             </label>
+            <label className="block text-slate-200">
+              Data Inizio (opzionale)
+              <input
+                aria-label="Data Inizio Campagna"
+                type="date"
+                value={campStartDate}
+                onChange={(e) => setCampStartDate(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white font-mono"
+              />
+            </label>
+            <label className="block text-slate-200">
+              Data Fine (opzionale)
+              <input
+                aria-label="Data Fine Campagna"
+                type="date"
+                value={campEndDate}
+                onChange={(e) => setCampEndDate(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white font-mono"
+              />
+            </label>
           </div>
 
           <label className="block text-slate-200">
@@ -306,7 +366,7 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
             disabled={creatingCamp || !campName.trim() || !advertiserId.trim()}
             className="rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 px-4 py-2 font-semibold text-white"
           >
-            {creatingCamp ? 'Salvataggio...' : 'Salva Campagna SoV'}
+            {creatingCamp ? 'Salvataggio...' : editingCampId ? 'Aggiorna Campagna SoV' : 'Salva Campagna SoV'}
           </button>
         </form>
 
@@ -360,18 +420,40 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
                       Inserzionista: {c.advertiser_name || c.advertiser_id} • {c.media_ids.length} creatività
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    aria-label={`Elimina campagna ${c.name}`}
-                    onClick={async () => {
-                      await api.deleteDoohCampaign(c.id);
-                      await loadAll();
-                      onNotify(`Campagna ${c.name} rimossa`);
-                    }}
-                    className="rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 p-1.5 text-rose-300"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      aria-label={`Modifica campagna ${c.name}`}
+                      onClick={() => {
+                        setEditingCampId(c.id);
+                        setCampName(c.name);
+                        setAdvertiserId(c.advertiser_id);
+                        setAdvertiserName(c.advertiser_name || '');
+                        setCategory(c.category || '');
+                        setSharePercent(c.share_percent);
+                        setSlotDurationMs(c.slot_duration_ms || 10000);
+                        setCampStartDate((c.start_date || '').slice(0, 10));
+                        setCampEndDate((c.end_date || '').slice(0, 10));
+                        setTargetTagExpr(c.target_tag_expr || '');
+                        setSelectedMediaIds(c.media_ids || []);
+                      }}
+                      className="rounded-lg border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 px-2 py-1 text-[11px] font-semibold text-sky-200"
+                    >
+                      Modifica
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Elimina campagna ${c.name}`}
+                      onClick={async () => {
+                        await api.deleteDoohCampaign(c.id);
+                        await loadAll();
+                        onNotify(`Campagna ${c.name} rimossa`);
+                      }}
+                      className="rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 p-1.5 text-rose-300"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -468,14 +550,47 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
         )}
 
         <div className="pt-3 border-t border-slate-800 space-y-2">
-          <div className="text-sm font-semibold text-white flex items-center gap-2">
-            <BarChart3 className="w-4 h-4 text-emerald-400" />
-            Report Proof-of-Play Inserzionisti
-            {reports && (
-              <span className="font-mono text-xs text-emerald-300">
-                ({reports.total_impressions} passaggi totali)
-              </span>
-            )}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-sm font-semibold text-white flex items-center gap-2">
+              <BarChart3 className="w-4 h-4 text-emerald-400" />
+              Report Proof-of-Play Inserzionisti
+              {reports && (
+                <span className="font-mono text-xs text-emerald-300">
+                  ({reports.total_impressions} passaggi totali)
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              {(['csv', 'pdf'] as const).map((fmt) => (
+                <button
+                  key={fmt}
+                  type="button"
+                  onClick={async () => {
+                    if (!api.exportDoohReport) return;
+                    try {
+                      const blob = await api.exportDoohReport(fmt);
+                      try {
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = `dooh-sov-report.${fmt}`;
+                        a.click();
+                        URL.revokeObjectURL(url);
+                      } catch {
+                        // Safe in jsdom tests
+                      }
+                      onNotify(`Report DOOH ${fmt.toUpperCase()} esportato`);
+                    } catch (err) {
+                      onNotify(err instanceof Error ? err.message : `Export ${fmt.toUpperCase()} fallito`);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 hover:border-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-slate-200"
+                >
+                  <Download className="w-3.5 h-3.5 text-emerald-400" />
+                  Esporta {fmt.toUpperCase()}
+                </button>
+              ))}
+            </div>
           </div>
           {!reports || reports.campaigns.length === 0 ? (
             <div className="text-slate-300">Nessuna statistica Proof-of-Play disponibile.</div>
@@ -519,7 +634,7 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
           Programmatic Backfill (VAST XML / OpenRTB 2.5+)
         </div>
 
-        <form onSubmit={handleCreateBackfill} className="grid grid-cols-1 md:grid-cols-5 gap-2.5 items-end">
+        <form onSubmit={handleSaveBackfill} className="grid grid-cols-1 md:grid-cols-7 gap-2.5 items-end">
           <label className="block text-slate-200">
             Nome SSP
             <input
@@ -555,6 +670,17 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
               className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-white font-mono"
             />
           </label>
+          <label className="block text-slate-200">
+            Publisher ID
+            <input
+              aria-label="Publisher ID Backfill"
+              type="text"
+              value={bfPublisherId}
+              onChange={(e) => setBfPublisherId(e.target.value)}
+              placeholder="pub-123"
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-white font-mono"
+            />
+          </label>
           <div className="flex gap-2">
             <label className="block text-slate-200 flex-1">
               Min CPM
@@ -568,12 +694,41 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
                 className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-white font-mono"
               />
             </label>
+            <label className="block text-slate-200 flex-1">
+              Timeout (ms)
+              <input
+                aria-label="Timeout ms Backfill"
+                type="number"
+                min={500}
+                step={500}
+                value={bfTimeoutMs}
+                onChange={(e) => setBfTimeoutMs(Number(e.target.value))}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-white font-mono"
+              />
+            </label>
+          </div>
+          <div className="flex gap-1.5">
+            {editingBfId && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingBfId(null);
+                  setBfName('');
+                  setBfUrl('');
+                  setBfPublisherId('');
+                  setBfTimeoutMs(4000);
+                }}
+                className="rounded-lg border border-slate-700 px-2.5 py-2 font-semibold text-slate-300"
+              >
+                Annulla
+              </button>
+            )}
             <button
               type="submit"
               disabled={!bfUrl.trim()}
-              className="self-end rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 px-3 py-2 font-semibold text-white"
+              className="flex-1 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 px-3 py-2 font-semibold text-white"
             >
-              Aggiungi
+              {editingBfId ? 'Aggiorna' : 'Aggiungi'}
             </button>
           </div>
         </form>
@@ -603,6 +758,22 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
                   )}
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    aria-label={`Modifica backfill ${bf.name}`}
+                    onClick={() => {
+                      setEditingBfId(bf.id);
+                      setBfName(bf.name);
+                      setBfProtocol((bf.protocol as 'vast' | 'openrtb') || 'vast');
+                      setBfUrl(bf.endpoint_url);
+                      setBfPublisherId(bf.publisher_id || '');
+                      setBfMinCpm(bf.min_cpm || 0);
+                      setBfTimeoutMs(bf.timeout_ms || 4000);
+                    }}
+                    className="rounded-lg border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 px-2.5 py-1.5 font-semibold text-sky-200"
+                  >
+                    Modifica
+                  </button>
                   <button
                     type="button"
                     disabled={fetchingBfId === bf.id}

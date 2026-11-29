@@ -10,6 +10,7 @@ export interface Workspace {
   max_pending_devices: number;
   kiosk_password_set?: boolean;
   map_tile_url?: string;
+  retention_days?: number;
   created_at: string;
 }
 
@@ -21,6 +22,7 @@ export interface User {
   role: string;
   role_id?: string;
   locale: string;
+  ui_mode?: '' | 'easy' | 'pro';
 }
 
 export interface Role {
@@ -120,6 +122,7 @@ export interface MediaAsset {
   archived_at?: string;
   expiry_notified_at?: string;
   source_asset_id?: string;
+  approval_status?: string;
   variants?: MediaVariant[];
   created_at: string;
 }
@@ -412,6 +415,7 @@ export interface DisplayOutput {
   output_port: string;
   name: string;
   template_id: string;
+  playlist_id?: string;
   resolution: string;
   orientation: 'landscape' | 'portrait' | 'landscape_inverted' | 'portrait_inverted';
   x_offset: number;
@@ -895,12 +899,21 @@ export interface DeviceLogEntry {
 export interface ShellExecResult {
   request_id: string;
   device_id?: string;
+  session_id?: string;
+  cwd?: string;
   exit_code: number;
   stdout: string;
   stderr: string;
   duration_ms: number;
   truncated?: boolean;
   error?: string;
+}
+
+export interface AuthScriptStep {
+  action: 'wait' | 'fill' | 'click' | 'wait_selector' | string;
+  selector?: string;
+  value?: string;
+  timeout_ms?: number;
 }
 
 export interface ApplianceInitResponse {
@@ -920,6 +933,7 @@ export interface AuthWebSource {
   target_url: string;
   auth_type: 'bearer' | 'basic' | 'cookie' | 'custom_header' | 'form' | string;
   has_secret: boolean;
+  script_steps?: AuthScriptStep[];
   refresh_interval_s: number;
   mode: 'snapshot' | 'proxy' | string;
   viewport_width: number;

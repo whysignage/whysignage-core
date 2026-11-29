@@ -229,7 +229,7 @@ func (r *Repository) DeleteRole(ctx context.Context, id string) error {
 
 func (r *Repository) ListUsers(ctx context.Context, workspaceID string) ([]User, error) {
 	rows, err := r.db.Query(ctx, `
-		SELECT id, workspace_id, email, name, password_hash, role, COALESCE(role_id, ''), locale, created_at
+		SELECT id, workspace_id, email, name, password_hash, role, COALESCE(role_id, ''), locale, COALESCE(ui_mode, ''), created_at
 		FROM users WHERE workspace_id = ? ORDER BY created_at ASC`, workspaceID)
 	if err != nil {
 		return nil, err
@@ -238,7 +238,7 @@ func (r *Repository) ListUsers(ctx context.Context, workspaceID string) ([]User,
 	var out []User
 	for rows.Next() {
 		var u User
-		if err := rows.Scan(&u.ID, &u.WorkspaceID, &u.Email, &u.Name, &u.PasswordHash, &u.Role, &u.RoleID, &u.Locale, &u.CreatedAt); err != nil {
+		if err := rows.Scan(&u.ID, &u.WorkspaceID, &u.Email, &u.Name, &u.PasswordHash, &u.Role, &u.RoleID, &u.Locale, &u.UIMode, &u.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, u)
@@ -248,10 +248,10 @@ func (r *Repository) ListUsers(ctx context.Context, workspaceID string) ([]User,
 
 func (r *Repository) GetUserByID(ctx context.Context, id string) (*User, error) {
 	row := r.db.QueryRow(ctx, `
-		SELECT id, workspace_id, email, name, password_hash, role, COALESCE(role_id, ''), locale, created_at
+		SELECT id, workspace_id, email, name, password_hash, role, COALESCE(role_id, ''), locale, COALESCE(ui_mode, ''), created_at
 		FROM users WHERE id = ?`, id)
 	var u User
-	err := row.Scan(&u.ID, &u.WorkspaceID, &u.Email, &u.Name, &u.PasswordHash, &u.Role, &u.RoleID, &u.Locale, &u.CreatedAt)
+	err := row.Scan(&u.ID, &u.WorkspaceID, &u.Email, &u.Name, &u.PasswordHash, &u.Role, &u.RoleID, &u.Locale, &u.UIMode, &u.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -272,6 +272,11 @@ func (r *Repository) UpdateUserProfile(ctx context.Context, id, name, locale, pa
 		    locale = COALESCE(NULLIF(?, ''), locale),
 		    password_hash = COALESCE(NULLIF(?, ''), password_hash)
 		WHERE id = ?`, name, locale, passwordHash, id)
+	return err
+}
+
+func (r *Repository) UpdateUserUIMode(ctx context.Context, id, uiMode string) error {
+	_, err := r.db.Exec(ctx, `UPDATE users SET ui_mode = ? WHERE id = ?`, strings.TrimSpace(uiMode), id)
 	return err
 }
 

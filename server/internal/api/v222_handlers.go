@@ -67,8 +67,18 @@ func resolveSmartPlaylistItems(ctx context.Context, repo *db.Repository, workspa
 	if err != nil {
 		return nil, err
 	}
+	nowUTC := time.Now().UTC()
 	matched := make([]db.MediaAsset, 0, len(assets))
 	for _, a := range assets {
+		if a.ArchivedAt != "" {
+			continue
+		}
+		if st := strings.ToLower(strings.TrimSpace(a.ApprovalStatus)); st != "" && st != "approved" {
+			continue
+		}
+		if !protocol.IsAssetValidAt(nowUTC, protocol.AssetSpec{ValidFrom: a.ValidFrom, ExpiresAt: a.ExpiresAt}) {
+			continue
+		}
 		if expr.Eval(a.Tags) {
 			matched = append(matched, a)
 		}
@@ -98,14 +108,19 @@ func resolveSmartPlaylistItems(ctx context.Context, repo *db.Repository, workspa
 	items := make([]protocol.PlaylistItemSpec, 0, len(matched))
 	for idx, a := range matched {
 		itemType := "image"
+		lowMime := strings.ToLower(a.MimeType)
 		switch {
-		case strings.HasPrefix(a.MimeType, "video/"):
+		case strings.HasPrefix(lowMime, "video/"):
 			itemType = "video"
-		case a.MimeType == "application/pdf":
+		case strings.HasPrefix(lowMime, "audio/"):
+			itemType = "audio"
+		case lowMime == "application/pdf" || isOfficeMime(lowMime):
 			itemType = "pdf"
+		case lowMime == "application/vnd.whysignage.html5+zip" || lowMime == "text/html":
+			itemType = "web"
 		}
 		durMs := a.DurationMs
-		if durMs <= 0 && itemType != "video" {
+		if durMs <= 0 && itemType != "video" && itemType != "audio" {
 			durMs = 10000
 		}
 		items = append(items, protocol.PlaylistItemSpec{
@@ -314,6 +329,7 @@ func (s *Server) handleUpsertDeviceOutput(w http.ResponseWriter, r *http.Request
 		OutputPort  string                    `json:"output_port"`
 		Name        string                    `json:"name"`
 		TemplateID  string                    `json:"template_id"`
+		PlaylistID  string                    `json:"playlist_id"`
 		Resolution  string                    `json:"resolution"`
 		Orientation string                    `json:"orientation"`
 		XOffset     int                       `json:"x_offset"`
@@ -343,6 +359,14 @@ func (s *Server) handleUpsertDeviceOutput(w http.ResponseWriter, r *http.Request
 		tpl, tErr := s.repo.GetTemplate(r.Context(), tplID)
 		if tErr != nil || tpl.WorkspaceID != claims.WorkspaceID {
 			writeError(w, http.StatusBadRequest, "invalid template_id")
+			return
+		}
+	}
+	plID := strings.TrimSpace(req.PlaylistID)
+	if plID != "" {
+		pl, pErr := s.repo.GetPlaylist(r.Context(), plID)
+		if pErr != nil || pl.WorkspaceID != claims.WorkspaceID {
+			writeError(w, http.StatusBadRequest, "invalid playlist_id")
 			return
 		}
 	}
@@ -376,6 +400,7 @@ func (s *Server) handleUpsertDeviceOutput(w http.ResponseWriter, r *http.Request
 		OutputPort:  port,
 		Name:        strings.TrimSpace(req.Name),
 		TemplateID:  tplID,
+		PlaylistID:  plID,
 		Resolution:  strings.TrimSpace(req.Resolution),
 		Orientation: orientation,
 		XOffset:     req.XOffset,

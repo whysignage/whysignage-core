@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/whysignage/whysignage-core/pkg/protocol"
+	"github.com/whysignage/whysignage-core/pkg/storage"
 	"github.com/whysignage/whysignage-core/server/internal/db"
 	"github.com/whysignage/whysignage-core/server/internal/notify"
 )
@@ -347,5 +348,67 @@ func TestV213SchedulerDataBoundSkipsManualAndCAPDispatchesEmergencyWebhook(t *te
 	}
 	if hookCalls != 1 || hookEvent != "emergency" {
 		t.Fatalf("expected 1 emergency webhook dispatch, calls=%d event=%s", hookCalls, hookEvent)
+	}
+}
+
+func TestSchedulerRetentionGCAndMQTTWildcards(t *testing.T) {
+	if !matchMQTTTopic("sensors/+/temp", "sensors/lobby/temp") {
+		t.Fatal("expected single-level + wildcard match")
+	}
+	if matchMQTTTopic("sensors/+/temp", "sensors/lobby/zone/temp") {
+		t.Fatal("expected + not to match multiple levels")
+	}
+	if !matchMQTTTopic("sensors/#", "sensors/lobby/zone/temp") {
+		t.Fatal("expected multi-level # wildcard match")
+	}
+
+	ctx := context.Background()
+	database, err := db.Open(ctx, "sqlite://"+filepath.Join(t.TempDir(), "gc.db"))
+	if err != nil {
+		t.Fatalf("db.Open: %v", err)
+	}
+	defer database.Close()
+
+	repo := db.NewRepository(database)
+	wsModel, err := repo.EnsureDefaultWorkspace(ctx)
+	if err != nil {
+		t.Fatalf("EnsureDefaultWorkspace: %v", err)
+	}
+	if err := repo.SetWorkspaceRetentionDays(ctx, wsModel.ID, 7); err != nil {
+		t.Fatalf("SetWorkspaceRetentionDays: %v", err)
+	}
+
+	cas, err := storage.NewLocalCAS(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewLocalCAS: %v", err)
+	}
+	meta, err := cas.Put(ctx, strings.NewReader("archived-blob"))
+	if err != nil {
+		t.Fatalf("cas.Put: %v", err)
+	}
+	oldAsset := &db.MediaAsset{
+		WorkspaceID: wsModel.ID,
+		Filename:    "old-archived.png",
+		MimeType:    "image/png",
+		SizeBytes:   meta.SizeBytes,
+		DurationMs:  5000,
+		SHA256Hash:  meta.SHA256,
+		ArchivedAt:  time.Now().Add(-10 * 24 * time.Hour).UTC().Format(time.RFC3339),
+	}
+	if err := repo.CreateMediaAsset(ctx, oldAsset); err != nil {
+		t.Fatalf("CreateMediaAsset: %v", err)
+	}
+	_ = repo.ArchiveMediaAsset(ctx, oldAsset.ID, time.Now().Add(-10*24*time.Hour).UTC().Format(time.RFC3339))
+
+	sched := NewScheduler(repo, nil, nil)
+	sched.SetStorage(cas)
+	sched.ProcessMediaLifecycleAll(ctx)
+
+	if _, gErr := repo.GetMediaAsset(ctx, oldAsset.ID); gErr == nil {
+		t.Fatal("expected expired archived media asset to be deleted by retention GC")
+	}
+	if rc, _, oErr := cas.Open(ctx, meta.SHA256); oErr == nil {
+		_ = rc.Close()
+		t.Fatal("expected CAS blob to be deleted by retention GC")
 	}
 }

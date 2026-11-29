@@ -2,13 +2,15 @@ import React, { useEffect, useState } from 'react';
 import { Bell, CheckCircle, Eye, Link2, Mail, Play, Shield, Trash2, UserPlus, XCircle } from 'lucide-react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
-import type { ApprovalRequest, DeviceGroup, NotificationWebhook, Role, User, WorkspaceSMTPConfig, ZoneSpec } from '../types';
+import type { ApprovalRequest, DeviceGroup, NotificationWebhook, Role, User, Workspace, WorkspaceSMTPConfig, ZoneSpec } from '../types';
 
 const WEBHOOK_EVENT_OPTIONS: Array<{ id: string; label: string }> = [
   { id: 'approval', label: 'Approvazioni' },
   { id: 'tamper', label: 'Tamper Sicurezza' },
   { id: 'device_offline', label: 'Display Offline' },
   { id: 'emergency', label: 'Emergenze CAP' },
+  { id: 'media_expiring', label: 'Media in Scadenza' },
+  { id: 'media_archived', label: 'Media Archiviati' },
 ];
 
 function detectWebhookChannelLabel(rawUrl: string): string {
@@ -29,6 +31,7 @@ function detectWebhookChannelLabel(rawUrl: string): string {
 }
 
 interface GovernanceViewProps {
+  workspace?: Workspace | null;
   roles: Role[];
   allPermissions?: string[];
   groups?: DeviceGroup[];
@@ -40,6 +43,7 @@ interface GovernanceViewProps {
 }
 
 export const GovernanceView: React.FC<GovernanceViewProps> = ({
+  workspace,
   roles,
   allPermissions,
   groups = [],
@@ -50,6 +54,14 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
   onNotify,
 }) => {
   const { t } = useI18n();
+  const [retentionDaysDraft, setRetentionDaysDraft] = useState(workspace?.retention_days ?? 30);
+  const [savingRetention, setSavingRetention] = useState(false);
+
+  useEffect(() => {
+    if (workspace?.retention_days) {
+      setRetentionDaysDraft(workspace.retention_days);
+    }
+  }, [workspace?.retention_days]);
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
@@ -725,6 +737,42 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
                   </button>
                 );
               })}
+            </div>
+            <div className="pt-3 border-t border-slate-800 space-y-2 text-xs">
+              <div className="font-semibold text-slate-200">
+                Retention Media Archiviati (Garbage Collection CAS)
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  aria-label="Retention Media Archiviati giorni"
+                  type="number"
+                  min={1}
+                  max={3650}
+                  value={retentionDaysDraft}
+                  onChange={(e) => setRetentionDaysDraft(Number(e.target.value))}
+                  className="w-28 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white font-mono"
+                />
+                <span className="text-slate-400">giorni prima della rimozione CAS</span>
+                <button
+                  type="button"
+                  disabled={savingRetention}
+                  onClick={async () => {
+                    setSavingRetention(true);
+                    try {
+                      await api.updateWorkspace({ retention_days: Math.max(1, Number(retentionDaysDraft) || 30) });
+                      await onRefresh();
+                      onNotify(`Retention media impostata a ${Math.max(1, Number(retentionDaysDraft) || 30)} giorni`);
+                    } catch (err) {
+                      onNotify(err instanceof Error ? err.message : 'Errore aggiornamento retention');
+                    } finally {
+                      setSavingRetention(false);
+                    }
+                  }}
+                  className="ml-auto rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 px-3 py-1.5 font-semibold text-white"
+                >
+                  {savingRetention ? 'Salvataggio...' : 'Salva Retention'}
+                </button>
+              </div>
             </div>
             {webhooks.map((w) => (
               <div key={w.id} className="flex items-center justify-between gap-2 text-xs bg-slate-950/70 px-3 py-2 rounded">
