@@ -37,6 +37,9 @@ type Scheduler struct {
 	offlineThreshold time.Duration
 	mu               sync.Mutex
 	alertedOffline   map[string]bool
+	transcoder       TranscodeExecFunc
+	secret           []byte
+	httpClient       *http.Client
 	logger           *slog.Logger
 }
 
@@ -99,6 +102,8 @@ func (s *Scheduler) Start(ctx context.Context) {
 				s.SyncTriggerFeedsAll(ctx)
 				s.CheckOfflineDevicesAll(ctx)
 				s.ProcessMediaLifecycleAll(ctx)
+				s.ProcessTranscodeJobs(ctx)
+				s.SyncAuthWebSourcesAll(ctx)
 			}
 		}
 	}()

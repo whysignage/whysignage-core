@@ -33,6 +33,8 @@
   "nav.triggers": "Triggers & Integrations",
   "nav.videowall": "Videowall",
   "nav.databound": "Linked Data",
+  "nav.authweb": "Auth Dashboards",
+  "nav.dooh": "DOOH & SoV",
   "nav.enterprise": "Enterprise & AI",
   "theme.label": "Interface theme",
   "theme.system": "System",

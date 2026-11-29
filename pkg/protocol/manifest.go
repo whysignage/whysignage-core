@@ -37,17 +37,30 @@ type Manifest struct {
 	DisplayOutputs     []DisplayOutputSpec      `json:"display_outputs,omitempty"`
 }
 
+// BezelConfigSpec defines physical bezel compensation and shared canvas geometry
+// when a DisplayOutput operates in "extended_videowall" mode.
+type BezelConfigSpec struct {
+	TopMM              float64 `json:"top_mm,omitempty"`
+	RightMM            float64 `json:"right_mm,omitempty"`
+	BottomMM           float64 `json:"bottom_mm,omitempty"`
+	LeftMM             float64 `json:"left_mm,omitempty"`
+	TotalCanvasWidthPx int     `json:"total_canvas_width_px,omitempty"`
+	TotalCanvasHeightPx int    `json:"total_canvas_height_px,omitempty"`
+}
+
 // DisplayOutputSpec describes an independent physical output (e.g. HDMI-1, HDMI-2) on a multi-output player.
 type DisplayOutputSpec struct {
-	ID          string `json:"id"`
-	OutputPort  string `json:"output_port"`
-	Name        string `json:"name,omitempty"`
-	TemplateID  string `json:"template_id,omitempty"`
-	Resolution  string `json:"resolution,omitempty"`
-	Orientation string `json:"orientation,omitempty"`
-	XOffset     int    `json:"x_offset,omitempty"`
-	YOffset     int    `json:"y_offset,omitempty"`
-	Enabled     bool   `json:"enabled"`
+	ID          string           `json:"id"`
+	OutputPort  string           `json:"output_port"`
+	Name        string           `json:"name,omitempty"`
+	TemplateID  string           `json:"template_id,omitempty"`
+	Resolution  string           `json:"resolution,omitempty"`
+	Orientation string           `json:"orientation,omitempty"`
+	XOffset     int              `json:"x_offset,omitempty"`
+	YOffset     int              `json:"y_offset,omitempty"`
+	Mode        string           `json:"mode,omitempty"`
+	BezelConfig *BezelConfigSpec `json:"bezel_config,omitempty"`
+	Enabled     bool             `json:"enabled"`
 }
 
 // VideowallTileSpec assigns a synchronized bezel-compensated tile crop to a device.

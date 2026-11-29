@@ -59,6 +59,7 @@ type CacheServer struct {
 	lastPlayerHeartbeat  time.Time
 	lastPlayerDeviceID   string
 	lastPlayerTemplateID string
+	diagLogs             []LogEntry
 }
 
 // NewCacheServer initializes the Supervisor local cache & telemetry HTTP server.
@@ -203,6 +204,9 @@ func (cs *CacheServer) Handler() http.Handler {
 	mux.HandleFunc("GET /api/watchdog/status", cs.handleWatchdogStatus)
 	mux.HandleFunc("POST /api/system/reboot", cs.handleSystemReboot)
 	mux.HandleFunc("POST /local/v1/system/reboot", cs.handleSystemReboot)
+	mux.HandleFunc("POST /local/v1/shell/exec", cs.handleShellExec)
+	mux.HandleFunc("GET /local/v1/logs", cs.handleLogs)
+	mux.HandleFunc("GET /local/v1/support-bundle.zip", cs.handleSupportBundle)
 	return mux
 }
 

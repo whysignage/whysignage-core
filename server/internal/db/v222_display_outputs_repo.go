@@ -8,40 +8,50 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/whysignage/whysignage-core/pkg/protocol"
 	"github.com/whysignage/whysignage-core/pkg/tagexpr"
 )
 
 // DisplayOutput represents an independent physical video output (e.g., HDMI-1, HDMI-2)
-// attached to a multi-output player node.
+// attached to a multi-output player node, supporting independent or extended videowall modes.
 type DisplayOutput struct {
-	ID          string `json:"id"`
-	WorkspaceID string `json:"workspace_id"`
-	DeviceID    string `json:"device_id"`
-	OutputPort  string `json:"output_port"`
-	Name        string `json:"name"`
-	TemplateID  string `json:"template_id"`
-	Resolution  string `json:"resolution"`
-	Orientation string `json:"orientation"`
-	XOffset     int    `json:"x_offset"`
-	YOffset     int    `json:"y_offset"`
-	Enabled     bool   `json:"enabled"`
-	CreatedAt   string `json:"created_at"`
-	UpdatedAt   string `json:"updated_at"`
+	ID          string                    `json:"id"`
+	WorkspaceID string                    `json:"workspace_id"`
+	DeviceID    string                    `json:"device_id"`
+	OutputPort  string                    `json:"output_port"`
+	Name        string                    `json:"name"`
+	TemplateID  string                    `json:"template_id"`
+	Resolution  string                    `json:"resolution"`
+	Orientation string                    `json:"orientation"`
+	XOffset     int                       `json:"x_offset"`
+	YOffset     int                       `json:"y_offset"`
+	Mode        string                    `json:"mode"`
+	BezelConfig *protocol.BezelConfigSpec `json:"bezel_config,omitempty"`
+	Enabled     bool                      `json:"enabled"`
+	CreatedAt   string                    `json:"created_at"`
+	UpdatedAt   string                    `json:"updated_at"`
 }
 
 const displayOutputSelectCols = `id, workspace_id, device_id, output_port, COALESCE(name,''), COALESCE(template_id,''),
 	COALESCE(resolution,''), COALESCE(orientation,'landscape'), COALESCE(x_offset,0), COALESCE(y_offset,0),
-	COALESCE(enabled,1), created_at, updated_at`
+	COALESCE(NULLIF(mode,''),'independent'), COALESCE(bezel_config_json,'{}'), COALESCE(enabled,1), created_at, updated_at`
 
 func scanDisplayOutput(sc interface{ Scan(...any) error }) (DisplayOutput, error) {
 	var o DisplayOutput
 	var enabledInt int
+	var bezelRaw string
 	err := sc.Scan(
 		&o.ID, &o.WorkspaceID, &o.DeviceID, &o.OutputPort, &o.Name,
 		&o.TemplateID, &o.Resolution, &o.Orientation, &o.XOffset, &o.YOffset,
-		&enabledInt, &o.CreatedAt, &o.UpdatedAt,
+		&o.Mode, &bezelRaw, &enabledInt, &o.CreatedAt, &o.UpdatedAt,
 	)
 	o.Enabled = enabledInt != 0
+	if bezelRaw != "" && bezelRaw != "{}" && bezelRaw != "null" {
+		var bc protocol.BezelConfigSpec
+		if json.Unmarshal([]byte(bezelRaw), &bc) == nil {
+			o.BezelConfig = &bc
+		}
+	}
 	return o, err
 }
 
@@ -52,6 +62,15 @@ func (r *Repository) SaveDisplayOutput(ctx context.Context, out *DisplayOutput) 
 	out.Name = strings.TrimSpace(out.Name)
 	if out.Orientation == "" {
 		out.Orientation = "landscape"
+	}
+	if out.Mode == "" {
+		out.Mode = "independent"
+	}
+	bezelRaw := "{}"
+	if out.BezelConfig != nil {
+		if b, err := json.Marshal(out.BezelConfig); err == nil {
+			bezelRaw = string(b)
+		}
 	}
 	now := nowRFC3339()
 	out.UpdatedAt = now
@@ -71,10 +90,10 @@ func (r *Repository) SaveDisplayOutput(ctx context.Context, out *DisplayOutput) 
 		res, err := r.db.Exec(ctx, `
 			UPDATE display_outputs
 			SET output_port = ?, name = ?, template_id = ?, resolution = ?, orientation = ?,
-			    x_offset = ?, y_offset = ?, enabled = ?, updated_at = ?
+			    x_offset = ?, y_offset = ?, mode = ?, bezel_config_json = ?, enabled = ?, updated_at = ?
 			WHERE id = ? AND device_id = ?`,
 			out.OutputPort, out.Name, out.TemplateID, out.Resolution, out.Orientation,
-			out.XOffset, out.YOffset, enabledInt, out.UpdatedAt, out.ID, out.DeviceID,
+			out.XOffset, out.YOffset, out.Mode, bezelRaw, enabledInt, out.UpdatedAt, out.ID, out.DeviceID,
 		)
 		if err != nil {
 			return err
@@ -97,10 +116,10 @@ func (r *Repository) SaveDisplayOutput(ctx context.Context, out *DisplayOutput) 
 	_, err := r.db.Exec(ctx, `
 		INSERT INTO display_outputs (
 			id, workspace_id, device_id, output_port, name, template_id,
-			resolution, orientation, x_offset, y_offset, enabled, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			resolution, orientation, x_offset, y_offset, mode, bezel_config_json, enabled, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		out.ID, out.WorkspaceID, out.DeviceID, out.OutputPort, out.Name, out.TemplateID,
-		out.Resolution, out.Orientation, out.XOffset, out.YOffset, enabledInt, out.CreatedAt, out.UpdatedAt,
+		out.Resolution, out.Orientation, out.XOffset, out.YOffset, out.Mode, bezelRaw, enabledInt, out.CreatedAt, out.UpdatedAt,
 	)
 	return err
 }

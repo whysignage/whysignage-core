@@ -71,6 +71,8 @@ export const MediaView: React.FC<MediaViewProps> = ({
   const [selectedTagFilter, setSelectedTagFilter] = useState<string>('');
   const [newTagDrafts, setNewTagDrafts] = useState<Record<string, string>>({});
   const [html5PreviewAsset, setHtml5PreviewAsset] = useState<MediaAsset | null>(null);
+  const [transcodingId, setTranscodingId] = useState<string | null>(null);
+  const [transcodeProfiles, setTranscodeProfiles] = useState<Record<string, string>>({});
 
   // Chroma key modal state
   const [chromaTarget, setChromaTarget] = useState<MediaAsset | null>(null);
@@ -680,6 +682,20 @@ export const MediaView: React.FC<MediaViewProps> = ({
                       })()}
                     </div>
 
+                    {/* Transcoded Variants Badges */}
+                    {(m.variants || []).length > 0 && (
+                      <div className="flex flex-wrap gap-1">
+                        {(m.variants || []).map((v) => (
+                          <span
+                            key={`${m.id}-${v.profile}`}
+                            className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/35 px-2 py-0.5 text-[10px] font-semibold text-emerald-300"
+                          >
+                            ✓ {v.profile}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
                     {/* Inline Tags */}
                     <div className="space-y-1.5">
                       <div className="flex flex-wrap gap-1">
@@ -728,6 +744,67 @@ export const MediaView: React.FC<MediaViewProps> = ({
                   </div>
 
                   <div className="pt-1 space-y-2">
+                    {(isVideo ||
+                      /officedocument|ms-powerpoint|msword|ms-excel|opendocument/i.test(
+                        m.mime_type
+                      )) && (
+                      <div className="flex items-center gap-1.5">
+                        {isVideo ? (
+                          <select
+                            aria-label={`Profilo transcodifica ${m.filename}`}
+                            value={transcodeProfiles[m.id] || '1080p_h264'}
+                            onChange={(e) =>
+                              setTranscodeProfiles((prev) => ({
+                                ...prev,
+                                [m.id]: e.target.value,
+                              }))
+                            }
+                            className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-[11px] text-slate-200"
+                          >
+                            <option value="1080p_h264">1080p H.264</option>
+                            <option value="4k_h265">4K H.265</option>
+                          </select>
+                        ) : (
+                          <span className="rounded-lg border border-slate-800 bg-slate-950 px-2 py-1 text-[10px] font-mono text-slate-300">
+                            office_pdf
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          disabled={transcodingId === m.id}
+                          aria-label={`Transcodifica ${m.filename}`}
+                          onClick={async () => {
+                            if (!api.triggerTranscode) return;
+                            const profile = isVideo
+                              ? transcodeProfiles[m.id] || '1080p_h264'
+                              : 'office_pdf';
+                            setTranscodingId(m.id);
+                            try {
+                              const job = await api.triggerTranscode(m.id, {
+                                target_profile: profile,
+                                sync: true,
+                              });
+                              await refreshMediaLists();
+                              onNotify(
+                                job.status === 'failed'
+                                  ? `Transcodifica fallita: ${job.error_log || 'errore'}`
+                                  : `Variante ${profile} pronta per ${m.filename}`
+                              );
+                            } catch (err) {
+                              onNotify(
+                                err instanceof Error ? err.message : 'Transcodifica fallita'
+                              );
+                            } finally {
+                              setTranscodingId(null);
+                            }
+                          }}
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20 disabled:opacity-50 px-2.5 py-1.5 text-xs font-semibold text-cyan-200 transition"
+                        >
+                          <Film className="w-3.5 h-3.5 text-cyan-300" />
+                          {transcodingId === m.id ? 'Transcodifica...' : 'Transcodifica'}
+                        </button>
+                      </div>
+                    )}
                     {isHtml5 && (
                       <button
                         type="button"

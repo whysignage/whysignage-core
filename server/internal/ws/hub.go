@@ -3,6 +3,7 @@ package ws
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -44,15 +45,47 @@ type LiveStreamSession struct {
 	expiresAtTime   time.Time
 }
 
+// DeviceLogEntry stores a streamed log line emitted by a connected player or supervisor.
+type DeviceLogEntry struct {
+	DeviceID  string `json:"device_id,omitempty"`
+	Timestamp string `json:"timestamp"`
+	Level     string `json:"level"`
+	Source    string `json:"source"`
+	Message   string `json:"message"`
+}
+
+// ShellExecResult carries output from a device remote shell execution round-trip.
+type ShellExecResult struct {
+	RequestID  string `json:"request_id"`
+	DeviceID   string `json:"device_id,omitempty"`
+	ExitCode   int    `json:"exit_code"`
+	Stdout     string `json:"stdout"`
+	Stderr     string `json:"stderr"`
+	DurationMs int64  `json:"duration_ms"`
+	Truncated  bool   `json:"truncated,omitempty"`
+	Error      string `json:"error,omitempty"`
+}
+
+// SupportBundleResult carries a base64-encoded diagnostic ZIP produced by a device.
+type SupportBundleResult struct {
+	RequestID string `json:"request_id"`
+	Filename  string `json:"filename"`
+	ZipB64    string `json:"zip_b64"`
+	Error     string `json:"error,omitempty"`
+}
+
 // Hub manages real-time WebSocket connections for paired devices and web dashboard users.
 type Hub struct {
-	repo       *db.Repository
-	logger     *slog.Logger
-	mu         sync.RWMutex
-	devices    map[string]*clientConn
-	dashboards map[*clientConn]struct{}
-	streams    map[string]*LiveStreamSession
-	onTamper   func(workspaceID, deviceID, deviceName string, alert protocol.TamperAlertPayload)
+	repo          *db.Repository
+	logger        *slog.Logger
+	mu            sync.RWMutex
+	devices       map[string]*clientConn
+	dashboards    map[*clientConn]struct{}
+	streams       map[string]*LiveStreamSession
+	deviceLogs    map[string][]DeviceLogEntry
+	pendingShell  map[string]chan ShellExecResult
+	pendingBundle map[string]chan SupportBundleResult
+	onTamper      func(workspaceID, deviceID, deviceName string, alert protocol.TamperAlertPayload)
 }
 
 // SetOnTamperAlert registers a callback invoked whenever a connected device emits a tamper_alert frame.
@@ -68,11 +101,14 @@ func NewHub(repo *db.Repository, logger *slog.Logger) *Hub {
 		logger = slog.Default()
 	}
 	return &Hub{
-		repo:       repo,
-		logger:     logger,
-		devices:    make(map[string]*clientConn),
-		dashboards: make(map[*clientConn]struct{}),
-		streams:    make(map[string]*LiveStreamSession),
+		repo:          repo,
+		logger:        logger,
+		devices:       make(map[string]*clientConn),
+		dashboards:    make(map[*clientConn]struct{}),
+		streams:       make(map[string]*LiveStreamSession),
+		deviceLogs:    make(map[string][]DeviceLogEntry),
+		pendingShell:  make(map[string]chan ShellExecResult),
+		pendingBundle: make(map[string]chan SupportBundleResult),
 	}
 }
 
@@ -177,6 +213,63 @@ func (h *Hub) RegisterDevice(ctx context.Context, dev *db.Device, conn *websocke
 			h.mu.RUnlock()
 			if onTamper != nil {
 				onTamper(dev.WorkspaceID, dev.ID, dev.Name, alert)
+			}
+		case "shell_output":
+			var res ShellExecResult
+			if json.Unmarshal(msg.Payload, &res) == nil && res.RequestID != "" {
+				res.DeviceID = dev.ID
+				h.mu.RLock()
+				ch := h.pendingShell[res.RequestID]
+				h.mu.RUnlock()
+				if ch != nil {
+					select {
+					case ch <- res:
+					default:
+					}
+				}
+				h.BroadcastDashboardPermission(dev.WorkspaceID, rbac.PermDevicesShell, "shell_output", res)
+			}
+		case "device_log":
+			var batch struct {
+				Entries []DeviceLogEntry `json:"entries"`
+			}
+			var entries []DeviceLogEntry
+			if json.Unmarshal(msg.Payload, &batch) == nil && len(batch.Entries) > 0 {
+				entries = batch.Entries
+			} else {
+				var single DeviceLogEntry
+				if json.Unmarshal(msg.Payload, &single) == nil && single.Message != "" {
+					entries = []DeviceLogEntry{single}
+				}
+			}
+			if len(entries) > 0 {
+				h.mu.Lock()
+				for i := range entries {
+					entries[i].DeviceID = dev.ID
+				}
+				buf := append(h.deviceLogs[dev.ID], entries...)
+				if len(buf) > 200 {
+					buf = buf[len(buf)-200:]
+				}
+				h.deviceLogs[dev.ID] = buf
+				h.mu.Unlock()
+				h.BroadcastDashboardPermission(dev.WorkspaceID, rbac.PermDevicesShell, "device_log", map[string]any{
+					"device_id": dev.ID,
+					"entries":   entries,
+				})
+			}
+		case "support_bundle_ready":
+			var res SupportBundleResult
+			if json.Unmarshal(msg.Payload, &res) == nil && res.RequestID != "" {
+				h.mu.RLock()
+				ch := h.pendingBundle[res.RequestID]
+				h.mu.RUnlock()
+				if ch != nil {
+					select {
+					case ch <- res:
+					default:
+					}
+				}
 			}
 		}
 	}
@@ -361,5 +454,104 @@ func (h *Hub) BroadcastDashboardPermission(workspaceID, requiredPerm, msgType st
 
 	for _, cc := range targets {
 		_ = cc.writeJSON(msg)
+	}
+}
+
+// ExecuteDeviceShell sends a remote shell command over the device WS tunnel and waits for stdout/stderr.
+func (h *Hub) ExecuteDeviceShell(ctx context.Context, deviceID, command string, timeoutSec int) (*ShellExecResult, bool, error) {
+	if timeoutSec <= 0 {
+		timeoutSec = 10
+	}
+	if timeoutSec > 30 {
+		timeoutSec = 30
+	}
+	reqID := "sh-" + randomStreamID()
+	ch := make(chan ShellExecResult, 1)
+
+	h.mu.Lock()
+	h.pendingShell[reqID] = ch
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		delete(h.pendingShell, reqID)
+		h.mu.Unlock()
+	}()
+
+	if !h.SendToDevice(deviceID, "shell_exec", map[string]any{
+		"request_id":  reqID,
+		"command":     command,
+		"timeout_sec": timeoutSec,
+	}) {
+		return nil, false, nil
+	}
+
+	waitCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSec+3)*time.Second)
+	defer cancel()
+	select {
+	case res := <-ch:
+		return &res, true, nil
+	case <-waitCtx.Done():
+		return nil, true, waitCtx.Err()
+	}
+}
+
+// SubscribeDeviceLogs asks a connected device to stream recent and live log entries over WebSocket.
+func (h *Hub) SubscribeDeviceLogs(deviceID string, enabled bool) bool {
+	return h.SendToDevice(deviceID, "logs_subscribe", map[string]any{
+		"enabled": enabled,
+		"tail":    200,
+	})
+}
+
+// GetDeviceLogs returns buffered recent log entries received from deviceID.
+func (h *Hub) GetDeviceLogs(deviceID string) []DeviceLogEntry {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	src := h.deviceLogs[deviceID]
+	out := make([]DeviceLogEntry, len(src))
+	copy(out, src)
+	return out
+}
+
+// RequestSupportBundle requests a live diagnostic ZIP bundle from deviceID over WS.
+func (h *Hub) RequestSupportBundle(ctx context.Context, deviceID string, timeout time.Duration) ([]byte, string, bool) {
+	if timeout <= 0 {
+		timeout = 3 * time.Second
+	}
+	reqID := "bnd-" + randomStreamID()
+	ch := make(chan SupportBundleResult, 1)
+	h.mu.Lock()
+	h.pendingBundle[reqID] = ch
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		delete(h.pendingBundle, reqID)
+		h.mu.Unlock()
+	}()
+
+	if !h.SendToDevice(deviceID, "support_bundle_request", map[string]any{
+		"request_id": reqID,
+	}) {
+		return nil, "", false
+	}
+
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	select {
+	case res := <-ch:
+		if res.Error != "" || res.ZipB64 == "" {
+			return nil, "", false
+		}
+		raw, err := base64.StdEncoding.DecodeString(res.ZipB64)
+		if err != nil {
+			return nil, "", false
+		}
+		name := res.Filename
+		if name == "" {
+			name = "support-bundle-" + deviceID + ".zip"
+		}
+		return raw, name, true
+	case <-waitCtx.Done():
+		return nil, "", false
 	}
 }

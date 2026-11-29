@@ -13,6 +13,7 @@ const (
 	PermDevicesApprove  = "devices.approve"
 	PermDevicesPreview  = "devices.preview"
 	PermDevicesStream   = "devices.stream"
+	PermDevicesShell    = "devices.shell"
 	PermMediaRead       = "media.read"
 	PermMediaWrite      = "media.write"
 	PermTemplatesRead   = "templates.read"
@@ -35,6 +36,7 @@ func AllPermissions() []string {
 		PermDevicesApprove,
 		PermDevicesPreview,
 		PermDevicesStream,
+		PermDevicesShell,
 		PermMediaRead,
 		PermMediaWrite,
 		PermTemplatesRead,
@@ -73,7 +75,7 @@ func DefaultRoles() []RoleSeed {
 			Slug: "admin",
 			Permissions: []string{
 				PermDevicesRead, PermDevicesWrite, PermDevicesApprove,
-				PermDevicesPreview, PermDevicesStream,
+				PermDevicesPreview, PermDevicesStream, PermDevicesShell,
 				PermMediaRead, PermMediaWrite,
 				PermTemplatesRead, PermTemplatesWrite,
 				PermPlaylistsRead, PermPlaylistsWrite,
@@ -107,7 +109,7 @@ func DefaultRoles() []RoleSeed {
 			Slug: "tech_operator",
 			Permissions: []string{
 				PermDevicesRead, PermDevicesWrite, PermDevicesApprove,
-				PermDevicesPreview, PermDevicesStream,
+				PermDevicesPreview, PermDevicesStream, PermDevicesShell,
 				PermOTAManage, PermAnalyticsRead,
 			},
 		},

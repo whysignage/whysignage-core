@@ -302,6 +302,18 @@ func GuessMimeFromFilename(name string) string {
 		return "audio/flac"
 	case strings.HasSuffix(lower, ".m4a"):
 		return "audio/mp4"
+	case strings.HasSuffix(lower, ".pptx"):
+		return "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+	case strings.HasSuffix(lower, ".ppt"):
+		return "application/vnd.ms-powerpoint"
+	case strings.HasSuffix(lower, ".odp"):
+		return "application/vnd.oasis.opendocument.presentation"
+	case strings.HasSuffix(lower, ".docx"):
+		return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+	case strings.HasSuffix(lower, ".doc"):
+		return "application/msword"
+	case strings.HasSuffix(lower, ".xlsx"):
+		return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 	default:
 		return "application/octet-stream"
 	}

@@ -81,6 +81,7 @@ func main() {
 	sched := workers.NewScheduler(repo, srv.Hub(), logger)
 	sched.SetStorage(cas)
 	sched.SetNotifier(srv.Notifier())
+	sched.SetSecret([]byte(jwtSecret))
 	sched.Start(ctx)
 	handler := srv.Handler()
 

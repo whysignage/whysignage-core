@@ -311,14 +311,16 @@ func (s *Server) handleUpsertDeviceOutput(w http.ResponseWriter, r *http.Request
 	}
 
 	var req struct {
-		OutputPort  string `json:"output_port"`
-		Name        string `json:"name"`
-		TemplateID  string `json:"template_id"`
-		Resolution  string `json:"resolution"`
-		Orientation string `json:"orientation"`
-		XOffset     int    `json:"x_offset"`
-		YOffset     int    `json:"y_offset"`
-		Enabled     *bool  `json:"enabled"`
+		OutputPort  string                    `json:"output_port"`
+		Name        string                    `json:"name"`
+		TemplateID  string                    `json:"template_id"`
+		Resolution  string                    `json:"resolution"`
+		Orientation string                    `json:"orientation"`
+		XOffset     int                       `json:"x_offset"`
+		YOffset     int                       `json:"y_offset"`
+		Mode        string                    `json:"mode"`
+		BezelConfig *protocol.BezelConfigSpec `json:"bezel_config"`
+		Enabled     *bool                     `json:"enabled"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -358,6 +360,15 @@ func (s *Server) handleUpsertDeviceOutput(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	mode := strings.ToLower(strings.TrimSpace(req.Mode))
+	if mode == "" {
+		mode = "independent"
+	}
+	if mode != "independent" && mode != "extended_videowall" {
+		writeError(w, http.StatusBadRequest, "invalid mode (expected independent or extended_videowall)")
+		return
+	}
+
 	out := &db.DisplayOutput{
 		ID:          outputID,
 		WorkspaceID: claims.WorkspaceID,
@@ -369,6 +380,8 @@ func (s *Server) handleUpsertDeviceOutput(w http.ResponseWriter, r *http.Request
 		Orientation: orientation,
 		XOffset:     req.XOffset,
 		YOffset:     req.YOffset,
+		Mode:        mode,
+		BezelConfig: req.BezelConfig,
 		Enabled:     enabled,
 	}
 	if err := s.repo.SaveDisplayOutput(r.Context(), out); err != nil {

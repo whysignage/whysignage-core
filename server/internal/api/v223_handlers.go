@@ -1,0 +1,1123 @@
+package api
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
+	"github.com/whysignage/whysignage-core/pkg/dooh"
+	"github.com/whysignage/whysignage-core/pkg/protocol"
+	"github.com/whysignage/whysignage-core/pkg/tagexpr"
+	"github.com/whysignage/whysignage-core/server/internal/db"
+	"github.com/whysignage/whysignage-core/server/internal/rbac"
+	"github.com/whysignage/whysignage-core/server/internal/workers"
+	"github.com/whysignage/whysignage-core/server/internal/ws"
+)
+
+func (s *Server) registerV223Routes(mux *http.ServeMux) {
+	// 1.1 Media Transcoding
+	mux.HandleFunc("GET /api/v1/transcode-jobs", s.requirePermission(rbac.PermMediaRead, s.handleListTranscodeJobs))
+	mux.HandleFunc("POST /api/v1/media/{id}/transcode", s.requirePermission(rbac.PermMediaWrite, s.handleTriggerTranscode))
+
+	// 1.3 Remote Shell, Live Logs & Support Bundle
+	mux.HandleFunc("POST /api/v1/devices/{id}/shell", s.requirePermission(rbac.PermDevicesShell, s.handleDeviceShell))
+	mux.HandleFunc("GET /api/v1/devices/{id}/logs", s.requirePermission(rbac.PermDevicesShell, s.handleDeviceLogs))
+	mux.HandleFunc("GET /api/v1/devices/{id}/support-bundle", s.requirePermission(rbac.PermDevicesShell, s.handleDeviceSupportBundle))
+
+	// 1.4 Read-Only Appliance Zero-Touch USB Provisioning
+	mux.HandleFunc("POST /api/v1/appliance/init-bundle", s.requirePermission(rbac.PermDevicesApprove, s.handleApplianceInitBundle))
+
+	// 2.1 Authenticated Dashboards
+	mux.HandleFunc("GET /api/v1/auth-web-sources", s.requirePermission(rbac.PermTemplatesRead, s.handleListAuthWebSources))
+	mux.HandleFunc("POST /api/v1/auth-web-sources", s.requirePermission(rbac.PermTemplatesWrite, s.handleCreateAuthWebSource))
+	mux.HandleFunc("PUT /api/v1/auth-web-sources/{id}", s.requirePermission(rbac.PermTemplatesWrite, s.handleUpdateAuthWebSource))
+	mux.HandleFunc("DELETE /api/v1/auth-web-sources/{id}", s.requirePermission(rbac.PermTemplatesWrite, s.handleDeleteAuthWebSource))
+	mux.HandleFunc("POST /api/v1/auth-web-sources/{id}/sync", s.requirePermission(rbac.PermTemplatesWrite, s.handleSyncAuthWebSource))
+	mux.HandleFunc("GET /api/v1/device/auth-proxy/{id}", s.requireDevice(false, s.handleDeviceAuthProxy))
+
+	// 3.1 & 3.2 DOOH Share-of-Voice & Programmatic Backfill (VAST / OpenRTB)
+	mux.HandleFunc("GET /api/v1/dooh/campaigns", s.requirePermission(rbac.PermPlaylistsRead, s.handleListDOOHCampaigns))
+	mux.HandleFunc("POST /api/v1/dooh/campaigns", s.requirePermission(rbac.PermPlaylistsWrite, s.handleCreateDOOHCampaign))
+	mux.HandleFunc("PUT /api/v1/dooh/campaigns/{id}", s.requirePermission(rbac.PermPlaylistsWrite, s.handleUpdateDOOHCampaign))
+	mux.HandleFunc("DELETE /api/v1/dooh/campaigns/{id}", s.requirePermission(rbac.PermPlaylistsWrite, s.handleDeleteDOOHCampaign))
+	mux.HandleFunc("POST /api/v1/dooh/compile", s.requirePermission(rbac.PermPlaylistsWrite, s.handleCompileDOOHLoop))
+	mux.HandleFunc("GET /api/v1/dooh/reports", s.requirePermission(rbac.PermAnalyticsRead, s.handleDOOHReports))
+
+	mux.HandleFunc("GET /api/v1/dooh/backfill", s.requirePermission(rbac.PermPlaylistsRead, s.handleListDOOHBackfill))
+	mux.HandleFunc("POST /api/v1/dooh/backfill", s.requirePermission(rbac.PermPlaylistsWrite, s.handleCreateDOOHBackfill))
+	mux.HandleFunc("PUT /api/v1/dooh/backfill/{id}", s.requirePermission(rbac.PermPlaylistsWrite, s.handleUpdateDOOHBackfill))
+	mux.HandleFunc("DELETE /api/v1/dooh/backfill/{id}", s.requirePermission(rbac.PermPlaylistsWrite, s.handleDeleteDOOHBackfill))
+	mux.HandleFunc("POST /api/v1/dooh/backfill/{id}/fetch", s.requirePermission(rbac.PermPlaylistsWrite, s.handleFetchDOOHBackfill))
+}
+
+func isOfficeMime(mimeType string) bool {
+	lower := strings.ToLower(strings.TrimSpace(mimeType))
+	return strings.Contains(lower, "officedocument") ||
+		strings.Contains(lower, "ms-powerpoint") ||
+		strings.Contains(lower, "msword") ||
+		strings.Contains(lower, "ms-excel") ||
+		strings.Contains(lower, "opendocument")
+}
+
+func selectBestAssetVariant(asset db.MediaAsset, telemetryJSON, devResolution string) (mime string, sha string, size int64) {
+	mime = asset.MimeType
+	sha = asset.SHA256Hash
+	size = asset.SizeBytes
+	if len(asset.Variants) == 0 {
+		return mime, sha, size
+	}
+
+	byProfile := make(map[string]db.MediaVariant, len(asset.Variants))
+	for _, v := range asset.Variants {
+		byProfile[v.Profile] = v
+	}
+
+	if isOfficeMime(asset.MimeType) {
+		if v, ok := byProfile["office_pdf"]; ok && v.SHA256Hash != "" {
+			return v.MimeType, v.SHA256Hash, v.SizeBytes
+		}
+	}
+
+	if strings.HasPrefix(strings.ToLower(asset.MimeType), "video/") {
+		var tel struct {
+			SupportsHEVC bool `json:"supports_hevc"`
+		}
+		if telemetryJSON != "" {
+			_ = json.Unmarshal([]byte(telemetryJSON), &tel)
+		}
+		is4K := strings.Contains(devResolution, "3840") || strings.Contains(devResolution, "2160") || strings.Contains(strings.ToLower(devResolution), "4k")
+		if tel.SupportsHEVC && (is4K || byProfile["1080p_h264"].SHA256Hash == "") {
+			if v, ok := byProfile["4k_h265"]; ok && v.SHA256Hash != "" {
+				return v.MimeType, v.SHA256Hash, v.SizeBytes
+			}
+		}
+		if v, ok := byProfile["1080p_h264"]; ok && v.SHA256Hash != "" {
+			return v.MimeType, v.SHA256Hash, v.SizeBytes
+		}
+	}
+	return mime, sha, size
+}
+
+func (s *Server) enqueueDefaultTranscode(ctx context.Context, asset *db.MediaAsset) {
+	var profile string
+	switch {
+	case isOfficeMime(asset.MimeType):
+		profile = "office_pdf"
+	case strings.HasPrefix(strings.ToLower(asset.MimeType), "video/"):
+		profile = "1080p_h264"
+	default:
+		return
+	}
+	job := &db.TranscodeJob{
+		WorkspaceID:   asset.WorkspaceID,
+		MediaID:       asset.ID,
+		TargetProfile: profile,
+		Status:        "queued",
+	}
+	if err := s.repo.CreateTranscodeJob(ctx, job); err == nil {
+		go func(jobID string) {
+			_ = workers.RunTranscodeJob(context.Background(), s.repo, s.cas, s.hub, nil, jobID)
+		}(job.ID)
+	}
+}
+
+// --- 1.1 Media Transcoding Handlers ---
+
+func (s *Server) handleListTranscodeJobs(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	mediaID := strings.TrimSpace(r.URL.Query().Get("media_id"))
+	jobs, err := s.repo.ListTranscodeJobs(r.Context(), claims.WorkspaceID, mediaID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, jobs)
+}
+
+func (s *Server) handleTriggerTranscode(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	mediaID := r.PathValue("id")
+	asset, err := s.repo.GetMediaAsset(r.Context(), mediaID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "media asset not found")
+		return
+	}
+	if asset.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	var req struct {
+		TargetProfile string `json:"target_profile"`
+		RunSync       bool   `json:"sync"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&req)
+	}
+	profile := strings.TrimSpace(req.TargetProfile)
+	if profile == "" {
+		if isOfficeMime(asset.MimeType) {
+			profile = "office_pdf"
+		} else {
+			profile = "1080p_h264"
+		}
+	}
+	switch profile {
+	case "1080p_h264", "4k_h265", "office_pdf":
+	default:
+		writeError(w, http.StatusBadRequest, "unsupported target_profile (expected 1080p_h264, 4k_h265, or office_pdf)")
+		return
+	}
+
+	job := &db.TranscodeJob{
+		WorkspaceID:   claims.WorkspaceID,
+		MediaID:       asset.ID,
+		TargetProfile: profile,
+		Status:        "queued",
+	}
+	if err := s.repo.CreateTranscodeJob(r.Context(), job); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if req.RunSync {
+		_ = workers.RunTranscodeJob(r.Context(), s.repo, s.cas, s.hub, nil, job.ID)
+		if updated, uErr := s.repo.GetTranscodeJob(r.Context(), job.ID); uErr == nil {
+			writeJSON(w, http.StatusOK, updated)
+			return
+		}
+	} else {
+		go func(jobID string) {
+			_ = workers.RunTranscodeJob(context.Background(), s.repo, s.cas, s.hub, nil, jobID)
+		}(job.ID)
+	}
+	writeJSON(w, http.StatusAccepted, job)
+}
+
+// --- 1.3 Remote Shell, Live Logs & Support Bundle ---
+
+func (s *Server) authorizeDeviceScope(r *http.Request, claims *UserClaims, devID string) (*db.Device, bool) {
+	dev, err := s.repo.GetDevice(r.Context(), devID)
+	if err != nil {
+		return nil, false
+	}
+	if dev.WorkspaceID != claims.WorkspaceID || !canAccessDeviceGroup(s.resolveUserAllowedGroups(r.Context(), r, claims), dev.GroupID) {
+		return nil, false
+	}
+	return dev, true
+}
+
+func (s *Server) handleDeviceShell(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	devID := r.PathValue("id")
+	dev, ok := s.authorizeDeviceScope(r, claims, devID)
+	if !ok {
+		writeError(w, http.StatusForbidden, "device not found or forbidden")
+		return
+	}
+	if dev.PairingStatus != "approved" {
+		writeError(w, http.StatusConflict, "device not approved")
+		return
+	}
+	var req struct {
+		Command    string `json:"command"`
+		TimeoutSec int    `json:"timeout_sec"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Command) == "" {
+		writeError(w, http.StatusBadRequest, "command required")
+		return
+	}
+
+	res, sent, err := s.hub.ExecuteDeviceShell(r.Context(), dev.ID, strings.TrimSpace(req.Command), req.TimeoutSec)
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: claims.WorkspaceID,
+		ActorID:     claims.UserID,
+		Action:      "REMOTE_SHELL_EXEC",
+		TargetType:  "device",
+		TargetID:    dev.ID,
+		Severity:    "warning",
+		DetailsJSON: fmt.Sprintf(`{"command":%q,"delivered":%t}`, req.Command, sent),
+	})
+	if !sent {
+		writeError(w, http.StatusConflict, "device WebSocket tunnel offline")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusGatewayTimeout, "remote shell timed out: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleDeviceLogs(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	devID := r.PathValue("id")
+	dev, ok := s.authorizeDeviceScope(r, claims, devID)
+	if !ok {
+		writeError(w, http.StatusForbidden, "device not found or forbidden")
+		return
+	}
+	subscribed := s.hub.SubscribeDeviceLogs(dev.ID, true)
+	entries := s.hub.GetDeviceLogs(dev.ID)
+	if entries == nil {
+		entries = []ws.DeviceLogEntry{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"device_id":  dev.ID,
+		"subscribed": subscribed,
+		"entries":    entries,
+	})
+}
+
+func (s *Server) handleDeviceSupportBundle(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	devID := r.PathValue("id")
+	dev, ok := s.authorizeDeviceScope(r, claims, devID)
+	if !ok {
+		writeError(w, http.StatusForbidden, "device not found or forbidden")
+		return
+	}
+
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: claims.WorkspaceID,
+		ActorID:     claims.UserID,
+		Action:      "SUPPORT_BUNDLE_DOWNLOADED",
+		TargetType:  "device",
+		TargetID:    dev.ID,
+		DetailsJSON: fmt.Sprintf(`{"device_name":%q}`, dev.Name),
+	})
+
+	if rawZip, fname, ok := s.hub.RequestSupportBundle(r.Context(), dev.ID, 3*time.Second); ok && len(rawZip) > 0 {
+		w.Header().Set("Content-Type", "application/zip")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename=%q`, fname))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(rawZip)
+		return
+	}
+
+	// Server-assembled diagnostic bundle fallback when device tunnel/helper is offline.
+	outs, _ := s.repo.ListDisplayOutputs(r.Context(), dev.ID)
+	audits, _ := s.repo.ListAuditLogs(r.Context(), claims.WorkspaceID, 100)
+	var devAudits []db.AuditLog
+	for _, a := range audits {
+		if a.TargetID == dev.ID || a.ActorID == dev.ID {
+			devAudits = append(devAudits, a)
+		}
+	}
+	logs := s.hub.GetDeviceLogs(dev.ID)
+
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	addJSON := func(name string, v any) {
+		f, err := zw.Create(name)
+		if err != nil {
+			return
+		}
+		b, _ := json.MarshalIndent(v, "", "  ")
+		_, _ = f.Write(b)
+	}
+	addJSON("device.json", dev)
+	addJSON("outputs.json", outs)
+	addJSON("buffered_logs.json", logs)
+	addJSON("audit_events.json", devAudits)
+	if f, err := zw.Create("telemetry.json"); err == nil {
+		if strings.TrimSpace(dev.TelemetryJSON) == "" {
+			_, _ = f.Write([]byte("{}"))
+		} else {
+			_, _ = f.Write([]byte(dev.TelemetryJSON))
+		}
+	}
+	_ = zw.Close()
+
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="support-bundle-%s.zip"`, dev.ID))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(buf.Bytes())
+}
+
+// --- 1.4 Read-Only Appliance USB Provisioning ---
+
+func (s *Server) handleApplianceInitBundle(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	wsModel, err := s.repo.GetWorkspaceByID(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var req struct {
+		TargetGroupID   string `json:"target_group_id"`
+		ServerURL       string `json:"server_url"`
+		RelayURL        string `json:"relay_url"`
+		EnrollmentToken string `json:"enrollment_token"`
+		WifiSSID        string `json:"wifi_ssid"`
+		WifiPSK         string `json:"wifi_psk"`
+		WifiCountry     string `json:"wifi_country"`
+		Timezone        string `json:"timezone"`
+		NTPServer       string `json:"ntp_server"`
+		HostnamePrefix  string `json:"hostname_prefix"`
+		DisplayRotation int    `json:"display_rotation"`
+		ReadOnlyRootFS  *bool  `json:"read_only_rootfs"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+
+	tokenPlain := strings.TrimSpace(req.EnrollmentToken)
+	if tokenPlain == "" {
+		rawTok, tErr := wscrypto.GenerateEnrollmentToken()
+		if tErr != nil {
+			writeError(w, http.StatusInternalServerError, tErr.Error())
+			return
+		}
+		tokenPlain = rawTok
+		exp := time.Now().UTC().Add(30 * 24 * time.Hour).Format(time.RFC3339)
+		_ = s.repo.CreateEnrollmentToken(r.Context(), &db.EnrollmentToken{
+			WorkspaceID:           claims.WorkspaceID,
+			TokenHash:             wscrypto.HashToken(rawTok),
+			TargetGroupID:         strings.TrimSpace(req.TargetGroupID),
+			MaxUses:               25,
+			ExpiresAt:             exp,
+			RequireManualApproval: false,
+		})
+	}
+
+	readOnly := true
+	if req.ReadOnlyRootFS != nil {
+		readOnly = *req.ReadOnlyRootFS
+	}
+	serverURL := strings.TrimSpace(req.ServerURL)
+	if serverURL == "" {
+		scheme := "http"
+		if r.TLS != nil {
+			scheme = "https"
+		}
+		if r.Host != "" {
+			serverURL = scheme + "://" + r.Host
+		}
+	}
+
+	privBytes, err := wscrypto.DecodeBase64(wsModel.ServerPrivEd25519)
+	if err != nil || len(privBytes) != ed25519.PrivateKeySize {
+		writeError(w, http.StatusInternalServerError, "invalid server ed25519 key")
+		return
+	}
+
+	payload := protocol.ApplianceInitPayload{
+		Version:         1,
+		ServerID:        wsModel.ServerID,
+		ServerURL:       serverURL,
+		RelayURL:        strings.TrimSpace(req.RelayURL),
+		EnrollmentToken: tokenPlain,
+		WifiSSID:        strings.TrimSpace(req.WifiSSID),
+		WifiPSK:         req.WifiPSK,
+		WifiCountry:     strings.TrimSpace(req.WifiCountry),
+		Timezone:        strings.TrimSpace(req.Timezone),
+		NTPServer:       strings.TrimSpace(req.NTPServer),
+		HostnamePrefix:  strings.TrimSpace(req.HostnamePrefix),
+		DisplayRotation: req.DisplayRotation,
+		ReadOnlyRootFS:  readOnly,
+		IssuedAtUTC:     time.Now().UTC().Format(time.RFC3339),
+	}
+	env, err := protocol.SignApplianceInit(payload, ed25519.PrivateKey(privBytes))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: claims.WorkspaceID,
+		ActorID:     claims.UserID,
+		Action:      "APPLIANCE_INIT_GENERATED",
+		TargetType:  "workspace",
+		TargetID:    wsModel.ID,
+		DetailsJSON: fmt.Sprintf(`{"read_only_rootfs":%t,"hostname_prefix":%q}`, readOnly, payload.HostnamePrefix),
+	})
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"filename":         "whysignage-init.json",
+		"enrollment_token": tokenPlain,
+		"envelope":         env,
+	})
+}
+
+// --- 2.1 Authenticated Dashboards ---
+
+type authWebRequest struct {
+	Name             string                       `json:"name"`
+	TargetURL        string                       `json:"target_url"`
+	AuthType         string                       `json:"auth_type"`
+	Secret           string                       `json:"secret,omitempty"`
+	Credentials      *workers.AuthWebSecretPayload `json:"credentials,omitempty"`
+	RefreshIntervalS int                          `json:"refresh_interval_s"`
+	Mode             string                       `json:"mode"`
+	ViewportWidth    int                          `json:"viewport_width"`
+	ViewportHeight   int                          `json:"viewport_height"`
+	Enabled          *bool                        `json:"enabled"`
+}
+
+func serializeAuthSecret(req authWebRequest) string {
+	if req.Credentials != nil {
+		b, _ := json.Marshal(req.Credentials)
+		return string(b)
+	}
+	if strings.TrimSpace(req.Secret) != "" {
+		return strings.TrimSpace(req.Secret)
+	}
+	return ""
+}
+
+func (s *Server) handleListAuthWebSources(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	items, err := s.repo.ListAuthWebSources(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) handleCreateAuthWebSource(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	var req authWebRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.TargetURL) == "" {
+		writeError(w, http.StatusBadRequest, "target_url required")
+		return
+	}
+	enabled := true
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	}
+	src := &db.AuthWebSource{
+		WorkspaceID:      claims.WorkspaceID,
+		Name:             strings.TrimSpace(req.Name),
+		TargetURL:        strings.TrimSpace(req.TargetURL),
+		AuthType:         strings.TrimSpace(req.AuthType),
+		RefreshIntervalS: req.RefreshIntervalS,
+		Mode:             strings.TrimSpace(req.Mode),
+		ViewportWidth:    req.ViewportWidth,
+		ViewportHeight:   req.ViewportHeight,
+		Enabled:          enabled,
+	}
+	if src.Name == "" {
+		src.Name = src.TargetURL
+	}
+	if err := s.repo.SaveAuthWebSource(r.Context(), src); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if plain := serializeAuthSecret(req); plain != "" {
+		enc, eErr := workers.EncryptVaultSecret(s.jwtSecret, claims.WorkspaceID, src.ID, plain)
+		if eErr != nil {
+			writeError(w, http.StatusInternalServerError, eErr.Error())
+			return
+		}
+		src.SecretEnc = enc
+		_ = s.repo.SaveAuthWebSource(r.Context(), src)
+	}
+	writeJSON(w, http.StatusCreated, src)
+}
+
+func (s *Server) handleUpdateAuthWebSource(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	prev, err := s.repo.GetAuthWebSource(r.Context(), id)
+	if err != nil || prev.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusNotFound, "auth web source not found")
+		return
+	}
+	var req authWebRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if strings.TrimSpace(req.Name) != "" {
+		prev.Name = strings.TrimSpace(req.Name)
+	}
+	if strings.TrimSpace(req.TargetURL) != "" {
+		prev.TargetURL = strings.TrimSpace(req.TargetURL)
+	}
+	if strings.TrimSpace(req.AuthType) != "" {
+		prev.AuthType = strings.TrimSpace(req.AuthType)
+	}
+	if strings.TrimSpace(req.Mode) != "" {
+		prev.Mode = strings.TrimSpace(req.Mode)
+	}
+	if req.RefreshIntervalS > 0 {
+		prev.RefreshIntervalS = req.RefreshIntervalS
+	}
+	if req.ViewportWidth > 0 {
+		prev.ViewportWidth = req.ViewportWidth
+	}
+	if req.ViewportHeight > 0 {
+		prev.ViewportHeight = req.ViewportHeight
+	}
+	if req.Enabled != nil {
+		prev.Enabled = *req.Enabled
+	}
+	if plain := serializeAuthSecret(req); plain != "" {
+		enc, eErr := workers.EncryptVaultSecret(s.jwtSecret, claims.WorkspaceID, prev.ID, plain)
+		if eErr != nil {
+			writeError(w, http.StatusInternalServerError, eErr.Error())
+			return
+		}
+		prev.SecretEnc = enc
+	}
+	if err := s.repo.SaveAuthWebSource(r.Context(), prev); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, prev)
+}
+
+func (s *Server) handleDeleteAuthWebSource(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	prev, err := s.repo.GetAuthWebSource(r.Context(), id)
+	if err != nil || prev.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusNotFound, "auth web source not found")
+		return
+	}
+	_ = s.repo.DeleteAuthWebSource(r.Context(), id)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+func (s *Server) handleSyncAuthWebSource(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	src, err := s.repo.GetAuthWebSource(r.Context(), id)
+	if err != nil || src.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusNotFound, "auth web source not found")
+		return
+	}
+	asset, syncErr := workers.SyncAuthWebSourceWithClient(r.Context(), s.repo, s.cas, s.hub, s.jwtSecret, nil, src)
+	if syncErr != nil {
+		writeError(w, http.StatusBadGateway, syncErr.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, asset)
+}
+
+func (s *Server) handleDeviceAuthProxy(w http.ResponseWriter, r *http.Request) {
+	dev := r.Context().Value(ctxDevice).(*db.Device)
+	id := r.PathValue("id")
+	src, err := s.repo.GetAuthWebSource(r.Context(), id)
+	if err != nil || src.WorkspaceID != dev.WorkspaceID {
+		writeError(w, http.StatusNotFound, "auth web source not found")
+		return
+	}
+	if !src.Enabled || !strings.EqualFold(src.Mode, "proxy") {
+		writeError(w, http.StatusForbidden, "proxy mode not enabled for source")
+		return
+	}
+	var creds workers.AuthWebSecretPayload
+	if strings.TrimSpace(src.SecretEnc) != "" {
+		plain, decErr := workers.DecryptVaultSecret(s.jwtSecret, src.WorkspaceID, src.ID, src.SecretEnc)
+		if decErr != nil {
+			writeError(w, http.StatusInternalServerError, "credential decryption failed")
+			return
+		}
+		if jErr := json.Unmarshal([]byte(plain), &creds); jErr != nil {
+			creds.Token = strings.TrimSpace(plain)
+		}
+	}
+	upReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, src.TargetURL, nil)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	workers.ApplyAuthWebCredentials(upReq, src.AuthType, creds)
+	client := &http.Client{Timeout: 20 * time.Second}
+	resp, err := client.Do(upReq)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	defer resp.Body.Close()
+
+	if ct := resp.Header.Get("Content-Type"); ct != "" {
+		w.Header().Set("Content-Type", ct)
+	}
+	w.Header().Del("X-Frame-Options")
+	w.WriteHeader(resp.StatusCode)
+	_, _ = io.Copy(w, io.LimitReader(resp.Body, 16<<20))
+}
+
+// --- 3.1 & 3.2 DOOH Share-of-Voice & Programmatic Backfill ---
+
+func (s *Server) handleListDOOHCampaigns(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	items, err := s.repo.ListCampaignsSoV(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func validateDOOHCampaignInput(c *db.CampaignSoV) error {
+	c.Name = strings.TrimSpace(c.Name)
+	c.AdvertiserID = strings.TrimSpace(c.AdvertiserID)
+	c.TargetTagExpr = strings.TrimSpace(c.TargetTagExpr)
+	if c.Name == "" || c.AdvertiserID == "" {
+		return errors.New("name and advertiser_id required")
+	}
+	if c.SharePercent <= 0 || c.SharePercent > 100 {
+		return errors.New("share_percent must be between 1 and 100")
+	}
+	if err := tagexpr.Validate(c.TargetTagExpr); err != nil {
+		return fmt.Errorf("invalid target_tag_expr: %w", err)
+	}
+	return nil
+}
+
+func (s *Server) handleCreateDOOHCampaign(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	var c db.CampaignSoV
+	if err := json.NewDecoder(r.Body).Decode(&c); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	c.ID = ""
+	c.WorkspaceID = claims.WorkspaceID
+	if err := validateDOOHCampaignInput(&c); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.repo.SaveCampaignSoV(r.Context(), &c); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, c)
+}
+
+func (s *Server) handleUpdateDOOHCampaign(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	prev, err := s.repo.GetCampaignSoV(r.Context(), id)
+	if err != nil || prev.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusNotFound, "campaign not found")
+		return
+	}
+	var c db.CampaignSoV
+	if err := json.NewDecoder(r.Body).Decode(&c); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	c.ID = id
+	c.WorkspaceID = claims.WorkspaceID
+	if err := validateDOOHCampaignInput(&c); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.repo.SaveCampaignSoV(r.Context(), &c); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, c)
+}
+
+func (s *Server) handleDeleteDOOHCampaign(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	prev, err := s.repo.GetCampaignSoV(r.Context(), id)
+	if err != nil || prev.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusNotFound, "campaign not found")
+		return
+	}
+	_ = s.repo.DeleteCampaignSoV(r.Context(), id)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+func (s *Server) handleCompileDOOHLoop(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	var req struct {
+		CampaignIDs         []string `json:"campaign_ids"`
+		DeviceTags          []string `json:"device_tags"`
+		EditorialPlaylistID string   `json:"editorial_playlist_id"`
+		SaveToPlaylistID    string   `json:"save_to_playlist_id"`
+		TotalSlots          int      `json:"total_slots"`
+		DefaultDurationMs   int64    `json:"default_duration_ms"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+
+	allCamps, err := s.repo.ListCampaignsSoV(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	filterSet := make(map[string]struct{}, len(req.CampaignIDs))
+	for _, cid := range req.CampaignIDs {
+		filterSet[cid] = struct{}{}
+	}
+
+	specs := make([]dooh.CampaignSpec, 0, len(allCamps))
+	for _, c := range allCamps {
+		if !c.Enabled {
+			continue
+		}
+		if len(filterSet) > 0 {
+			if _, ok := filterSet[c.ID]; !ok {
+				continue
+			}
+		}
+		if len(req.DeviceTags) > 0 && strings.TrimSpace(c.TargetTagExpr) != "" {
+			if ok, mErr := tagexpr.Matches(c.TargetTagExpr, req.DeviceTags); mErr != nil || !ok {
+				continue
+			}
+		}
+		specs = append(specs, dooh.CampaignSpec{
+			ID:             c.ID,
+			Name:           c.Name,
+			AdvertiserID:   c.AdvertiserID,
+			AdvertiserName: c.AdvertiserName,
+			Category:       c.Category,
+			SharePercent:   c.SharePercent,
+			MediaIDs:       c.MediaIDs,
+			SlotDurationMs: c.SlotDurationMs,
+		})
+	}
+
+	var editorial []protocol.PlaylistItemSpec
+	if strings.TrimSpace(req.EditorialPlaylistID) != "" {
+		if pl, pErr := s.repo.GetPlaylist(r.Context(), req.EditorialPlaylistID); pErr == nil && pl.WorkspaceID == claims.WorkspaceID {
+			editorial = pl.Items
+		}
+	}
+
+	compiledItems, report, err := dooh.CompileSoVLoop(specs, editorial, req.TotalSlots, req.DefaultDurationMs)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	// Infer correct item types ("video" vs "image") from active workspace assets
+	assetMap := make(map[string]db.MediaAsset)
+	if allMedia, mErr := s.repo.ListMediaAssets(r.Context(), claims.WorkspaceID); mErr == nil {
+		for _, m := range allMedia {
+			assetMap[m.ID] = m
+		}
+	}
+	for i := range compiledItems {
+		if m, ok := assetMap[compiledItems[i].MediaID]; ok {
+			if strings.HasPrefix(m.MimeType, "video/") {
+				compiledItems[i].Type = "video"
+			} else if m.MimeType == "application/pdf" {
+				compiledItems[i].Type = "pdf"
+			}
+		}
+	}
+
+	savedPlaylistID := ""
+	if strings.TrimSpace(req.SaveToPlaylistID) != "" {
+		pl, pErr := s.repo.GetPlaylist(r.Context(), req.SaveToPlaylistID)
+		if pErr != nil || pl.WorkspaceID != claims.WorkspaceID {
+			writeError(w, http.StatusBadRequest, "invalid save_to_playlist_id")
+			return
+		}
+		pl.Items = compiledItems
+		if err := s.repo.SavePlaylist(r.Context(), pl); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		savedPlaylistID = pl.ID
+		if tpls, err := s.repo.ListTemplates(r.Context(), claims.WorkspaceID); err == nil {
+			affected := make(map[string]struct{})
+			for _, tpl := range tpls {
+				for _, z := range tpl.Zones {
+					if z.PlaylistID == pl.ID {
+						affected[tpl.ID] = struct{}{}
+						break
+					}
+				}
+			}
+			s.notifyTemplateDevices(r.Context(), claims.WorkspaceID, affected, map[string]string{"playlist_id": pl.ID})
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"items":             compiledItems,
+		"report":            report,
+		"saved_playlist_id": savedPlaylistID,
+	})
+}
+
+func (s *Server) handleDOOHReports(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	fromUTC := strings.TrimSpace(r.URL.Query().Get("from_utc"))
+	toUTC := strings.TrimSpace(r.URL.Query().Get("to_utc"))
+
+	camps, err := s.repo.ListCampaignsSoV(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	pops, err := s.repo.ListProofOfPlayFiltered(r.Context(), claims.WorkspaceID, "", "", fromUTC, toUTC, 1000)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	type campRow struct {
+		CampaignID     string  `json:"campaign_id"`
+		CampaignName   string  `json:"campaign_name"`
+		AdvertiserID   string  `json:"advertiser_id"`
+		AdvertiserName string  `json:"advertiser_name,omitempty"`
+		Category       string  `json:"category,omitempty"`
+		SharePercent   int     `json:"share_percent"`
+		Impressions    int     `json:"impressions"`
+		TotalPlayedMs  int64   `json:"total_played_ms"`
+		DevicesReached int     `json:"devices_reached"`
+		AvgDurationSec float64 `json:"avg_duration_sec"`
+	}
+
+	mediaToCamps := make(map[string][]int)
+	rows := make([]campRow, len(camps))
+	devSets := make([]map[string]struct{}, len(camps))
+	for i, c := range camps {
+		rows[i] = campRow{
+			CampaignID:     c.ID,
+			CampaignName:   c.Name,
+			AdvertiserID:   c.AdvertiserID,
+			AdvertiserName: c.AdvertiserName,
+			Category:       c.Category,
+			SharePercent:   c.SharePercent,
+		}
+		devSets[i] = make(map[string]struct{})
+		for _, mid := range c.MediaIDs {
+			mediaToCamps[mid] = append(mediaToCamps[mid], i)
+		}
+	}
+
+	totalImps := 0
+	var totalMs int64
+	for _, p := range pops {
+		idxs, ok := mediaToCamps[p.MediaID]
+		if !ok {
+			continue
+		}
+		for _, idx := range idxs {
+			rows[idx].Impressions++
+			rows[idx].TotalPlayedMs += p.PlayedMs
+			devSets[idx][p.DeviceID] = struct{}{}
+			totalImps++
+			totalMs += p.PlayedMs
+		}
+	}
+	for i := range rows {
+		rows[i].DevicesReached = len(devSets[i])
+		if rows[i].Impressions > 0 {
+			rows[i].AvgDurationSec = float64(rows[i].TotalPlayedMs) / float64(rows[i].Impressions) / 1000.0
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"total_impressions": totalImps,
+		"total_played_ms":   totalMs,
+		"campaigns":         rows,
+	})
+}
+
+func (s *Server) handleListDOOHBackfill(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	items, err := s.repo.ListDOOHBackfillSources(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) handleCreateDOOHBackfill(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	var b db.DOOHBackfillSource
+	if err := json.NewDecoder(r.Body).Decode(&b); err != nil || strings.TrimSpace(b.EndpointURL) == "" {
+		writeError(w, http.StatusBadRequest, "endpoint_url required")
+		return
+	}
+	b.ID = ""
+	b.WorkspaceID = claims.WorkspaceID
+	if strings.TrimSpace(b.Name) == "" {
+		b.Name = b.EndpointURL
+	}
+	if err := s.repo.SaveDOOHBackfillSource(r.Context(), &b); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, b)
+}
+
+func (s *Server) handleUpdateDOOHBackfill(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	prev, err := s.repo.GetDOOHBackfillSource(r.Context(), id)
+	if err != nil || prev.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusNotFound, "backfill source not found")
+		return
+	}
+	var b db.DOOHBackfillSource
+	if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	b.ID = id
+	b.WorkspaceID = claims.WorkspaceID
+	if err := s.repo.SaveDOOHBackfillSource(r.Context(), &b); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, b)
+}
+
+func (s *Server) handleDeleteDOOHBackfill(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	prev, err := s.repo.GetDOOHBackfillSource(r.Context(), id)
+	if err != nil || prev.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusNotFound, "backfill source not found")
+		return
+	}
+	_ = s.repo.DeleteDOOHBackfillSource(r.Context(), id)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+func (s *Server) handleFetchDOOHBackfill(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	src, err := s.repo.GetDOOHBackfillSource(r.Context(), id)
+	if err != nil || src.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusNotFound, "backfill source not found")
+		return
+	}
+
+	timeout := time.Duration(max(500, src.TimeoutMs)) * time.Millisecond
+	client := &http.Client{Timeout: timeout}
+
+	var creative *dooh.VASTCreative
+	var bid *dooh.OpenRTBBid
+
+	if strings.EqualFold(src.Protocol, "openrtb") {
+		payload := dooh.BuildOpenRTBRequest("req-"+id, src.PublisherID, "fleet", 1920, 1080, src.MinCPM)
+		req, rErr := http.NewRequestWithContext(r.Context(), http.MethodPost, src.EndpointURL, bytes.NewReader(payload))
+		if rErr != nil {
+			writeError(w, http.StatusBadRequest, rErr.Error())
+			return
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, dErr := client.Do(req)
+		if dErr != nil {
+			_ = s.repo.UpdateDOOHBackfillStatus(r.Context(), id, time.Now().UTC().Format(time.RFC3339), dErr.Error())
+			writeError(w, http.StatusBadGateway, dErr.Error())
+			return
+		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		_ = resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			errMsg := fmt.Sprintf("openrtb HTTP %d", resp.StatusCode)
+			_ = s.repo.UpdateDOOHBackfillStatus(r.Context(), id, time.Now().UTC().Format(time.RFC3339), errMsg)
+			writeError(w, http.StatusBadGateway, errMsg)
+			return
+		}
+		parsedBid, pErr := dooh.ParseOpenRTBResponse(body)
+		if pErr != nil {
+			_ = s.repo.UpdateDOOHBackfillStatus(r.Context(), id, time.Now().UTC().Format(time.RFC3339), pErr.Error())
+			writeError(w, http.StatusBadGateway, pErr.Error())
+			return
+		}
+		bid = parsedBid
+		creative = parsedBid.Creative
+	} else {
+		req, rErr := http.NewRequestWithContext(r.Context(), http.MethodGet, src.EndpointURL, nil)
+		if rErr != nil {
+			writeError(w, http.StatusBadRequest, rErr.Error())
+			return
+		}
+		resp, dErr := client.Do(req)
+		if dErr != nil {
+			_ = s.repo.UpdateDOOHBackfillStatus(r.Context(), id, time.Now().UTC().Format(time.RFC3339), dErr.Error())
+			writeError(w, http.StatusBadGateway, dErr.Error())
+			return
+		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		_ = resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			errMsg := fmt.Sprintf("vast HTTP %d", resp.StatusCode)
+			_ = s.repo.UpdateDOOHBackfillStatus(r.Context(), id, time.Now().UTC().Format(time.RFC3339), errMsg)
+			writeError(w, http.StatusBadGateway, errMsg)
+			return
+		}
+		parsedCr, pErr := dooh.ParseVASTCreative(body)
+		if pErr != nil {
+			_ = s.repo.UpdateDOOHBackfillStatus(r.Context(), id, time.Now().UTC().Format(time.RFC3339), pErr.Error())
+			writeError(w, http.StatusBadGateway, pErr.Error())
+			return
+		}
+		creative = parsedCr
+	}
+
+	mediaReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, creative.MediaURL, nil)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	mediaResp, err := client.Do(mediaReq)
+	if err != nil {
+		_ = s.repo.UpdateDOOHBackfillStatus(r.Context(), id, time.Now().UTC().Format(time.RFC3339), err.Error())
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	defer mediaResp.Body.Close()
+	if mediaResp.StatusCode < 200 || mediaResp.StatusCode >= 300 {
+		errMsg := fmt.Sprintf("creative download HTTP %d", mediaResp.StatusCode)
+		_ = s.repo.UpdateDOOHBackfillStatus(r.Context(), id, time.Now().UTC().Format(time.RFC3339), errMsg)
+		writeError(w, http.StatusBadGateway, errMsg)
+		return
+	}
+	creativeBytes, err := io.ReadAll(io.LimitReader(mediaResp.Body, 25<<20))
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	meta, err := s.cas.Put(r.Context(), bytes.NewReader(creativeBytes))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	mime := creative.MimeType
+	if ct := strings.TrimSpace(strings.Split(mediaResp.Header.Get("Content-Type"), ";")[0]); ct != "" && ct != "application/octet-stream" {
+		mime = ct
+	}
+	asset := &db.MediaAsset{
+		WorkspaceID:   claims.WorkspaceID,
+		Filename:      "dooh-" + id + "-" + meta.SHA256[:8],
+		MimeType:      mime,
+		SizeBytes:     meta.SizeBytes,
+		DurationMs:    creative.DurationMs,
+		SHA256Hash:    meta.SHA256,
+		Tags:          []string{"dooh", "programmatic", src.Name},
+		SourceAssetID: src.ID,
+	}
+	if err := s.repo.CreateMediaAsset(r.Context(), asset); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	_ = s.repo.ClearPurgedMediaHash(r.Context(), claims.WorkspaceID, meta.SHA256)
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+	_ = s.repo.UpdateDOOHBackfillStatus(r.Context(), id, nowStr, "")
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"creative": creative,
+		"bid":      bid,
+		"asset":    asset,
+	})
+}

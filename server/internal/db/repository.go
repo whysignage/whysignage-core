@@ -86,6 +86,15 @@ type Device struct {
 	Tags             []string `json:"tags"`
 }
 
+type MediaVariant struct {
+	Profile    string `json:"profile"`
+	Codec      string `json:"codec,omitempty"`
+	Resolution string `json:"resolution,omitempty"`
+	MimeType   string `json:"mime_type"`
+	SHA256Hash string `json:"sha256_hash"`
+	SizeBytes  int64  `json:"size_bytes"`
+}
+
 type MediaAsset struct {
 	ID               string                  `json:"id"`
 	WorkspaceID      string                  `json:"workspace_id"`
@@ -102,6 +111,8 @@ type MediaAsset struct {
 	AutoArchive      bool                    `json:"auto_archive"`
 	ArchivedAt       string                  `json:"archived_at,omitempty"`
 	ExpiryNotifiedAt string                  `json:"expiry_notified_at,omitempty"`
+	SourceAssetID    string                  `json:"source_asset_id,omitempty"`
+	Variants         []MediaVariant          `json:"variants,omitempty"`
 	CreatedAt        string                  `json:"created_at"`
 }
 
@@ -684,17 +695,20 @@ func NormalizeMediaTags(tags []string) []string {
 const mediaSelectCols = `id, workspace_id, filename, mime_type, size_bytes, duration_ms, sha256_hash,
 	COALESCE(tags_json, '[]'), COALESCE(chroma_key_json, ''), COALESCE(has_audio, 0),
 	COALESCE(valid_from, ''), COALESCE(expires_at, ''), COALESCE(auto_archive, 0),
-	COALESCE(archived_at, ''), COALESCE(expiry_notified_at, ''), created_at`
+	COALESCE(archived_at, ''), COALESCE(expiry_notified_at, ''), COALESCE(source_asset_id, ''),
+	COALESCE(variants_json, '[]'), created_at`
 
 func scanMediaRow(scan func(dest ...any) error) (MediaAsset, error) {
 	var m MediaAsset
 	var tagsRaw string
 	var chromaRaw string
+	var variantsRaw string
 	var autoArchiveInt int
 	if err := scan(
 		&m.ID, &m.WorkspaceID, &m.Filename, &m.MimeType, &m.SizeBytes,
 		&m.DurationMs, &m.SHA256Hash, &tagsRaw, &chromaRaw, &m.HasAudio,
-		&m.ValidFrom, &m.ExpiresAt, &autoArchiveInt, &m.ArchivedAt, &m.ExpiryNotifiedAt, &m.CreatedAt,
+		&m.ValidFrom, &m.ExpiresAt, &autoArchiveInt, &m.ArchivedAt, &m.ExpiryNotifiedAt,
+		&m.SourceAssetID, &variantsRaw, &m.CreatedAt,
 	); err != nil {
 		return MediaAsset{}, err
 	}
@@ -712,6 +726,9 @@ func scanMediaRow(scan func(dest ...any) error) (MediaAsset, error) {
 			m.ChromaKey = &ck
 		}
 	}
+	if variantsRaw != "" && variantsRaw != "[]" && variantsRaw != "null" {
+		_ = json.Unmarshal([]byte(variantsRaw), &m.Variants)
+	}
 	return m, nil
 }
 
@@ -724,6 +741,12 @@ func (r *Repository) CreateMediaAsset(ctx context.Context, m *MediaAsset) error 
 	}
 	m.Tags = NormalizeMediaTags(m.Tags)
 	tagsRaw, _ := json.Marshal(m.Tags)
+	variantsRaw := "[]"
+	if len(m.Variants) > 0 {
+		if b, err := json.Marshal(m.Variants); err == nil {
+			variantsRaw = string(b)
+		}
+	}
 	chromaRaw := ""
 	if m.ChromaKey != nil {
 		if b, err := json.Marshal(m.ChromaKey); err == nil {
@@ -735,10 +758,10 @@ func (r *Repository) CreateMediaAsset(ctx context.Context, m *MediaAsset) error 
 		autoArchInt = 1
 	}
 	_, err := r.db.Exec(ctx, `
-		INSERT INTO media_assets (id, workspace_id, filename, mime_type, size_bytes, duration_ms, sha256_hash, tags_json, chroma_key_json, has_audio, valid_from, expires_at, auto_archive, archived_at, expiry_notified_at, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT INTO media_assets (id, workspace_id, filename, mime_type, size_bytes, duration_ms, sha256_hash, tags_json, chroma_key_json, has_audio, valid_from, expires_at, auto_archive, archived_at, expiry_notified_at, source_asset_id, variants_json, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		m.ID, m.WorkspaceID, m.Filename, m.MimeType, m.SizeBytes, m.DurationMs, m.SHA256Hash,
-		string(tagsRaw), chromaRaw, m.HasAudio, m.ValidFrom, m.ExpiresAt, autoArchInt, m.ArchivedAt, m.ExpiryNotifiedAt, m.CreatedAt,
+		string(tagsRaw), chromaRaw, m.HasAudio, m.ValidFrom, m.ExpiresAt, autoArchInt, m.ArchivedAt, m.ExpiryNotifiedAt, m.SourceAssetID, variantsRaw, m.CreatedAt,
 	)
 	return err
 }
@@ -746,6 +769,12 @@ func (r *Repository) CreateMediaAsset(ctx context.Context, m *MediaAsset) error 
 func (r *Repository) UpdateMediaAsset(ctx context.Context, m *MediaAsset) error {
 	m.Tags = NormalizeMediaTags(m.Tags)
 	tagsRaw, _ := json.Marshal(m.Tags)
+	variantsRaw := "[]"
+	if len(m.Variants) > 0 {
+		if b, err := json.Marshal(m.Variants); err == nil {
+			variantsRaw = string(b)
+		}
+	}
 	chromaRaw := ""
 	if m.ChromaKey != nil {
 		if b, err := json.Marshal(m.ChromaKey); err == nil {
@@ -757,8 +786,8 @@ func (r *Repository) UpdateMediaAsset(ctx context.Context, m *MediaAsset) error 
 		autoArchInt = 1
 	}
 	_, err := r.db.Exec(ctx, `
-		UPDATE media_assets SET tags_json = ?, duration_ms = ?, has_audio = ?, chroma_key_json = ?, valid_from = ?, expires_at = ?, auto_archive = ?, archived_at = ?, expiry_notified_at = ? WHERE id = ?`,
-		string(tagsRaw), m.DurationMs, m.HasAudio, chromaRaw, m.ValidFrom, m.ExpiresAt, autoArchInt, m.ArchivedAt, m.ExpiryNotifiedAt, m.ID,
+		UPDATE media_assets SET tags_json = ?, duration_ms = ?, has_audio = ?, chroma_key_json = ?, valid_from = ?, expires_at = ?, auto_archive = ?, archived_at = ?, expiry_notified_at = ?, variants_json = ? WHERE id = ?`,
+		string(tagsRaw), m.DurationMs, m.HasAudio, chromaRaw, m.ValidFrom, m.ExpiresAt, autoArchInt, m.ArchivedAt, m.ExpiryNotifiedAt, variantsRaw, m.ID,
 	)
 	return err
 }

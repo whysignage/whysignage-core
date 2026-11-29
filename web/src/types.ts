@@ -93,6 +93,16 @@ export interface ChromaKeySpec {
   softness: number;
 }
 
+export interface MediaVariant {
+  profile: string;
+  mime_type: string;
+  sha256_hash: string;
+  size_bytes: number;
+  width?: number;
+  height?: number;
+  codec?: string;
+}
+
 export interface MediaAsset {
   id: string;
   workspace_id: string;
@@ -109,6 +119,8 @@ export interface MediaAsset {
   auto_archive?: boolean;
   archived_at?: string;
   expiry_notified_at?: string;
+  source_asset_id?: string;
+  variants?: MediaVariant[];
   created_at: string;
 }
 
@@ -384,6 +396,15 @@ export interface Playlist {
   updated_at: string;
 }
 
+export interface BezelConfig {
+  top_mm?: number;
+  right_mm?: number;
+  bottom_mm?: number;
+  left_mm?: number;
+  total_canvas_width_px?: number;
+  total_canvas_height_px?: number;
+}
+
 export interface DisplayOutput {
   id: string;
   workspace_id: string;
@@ -395,6 +416,8 @@ export interface DisplayOutput {
   orientation: 'landscape' | 'portrait' | 'landscape_inverted' | 'portrait_inverted';
   x_offset: number;
   y_offset: number;
+  mode?: 'independent' | 'extended_videowall';
+  bezel_config?: BezelConfig;
   enabled: boolean;
   created_at: string;
   updated_at: string;
@@ -844,4 +867,145 @@ export interface ScopedAPIKey {
   last_used_at?: string;
   revoked: boolean;
   created_at: string;
+}
+
+export interface TranscodeJob {
+  id: string;
+  workspace_id: string;
+  media_id: string;
+  target_profile: '1080p_h264' | '4k_h265' | 'office_pdf' | string;
+  status: string;
+  progress_pct: number;
+  error_log?: string;
+  output_sha256?: string;
+  output_mime?: string;
+  output_size_bytes?: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DeviceLogEntry {
+  device_id?: string;
+  timestamp: string;
+  level: string;
+  source: string;
+  message: string;
+}
+
+export interface ShellExecResult {
+  request_id: string;
+  device_id?: string;
+  exit_code: number;
+  stdout: string;
+  stderr: string;
+  duration_ms: number;
+  truncated?: boolean;
+  error?: string;
+}
+
+export interface ApplianceInitResponse {
+  filename: string;
+  enrollment_token: string;
+  envelope: {
+    payload_json: string;
+    signature_b64: string;
+    server_pub_ed25519_b64: string;
+  };
+}
+
+export interface AuthWebSource {
+  id: string;
+  workspace_id: string;
+  name: string;
+  target_url: string;
+  auth_type: 'bearer' | 'basic' | 'cookie' | 'custom_header' | 'form' | string;
+  has_secret: boolean;
+  refresh_interval_s: number;
+  mode: 'snapshot' | 'proxy' | string;
+  viewport_width: number;
+  viewport_height: number;
+  last_snapshot_media_id?: string;
+  last_sync_at?: string;
+  last_error?: string;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CampaignSoV {
+  id: string;
+  workspace_id: string;
+  name: string;
+  advertiser_id: string;
+  advertiser_name?: string;
+  category?: string;
+  share_percent: number;
+  start_date?: string;
+  end_date?: string;
+  target_tag_expr?: string;
+  media_ids: string[];
+  slot_duration_ms: number;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SoVSlotReport {
+  campaign_id: string;
+  campaign_name: string;
+  advertiser_id: string;
+  advertiser_name?: string;
+  category?: string;
+  target_percent: number;
+  allocated_slots: number;
+  actual_percent: number;
+}
+
+export interface SoVCompilationReport {
+  total_slots: number;
+  editorial_slots: number;
+  unfilled_backfill_slots: number;
+  adjacency_violations: number;
+  campaigns: SoVSlotReport[];
+}
+
+export interface DOOHCompileResponse {
+  items: PlaylistItemSpec[];
+  report: SoVCompilationReport;
+  saved_playlist_id?: string;
+}
+
+export interface DOOHReportCampaignRow {
+  campaign_id: string;
+  campaign_name: string;
+  advertiser_id: string;
+  advertiser_name?: string;
+  category?: string;
+  share_percent: number;
+  impressions: number;
+  total_played_ms: number;
+  devices_reached: number;
+  avg_duration_sec: number;
+}
+
+export interface DOOHReportResponse {
+  total_impressions: number;
+  total_played_ms: number;
+  campaigns: DOOHReportCampaignRow[];
+}
+
+export interface DOOHBackfillSource {
+  id: string;
+  workspace_id: string;
+  name: string;
+  protocol: 'vast' | 'openrtb' | string;
+  endpoint_url: string;
+  publisher_id?: string;
+  min_cpm: number;
+  timeout_ms: number;
+  enabled: boolean;
+  last_fill_at?: string;
+  last_error?: string;
+  created_at: string;
+  updated_at: string;
 }

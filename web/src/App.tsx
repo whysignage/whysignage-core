@@ -7,11 +7,13 @@ import {
   Database,
   Film,
   Grid,
+  KeyRound,
   LayoutDashboard,
   LayoutTemplate,
   ListVideo,
   LogOut,
   MapPin,
+  Megaphone,
   Monitor,
   Package,
   Shield,
@@ -22,9 +24,11 @@ import {
 } from 'lucide-react';
 import { api, getStoredToken, setStoredToken } from './api';
 import { AnalyticsOtaView } from './components/AnalyticsOtaView';
+import { AuthDashboardsView } from './components/AuthDashboardsView';
 import { AuthView } from './components/AuthView';
 import { DataBoundView } from './components/DataBoundView';
 import { DevicesView } from './components/DevicesView';
+import { DoohCampaignsView } from './components/DoohCampaignsView';
 import { EasyModeView } from './components/EasyModeView';
 import { EnterpriseView } from './components/EnterpriseView';
 import { FleetMapView } from './components/FleetMapView';
@@ -86,6 +90,8 @@ type Tab =
   | 'triggers'
   | 'videowall'
   | 'databound'
+  | 'authweb'
+  | 'dooh'
   | 'enterprise';
 
 const AppInner: React.FC = () => {
@@ -356,6 +362,7 @@ const AppInner: React.FC = () => {
     currentPermissions.includes('*') || currentPermissions.includes(perm);
   const canPreview = can('devices.preview');
   const canStream = can('devices.stream');
+  const canShell = can('devices.shell');
 
   const isEasy = workspace?.ui_mode === 'easy';
 
@@ -396,6 +403,8 @@ const AppInner: React.FC = () => {
             { id: 'wayfinder', label: t('nav.wayfinder'), icon: <Compass className="w-4 h-4" /> },
             { id: 'videowall', label: t('nav.videowall'), icon: <Grid className="w-4 h-4" /> },
             { id: 'databound', label: t('nav.databound'), icon: <Database className="w-4 h-4" /> },
+            { id: 'authweb', label: t('nav.authweb'), icon: <KeyRound className="w-4 h-4" /> },
+            { id: 'dooh', label: t('nav.dooh'), icon: <Megaphone className="w-4 h-4" /> },
             { id: 'triggers', label: t('nav.triggers'), icon: <Zap className="w-4 h-4" /> },
             { id: 'plugins', label: t('nav.plugins'), icon: <Package className="w-4 h-4" /> },
           ],
@@ -593,6 +602,7 @@ const AppInner: React.FC = () => {
               tokens={tokens}
               canPreview={canPreview}
               canStream={canStream}
+              canShell={canShell}
               liveScreenshots={liveScreenshots}
               liveFrames={liveFrames}
               onRefresh={refreshAll}
@@ -702,6 +712,15 @@ const AppInner: React.FC = () => {
             />
           )}
           {tab === 'databound' && <DataBoundView onNotify={notify} onRefresh={refreshAll} />}
+          {tab === 'authweb' && <AuthDashboardsView onNotify={notify} onRefresh={refreshAll} />}
+          {tab === 'dooh' && (
+            <DoohCampaignsView
+              media={media}
+              playlists={playlists}
+              onNotify={notify}
+              onRefresh={refreshAll}
+            />
+          )}
           {tab === 'enterprise' && (
             <EnterpriseView
               activeWorkspaceId={workspace?.id}

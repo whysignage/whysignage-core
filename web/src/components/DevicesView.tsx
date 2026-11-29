@@ -13,6 +13,8 @@ import {
   Ban,
   Camera,
   Copy,
+  Download,
+  HardDrive,
   History,
   Lock,
   LockOpen,
@@ -21,6 +23,7 @@ import {
   RotateCw,
   ShieldCheck,
   SlidersHorizontal,
+  Terminal,
   Trash2,
   UserX,
   X,
@@ -28,10 +31,12 @@ import {
 import { QRCodeSVG } from 'qrcode.react';
 import { api } from '../api';
 import type {
+  ApplianceInitResponse,
   AuditLog,
   Device,
   DeviceConfig,
   DeviceGroup,
+  DeviceLogEntry,
   DisplayOutput,
   EmergencyArrowDirection,
   EnrollmentTokenInfo,
@@ -39,6 +44,7 @@ import type {
   PowerSchedule,
   ScheduleTimeMode,
   ScreenshotUpdateEvent,
+  ShellExecResult,
   Template,
   Workspace,
 } from '../types';
@@ -152,6 +158,7 @@ interface DevicesViewProps {
   tokens: EnrollmentTokenInfo[];
   canPreview?: boolean;
   canStream?: boolean;
+  canShell?: boolean;
   liveScreenshots?: Record<string, ScreenshotUpdateEvent>;
   liveFrames?: Record<string, LiveFrameEvent>;
   onRefresh: () => Promise<void>;
@@ -166,6 +173,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
   tokens,
   canPreview = true,
   canStream = true,
+  canShell = true,
   liveScreenshots = {},
   liveFrames = {},
   onRefresh,
@@ -237,6 +245,28 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
   const [outOrientDraft, setOutOrientDraft] = useState<DisplayOutput['orientation']>('landscape');
   const [outXDraft, setOutXDraft] = useState(1920);
   const [outYDraft, setOutYDraft] = useState(0);
+  const [outModeDraft, setOutModeDraft] = useState<'independent' | 'extended_videowall'>('independent');
+  const [outBezelRightMm, setOutBezelRightMm] = useState(12);
+  const [outCanvasWidthPx, setOutCanvasWidthPx] = useState(3840);
+  const [outCanvasHeightPx, setOutCanvasHeightPx] = useState(1080);
+
+  // v2.23: Appliance USB Provisioning & Remote Diagnostics (Shell / Live Logs / Support Bundle)
+  const [usbOpen, setUsbOpen] = useState(false);
+  const [usbWifiSsid, setUsbWifiSsid] = useState('');
+  const [usbWifiPsk, setUsbWifiPsk] = useState('');
+  const [usbHostnamePrefix, setUsbHostnamePrefix] = useState('ws-player');
+  const [usbTimezone, setUsbTimezone] = useState('Europe/Rome');
+  const [usbReadOnly, setUsbReadOnly] = useState(true);
+  const [usbBusy, setUsbBusy] = useState(false);
+  const [usbResult, setUsbResult] = useState<ApplianceInitResponse | null>(null);
+
+  const [diagOpenDeviceId, setDiagOpenDeviceId] = useState<string | null>(null);
+  const [shellCmdDraft, setShellCmdDraft] = useState('uptime');
+  const [shellBusy, setShellBusy] = useState(false);
+  const [shellResultByDevice, setShellResultByDevice] = useState<Record<string, ShellExecResult>>({});
+  const [logsByDevice, setLogsByDevice] = useState<Record<string, DeviceLogEntry[]>>({});
+  const [logsBusy, setLogsBusy] = useState(false);
+  const [bundleBusy, setBundleBusy] = useState(false);
 
   useEffect(() => {
     if (workspace?.max_pending_devices) {
@@ -566,6 +596,120 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                 })}
               </div>
             )}
+
+            <div className="pt-2 border-t border-slate-800/80 space-y-2">
+              <button
+                type="button"
+                onClick={() => setUsbOpen((v) => !v)}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition-colors"
+              >
+                <HardDrive className="w-3.5 h-3.5 text-emerald-300" />
+                Provisioning USB / Appliance OS
+              </button>
+
+              {usbOpen && (
+                <div className="rounded-lg border border-slate-800 bg-[var(--ws-recessed)] p-3 space-y-2 text-[11px]">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <label className="block text-slate-300">
+                      Hostname Prefix
+                      <input
+                        aria-label="Hostname Prefix Appliance"
+                        type="text"
+                        value={usbHostnamePrefix}
+                        onChange={(e) => setUsbHostnamePrefix(e.target.value)}
+                        className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white font-mono"
+                      />
+                    </label>
+                    <label className="block text-slate-300">
+                      Timezone
+                      <input
+                        aria-label="Timezone Appliance"
+                        type="text"
+                        value={usbTimezone}
+                        onChange={(e) => setUsbTimezone(e.target.value)}
+                        className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white font-mono"
+                      />
+                    </label>
+                    <label className="block text-slate-300">
+                      Wi-Fi SSID (opzionale)
+                      <input
+                        aria-label="Wi-Fi SSID Appliance"
+                        type="text"
+                        value={usbWifiSsid}
+                        onChange={(e) => setUsbWifiSsid(e.target.value)}
+                        placeholder="Corporate-Signage"
+                        className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white"
+                      />
+                    </label>
+                    <label className="block text-slate-300">
+                      Wi-Fi PSK
+                      <input
+                        aria-label="Wi-Fi PSK Appliance"
+                        type="password"
+                        value={usbWifiPsk}
+                        onChange={(e) => setUsbWifiPsk(e.target.value)}
+                        placeholder="••••••"
+                        className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white"
+                      />
+                    </label>
+                  </div>
+                  <label className="flex items-center gap-2 text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={usbReadOnly}
+                      onChange={(e) => setUsbReadOnly(e.target.checked)}
+                      className="accent-emerald-500"
+                    />
+                    Abilita OverlayFS Read-Only RootFS (Appliance OS)
+                  </label>
+                  <button
+                    type="button"
+                    disabled={usbBusy}
+                    onClick={async () => {
+                      if (!api.generateApplianceInit) return;
+                      setUsbBusy(true);
+                      try {
+                        const res = await api.generateApplianceInit({
+                          target_group_id: tokenGroupId || undefined,
+                          wifi_ssid: usbWifiSsid.trim() || undefined,
+                          wifi_psk: usbWifiPsk || undefined,
+                          hostname_prefix: usbHostnamePrefix.trim() || 'ws-player',
+                          timezone: usbTimezone.trim() || 'Europe/Rome',
+                          read_only_rootfs: usbReadOnly,
+                        });
+                        setUsbResult(res);
+                        try {
+                          const blob = new Blob([JSON.stringify(res.envelope, null, 2)], {
+                            type: 'application/json',
+                          });
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement('a');
+                          a.href = url;
+                          a.download = res.filename || 'whysignage-init.json';
+                          a.click();
+                          URL.revokeObjectURL(url);
+                        } catch {
+                          // Safe in jsdom tests without Blob URL support.
+                        }
+                        onNotify(`Bundle USB firmato (${res.filename}) generato`);
+                      } catch (err) {
+                        onNotify(err instanceof Error ? err.message : 'Generazione USB fallita');
+                      } finally {
+                        setUsbBusy(false);
+                      }
+                    }}
+                    className="w-full rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 py-1.5 font-semibold text-white"
+                  >
+                    {usbBusy ? 'Generazione...' : 'Genera whysignage-init.json'}
+                  </button>
+                  {usbResult && (
+                    <div className="rounded border border-emerald-500/35 bg-emerald-950/30 p-2 font-mono text-[10px] text-emerald-200 break-all">
+                      Token: {usbResult.enrollment_token} | Sig: {usbResult.envelope.signature_b64.slice(0, 24)}...
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -1349,6 +1493,19 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                           <History className="w-3.5 h-3.5 text-indigo-300" />
                           Log Eventi
                         </button>
+                        {canShell && (
+                          <button
+                            type="button"
+                            aria-label={`Terminale e Log ${d.name || d.id}`}
+                            onClick={() =>
+                              setDiagOpenDeviceId((cur) => (cur === d.id ? null : d.id))
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/35 bg-cyan-500/10 hover:bg-cyan-500/20 px-2 py-1.5 text-xs font-semibold text-cyan-200"
+                          >
+                            <Terminal className="w-3.5 h-3.5 text-cyan-300" />
+                            Terminale &amp; Log
+                          </button>
+                        )}
                         <button
                           onClick={async () => {
                             await api.revokeDevice(d.id);
@@ -1939,6 +2096,11 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                         <span className="text-slate-500 font-mono">
                                           {out.resolution || 'auto'} • {out.orientation} ({out.x_offset},{out.y_offset})
                                         </span>
+                                        {out.mode === 'extended_videowall' && (
+                                          <span className="rounded bg-indigo-500/20 border border-indigo-500/40 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-200">
+                                            Videowall Esteso
+                                          </span>
+                                        )}
                                       </div>
                                       <button
                                         type="button"
@@ -2010,6 +2172,58 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                 <option value="landscape_inverted">Landscape 180°</option>
                                 <option value="portrait_inverted">Portrait 270°</option>
                               </select>
+                              <select
+                                aria-label="Modalità Uscita"
+                                value={outModeDraft}
+                                onChange={(e) =>
+                                  setOutModeDraft(
+                                    e.target.value as 'independent' | 'extended_videowall'
+                                  )
+                                }
+                                className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-white"
+                              >
+                                <option value="independent">Indipendente</option>
+                                <option value="extended_videowall">Videowall Esteso</option>
+                              </select>
+                            </div>
+                            {outModeDraft === 'extended_videowall' && (
+                              <div className="grid grid-cols-3 gap-2 pt-1">
+                                <label className="text-slate-300">
+                                  Bezel Destro (mm)
+                                  <input
+                                    aria-label="Bezel Destro mm"
+                                    type="number"
+                                    min={0}
+                                    value={outBezelRightMm}
+                                    onChange={(e) => setOutBezelRightMm(Number(e.target.value))}
+                                    className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white font-mono"
+                                  />
+                                </label>
+                                <label className="text-slate-300">
+                                  Canvas Totale W (px)
+                                  <input
+                                    aria-label="Canvas Totale Larghezza"
+                                    type="number"
+                                    min={640}
+                                    value={outCanvasWidthPx}
+                                    onChange={(e) => setOutCanvasWidthPx(Number(e.target.value))}
+                                    className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white font-mono"
+                                  />
+                                </label>
+                                <label className="text-slate-300">
+                                  Canvas Totale H (px)
+                                  <input
+                                    aria-label="Canvas Totale Altezza"
+                                    type="number"
+                                    min={480}
+                                    value={outCanvasHeightPx}
+                                    onChange={(e) => setOutCanvasHeightPx(Number(e.target.value))}
+                                    className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white font-mono"
+                                  />
+                                </label>
+                              </div>
+                            )}
+                            <div className="flex justify-end pt-1">
                               <button
                                 type="button"
                                 disabled={!outPortDraft.trim()}
@@ -2022,6 +2236,16 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                     orientation: outOrientDraft,
                                     x_offset: Number(outXDraft) || 0,
                                     y_offset: Number(outYDraft) || 0,
+                                    mode: outModeDraft,
+                                    ...(outModeDraft === 'extended_videowall'
+                                      ? {
+                                          bezel_config: {
+                                            right_mm: outBezelRightMm,
+                                            total_canvas_width_px: outCanvasWidthPx,
+                                            total_canvas_height_px: outCanvasHeightPx,
+                                          },
+                                        }
+                                      : {}),
                                     enabled: true,
                                   });
                                   const refreshed = await api.listDeviceOutputs(d.id);
@@ -2029,7 +2253,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                   setOutNameDraft('');
                                   onNotify(`Uscita ${outPortDraft.trim()} salvata`);
                                 }}
-                                className="rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 px-2.5 py-1.5 font-semibold text-white"
+                                className="rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 px-3 py-1.5 font-semibold text-white"
                               >
                                 Salva Uscita
                               </button>
@@ -2091,6 +2315,162 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                           ))}
                         </div>
                       )}
+                    </div>
+                  )}
+                  {diagOpenDeviceId === d.id && (
+                    <div
+                      data-testid={`device-diag-drawer-${d.id}`}
+                      className="rounded-xl border border-cyan-500/35 bg-[var(--ws-panel)] p-4 space-y-3 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
+                        <span className="font-semibold text-white flex items-center gap-1.5">
+                          <Terminal className="w-4 h-4 text-cyan-300" />
+                          Diagnostica Remota &amp; Support Bundle — {d.name || d.id}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={bundleBusy}
+                            onClick={async () => {
+                              if (!api.downloadSupportBundle) return;
+                              setBundleBusy(true);
+                              try {
+                                const blob = await api.downloadSupportBundle(d.id);
+                                try {
+                                  const url = URL.createObjectURL(blob);
+                                  const a = document.createElement('a');
+                                  a.href = url;
+                                  a.download = `support-bundle-${d.id}.zip`;
+                                  a.click();
+                                  URL.revokeObjectURL(url);
+                                } catch {
+                                  // Safe fallback in jsdom.
+                                }
+                                onNotify(`Support bundle ZIP scaricato per ${d.name || d.id}`);
+                              } catch (err) {
+                                onNotify(
+                                  err instanceof Error ? err.message : 'Download Support Bundle fallito'
+                                );
+                              } finally {
+                                setBundleBusy(false);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 px-2.5 py-1 font-semibold text-emerald-200"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            {bundleBusy ? 'Preparazione...' : 'Scarica Support Bundle (.zip)'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDiagOpenDeviceId(null)}
+                            className="text-slate-400 hover:text-white"
+                          >
+                            Chiudi
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <label className="flex-1 text-slate-300">
+                          Comando Shell Remoto
+                          <input
+                            aria-label={`Comando shell remoto ${d.name || d.id}`}
+                            type="text"
+                            value={shellCmdDraft}
+                            onChange={(e) => setShellCmdDraft(e.target.value)}
+                            placeholder="es. df -h | systemctl status whysignage"
+                            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white font-mono"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          disabled={shellBusy || !shellCmdDraft.trim()}
+                          onClick={async () => {
+                            if (!api.execDeviceShell) return;
+                            setShellBusy(true);
+                            try {
+                              const res = await api.execDeviceShell(d.id, {
+                                command: shellCmdDraft.trim(),
+                                timeout_sec: 15,
+                              });
+                              setShellResultByDevice((prev) => ({ ...prev, [d.id]: res }));
+                              onNotify(`Comando eseguito (exit=${res.exit_code})`);
+                            } catch (err) {
+                              onNotify(err instanceof Error ? err.message : 'Errore remote shell');
+                            } finally {
+                              setShellBusy(false);
+                            }
+                          }}
+                          className="self-end rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 px-3 py-1.5 font-semibold text-white"
+                        >
+                          {shellBusy ? 'Esecuzione...' : 'Esegui'}
+                        </button>
+                      </div>
+
+                      {shellResultByDevice[d.id] && (
+                        <div className="rounded-lg border border-slate-800 bg-slate-950 p-2.5 font-mono text-[11px] space-y-1">
+                          <div className="flex items-center justify-between text-slate-400">
+                            <span>Exit code: {shellResultByDevice[d.id].exit_code}</span>
+                            <span>{shellResultByDevice[d.id].duration_ms} ms</span>
+                          </div>
+                          {shellResultByDevice[d.id].stdout && (
+                            <pre className="text-emerald-300 whitespace-pre-wrap break-all">
+                              {shellResultByDevice[d.id].stdout}
+                            </pre>
+                          )}
+                          {shellResultByDevice[d.id].stderr && (
+                            <pre className="text-rose-300 whitespace-pre-wrap break-all">
+                              {shellResultByDevice[d.id].stderr}
+                            </pre>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold text-slate-300">Log Live Streaming</span>
+                          <button
+                            type="button"
+                            disabled={logsBusy}
+                            onClick={async () => {
+                              if (!api.getDeviceLogs) return;
+                              setLogsBusy(true);
+                              try {
+                                const res = await api.getDeviceLogs(d.id);
+                                setLogsByDevice((prev) => ({
+                                  ...prev,
+                                  [d.id]: res.entries || [],
+                                }));
+                              } catch (err) {
+                                onNotify(
+                                  err instanceof Error ? err.message : 'Errore lettura log live'
+                                );
+                              } finally {
+                                setLogsBusy(false);
+                              }
+                            }}
+                            className="rounded border border-slate-700 bg-slate-900 hover:border-cyan-500 px-2.5 py-1 text-[11px] font-semibold text-slate-200"
+                          >
+                            {logsBusy ? 'Caricamento...' : 'Aggiorna Log Live'}
+                          </button>
+                        </div>
+                        {(logsByDevice[d.id] || []).length === 0 ? (
+                          <div className="text-slate-400 text-[11px]">
+                            Nessuna riga di log acquisita. Premi &quot;Aggiorna Log Live&quot; per sottoscrivere lo stream.
+                          </div>
+                        ) : (
+                          <div className="max-h-36 overflow-y-auto rounded-lg border border-slate-800 bg-slate-950 p-2 font-mono text-[10px] space-y-1">
+                            {(logsByDevice[d.id] || []).map((entry, idx) => (
+                              <div key={`${d.id}-log-${idx}`} className="text-slate-200">
+                                <span className="text-slate-500">{entry.timestamp}</span>{' '}
+                                <span className="text-cyan-300">[{entry.level}]</span>{' '}
+                                <span className="text-indigo-300">{entry.source}:</span>{' '}
+                                {entry.message}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>

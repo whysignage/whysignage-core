@@ -178,6 +178,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerV14Routes(mux)
 	s.registerV15Routes(mux)
 	s.registerV222Routes(mux)
+	s.registerV223Routes(mux)
 
 	// Authenticated Device endpoints
 	mux.HandleFunc("GET /api/v1/device/manifest", s.requireDevice(false, s.handleDeviceManifest))
@@ -1294,6 +1295,7 @@ func (s *Server) handleUploadMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.repo.ClearPurgedMediaHash(r.Context(), claims.WorkspaceID, blobMeta.SHA256)
+	s.enqueueDefaultTranscode(r.Context(), asset)
 	if len(asset.Tags) > 0 {
 		s.notifySmartPlaylistDevices(r.Context(), claims.WorkspaceID)
 	}
@@ -2327,14 +2329,15 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if asset, err := s.repo.GetMediaAsset(r.Context(), item.MediaID); err == nil && asset.ArchivedAt == "" {
+			selMime, selSHA, selSize := selectBestAssetVariant(*asset, dev.TelemetryJSON, dev.Resolution)
 			assetMap[item.MediaID] = protocol.AssetSpec{
 				ID:           asset.ID,
 				Filename:     asset.Filename,
-				MimeType:     asset.MimeType,
-				SizeBytes:    asset.SizeBytes,
+				MimeType:     selMime,
+				SizeBytes:    selSize,
 				DurationMs:   asset.DurationMs,
-				SHA256Hash:   asset.SHA256Hash,
-				DownloadPath: "/api/v1/device/blobs/" + asset.SHA256Hash,
+				SHA256Hash:   selSHA,
+				DownloadPath: "/api/v1/device/blobs/" + selSHA,
 				Tags:         asset.Tags,
 				HasAudio:     asset.HasAudio,
 				ChromaKey:    asset.ChromaKey,
@@ -2399,6 +2402,8 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 			Orientation: o.Orientation,
 			XOffset:     o.XOffset,
 			YOffset:     o.YOffset,
+			Mode:        o.Mode,
+			BezelConfig: o.BezelConfig,
 			Enabled:     o.Enabled,
 		})
 		if outputQuery != "" && o.Enabled && (strings.EqualFold(o.OutputPort, outputQuery) || o.ID == outputQuery) {
@@ -2605,14 +2610,15 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 			if ov.MediaID != "" {
 				if _, exists := assetMap[ov.MediaID]; !exists {
 					if asset, err := s.repo.GetMediaAsset(r.Context(), ov.MediaID); err == nil && asset.ArchivedAt == "" {
+						selMime, selSHA, selSize := selectBestAssetVariant(*asset, dev.TelemetryJSON, dev.Resolution)
 						assetMap[ov.MediaID] = protocol.AssetSpec{
 							ID:           asset.ID,
 							Filename:     asset.Filename,
-							MimeType:     asset.MimeType,
-							SizeBytes:    asset.SizeBytes,
+							MimeType:     selMime,
+							SizeBytes:    selSize,
 							DurationMs:   asset.DurationMs,
-							SHA256Hash:   asset.SHA256Hash,
-							DownloadPath: "/api/v1/device/blobs/" + asset.SHA256Hash,
+							SHA256Hash:   selSHA,
+							DownloadPath: "/api/v1/device/blobs/" + selSHA,
 							Tags:         asset.Tags,
 							HasAudio:     asset.HasAudio,
 							ChromaKey:    asset.ChromaKey,

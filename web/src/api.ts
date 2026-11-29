@@ -862,4 +862,129 @@ export const api = {
         body: JSON.stringify(payload ?? {}),
       }
     ),
+
+  // v2.23: Complete Addendum Closure
+  listTranscodeJobs: (mediaId?: string) =>
+    request<import('./types').TranscodeJob[]>(
+      mediaId ? `/api/v1/transcode-jobs?media_id=${encodeURIComponent(mediaId)}` : '/api/v1/transcode-jobs'
+    ),
+  triggerTranscode: (mediaId: string, payload?: { target_profile?: string; sync?: boolean }) =>
+    request<import('./types').TranscodeJob>(
+      `/api/v1/media/${encodeURIComponent(mediaId)}/transcode`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload ?? {}),
+      }
+    ),
+
+  execDeviceShell: (deviceId: string, payload: { command: string; timeout_sec?: number }) =>
+    request<import('./types').ShellExecResult>(
+      `/api/v1/devices/${encodeURIComponent(deviceId)}/shell`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  getDeviceLogs: (deviceId: string) =>
+    request<{ device_id: string; subscribed: boolean; entries: import('./types').DeviceLogEntry[] }>(
+      `/api/v1/devices/${encodeURIComponent(deviceId)}/logs`
+    ),
+  downloadSupportBundle: async (deviceId: string): Promise<Blob> => {
+    const token = getStoredToken();
+    const res = await fetch(`/api/v1/devices/${encodeURIComponent(deviceId)}/support-bundle`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    return res.blob();
+  },
+
+  generateApplianceInit: (payload: Record<string, unknown>) =>
+    request<import('./types').ApplianceInitResponse>('/api/v1/appliance/init-bundle', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  listAuthWebSources: () =>
+    request<import('./types').AuthWebSource[]>('/api/v1/auth-web-sources'),
+  createAuthWebSource: (payload: Record<string, unknown>) =>
+    request<import('./types').AuthWebSource>('/api/v1/auth-web-sources', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateAuthWebSource: (id: string, payload: Record<string, unknown>) =>
+    request<import('./types').AuthWebSource>(
+      `/api/v1/auth-web-sources/${encodeURIComponent(id)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    ),
+  deleteAuthWebSource: (id: string) =>
+    request<{ status: string }>(`/api/v1/auth-web-sources/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  syncAuthWebSource: (id: string) =>
+    request<MediaAsset>(`/api/v1/auth-web-sources/${encodeURIComponent(id)}/sync`, {
+      method: 'POST',
+      body: '{}',
+    }),
+
+  listDoohCampaigns: () =>
+    request<import('./types').CampaignSoV[]>('/api/v1/dooh/campaigns'),
+  createDoohCampaign: (payload: Record<string, unknown>) =>
+    request<import('./types').CampaignSoV>('/api/v1/dooh/campaigns', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateDoohCampaign: (id: string, payload: Record<string, unknown>) =>
+    request<import('./types').CampaignSoV>(
+      `/api/v1/dooh/campaigns/${encodeURIComponent(id)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    ),
+  deleteDoohCampaign: (id: string) =>
+    request<{ status: string }>(`/api/v1/dooh/campaigns/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  compileDoohLoop: (payload?: {
+    editorial_playlist_id?: string;
+    save_to_playlist_id?: string;
+    total_slots?: number;
+    default_duration_ms?: number;
+  }) =>
+    request<import('./types').DOOHCompileResponse>('/api/v1/dooh/compile', {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
+    }),
+  getDoohReports: () =>
+    request<import('./types').DOOHReportResponse>('/api/v1/dooh/reports'),
+
+  listDoohBackfill: () =>
+    request<import('./types').DOOHBackfillSource[]>('/api/v1/dooh/backfill'),
+  createDoohBackfill: (payload: Record<string, unknown>) =>
+    request<import('./types').DOOHBackfillSource>('/api/v1/dooh/backfill', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateDoohBackfill: (id: string, payload: Record<string, unknown>) =>
+    request<import('./types').DOOHBackfillSource>(
+      `/api/v1/dooh/backfill/${encodeURIComponent(id)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    ),
+  deleteDoohBackfill: (id: string) =>
+    request<{ status: string }>(`/api/v1/dooh/backfill/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  fetchDoohBackfill: (id: string) =>
+    request<{ creative?: unknown; bid?: unknown; asset?: MediaAsset }>(
+      `/api/v1/dooh/backfill/${encodeURIComponent(id)}/fetch`,
+      { method: 'POST', body: '{}' }
+    ),
 };
