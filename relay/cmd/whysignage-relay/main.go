@@ -2,15 +2,18 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
+	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
 	"github.com/whysignage/whysignage-core/relay/internal/hub"
 )
 
@@ -33,9 +36,23 @@ func main() {
 		port = "8443"
 	}
 	capMbps := envInt("RELAY_BANDWIDTH_CAP_MBPS", 5)
+	proCapMbps := envInt("RELAY_PRO_CAP_MBPS", 0)
 	rpm := envInt("RELAY_RATE_LIMIT_RPM", 120)
+	region := strings.TrimSpace(os.Getenv("RELAY_REGION"))
+	if region == "" {
+		region = "default"
+	}
 
 	h := hub.NewHub(capMbps, rpm, logger)
+	h.SetRegion(region)
+	h.SetProBandwidthCapMbps(proCapMbps)
+	if pubB64 := strings.TrimSpace(os.Getenv("RELAY_LICENSE_PUBKEY_B64")); pubB64 != "" {
+		if pub, err := wscrypto.DecodeBase64(pubB64); err == nil && len(pub) == ed25519.PublicKeySize {
+			h.SetLicensePublicKey(ed25519.PublicKey(pub))
+		} else {
+			logger.Warn("invalid RELAY_LICENSE_PUBKEY_B64 ignored")
+		}
+	}
 	srv := &http.Server{
 		Addr:              ":" + port,
 		Handler:           h.Handler(),

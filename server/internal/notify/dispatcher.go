@@ -98,21 +98,31 @@ func BuildWebhookPayload(target WebhookTarget, event string, payload map[string]
 			"disable_web_page_preview": true,
 		}
 	case "slack":
-		bodyObj = map[string]any{
-			"text": summary,
-			"blocks": []map[string]any{
-				{
-					"type": "header",
-					"text": map[string]any{"type": "plain_text", "text": "WhySignage · " + event},
-				},
-				{
-					"type": "section",
-					"text": map[string]any{"type": "mrkdwn", "text": summary},
-				},
+		blocks := []map[string]any{
+			{
+				"type": "header",
+				"text": map[string]any{"type": "plain_text", "text": "WhySignage · " + event},
+			},
+			{
+				"type": "section",
+				"text": map[string]any{"type": "mrkdwn", "text": summary},
 			},
 		}
-	case "teams":
+		if reviewURL, _ := payload["review_url"].(string); strings.TrimSpace(reviewURL) != "" {
+			blocks = append(blocks, map[string]any{
+				"type": "section",
+				"text": map[string]any{
+					"type": "mrkdwn",
+					"text": fmt.Sprintf("<%s|Apri anteprima e approva in 1 click>", strings.TrimSpace(reviewURL)),
+				},
+			})
+		}
 		bodyObj = map[string]any{
+			"text":   summary,
+			"blocks": blocks,
+		}
+	case "teams":
+		card := map[string]any{
 			"@type":      "MessageCard",
 			"@context":   "https://schema.org/extensions",
 			"themeColor": "2563EB",
@@ -120,6 +130,18 @@ func BuildWebhookPayload(target WebhookTarget, event string, payload map[string]
 			"title":      "WhySignage · " + event,
 			"text":       summary,
 		}
+		if reviewURL, _ := payload["review_url"].(string); strings.TrimSpace(reviewURL) != "" {
+			card["potentialAction"] = []map[string]any{
+				{
+					"@type": "OpenUri",
+					"name":  "Anteprima e Approva (1-Click)",
+					"targets": []map[string]any{
+						{"os": "default", "uri": strings.TrimSpace(reviewURL)},
+					},
+				},
+			}
+		}
+		bodyObj = card
 	case "discord":
 		bodyObj = map[string]any{
 			"content": summary,
@@ -239,5 +261,9 @@ func SendEmail(_ context.Context, cfg SMTPConfig, subject, body string) error {
 
 func formatSummary(event string, payload map[string]any) string {
 	b, _ := json.Marshal(payload)
-	return "[WhySignage] " + event + ": " + string(b)
+	out := "[WhySignage] " + event + ": " + string(b)
+	if reviewURL, _ := payload["review_url"].(string); strings.TrimSpace(reviewURL) != "" {
+		out += "\nReview 1-Click: " + strings.TrimSpace(reviewURL)
+	}
+	return out
 }

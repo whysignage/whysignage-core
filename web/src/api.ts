@@ -107,7 +107,7 @@ export const api = {
   listDevices: () => request<Device[]>('/api/v1/devices'),
   approveDevice: (
     id: string,
-    payload: { confirmation_code: string; name: string; group_id?: string; template_id?: string }
+    payload: { confirmation_code?: string; confirmed_sas?: string; name: string; group_id?: string; template_id?: string }
   ) =>
     request<Device>(`/api/v1/devices/${id}/approve`, {
       method: 'POST',
@@ -297,6 +297,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  getApprovalQuickLink: (id: string) =>
+    request<{ request_id: string; review_url: string; expires_at_utc: string }>(
+      `/api/v1/approvals/${id}/quick-link`
+    ),
 
   listWebhooks: () => request<NotificationWebhook[]>('/api/v1/webhooks'),
   createWebhook: (payload: { name: string; url: string; events: string[] }) =>

@@ -43,18 +43,22 @@ type CacheServer struct {
 	startedAt time.Time
 	logger    *slog.Logger
 
-	mu             sync.RWMutex
-	lastNTP        *ntp.Sample
-	tamperLog      []TamperRecord
-	httpClient     *http.Client
-	rebootHook     func(mode string) error
-	otaHealthCheck func(ctx context.Context, binPath string) error
-	slewHook       func(ctx context.Context, offsetMs int64, server string) error
-	slewAttempts   int
-	lastSlewAt     time.Time
-	lastSlewMethod string
-	lastSlewError  string
-	virtualSlewMs  float64
+	mu                   sync.RWMutex
+	lastNTP              *ntp.Sample
+	tamperLog            []TamperRecord
+	httpClient           *http.Client
+	rebootHook           func(mode string) error
+	otaHealthCheck       func(ctx context.Context, binPath string) error
+	slewHook             func(ctx context.Context, offsetMs int64, server string) error
+	slewAttempts         int
+	lastSlewAt           time.Time
+	lastSlewMethod       string
+	lastSlewError        string
+	virtualSlewMs        float64
+	watchdog             *Watchdog
+	lastPlayerHeartbeat  time.Time
+	lastPlayerDeviceID   string
+	lastPlayerTemplateID string
 }
 
 // NewCacheServer initializes the Supervisor local cache & telemetry HTTP server.
@@ -96,6 +100,13 @@ func (cs *CacheServer) SetOTAHealthCheck(fn func(ctx context.Context, binPath st
 func (cs *CacheServer) SetNTPSlewHook(fn func(ctx context.Context, offsetMs int64, server string) error) {
 	cs.mu.Lock()
 	cs.slewHook = fn
+	cs.mu.Unlock()
+}
+
+// SetWatchdog attaches the supervised player Watchdog for UI freeze heartbeats and player restarts.
+func (cs *CacheServer) SetWatchdog(wd *Watchdog) {
+	cs.mu.Lock()
+	cs.watchdog = wd
 	cs.mu.Unlock()
 }
 
@@ -186,9 +197,67 @@ func (cs *CacheServer) Handler() http.Handler {
 	mux.HandleFunc("POST /api/power/state", cs.handlePowerSet)
 	mux.HandleFunc("PUT /api/power/schedule", cs.handlePowerSchedule)
 	mux.HandleFunc("PUT /api/cache/policy", cs.handleCachePolicy)
+	mux.HandleFunc("POST /local/v1/watchdog/heartbeat", cs.handleWatchdogHeartbeat)
+	mux.HandleFunc("POST /api/watchdog/heartbeat", cs.handleWatchdogHeartbeat)
+	mux.HandleFunc("GET /local/v1/watchdog/status", cs.handleWatchdogStatus)
+	mux.HandleFunc("GET /api/watchdog/status", cs.handleWatchdogStatus)
 	mux.HandleFunc("POST /api/system/reboot", cs.handleSystemReboot)
 	mux.HandleFunc("POST /local/v1/system/reboot", cs.handleSystemReboot)
 	return mux
+}
+
+func (cs *CacheServer) handleWatchdogHeartbeat(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		DeviceID   string `json:"device_id"`
+		TemplateID string `json:"template_id"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req)
+	}
+	now := time.Now().UTC()
+	cs.mu.Lock()
+	cs.lastPlayerHeartbeat = now
+	if req.DeviceID != "" {
+		cs.lastPlayerDeviceID = req.DeviceID
+	}
+	if req.TemplateID != "" {
+		cs.lastPlayerTemplateID = req.TemplateID
+	}
+	wd := cs.watchdog
+	cs.mu.Unlock()
+
+	if wd != nil {
+		wd.RecordHeartbeat(now, req.DeviceID, req.TemplateID)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":          "ok",
+		"recorded_at_utc": now.Format(time.RFC3339),
+	})
+}
+
+func (cs *CacheServer) handleWatchdogStatus(w http.ResponseWriter, r *http.Request) {
+	cs.mu.RLock()
+	wd := cs.watchdog
+	lastHB := cs.lastPlayerHeartbeat
+	devID := cs.lastPlayerDeviceID
+	tplID := cs.lastPlayerTemplateID
+	cs.mu.RUnlock()
+
+	if wd != nil {
+		writeJSON(w, http.StatusOK, wd.Status())
+		return
+	}
+	var hbStr string
+	if !lastHB.IsZero() {
+		hbStr = lastHB.Format(time.RFC3339)
+	}
+	writeJSON(w, http.StatusOK, WatchdogStatus{
+		Enabled:          false,
+		Healthy:          true,
+		LastHeartbeatUTC: hbStr,
+		DeviceID:         devID,
+		TemplateID:       tplID,
+	})
 }
 
 // SetRebootHook installs a custom reboot handler for testing without restarting the host OS.
@@ -231,6 +300,22 @@ func (cs *CacheServer) handleSystemReboot(w http.ResponseWriter, r *http.Request
 			"message":  fmt.Sprintf("Riavvio %s eseguito tramite supervisor hook", mode),
 		})
 		return
+	}
+
+	if mode == "player" {
+		cs.mu.RLock()
+		wd := cs.watchdog
+		cs.mu.RUnlock()
+		if wd != nil && wd.RequestRestart() {
+			cs.logger.Info("supervised player restart triggered via watchdog")
+			writeJSON(w, http.StatusAccepted, map[string]any{
+				"status":   "reboot_scheduled",
+				"mode":     mode,
+				"executed": true,
+				"message":  "Riavvio player inviato al watchdog del supervisor",
+			})
+			return
+		}
 	}
 
 	if mode == "os" && os.Getenv("WHYSIGNAGE_ALLOW_OS_REBOOT") == "1" {
@@ -324,7 +409,25 @@ func (cs *CacheServer) handleTelemetry(w http.ResponseWriter, r *http.Request) {
 	lastSlewAt := cs.lastSlewAt
 	lastSlewMethod := cs.lastSlewMethod
 	virtualSlewMs := cs.virtualSlewMs
+	wd := cs.watchdog
+	lastHB := cs.lastPlayerHeartbeat
 	cs.mu.RUnlock()
+
+	wdHealthy := true
+	var wdRestarts, wdFreezeKills int
+	var lastHBStr string
+	if !lastHB.IsZero() {
+		lastHBStr = lastHB.Format(time.RFC3339)
+	}
+	if wd != nil {
+		st := wd.Status()
+		wdHealthy = st.Healthy
+		wdRestarts = st.Restarts
+		wdFreezeKills = st.FreezeKills
+		if st.LastHeartbeatUTC != "" {
+			lastHBStr = st.LastHeartbeatUTC
+		}
+	}
 
 	var offsetMs int64
 	var driftWarn bool
@@ -340,23 +443,27 @@ func (cs *CacheServer) handleTelemetry(w http.ResponseWriter, r *http.Request) {
 	socTempC := readSoCTempC()
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"os":               runtime.GOOS,
-		"arch":             runtime.GOARCH,
-		"cpus":             runtime.NumCPU(),
-		"heap_alloc_mb":    memStats.HeapAlloc / (1024 * 1024),
-		"memory_free_mb":   memFreeMB,
-		"disk_free_mb":     diskFreeMB,
-		"soc_temp_c":       socTempC,
-		"uptime_sec":       int64(time.Since(cs.startedAt).Seconds()),
-		"ntp_server":       ntpServer,
-		"ntp_offset_ms":    offsetMs,
-		"drift_warning":    driftWarn,
-		"slew_active":      driftWarn,
-		"slew_attempts":    slewAttempts,
-		"last_slew_at":     lastSlewStr,
-		"last_slew_method": lastSlewMethod,
-		"virtual_slew_ms":  virtualSlewMs,
-		"tamper_events":    tamperCount,
+		"os":                        runtime.GOOS,
+		"arch":                      runtime.GOARCH,
+		"cpus":                      runtime.NumCPU(),
+		"heap_alloc_mb":             memStats.HeapAlloc / (1024 * 1024),
+		"memory_free_mb":            memFreeMB,
+		"disk_free_mb":              diskFreeMB,
+		"soc_temp_c":                socTempC,
+		"uptime_sec":                int64(time.Since(cs.startedAt).Seconds()),
+		"ntp_server":                ntpServer,
+		"ntp_offset_ms":             offsetMs,
+		"drift_warning":             driftWarn,
+		"slew_active":               driftWarn,
+		"slew_attempts":             slewAttempts,
+		"last_slew_at":              lastSlewStr,
+		"last_slew_method":          lastSlewMethod,
+		"virtual_slew_ms":           virtualSlewMs,
+		"tamper_events":             tamperCount,
+		"watchdog_healthy":          wdHealthy,
+		"watchdog_restarts":         wdRestarts,
+		"watchdog_freeze_kills":     wdFreezeKills,
+		"last_player_heartbeat_utc": lastHBStr,
 	})
 }
 

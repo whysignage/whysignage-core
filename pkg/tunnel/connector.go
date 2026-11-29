@@ -23,25 +23,37 @@ import (
 
 // Identity carries the workspace server identity and keys needed to authenticate and terminate E2E tunnels.
 type Identity struct {
-	ServerID        string
-	PubEd25519B64   string
-	PrivEd25519B64  string
-	PubX25519B64    string
-	PrivX25519B64   string
+	ServerID         string
+	PubEd25519B64    string
+	PrivEd25519B64   string
+	PubX25519B64     string
+	PrivX25519B64    string
+	LicenseClaimsB64 string
+	LicenseSigB64    string
 }
 
 // Connector maintains an outbound authenticated WebSocket connection to whysignage-relay,
 // enabling zero-config client access via Server ID without opening router ports.
 type Connector struct {
-	relayURL string
-	id       Identity
-	edPriv   ed25519.PrivateKey
-	xPriv    *ecdh.PrivateKey
-	handler  http.Handler
-	logger   *slog.Logger
-	mu       sync.Mutex
-	sessions map[string][]byte
-	writeMu  sync.Mutex
+	relayURL         string
+	id               Identity
+	edPriv           ed25519.PrivateKey
+	xPriv            *ecdh.PrivateKey
+	handler          http.Handler
+	logger           *slog.Logger
+	mu               sync.Mutex
+	sessions         map[string][]byte
+	negotiatedTier   string
+	negotiatedRegion string
+	effectiveCapMbps int
+	writeMu          sync.Mutex
+}
+
+// Tier returns the negotiated relay service tier ("community", "self_hosted", or "relay_pro").
+func (c *Connector) Tier() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.negotiatedTier
 }
 
 // NewConnector creates a relay tunnel connector for server Identity id.
@@ -105,10 +117,12 @@ func (c *Connector) connectOnce(ctx context.Context) error {
 	defer conn.Close()
 
 	if err := c.writeEnvelope(conn, protocol.RelayEnvelope{
-		Type:         "register_server",
-		ServerID:     c.id.ServerID,
-		ServerPubB64: c.id.PubEd25519B64,
-		ServerX25519: c.id.PubX25519B64,
+		Type:             "register_server",
+		ServerID:         c.id.ServerID,
+		ServerPubB64:     c.id.PubEd25519B64,
+		ServerX25519:     c.id.PubX25519B64,
+		LicenseClaimsB64: c.id.LicenseClaimsB64,
+		LicenseSigB64:    c.id.LicenseSigB64,
 	}); err != nil {
 		return err
 	}
@@ -136,8 +150,13 @@ func (c *Connector) connectOnce(ctx context.Context) error {
 	if registered.Type != "registered" {
 		return errors.New("relay rejected server registration: " + registered.Error)
 	}
+	c.mu.Lock()
+	c.negotiatedTier = registered.Tier
+	c.negotiatedRegion = registered.Region
+	c.effectiveCapMbps = registered.EffectiveCapMbps
+	c.mu.Unlock()
 
-	c.logger.Info("connected to whysignage-relay", "server_id", c.id.ServerID)
+	c.logger.Info("connected to whysignage-relay", "server_id", c.id.ServerID, "tier", registered.Tier, "region", registered.Region, "cap_mbps", registered.EffectiveCapMbps)
 
 	for {
 		select {

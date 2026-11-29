@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/whysignage/whysignage-core/pkg/crypto"
 	"github.com/whysignage/whysignage-core/pkg/discovery"
 	"github.com/whysignage/whysignage-core/pkg/ntp"
 	"github.com/whysignage/whysignage-core/pkg/storage"
@@ -121,13 +122,21 @@ func main() {
 			if w == nil || strings.TrimSpace(w.ServerID) == "" {
 				return
 			}
-			if regErr := tunnelMgr.EnsureIdentity(ctx, tunnel.Identity{
+			idPayload := tunnel.Identity{
 				ServerID:       w.ServerID,
 				PubEd25519B64:  w.ServerPubEd25519,
 				PrivEd25519B64: w.ServerPrivEd25519,
 				PubX25519B64:   w.ServerPubX25519,
 				PrivX25519B64:  w.ServerPrivX25519,
-			}); regErr != nil {
+			}
+			if lic, licErr := repo.GetLatestLicense(ctx, w.ID); licErr == nil &&
+				lic != nil &&
+				strings.TrimSpace(lic.ClaimsJSON) != "" &&
+				strings.TrimSpace(lic.SignatureB64) != "" {
+				idPayload.LicenseClaimsB64 = crypto.EncodeBase64([]byte(lic.ClaimsJSON))
+				idPayload.LicenseSigB64 = lic.SignatureB64
+			}
+			if regErr := tunnelMgr.EnsureIdentity(ctx, idPayload); regErr != nil {
 				logger.Error("failed to initialize relay connector", "server_id", w.ServerID, "err", regErr)
 			}
 		}

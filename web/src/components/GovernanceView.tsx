@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, CheckCircle, Eye, Mail, Play, Shield, Trash2, UserPlus, XCircle } from 'lucide-react';
+import { Bell, CheckCircle, Eye, Link2, Mail, Play, Shield, Trash2, UserPlus, XCircle } from 'lucide-react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import type { ApprovalRequest, DeviceGroup, NotificationWebhook, Role, User, WorkspaceSMTPConfig, ZoneSpec } from '../types';
@@ -73,6 +73,7 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
   const [newRoleGroups, setNewRoleGroups] = useState<string[]>([]);
   const [comments, setComments] = useState<Record<string, string>>({});
   const [expandedPreview, setExpandedPreview] = useState<Record<string, boolean>>({});
+  const [quickLinks, setQuickLinks] = useState<Record<string, string>>({});
   const [smtpCfg, setSmtpCfg] = useState<WorkspaceSMTPConfig>({
     workspace_id: '',
     host: '',
@@ -285,12 +286,44 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
                           <CheckCircle className="w-3.5 h-3.5" /> Approva
                         </button>
                         <button
+                          type="button"
                           onClick={() => handleReview(ar.id, 'rejected')}
                           className="inline-flex items-center gap-1 rounded-lg bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 px-3 py-1.5 text-xs font-semibold text-rose-300"
                         >
                           <XCircle className="w-3.5 h-3.5" /> Rifiuta
                         </button>
+                        <button
+                          type="button"
+                          data-testid="copy-quick-approval-link"
+                          onClick={async () => {
+                            try {
+                              const res = await api.getApprovalQuickLink(ar.id);
+                              setQuickLinks((prev) => ({ ...prev, [ar.id]: res.review_url }));
+                              await navigator.clipboard?.writeText?.(res.review_url);
+                              onNotify('Link approvazione 1-click copiato (valido 48h)');
+                            } catch (err) {
+                              onNotify(err instanceof Error ? err.message : 'Errore generazione link');
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 px-2.5 py-1.5 text-xs font-semibold text-sky-300"
+                        >
+                          <Link2 className="w-3.5 h-3.5" /> Link 1-Click Mobile
+                        </button>
                       </div>
+                    </div>
+                  )}
+
+                  {quickLinks[ar.id] && (
+                    <div className="rounded-lg border border-sky-500/30 bg-sky-950/30 px-2.5 py-1.5 text-[11px] flex items-center justify-between gap-2">
+                      <span className="text-sky-200 font-mono truncate">{quickLinks[ar.id]}</span>
+                      <a
+                        href={quickLinks[ar.id]}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="shrink-0 text-sky-300 hover:text-sky-200 font-semibold underline"
+                      >
+                        Apri
+                      </a>
                     </div>
                   )}
                 </div>

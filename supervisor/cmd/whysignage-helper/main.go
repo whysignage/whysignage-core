@@ -23,6 +23,7 @@ func main() {
 	ntpServer := flag.String("ntp-server", "pool.ntp.org:123", "SNTP server host:port")
 	playerBin := flag.String("player-bin", "", "Optional path to whysignage-player binary to supervise")
 	playerArgs := flag.String("player-args", "", "Space-separated arguments passed to player-bin")
+	watchdogFreezeSec := flag.Int("watchdog-freeze-sec", 90, "Kill and restart supervised player if no UI heartbeat is received within N seconds (0 disables freeze detection)")
 	otaHealthCmd := flag.String("ota-health-cmd", os.Getenv("OTA_HEALTH_CMD"), "Optional shell command executed with new OTA binary path as $1 and WHYSIGNAGE_OTA_BIN; non-zero exit triggers automatic A/B rollback")
 	flag.Parse()
 
@@ -81,7 +82,17 @@ func main() {
 		if strings.TrimSpace(*playerArgs) != "" {
 			args = strings.Fields(*playerArgs)
 		}
-		go daemon.RunWatchdog(ctx, *playerBin, args, logger)
+		freezeDur := time.Duration(max(0, *watchdogFreezeSec)) * time.Second
+		startupGrace := max(45*time.Second, freezeDur)
+		wd := daemon.NewWatchdog(daemon.WatchdogConfig{
+			BinPath:       *playerBin,
+			Args:          args,
+			FreezeTimeout: freezeDur,
+			StartupGrace:  startupGrace,
+			Logger:        logger,
+		})
+		cs.SetWatchdog(wd)
+		go wd.Run(ctx)
 	}
 
 	srv := &http.Server{

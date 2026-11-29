@@ -389,7 +389,9 @@ func (s *Server) handlePairStatus(w http.ResponseWriter, r *http.Request) {
 		Status:   dev.PairingStatus,
 		DeviceID: dev.ID,
 	}
-	if dev.PairingStatus == "approved" {
+	if dev.PairingStatus == "pending" && dev.SAS != "" {
+		out.SAS = dev.SAS
+	} else if dev.PairingStatus == "approved" {
 		wsModel, err := s.repo.GetWorkspaceByID(r.Context(), dev.WorkspaceID)
 		if err == nil {
 			out.ServerPublicKey = wsModel.ServerPubEd25519
@@ -1611,12 +1613,14 @@ func (s *Server) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			s.hub.BroadcastWorkspace(claims.WorkspaceID, "approval_created", ar)
+			reviewURL, _ := s.buildQuickApprovalURL(r, ar)
 			s.dispatchNotifications(claims.WorkspaceID, "approval", map[string]any{
 				"request_id":    ar.ID,
 				"resource_type": ar.ResourceType,
 				"resource_id":   ar.ResourceID,
 				"zone_id":       ar.ZoneID,
 				"status":        ar.Status,
+				"review_url":    reviewURL,
 			})
 			writeJSON(w, http.StatusAccepted, map[string]any{
 				"status":           "pending_approval",
@@ -1805,12 +1809,14 @@ func (s *Server) handleUpdatePlaylist(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				s.hub.BroadcastWorkspace(claims.WorkspaceID, "approval_created", ar)
+				reviewURL, _ := s.buildQuickApprovalURL(r, ar)
 				s.dispatchNotifications(claims.WorkspaceID, "approval", map[string]any{
 					"request_id":    ar.ID,
 					"resource_type": ar.ResourceType,
 					"resource_id":   ar.ResourceID,
 					"zone_id":       ar.ZoneID,
 					"status":        ar.Status,
+					"review_url":    reviewURL,
 				})
 				var existing any = prev
 				if prevErr != nil {
@@ -1976,12 +1982,14 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				s.hub.BroadcastWorkspace(claims.WorkspaceID, "approval_updated", ar)
+				reviewURL, _ := s.buildQuickApprovalURL(r, ar)
 				s.dispatchNotifications(claims.WorkspaceID, "approval", map[string]any{
 					"request_id":    ar.ID,
 					"resource_type": ar.ResourceType,
 					"resource_id":   ar.ResourceID,
 					"zone_id":       ar.ZoneID,
 					"status":        ar.Status,
+					"review_url":    reviewURL,
 				})
 				writeJSON(w, http.StatusAccepted, map[string]any{
 					"status":           "pending_approval",

@@ -171,7 +171,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
   onNotify,
 }) => {
   const [approvingDevice, setApprovingDevice] = useState<Device | null>(null);
+  const [approveMethod, setApproveMethod] = useState<'code' | 'sas'>('code');
   const [confirmCode, setConfirmCode] = useState('');
+  const [confirmSas, setConfirmSas] = useState('');
   const [deviceName, setDeviceName] = useState('');
   const [assignGroupId, setAssignGroupId] = useState('');
   const [assignTemplateId, setAssignTemplateId] = useState('');
@@ -254,13 +256,17 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
     if (!approvingDevice) return;
     try {
       await api.approveDevice(approvingDevice.id, {
-        confirmation_code: confirmCode,
+        ...(approveMethod === 'sas'
+          ? { confirmed_sas: confirmSas }
+          : { confirmation_code: confirmCode }),
         name: deviceName || approvingDevice.hostname,
         group_id: assignGroupId,
         template_id: assignTemplateId,
       });
       setApprovingDevice(null);
       setConfirmCode('');
+      setConfirmSas('');
+      setApproveMethod('code');
       await onRefresh();
       onNotify('Dispositivo approvato e pinnato con chiave Ed25519!');
     } catch (err) {
@@ -806,10 +812,13 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
 
                 <div className="flex items-center gap-2">
                   <button
+                    type="button"
                     onClick={() => {
                       setApprovingDevice(d);
                       setDeviceName(d.hostname || 'Nuovo Schermo');
+                      setApproveMethod('code');
                       setConfirmCode('');
+                      setConfirmSas('');
                     }}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-white"
                   >
@@ -1898,25 +1907,67 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
           >
             <h3 className="text-lg font-bold text-white">Conferma Abbinamento Schermo</h3>
             <p className="text-xs text-slate-400">
-              Digita il codice monouso visualizzato sullo schermo fisico{' '}
-              <strong className="text-white">{approvingDevice.hostname}</strong> (SAS:{' '}
+              Verifica lo schermo fisico{' '}
+              <strong className="text-white">{approvingDevice.hostname}</strong> tramite codice monouso oppure Fingerprint SAS ({' '}
               <span className="font-mono text-amber-300">{approvingDevice.sas}</span>).
             </p>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">
-                Codice di Verifica Schermo (es. K7X9-M2P4)
-              </label>
-              <input
-                type="text"
-                required
-                autoFocus
-                value={confirmCode}
-                onChange={(e) => setConfirmCode(e.target.value)}
-                placeholder="XXXX-XXXX"
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-base uppercase tracking-widest text-white"
-              />
+            <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-slate-950 p-1 border border-slate-800">
+              <button
+                type="button"
+                onClick={() => setApproveMethod('code')}
+                className={`rounded-md py-1.5 text-xs font-semibold transition-colors ${
+                  approveMethod === 'code'
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Codice Monouso
+              </button>
+              <button
+                type="button"
+                onClick={() => setApproveMethod('sas')}
+                className={`rounded-md py-1.5 text-xs font-semibold transition-colors ${
+                  approveMethod === 'sas'
+                    ? 'bg-amber-600 text-white'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Fingerprint SAS
+              </button>
             </div>
+
+            {approveMethod === 'code' ? (
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Codice di Verifica Schermo (es. K7X9-M2P4)
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={confirmCode}
+                  onChange={(e) => setConfirmCode(e.target.value)}
+                  placeholder="XXXX-XXXX"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-base uppercase tracking-widest text-white"
+                />
+              </div>
+            ) : (
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Conferma Fingerprint SAS sullo schermo ({approvingDevice.sas})
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={confirmSas}
+                  onChange={(e) => setConfirmSas(e.target.value)}
+                  placeholder="XXXX-XXXX"
+                  className="w-full rounded-lg border border-amber-500/50 bg-slate-950 px-3 py-2 font-mono text-base uppercase tracking-widest text-amber-200"
+                />
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1">Nome Schermo</label>

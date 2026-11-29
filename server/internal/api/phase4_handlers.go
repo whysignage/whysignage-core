@@ -244,7 +244,10 @@ func (s *Server) handleUpdateLicense(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, err.Error())
 		return
 	}
-	claimsRaw, _ := json.Marshal(verified)
+	claimsRaw, decErr := wscrypto.DecodeBase64(req.ClaimsB64)
+	if decErr != nil || len(claimsRaw) == 0 {
+		claimsRaw, _ = json.Marshal(verified)
+	}
 	rec := &db.EnterpriseLicenseRecord{
 		WorkspaceID:  claims.WorkspaceID,
 		OrgName:      verified.OrgName,

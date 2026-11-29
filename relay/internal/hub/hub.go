@@ -5,17 +5,21 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"math"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
+	"github.com/whysignage/whysignage-core/pkg/enterprise"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
 	"github.com/whysignage/whysignage-core/pkg/ratelimit"
 )
@@ -66,12 +70,14 @@ func (tb *tokenBucket) consume(bytesCount int) {
 }
 
 type serverEntry struct {
-	serverID string
-	pubEd    ed25519.PublicKey
-	pubX25519 string
-	conn     *websocket.Conn
-	writeMu  sync.Mutex
-	bucket   *tokenBucket
+	serverID         string
+	pubEd            ed25519.PublicKey
+	pubX25519        string
+	conn             *websocket.Conn
+	writeMu          sync.Mutex
+	bucket           *tokenBucket
+	tier             string
+	effectiveCapMbps int
 }
 
 func (se *serverEntry) writeEnv(env protocol.RelayEnvelope) error {
@@ -99,7 +105,10 @@ func (ce *clientEntry) writeEnv(env protocol.RelayEnvelope) error {
 // Payloads stay end-to-end encrypted between server and player; the relay cannot decrypt data.
 type Hub struct {
 	bandwidthCapMbps int
+	proCapMbps       int
 	rateLimitRPM     int
+	region           string
+	licensePubKey    ed25519.PublicKey
 	logger           *slog.Logger
 	upgrader         websocket.Upgrader
 
@@ -107,7 +116,10 @@ type Hub struct {
 	servers map[string]*serverEntry
 	clients map[string]*clientEntry
 
-	limiter *ratelimit.Limiter
+	limiter              *ratelimit.Limiter
+	mediaBytesRelayed    atomic.Int64
+	controlFramesRelayed atomic.Int64
+	throttledFrames      atomic.Int64
 }
 
 // NewHub initializes a Relay Hub. Set bandwidthCapMbps=0 for unlimited Tier 2 self-hosted operation.
@@ -120,7 +132,9 @@ func NewHub(bandwidthCapMbps, rateLimitRPM int, logger *slog.Logger) *Hub {
 	}
 	return &Hub{
 		bandwidthCapMbps: bandwidthCapMbps,
+		proCapMbps:       0,
 		rateLimitRPM:     rateLimitRPM,
+		region:           "default",
 		logger:           logger,
 		upgrader: websocket.Upgrader{
 			CheckOrigin: func(r *http.Request) bool { return true },
@@ -129,6 +143,57 @@ func NewHub(bandwidthCapMbps, rateLimitRPM int, logger *slog.Logger) *Hub {
 		clients: make(map[string]*clientEntry),
 		limiter: ratelimit.New(rateLimitRPM, rateLimitRPM*3, time.Minute),
 	}
+}
+
+// SetRegion configures the geographic region label reported in stats, handshakes, and Prometheus metrics.
+func (h *Hub) SetRegion(region string) {
+	if r := strings.TrimSpace(region); r != "" {
+		h.mu.Lock()
+		h.region = r
+		h.mu.Unlock()
+	}
+}
+
+// SetLicensePublicKey configures the vendor Ed25519 public key used to verify Relay Pro licenses.
+func (h *Hub) SetLicensePublicKey(pub ed25519.PublicKey) {
+	h.mu.Lock()
+	h.licensePubKey = append(ed25519.PublicKey(nil), pub...)
+	h.mu.Unlock()
+}
+
+// SetProBandwidthCapMbps sets the bandwidth cap for authenticated Relay Pro servers (0 = unlimited).
+func (h *Hub) SetProBandwidthCapMbps(mbps int) {
+	h.mu.Lock()
+	h.proCapMbps = max(0, mbps)
+	h.mu.Unlock()
+}
+
+func (h *Hub) resolveServerTier(reg protocol.RelayEnvelope) (tier string, capMbps int, region string) {
+	h.mu.RLock()
+	baseCap := h.bandwidthCapMbps
+	proCap := h.proCapMbps
+	pub := h.licensePubKey
+	region = h.region
+	h.mu.RUnlock()
+
+	if baseCap <= 0 {
+		return "self_hosted", 0, region
+	}
+	if len(pub) == ed25519.PublicKeySize &&
+		strings.TrimSpace(reg.LicenseClaimsB64) != "" &&
+		strings.TrimSpace(reg.LicenseSigB64) != "" {
+		claims, err := enterprise.VerifyLicense(enterprise.SignedLicense{
+			ClaimsB64:    strings.TrimSpace(reg.LicenseClaimsB64),
+			SignatureB64: strings.TrimSpace(reg.LicenseSigB64),
+		}, pub, time.Now().UTC())
+		if err == nil && (strings.EqualFold(claims.Tier, "enterprise") ||
+			strings.EqualFold(claims.Tier, "agency") ||
+			strings.EqualFold(claims.Tier, "pro") ||
+			slices.Contains(claims.Features, "relay_pro")) {
+			return "relay_pro", proCap, region
+		}
+	}
+	return "community", baseCap, region
 }
 
 // SetSubnetRateLimit configures the per-subnet (/24 IPv4, /48 IPv6) request limit per minute.
@@ -168,6 +233,7 @@ func (h *Hub) Handler() http.Handler {
 		_, _ = w.Write([]byte(`{"status":"ok","service":"whysignage-relay"}`))
 	})
 	mux.HandleFunc("GET /api/v1/relay/stats", h.handleStats)
+	mux.HandleFunc("GET /metrics", h.handleMetrics)
 	mux.HandleFunc("GET /ws/server", h.handleServerWS)
 	mux.HandleFunc("GET /ws/client", h.handleClientWS)
 	return mux
@@ -177,14 +243,53 @@ func (h *Hub) handleStats(w http.ResponseWriter, r *http.Request) {
 	h.mu.RLock()
 	srvCount := len(h.servers)
 	cliCount := len(h.clients)
+	region := h.region
+	tiers := map[string]int{"community": 0, "relay_pro": 0, "self_hosted": 0}
+	for _, s := range h.servers {
+		if s.tier != "" {
+			tiers[s.tier]++
+		}
+	}
 	h.mu.RUnlock()
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"connected_servers":  srvCount,
-		"active_sessions":    cliCount,
-		"bandwidth_cap_mbps": h.bandwidthCapMbps,
-		"active_bans":        h.limiter.ActiveBans(time.Now()),
+		"region":                 region,
+		"connected_servers":      srvCount,
+		"active_sessions":        cliCount,
+		"bandwidth_cap_mbps":     h.bandwidthCapMbps,
+		"active_bans":            h.limiter.ActiveBans(time.Now()),
+		"tiers":                  tiers,
+		"media_bytes_relayed":    h.mediaBytesRelayed.Load(),
+		"control_frames_relayed": h.controlFramesRelayed.Load(),
+		"throttled_frames":       h.throttledFrames.Load(),
 	})
+}
+
+func (h *Hub) handleMetrics(w http.ResponseWriter, r *http.Request) {
+	h.mu.RLock()
+	region := h.region
+	cliCount := len(h.clients)
+	tiers := map[string]int{"community": 0, "relay_pro": 0, "self_hosted": 0}
+	for _, s := range h.servers {
+		if s.tier != "" {
+			tiers[s.tier]++
+		}
+	}
+	h.mu.RUnlock()
+
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	var b strings.Builder
+	b.WriteString("# HELP whysignage_relay_connected_servers Connected server tunnels by region and tier\n")
+	b.WriteString("# TYPE whysignage_relay_connected_servers gauge\n")
+	for _, tier := range []string{"community", "relay_pro", "self_hosted"} {
+		fmt.Fprintf(&b, "whysignage_relay_connected_servers{region=%q,tier=%q} %d\n", region, tier, tiers[tier])
+	}
+	fmt.Fprintf(&b, "# TYPE whysignage_relay_active_sessions gauge\nwhysignage_relay_active_sessions{region=%q} %d\n", region, cliCount)
+	fmt.Fprintf(&b, "# TYPE whysignage_relay_media_bytes_total counter\nwhysignage_relay_media_bytes_total{region=%q} %d\n", region, h.mediaBytesRelayed.Load())
+	fmt.Fprintf(&b, "# TYPE whysignage_relay_control_frames_total counter\nwhysignage_relay_control_frames_total{region=%q} %d\n", region, h.controlFramesRelayed.Load())
+	fmt.Fprintf(&b, "# TYPE whysignage_relay_throttled_frames_total counter\nwhysignage_relay_throttled_frames_total{region=%q} %d\n", region, h.throttledFrames.Load())
+	fmt.Fprintf(&b, "# TYPE whysignage_relay_active_bans gauge\nwhysignage_relay_active_bans{region=%q} %d\n", region, h.limiter.ActiveBans(time.Now()))
+	_, _ = w.Write([]byte(b.String()))
 }
 
 func (h *Hub) handleServerWS(w http.ResponseWriter, r *http.Request) {
@@ -231,12 +336,15 @@ func (h *Hub) handleServerWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	tier, effectiveCap, region := h.resolveServerTier(reg)
 	entry := &serverEntry{
-		serverID:  reg.ServerID,
-		pubEd:     pubEd,
-		pubX25519: reg.ServerX25519,
-		conn:      conn,
-		bucket:    newTokenBucket(h.bandwidthCapMbps),
+		serverID:         reg.ServerID,
+		pubEd:            pubEd,
+		pubX25519:        reg.ServerX25519,
+		conn:             conn,
+		bucket:           newTokenBucket(effectiveCap),
+		tier:             tier,
+		effectiveCapMbps: effectiveCap,
 	}
 
 	h.mu.Lock()
@@ -254,7 +362,13 @@ func (h *Hub) handleServerWS(w http.ResponseWriter, r *http.Request) {
 		h.mu.Unlock()
 	}()
 
-	if err := entry.writeEnv(protocol.RelayEnvelope{Type: "registered", ServerID: reg.ServerID}); err != nil {
+	if err := entry.writeEnv(protocol.RelayEnvelope{
+		Type:             "registered",
+		ServerID:         reg.ServerID,
+		Tier:             tier,
+		EffectiveCapMbps: effectiveCap,
+		Region:           region,
+	}); err != nil {
 		return
 	}
 
@@ -273,8 +387,14 @@ func (h *Hub) handleServerWS(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		// Apply Tier 1 fair-use throttling only to bulk media frames; control frames remain unthrottled.
-		if env.FrameClass == "media" && entry.bucket != nil {
-			entry.bucket.consume(len(env.CiphertextB64))
+		if env.FrameClass == "media" {
+			h.mediaBytesRelayed.Add(int64(len(env.CiphertextB64)))
+			if entry.bucket != nil {
+				h.throttledFrames.Add(1)
+				entry.bucket.consume(len(env.CiphertextB64))
+			}
+		} else {
+			h.controlFramesRelayed.Add(1)
 		}
 		_ = cli.writeEnv(env)
 	}

@@ -31,9 +31,10 @@ type PairStatusResponse struct {
 	TemplateID      string `json:"template_id,omitempty"`
 }
 
-// ApproveDeviceRequest is submitted by an administrator with the physical screen's confirmation code.
+// ApproveDeviceRequest is submitted by an administrator with the physical screen's confirmation code or SAS fingerprint.
 type ApproveDeviceRequest struct {
-	ConfirmationCode string `json:"confirmation_code"`
+	ConfirmationCode string `json:"confirmation_code,omitempty"`
+	ConfirmedSAS     string `json:"confirmed_sas,omitempty"`
 	Name             string `json:"name"`
 	GroupID          string `json:"group_id,omitempty"`
 	TemplateID       string `json:"template_id,omitempty"`

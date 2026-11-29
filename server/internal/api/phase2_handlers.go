@@ -3,12 +3,18 @@ package api
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"html"
 	"math"
 	"net/http"
 	"net/url"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -47,6 +53,9 @@ func (s *Server) registerPhase2Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/approvals", s.requirePermission(rbac.PermTemplatesWrite, s.handleCreateApproval))
 	mux.HandleFunc("GET /api/v1/approvals/{id}", s.requirePermission(rbac.PermTemplatesRead, s.handleGetApproval))
 	mux.HandleFunc("POST /api/v1/approvals/{id}/review", s.requirePermission(rbac.PermApprovalsReview, s.handleReviewApproval))
+	mux.HandleFunc("GET /api/v1/approvals/{id}/quick-link", s.requirePermission(rbac.PermApprovalsReview, s.handleGetApprovalQuickLink))
+	mux.HandleFunc("GET /approvals/quick/{id}", s.handleQuickApprovalPage)
+	mux.HandleFunc("POST /approvals/quick/{id}", s.handleQuickApprovalSubmit)
 
 	mux.HandleFunc("GET /api/v1/webhooks", s.requirePermission(rbac.PermWorkspaceManage, s.handleListWebhooks))
 	mux.HandleFunc("POST /api/v1/webhooks", s.requirePermission(rbac.PermWorkspaceManage, s.handleCreateWebhook))
@@ -443,8 +452,9 @@ func (s *Server) handleCreateApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.hub.BroadcastWorkspace(claims.WorkspaceID, "approval_created", ar)
+	reviewURL, _ := s.buildQuickApprovalURL(r, ar)
 	s.dispatchNotifications(claims.WorkspaceID, "approval", map[string]any{
-		"request_id": ar.ID, "resource_type": ar.ResourceType, "resource_id": ar.ResourceID, "status": ar.Status,
+		"request_id": ar.ID, "resource_type": ar.ResourceType, "resource_id": ar.ResourceID, "status": ar.Status, "review_url": reviewURL,
 	})
 	writeJSON(w, http.StatusCreated, ar)
 }
@@ -641,6 +651,404 @@ func (s *Server) applyApprovedPayload(ctx context.Context, ar *db.ApprovalReques
 			})
 		}
 	}
+}
+
+func (s *Server) publicBaseURL(r *http.Request) string {
+	if envURL := strings.TrimRight(strings.TrimSpace(os.Getenv("PUBLIC_BASE_URL")), "/"); envURL != "" {
+		return envURL
+	}
+	if r != nil && strings.TrimSpace(r.Host) != "" {
+		scheme := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto"))
+		if scheme == "" {
+			if r.TLS != nil {
+				scheme = "https"
+			} else {
+				scheme = "http"
+			}
+		}
+		return scheme + "://" + strings.TrimSpace(r.Host)
+	}
+	return "http://localhost:8080"
+}
+
+func (s *Server) signQuickApprovalToken(requestID, workspaceID string, ttl time.Duration) (string, time.Time) {
+	if ttl <= 0 {
+		ttl = 48 * time.Hour
+	}
+	expiresAt := time.Now().UTC().Add(ttl)
+	payload := requestID + "|" + workspaceID + "|" + strconv.FormatInt(expiresAt.Unix(), 10)
+	mac := hmac.New(sha256.New, s.jwtSecret)
+	_, _ = mac.Write([]byte("whysignage-quick-approval-v1:" + payload))
+	sig := mac.Sum(nil)
+	return base64.RawURLEncoding.EncodeToString([]byte(payload)) + "." + base64.RawURLEncoding.EncodeToString(sig), expiresAt
+}
+
+func (s *Server) verifyQuickApprovalToken(token, expectedRequestID string) (string, bool) {
+	parts := strings.Split(strings.TrimSpace(token), ".")
+	if len(parts) != 2 {
+		return "", false
+	}
+	payloadBytes, err1 := base64.RawURLEncoding.DecodeString(parts[0])
+	sigBytes, err2 := base64.RawURLEncoding.DecodeString(parts[1])
+	if err1 != nil || err2 != nil {
+		return "", false
+	}
+	mac := hmac.New(sha256.New, s.jwtSecret)
+	_, _ = mac.Write([]byte("whysignage-quick-approval-v1:" + string(payloadBytes)))
+	expectedSig := mac.Sum(nil)
+	if !hmac.Equal(sigBytes, expectedSig) {
+		return "", false
+	}
+	fields := strings.Split(string(payloadBytes), "|")
+	if len(fields) != 3 {
+		return "", false
+	}
+	reqID, wsID, expRaw := fields[0], fields[1], fields[2]
+	if reqID == "" || reqID != expectedRequestID || wsID == "" {
+		return "", false
+	}
+	expUnix, err := strconv.ParseInt(expRaw, 10, 64)
+	if err != nil || time.Now().UTC().Unix() > expUnix {
+		return "", false
+	}
+	return wsID, true
+}
+
+func (s *Server) buildQuickApprovalURL(r *http.Request, ar *db.ApprovalRequest) (string, time.Time) {
+	if ar == nil {
+		return "", time.Time{}
+	}
+	tok, expiresAt := s.signQuickApprovalToken(ar.ID, ar.WorkspaceID, 48*time.Hour)
+	return fmt.Sprintf("%s/approvals/quick/%s?token=%s", s.publicBaseURL(r), url.PathEscape(ar.ID), url.QueryEscape(tok)), expiresAt
+}
+
+func (s *Server) handleGetApprovalQuickLink(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	ar, err := s.repo.GetApprovalRequest(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "approval request not found")
+		return
+	}
+	if ar.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	if ar.Status != "pending_approval" {
+		writeError(w, http.StatusConflict, "approval request already finalized: "+ar.Status)
+		return
+	}
+	reviewURL, expiresAt := s.buildQuickApprovalURL(r, ar)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"request_id":     ar.ID,
+		"review_url":     reviewURL,
+		"expires_at_utc": expiresAt.Format(time.RFC3339),
+	})
+}
+
+func renderQuickApprovalPreviewHTML(ar *db.ApprovalRequest) string {
+	if ar == nil || ar.PayloadJSON == "" || ar.PayloadJSON == "{}" {
+		return `<p class="muted">Nessun payload di anteprima allegato.</p>`
+	}
+	var parsed struct {
+		Name         string `json:"name"`
+		Width        int    `json:"width"`
+		Height       int    `json:"height"`
+		TemplateName string `json:"template_name"`
+		GroupName    string `json:"group_name"`
+		DeviceIDs    []string `json:"device_ids"`
+		Zones        []struct {
+			ID          string  `json:"id"`
+			Name        string  `json:"name"`
+			X           float64 `json:"x"`
+			Y           float64 `json:"y"`
+			W           float64 `json:"w"`
+			H           float64 `json:"h"`
+			ZIndex      int     `json:"z_index"`
+			Interactive bool    `json:"interactive"`
+		} `json:"zones"`
+		Items []struct {
+			ID         string `json:"id"`
+			Type       string `json:"type"`
+			DurationMs int    `json:"duration_ms"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(ar.PayloadJSON), &parsed); err != nil {
+		return `<p class="muted">Anteprima JSON non disponibile.</p>`
+	}
+	if ar.ResourceType == "publish" {
+		tplName := parsed.TemplateName
+		if tplName == "" {
+			tplName = ar.ResourceID
+		}
+		grpName := parsed.GroupName
+		if grpName == "" {
+			grpName = ar.ZoneID
+		}
+		return fmt.Sprintf(`<div class="preview-box"><div><strong>Pubblicazione Template:</strong> %s</div><div class="muted">Gruppo: %s • %d display destinatari</div></div>`,
+			html.EscapeString(tplName), html.EscapeString(grpName), len(parsed.DeviceIDs))
+	}
+	if len(parsed.Zones) > 0 {
+		w := parsed.Width
+		h := parsed.Height
+		if w <= 0 {
+			w = 1920
+		}
+		if h <= 0 {
+			h = 1080
+		}
+		var boxes strings.Builder
+		for _, z := range parsed.Zones {
+			mode := "Passivo"
+			if z.Interactive {
+				mode = "Touch"
+			}
+			label := z.Name
+			if label == "" {
+				label = z.ID
+			}
+			boxes.WriteString(fmt.Sprintf(
+				`<div class="zone" style="left:%.2f%%;top:%.2f%%;width:%.2f%%;height:%.2f%%;z-index:%d"><span>%s</span><small>%s</small></div>`,
+				z.X*100, z.Y*100, z.W*100, z.H*100, z.ZIndex, html.EscapeString(label), mode,
+			))
+		}
+		title := parsed.Name
+		if title == "" {
+			title = ar.ResourceID
+		}
+		return fmt.Sprintf(`<div class="preview-box"><div style="margin-bottom:8px"><strong>Layout:</strong> %s (%dx%d)</div><div class="stage" style="aspect-ratio:%d/%d">%s</div></div>`,
+			html.EscapeString(title), w, h, w, h, boxes.String())
+	}
+	if len(parsed.Items) > 0 {
+		title := parsed.Name
+		if title == "" {
+			title = ar.ResourceID
+		}
+		var list strings.Builder
+		limit := min(5, len(parsed.Items))
+		for i := 0; i < limit; i++ {
+			it := parsed.Items[i]
+			list.WriteString(fmt.Sprintf(`<li>%s (%ds)</li>`, html.EscapeString(it.Type), it.DurationMs/1000))
+		}
+		return fmt.Sprintf(`<div class="preview-box"><div><strong>Playlist:</strong> %s (%d elementi)</div><ul>%s</ul></div>`,
+			html.EscapeString(title), len(parsed.Items), list.String())
+	}
+	return `<p class="muted">Nessuna anteprima visuale disponibile.</p>`
+}
+
+func (s *Server) handleQuickApprovalPage(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	token := strings.TrimSpace(r.URL.Query().Get("token"))
+	wsID, ok := s.verifyQuickApprovalToken(token, id)
+	if !ok {
+		http.Error(w, "Invalid or expired approval link", http.StatusUnauthorized)
+		return
+	}
+	ar, err := s.repo.GetApprovalRequest(r.Context(), id)
+	if err != nil || ar.WorkspaceID != wsID {
+		http.NotFound(w, r)
+		return
+	}
+	approvedCount := 0
+	for _, rev := range ar.Reviews {
+		if rev.Decision == "approved" {
+			approvedCount++
+		}
+	}
+	previewHTML := renderQuickApprovalPreviewHTML(ar)
+	zoneHTML := ""
+	if ar.ZoneID != "" {
+		zoneHTML = fmt.Sprintf(`<span class="chip">Zona/Gruppo: %s</span>`, html.EscapeString(ar.ZoneID))
+	}
+	actionsHTML := fmt.Sprintf(`<div class="status-banner">Richiesta già finalizzata: <strong>%s</strong> (%d/%d voti)</div>`,
+		html.EscapeString(ar.Status), approvedCount, ar.RequiredApprovals)
+	if ar.Status == "pending_approval" {
+		actionsHTML = fmt.Sprintf(`
+<form method="POST" action="/approvals/quick/%s" class="form">
+  <input type="hidden" name="token" value="%s" />
+  <label>Nome Revisore<input type="text" name="reviewer_label" value="Mobile Approver" maxlength="64" /></label>
+  <label>Commento (opzionale)<input type="text" name="comment" placeholder="Note revisione..." maxlength="240" /></label>
+  <div class="btn-row">
+    <button type="submit" name="decision" value="approved" class="btn-approve">Approva Ora</button>
+    <button type="submit" name="decision" value="rejected" class="btn-reject">Rifiuta</button>
+  </div>
+</form>`, url.PathEscape(ar.ID), html.EscapeString(token))
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = fmt.Fprintf(w, `<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>WhySignage · Approvazione Mobile 1-Click</title>
+<style>
+  body{font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#f8fafc;margin:0;padding:16px}
+  .card{max-width:540px;margin:0 auto;background:#1e293b;border:1px solid #334155;border-radius:16px;padding:18px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+  h1{font-size:18px;margin:0 0 8px}
+  .meta{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}
+  .chip{background:#0f172a;border:1px solid #334155;border-radius:999px;padding:3px 10px;font-size:12px;color:#cbd5e1}
+  .preview-box{background:#020617;border:1px solid #334155;border-radius:12px;padding:12px;margin-bottom:14px;font-size:13px}
+  .stage{position:relative;width:100%%;background:#000;border:1px solid #475569;border-radius:8px;overflow:hidden}
+  .zone{position:absolute;border:1px solid #38bdf8;background:rgba(37,99,235,.28);display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:11px;color:#fff;text-align:center;box-sizing:border-box;padding:2px}
+  .zone small{font-size:9px;color:#bae6fd}
+  .muted{color:#94a3b8;font-size:12px;margin-top:4px}
+  .form{display:flex;flex-direction:column;gap:10px}
+  label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:#cbd5e1}
+  input[type=text]{background:#0f172a;border:1px solid #475569;border-radius:10px;padding:10px;color:#fff;font-size:14px}
+  .btn-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:6px}
+  button{border:none;border-radius:10px;padding:13px 14px;font-weight:700;font-size:14px;cursor:pointer}
+  .btn-approve{background:#10b981;color:#fff}
+  .btn-reject{background:#e11d48;color:#fff}
+  .status-banner{background:#0f172a;border:1px solid #475569;border-radius:10px;padding:12px;font-size:14px}
+</style>
+</head>
+<body>
+  <main class="card">
+    <h1>Approvazione Rapida WhySignage</h1>
+    <div class="meta">
+      <span class="chip">%s • %s</span>
+      <span class="chip">Stato: %s (%d/%d)</span>
+      %s
+    </div>
+    %s
+    %s
+  </main>
+</body>
+</html>`,
+		html.EscapeString(ar.ResourceType),
+		html.EscapeString(ar.ResourceID),
+		html.EscapeString(ar.Status),
+		approvedCount,
+		ar.RequiredApprovals,
+		zoneHTML,
+		previewHTML,
+		actionsHTML,
+	)
+}
+
+func (s *Server) handleQuickApprovalSubmit(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var token, decision, comment, reviewerLabel string
+	wantsJSON := strings.Contains(strings.ToLower(r.Header.Get("Accept")), "application/json") ||
+		strings.Contains(strings.ToLower(r.Header.Get("Content-Type")), "application/json")
+	if strings.Contains(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
+		var req struct {
+			Token         string `json:"token"`
+			Decision      string `json:"decision"`
+			Comment       string `json:"comment"`
+			ReviewerLabel string `json:"reviewer_label"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid json")
+			return
+		}
+		token, decision, comment, reviewerLabel = req.Token, req.Decision, req.Comment, req.ReviewerLabel
+	} else {
+		_ = r.ParseForm()
+		token = r.FormValue("token")
+		if token == "" {
+			token = r.URL.Query().Get("token")
+		}
+		decision = r.FormValue("decision")
+		comment = r.FormValue("comment")
+		reviewerLabel = r.FormValue("reviewer_label")
+	}
+
+	token = strings.TrimSpace(token)
+	decision = strings.ToLower(strings.TrimSpace(decision))
+	reviewerLabel = strings.TrimSpace(reviewerLabel)
+	if reviewerLabel == "" {
+		reviewerLabel = "Mobile Approver"
+	}
+	if decision != "approved" && decision != "rejected" {
+		if wantsJSON {
+			writeError(w, http.StatusBadRequest, "decision must be 'approved' or 'rejected'")
+		} else {
+			http.Error(w, "Invalid decision", http.StatusBadRequest)
+		}
+		return
+	}
+
+	wsID, ok := s.verifyQuickApprovalToken(token, id)
+	if !ok {
+		if wantsJSON {
+			writeError(w, http.StatusUnauthorized, "invalid or expired quick approval token")
+		} else {
+			http.Error(w, "Invalid or expired approval token", http.StatusUnauthorized)
+		}
+		return
+	}
+
+	ar, err := s.repo.GetApprovalRequest(r.Context(), id)
+	if err != nil || ar.WorkspaceID != wsID {
+		if wantsJSON {
+			writeError(w, http.StatusNotFound, "approval request not found")
+		} else {
+			http.NotFound(w, r)
+		}
+		return
+	}
+	if ar.Status != "pending_approval" {
+		if wantsJSON {
+			writeError(w, http.StatusConflict, "approval request already finalized: "+ar.Status)
+		} else {
+			http.Error(w, "Approval request already finalized: "+ar.Status, http.StatusConflict)
+		}
+		return
+	}
+
+	sum := sha256.Sum256([]byte(token + ":" + reviewerLabel))
+	reviewerID := fmt.Sprintf("quick:%s:%x", reviewerLabel, sum[:4])
+	rev := &db.ApprovalReview{
+		RequestID:  ar.ID,
+		ReviewerID: reviewerID,
+		Decision:   decision,
+		Comment:    comment,
+	}
+	if err := s.repo.AddApprovalReview(r.Context(), rev); err != nil {
+		if wantsJSON {
+			writeError(w, http.StatusConflict, "reviewer has already voted on this request")
+		} else {
+			http.Error(w, "This reviewer already voted on this request", http.StatusConflict)
+		}
+		return
+	}
+
+	updated, _ := s.repo.GetApprovalRequest(r.Context(), ar.ID)
+	approvedCount := 0
+	for _, item := range updated.Reviews {
+		if item.Decision == "approved" {
+			approvedCount++
+		}
+	}
+	if decision == "rejected" {
+		_ = s.repo.UpdateApprovalStatus(r.Context(), ar.ID, "rejected")
+	} else if approvedCount >= ar.RequiredApprovals {
+		_ = s.repo.UpdateApprovalStatus(r.Context(), ar.ID, "approved")
+		s.applyApprovedPayload(r.Context(), updated)
+	}
+
+	finalReq, _ := s.repo.GetApprovalRequest(r.Context(), ar.ID)
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: wsID,
+		ActorID:     reviewerID,
+		Action:      "APPROVAL_REVIEWED_" + strings.ToUpper(decision),
+		TargetType:  "approval_request",
+		TargetID:    ar.ID,
+		DetailsJSON: `{"via":"quick_link"}`,
+	})
+	s.hub.BroadcastWorkspace(wsID, "approval_updated", finalReq)
+	s.dispatchNotifications(wsID, "approval", map[string]any{
+		"request_id": finalReq.ID, "status": finalReq.Status, "decision": decision, "reviewer": reviewerLabel,
+	})
+
+	if wantsJSON {
+		writeJSON(w, http.StatusOK, finalReq)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="it"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Decisione Registrata</title><style>body{font-family:system-ui,sans-serif;background:#0f172a;color:#f8fafc;padding:24px}.box{max-width:460px;margin:0 auto;background:#1e293b;border:1px solid #334155;border-radius:16px;padding:20px}</style></head><body><main class="box"><h2>Decisione registrata: %s</h2><p>Stato richiesta: <strong>%s</strong> (%d/%d)</p></main></body></html>`,
+		html.EscapeString(decision), html.EscapeString(finalReq.Status), approvedCount, finalReq.RequiredApprovals)
 }
 
 func (s *Server) handleListWebhooks(w http.ResponseWriter, r *http.Request) {

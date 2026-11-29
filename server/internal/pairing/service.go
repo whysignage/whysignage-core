@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -193,7 +194,17 @@ func (s *Service) ApproveDevice(ctx context.Context, actorID, deviceID string, r
 			return nil, ErrInvalidCode
 		}
 	}
-	if !wscrypto.VerifyCodeCommitment(req.ConfirmationCode, dev.PubEd25519, dev.CodeCommitment) {
+	var verifyMethod string
+	if strings.TrimSpace(req.ConfirmationCode) != "" && wscrypto.VerifyCodeCommitment(req.ConfirmationCode, dev.PubEd25519, dev.CodeCommitment) {
+		verifyMethod = "code"
+	} else if strings.TrimSpace(req.ConfirmedSAS) != "" && dev.SAS != "" {
+		gotNorm := wscrypto.NormalizeVerificationCode(req.ConfirmedSAS)
+		expNorm := wscrypto.NormalizeVerificationCode(dev.SAS)
+		if len(gotNorm) > 0 && len(gotNorm) == len(expNorm) && subtle.ConstantTimeCompare([]byte(gotNorm), []byte(expNorm)) == 1 {
+			verifyMethod = "sas"
+		}
+	}
+	if verifyMethod == "" {
 		return nil, ErrInvalidCode
 	}
 
@@ -211,7 +222,7 @@ func (s *Service) ApproveDevice(ctx context.Context, actorID, deviceID string, r
 		TargetType:  "device",
 		TargetID:    dev.ID,
 		Severity:    "info",
-		DetailsJSON: fmt.Sprintf(`{"name":%q,"template_id":%q}`, name, req.TemplateID),
+		DetailsJSON: fmt.Sprintf(`{"name":%q,"template_id":%q,"verification_method":%q}`, name, req.TemplateID, verifyMethod),
 	})
 	return s.repo.GetDevice(ctx, dev.ID)
 }
