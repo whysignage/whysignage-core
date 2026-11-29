@@ -87,10 +87,14 @@ func (s *Server) handleUpdateAuthMe(w http.ResponseWriter, r *http.Request) {
 		newHash = hashed
 	}
 	cleanName := strings.TrimSpace(req.Name)
-	cleanLocale := strings.ToLower(strings.TrimSpace(req.Locale))
-	if cleanLocale != "" && cleanLocale != "it" && cleanLocale != "en" && cleanLocale != "ar" && cleanLocale != "he" {
-		writeError(w, http.StatusBadRequest, "locale must be it, en, ar, or he")
-		return
+	cleanLocale := strings.TrimSpace(req.Locale)
+	if cleanLocale != "" {
+		normLoc, ok := normalizeSupportedLocale(cleanLocale)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "locale must be one of: "+supportedLocalesList)
+			return
+		}
+		cleanLocale = normLoc
 	}
 	if err := s.repo.UpdateUserProfile(r.Context(), u.ID, cleanName, cleanLocale, newHash); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

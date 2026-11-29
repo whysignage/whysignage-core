@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Building2, Cpu, CreditCard, KeyRound, Palette, Plus, ShieldCheck, Trash2, X } from 'lucide-react';
 import { api, setStoredToken } from '../api';
+import { type LocaleCode, SUPPORTED_LOCALES } from '../i18n';
 import type {
   BillingSummary,
   EdgeAISummary,
@@ -46,7 +47,7 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({
   const [billingStatus, setBillingStatus] = useState<'active' | 'trial' | 'past_due' | 'suspended'>('active');
 
   const [tenantName, setTenantName] = useState('');
-  const [tenantLocale, setTenantLocale] = useState<'it' | 'en' | 'ar' | 'he'>('it');
+  const [tenantLocale, setTenantLocale] = useState<LocaleCode>('it');
   const [ssoKind, setSsoKind] = useState<'oidc' | 'saml' | 'ldap'>('oidc');
   const [ssoName, setSsoName] = useState('Keycloak Enterprise');
   const [ssoAuthUrl, setSsoAuthUrl] = useState('https://idp.example.local/authorize');
@@ -249,13 +250,14 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({
             <select
               aria-label="Lingua Tenant"
               value={tenantLocale}
-              onChange={(e) => setTenantLocale(e.target.value as typeof tenantLocale)}
+              onChange={(e) => setTenantLocale(e.target.value as LocaleCode)}
               className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-sm text-white"
             >
-              <option value="it">IT</option>
-              <option value="en">EN</option>
-              <option value="ar">AR (RTL)</option>
-              <option value="he">HE (RTL)</option>
+              {SUPPORTED_LOCALES.map((loc) => (
+                <option key={loc.code} value={loc.code}>
+                  {loc.shortLabel}
+                </option>
+              ))}
             </select>
             <button type="submit" className="bg-sky-600 hover:bg-sky-500 text-white px-3 py-1.5 rounded-lg text-sm font-medium flex items-center gap-1">
               <Plus className="w-4 h-4" /> Provision Tenant

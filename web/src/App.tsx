@@ -46,7 +46,7 @@ import { TriggersIntegrationsView } from './components/TriggersIntegrationsView'
 import { VideowallView } from './components/VideowallView';
 import { WayfinderEditorView } from './components/WayfinderEditorView';
 import { WhySignageLogo } from './components/WhySignageLogo';
-import { I18nProvider, LocaleCode, useI18n } from './i18n';
+import { I18nProvider, LocaleCode, normalizeLocaleCode, SUPPORTED_LOCALES, useI18n } from './i18n';
 import { ThemeProvider, ThemeSwitcher } from './theme';
 import type {
   ApprovalRequest,
@@ -217,13 +217,10 @@ const AppInner: React.FC = () => {
     ]);
     if (rMe?.user) {
       setCurrentUser(rMe.user);
-      const loc = rMe.user.locale;
-      if (
-        (loc === 'it' || loc === 'en' || loc === 'ar' || loc === 'he') &&
-        syncedUserLocaleRef.current !== rMe.user.id
-      ) {
+      const normLoc = normalizeLocaleCode(rMe.user.locale);
+      if (normLoc && syncedUserLocaleRef.current !== rMe.user.id) {
         syncedUserLocaleRef.current = rMe.user.id;
-        setLocale(loc);
+        setLocale(normLoc);
       }
     }
     if (rMe?.permissions) setCurrentPermissions(rMe.permissions);
@@ -737,10 +734,11 @@ const AppInner: React.FC = () => {
               onChange={(e) => setLocale(e.target.value as LocaleCode)}
               className="rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-600 transition-colors"
             >
-              <option value="it">IT</option>
-              <option value="en">EN</option>
-              <option value="ar">AR (RTL)</option>
-              <option value="he">HE (RTL)</option>
+              {SUPPORTED_LOCALES.map((loc) => (
+                <option key={loc.code} value={loc.code}>
+                  {loc.shortLabel}
+                </option>
+              ))}
             </select>
 
             <button
@@ -1039,8 +1037,9 @@ const AppInner: React.FC = () => {
           onClose={() => setProfileOpen(false)}
           onUpdated={(u) => {
             setCurrentUser(u);
-            if (u.locale === 'it' || u.locale === 'en' || u.locale === 'ar' || u.locale === 'he') {
-              setLocale(u.locale);
+            const normLoc = normalizeLocaleCode(u.locale);
+            if (normLoc) {
+              setLocale(normLoc);
             }
           }}
           onNotify={notify}

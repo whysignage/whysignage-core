@@ -3,6 +3,7 @@ import { Compass, Link2, MapPin, MousePointer, Navigation, Plus, Save, Trash2 } 
 import { QRCodeSVG } from 'qrcode.react';
 import { Circle, Layer, Line, Rect, Stage, Text } from 'react-konva';
 import { api } from '../api';
+import { type LocaleCode, SUPPORTED_LOCALES } from '../i18n';
 import { WayfinderBuildingGraph, WayfinderBuildingRecord, WayfinderNode, WayfinderRouteResult } from '../types';
 
 const DEMO_GRAPH: WayfinderBuildingGraph = {
@@ -53,7 +54,7 @@ export const WayfinderEditorView: React.FC = () => {
   const [fromNodeId, setFromNodeId] = useState<string>('kiosk');
   const [toPoiId, setToPoiId] = useState<string>('');
   const [accessibleOnly, setAccessibleOnly] = useState<boolean>(false);
-  const [simLocale, setSimLocale] = useState<'it' | 'en' | 'fr' | 'de' | 'es' | 'ar' | 'he'>('it');
+  const [simLocale, setSimLocale] = useState<LocaleCode>('it');
   const [route, setRoute] = useState<WayfinderRouteResult | null>(null);
   const [buildingName, setBuildingName] = useState<string>('Campus Edificio A');
   const [statusMsg, setStatusMsg] = useState<string>('');
@@ -750,16 +751,14 @@ export const WayfinderEditorView: React.FC = () => {
                 <select
                   aria-label="Lingua Simulazione Percorso"
                   value={simLocale}
-                  onChange={(e) => setSimLocale(e.target.value as typeof simLocale)}
+                  onChange={(e) => setSimLocale(e.target.value as LocaleCode)}
                   className="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-white"
                 >
-                  <option value="it">Italiano (IT)</option>
-                  <option value="en">English (EN)</option>
-                  <option value="fr">Français (FR)</option>
-                  <option value="de">Deutsch (DE)</option>
-                  <option value="es">Español (ES)</option>
-                  <option value="ar">العربية (AR - RTL)</option>
-                  <option value="he">עברית (HE - RTL)</option>
+                  {SUPPORTED_LOCALES.map((loc) => (
+                    <option key={loc.code} value={loc.code}>
+                      {loc.nativeLabel} ({loc.shortLabel})
+                    </option>
+                  ))}
                 </select>
               </label>
 

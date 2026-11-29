@@ -94,3 +94,33 @@ func TestFindRouteErrors(t *testing.T) {
 		t.Fatalf("expected ErrNoRoute, got %v", err)
 	}
 }
+
+func TestFindRouteAll14Locales(t *testing.T) {
+	b := sampleBuilding()
+	cases := map[string]string{
+		"es":    "ascensor",
+		"fr":    "ascenseur",
+		"de":    "Aufzug",
+		"pt-pt": "Apanhe o elevador",
+		"pt-br": "Pegue o elevador",
+		"pl":    "windą",
+		"ru":    "лифте",
+		"zh":    "乘电梯",
+		"hi":    "लिफ्ट",
+		"ja":    "エレベーター",
+	}
+	for loc, substr := range cases {
+		res, err := FindRoute(b, RouteRequest{
+			FromNodeID:     "kiosk",
+			ToPOIID:        "poi-room-a",
+			AccessibleOnly: true,
+			Locale:         loc,
+		})
+		if err != nil {
+			t.Fatalf("locale %s FindRoute failed: %v", loc, err)
+		}
+		if len(res.Steps) < 2 || !strings.Contains(res.Steps[1].Instruction, substr) {
+			t.Fatalf("locale %s expected %q in instruction, got %+v", loc, substr, res.Steps)
+		}
+	}
+}

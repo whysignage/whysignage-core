@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { KeyRound, Save, Shield, User as UserIcon, X } from 'lucide-react';
 import { api } from '../api';
+import { SUPPORTED_LOCALES } from '../i18n';
 import type { User } from '../types';
 
 interface ProfileModalProps {
@@ -123,10 +124,11 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 onChange={(e) => setLocale(e.target.value)}
                 className="mt-1 w-full rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-2.5 py-1.5 text-white"
               >
-                <option value="it">Italiano (it)</option>
-                <option value="en">English (en)</option>
-                <option value="ar">العربية (ar)</option>
-                <option value="he">עברית (he)</option>
+                {SUPPORTED_LOCALES.map((loc) => (
+                  <option key={loc.code} value={loc.code}>
+                    {loc.profileLabel}
+                  </option>
+                ))}
               </select>
             </label>
           </div>

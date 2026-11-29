@@ -121,7 +121,16 @@ func (s *Server) handleCreateTenant(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "tenant name required")
 		return
 	}
-	ws, err := s.repo.CreateTenantWorkspace(r.Context(), strings.TrimSpace(req.Name), strings.TrimSpace(req.Locale))
+	tenantLocale := "it"
+	if strings.TrimSpace(req.Locale) != "" {
+		normLoc, ok := normalizeSupportedLocale(req.Locale)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "locale must be one of: "+supportedLocalesList)
+			return
+		}
+		tenantLocale = normLoc
+	}
+	ws, err := s.repo.CreateTenantWorkspace(r.Context(), strings.TrimSpace(req.Name), tenantLocale)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

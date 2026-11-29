@@ -50,11 +50,25 @@ func (pq *priorityQueue) Pop() any {
 	return it
 }
 
+func normalizeWayfinderLocale(raw string) string {
+	norm := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(raw, "_", "-")))
+	switch norm {
+	case "pt-br":
+		return "pt-BR"
+	case "pt-pt", "pt":
+		return "pt-PT"
+	case "zh-cn", "zh-hans":
+		return "zh"
+	default:
+		return norm
+	}
+}
+
 // FindRoute executes multi-floor A* pathfinding on Building, respecting accessibleOnly.
 func FindRoute(b Building, req RouteRequest) (RouteResult, error) {
-	locale := strings.ToLower(strings.TrimSpace(req.Locale))
+	locale := normalizeWayfinderLocale(req.Locale)
 	if locale == "" {
-		locale = strings.ToLower(strings.TrimSpace(b.DefaultLocale))
+		locale = normalizeWayfinderLocale(b.DefaultLocale)
 	}
 	if locale == "" {
 		locale = "it"
@@ -262,8 +276,9 @@ func formatInstruction(locale string, from, to NavNode, edge adjEdge, floorLabel
 		toFloor = to.FloorID
 	}
 
+	loc := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(locale, "_", "-")))
 	switch {
-	case strings.HasPrefix(locale, "en"):
+	case strings.HasPrefix(loc, "en"):
 		if from.FloorID != to.FloorID {
 			if edge.kind == "elevator" {
 				return fmt.Sprintf("Take elevator to %s (%.0fm)", toFloor, edge.distanceM)
@@ -271,7 +286,117 @@ func formatInstruction(locale string, from, to NavNode, edge adjEdge, floorLabel
 			return fmt.Sprintf("Take %s to %s (%.0fm)", edge.kind, toFloor, edge.distanceM)
 		}
 		return fmt.Sprintf("Proceed %.1fm to %s", edge.distanceM, targetName)
-	case strings.HasPrefix(locale, "ar"):
+	case strings.HasPrefix(loc, "es"):
+		if from.FloorID != to.FloorID {
+			if edge.kind == "elevator" {
+				return fmt.Sprintf("Toma el ascensor hasta %s (%.0fm)", toFloor, edge.distanceM)
+			}
+			if edge.kind == "stairs" {
+				return fmt.Sprintf("Sube o baja por las escaleras hasta %s (%.0fm)", toFloor, edge.distanceM)
+			}
+			return fmt.Sprintf("Dirígete a %s por %s (%.0fm)", toFloor, edge.kind, edge.distanceM)
+		}
+		return fmt.Sprintf("Avanza %.1fm hacia %s", edge.distanceM, targetName)
+	case strings.HasPrefix(loc, "fr"):
+		if from.FloorID != to.FloorID {
+			if edge.kind == "elevator" {
+				return fmt.Sprintf("Prenez l'ascenseur jusqu'à %s (%.0fm)", toFloor, edge.distanceM)
+			}
+			if edge.kind == "stairs" {
+				return fmt.Sprintf("Prenez les escaliers jusqu'à %s (%.0fm)", toFloor, edge.distanceM)
+			}
+			return fmt.Sprintf("Rejoignez %s via %s (%.0fm)", toFloor, edge.kind, edge.distanceM)
+		}
+		return fmt.Sprintf("Continuez sur %.1fm vers %s", edge.distanceM, targetName)
+	case strings.HasPrefix(loc, "de"):
+		if from.FloorID != to.FloorID {
+			if edge.kind == "elevator" {
+				return fmt.Sprintf("Nehmen Sie den Aufzug nach %s (%.0fm)", toFloor, edge.distanceM)
+			}
+			if edge.kind == "stairs" {
+				return fmt.Sprintf("Nehmen Sie die Treppe nach %s (%.0fm)", toFloor, edge.distanceM)
+			}
+			return fmt.Sprintf("Wechseln Sie nach %s über %s (%.0fm)", toFloor, edge.kind, edge.distanceM)
+		}
+		return fmt.Sprintf("Gehen Sie %.1fm weiter bis %s", edge.distanceM, targetName)
+	case loc == "pt-br":
+		if from.FloorID != to.FloorID {
+			if edge.kind == "elevator" {
+				return fmt.Sprintf("Pegue o elevador até %s (%.0fm)", toFloor, edge.distanceM)
+			}
+			if edge.kind == "stairs" {
+				return fmt.Sprintf("Pegue as escadas até %s (%.0fm)", toFloor, edge.distanceM)
+			}
+			return fmt.Sprintf("Siga até %s por %s (%.0fm)", toFloor, edge.kind, edge.distanceM)
+		}
+		return fmt.Sprintf("Siga %.1fm até %s", edge.distanceM, targetName)
+	case strings.HasPrefix(loc, "pt"):
+		if from.FloorID != to.FloorID {
+			if edge.kind == "elevator" {
+				return fmt.Sprintf("Apanhe o elevador até %s (%.0fm)", toFloor, edge.distanceM)
+			}
+			if edge.kind == "stairs" {
+				return fmt.Sprintf("Suba ou desça pelas escadas até %s (%.0fm)", toFloor, edge.distanceM)
+			}
+			return fmt.Sprintf("Aceda a %s através de %s (%.0fm)", toFloor, edge.kind, edge.distanceM)
+		}
+		return fmt.Sprintf("Prossiga %.1fm até %s", edge.distanceM, targetName)
+	case strings.HasPrefix(loc, "pl"):
+		if from.FloorID != to.FloorID {
+			if edge.kind == "elevator" {
+				return fmt.Sprintf("Wjedź windą na %s (%.0fm)", toFloor, edge.distanceM)
+			}
+			if edge.kind == "stairs" {
+				return fmt.Sprintf("Wejdź po schodach na %s (%.0fm)", toFloor, edge.distanceM)
+			}
+			return fmt.Sprintf("Przejdź na %s przez %s (%.0fm)", toFloor, edge.kind, edge.distanceM)
+		}
+		return fmt.Sprintf("Idź %.1fm w kierunku %s", edge.distanceM, targetName)
+	case strings.HasPrefix(loc, "ru"):
+		if from.FloorID != to.FloorID {
+			if edge.kind == "elevator" {
+				return fmt.Sprintf("Поднимитесь на лифте на %s (%.0fм)", toFloor, edge.distanceM)
+			}
+			if edge.kind == "stairs" {
+				return fmt.Sprintf("Пройдите по лестнице на %s (%.0fм)", toFloor, edge.distanceM)
+			}
+			return fmt.Sprintf("Перейдите на %s (%s, %.0fм)", toFloor, edge.kind, edge.distanceM)
+		}
+		return fmt.Sprintf("Пройдите %.1fм до %s", edge.distanceM, targetName)
+	case strings.HasPrefix(loc, "zh"):
+		if from.FloorID != to.FloorID {
+			if edge.kind == "elevator" {
+				return fmt.Sprintf("乘电梯前往 %s（%.0f米）", toFloor, edge.distanceM)
+			}
+			if edge.kind == "stairs" {
+				return fmt.Sprintf("走楼梯前往 %s（%.0f米）", toFloor, edge.distanceM)
+			}
+			return fmt.Sprintf("通过 %s 前往 %s（%.0f米）", edge.kind, toFloor, edge.distanceM)
+		}
+		return fmt.Sprintf("直行 %.1f米 至 %s", edge.distanceM, targetName)
+	case strings.HasPrefix(loc, "hi"):
+		if from.FloorID != to.FloorID {
+			if edge.kind == "elevator" {
+				return fmt.Sprintf("%s तक लिफ्ट लें (%.0fमी)", toFloor, edge.distanceM)
+			}
+			if edge.kind == "stairs" {
+				return fmt.Sprintf("%s तक सीढ़ियों से जाएँ (%.0fमी)", toFloor, edge.distanceM)
+			}
+			return fmt.Sprintf("%s पर %s से जाएँ (%.0fमी)", toFloor, edge.kind, edge.distanceM)
+		}
+		return fmt.Sprintf("%s की ओर %.1fमी आगे बढ़ें", targetName, edge.distanceM)
+	case strings.HasPrefix(loc, "ja"):
+		if from.FloorID != to.FloorID {
+			if edge.kind == "elevator" {
+				return fmt.Sprintf("エレベーターで %s へ移動（%.0fm）", toFloor, edge.distanceM)
+			}
+			if edge.kind == "stairs" {
+				return fmt.Sprintf("階段で %s へ移動（%.0fm）", toFloor, edge.distanceM)
+			}
+			return fmt.Sprintf("%s で %s へ移動（%.0fm）", edge.kind, toFloor, edge.distanceM)
+		}
+		return fmt.Sprintf("%s まで %.1fm 進んでください", targetName, edge.distanceM)
+	case strings.HasPrefix(loc, "ar"):
 		if from.FloorID != to.FloorID {
 			if edge.kind == "elevator" {
 				return fmt.Sprintf("استخدم المصعد إلى %s (%.0fم)", toFloor, edge.distanceM)
@@ -279,7 +404,7 @@ func formatInstruction(locale string, from, to NavNode, edge adjEdge, floorLabel
 			return fmt.Sprintf("انتقل إلى %s (%.0fم)", toFloor, edge.distanceM)
 		}
 		return fmt.Sprintf("تابع السير %.1fم نحو %s", edge.distanceM, targetName)
-	case strings.HasPrefix(locale, "he"):
+	case strings.HasPrefix(loc, "he"):
 		if from.FloorID != to.FloorID {
 			if edge.kind == "elevator" {
 				return fmt.Sprintf("עלה במעלית אל %s (%.0fמ׳)", toFloor, edge.distanceM)

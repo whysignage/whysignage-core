@@ -306,11 +306,11 @@ func (s *Server) handleWayfinderPWA(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	loc := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("locale")))
-	if loc != "it" && loc != "en" && loc != "ar" && loc != "he" {
-		loc = strings.ToLower(strings.TrimSpace(rec.DefaultLocale))
+	loc, ok := normalizeSupportedLocale(r.URL.Query().Get("locale"))
+	if !ok {
+		loc, ok = normalizeSupportedLocale(rec.DefaultLocale)
 	}
-	if loc != "it" && loc != "en" && loc != "ar" && loc != "he" {
+	if !ok {
 		loc = "it"
 	}
 	dir := "ltr"
@@ -353,6 +353,16 @@ func (s *Server) handleWayfinderPWA(w http.ResponseWriter, r *http.Request) {
       <select id="locSel" style="width:auto;margin-top:0">
         <option value="it">Italiano</option>
         <option value="en">English</option>
+        <option value="es">Español</option>
+        <option value="fr">Français</option>
+        <option value="de">Deutsch</option>
+        <option value="pt-PT">Português (PT)</option>
+        <option value="pt-BR">Português (BR)</option>
+        <option value="pl">Polski</option>
+        <option value="ru">Русский</option>
+        <option value="zh">中文</option>
+        <option value="hi">हिन्दी</option>
+        <option value="ja">日本語</option>
         <option value="ar">العربية</option>
         <option value="he">עברית</option>
       </select>
@@ -376,6 +386,16 @@ func (s *Server) handleWayfinderPWA(w http.ResponseWriter, r *http.Request) {
     const I18N = {
       it: { from: 'Partenza:', to: 'Destinazione:', acc: 'Percorso accessibile PMR / ascensori', btn: 'Calcola Percorso', empty: 'Seleziona partenza e destinazione.', dist: 'Distanza:', err: 'Nessun percorso disponibile' },
       en: { from: 'Start:', to: 'Destination:', acc: 'Accessible route (elevators/ramps)', btn: 'Find Route', empty: 'Select start and destination.', dist: 'Distance:', err: 'No route available' },
+      es: { from: 'Origen:', to: 'Destino:', acc: 'Ruta accesible (ascensores/rampas)', btn: 'Calcular Ruta', empty: 'Selecciona origen y destino.', dist: 'Distancia:', err: 'No hay ruta disponible' },
+      fr: { from: 'Départ :', to: 'Destination :', acc: 'Itinéraire accessible (PMR / ascenseurs)', btn: 'Calculer l’itinéraire', empty: 'Sélectionnez un départ et une destination.', dist: 'Distance :', err: 'Aucun itinéraire disponible' },
+      de: { from: 'Start:', to: 'Ziel:', acc: 'Barrierefreie Route (Aufzüge/Rampen)', btn: 'Route berechnen', empty: 'Start und Ziel auswählen.', dist: 'Entfernung:', err: 'Keine Route verfügbar' },
+      'pt-PT': { from: 'Partida:', to: 'Destino:', acc: 'Percurso acessível (elevadores/rampas)', btn: 'Calcular Percurso', empty: 'Selecione partida e destino.', dist: 'Distância:', err: 'Nenhum percurso disponível' },
+      'pt-BR': { from: 'Origem:', to: 'Destino:', acc: 'Rota acessível (elevadores/rampas)', btn: 'Calcular Rota', empty: 'Selecione origem e destino.', dist: 'Distância:', err: 'Nenhuma rota disponível' },
+      pl: { from: 'Start:', to: 'Cel:', acc: 'Trasa dostępna (windy/podjazdy)', btn: 'Wyznacz trasę', empty: 'Wybierz punkt początkowy i docelowy.', dist: 'Dystans:', err: 'Brak dostępnej trasy' },
+      ru: { from: 'Откуда:', to: 'Куда:', acc: 'Доступный маршрут (лифты/пандусы)', btn: 'Построить маршрут', empty: 'Выберите начальную и конечную точки.', dist: 'Расстояние:', err: 'Маршрут не найден' },
+      zh: { from: '起点：', to: '终点：', acc: '无障碍路线（电梯/坡道）', btn: '规划路线', empty: '请选择起点和终点。', dist: '距离：', err: '暂无可用路线' },
+      hi: { from: 'प्रारंभ:', to: 'गंतव्य:', acc: 'सुगम मार्ग (लिफ्ट/रैंप)', btn: 'मार्ग खोजें', empty: 'प्रारंभ और गंतव्य चुनें।', dist: 'दूरी:', err: 'कोई मार्ग उपलब्ध नहीं है' },
+      ja: { from: '出発地:', to: '目的地:', acc: 'バリアフリー経路（エレベーター/スロープ）', btn: 'ルート検索', empty: '出発地と目的地を選択してください。', dist: '距離:', err: '利用可能なルートがありません' },
       ar: { from: 'نقطة البداية:', to: 'الوجهة:', acc: 'مسار ميسر لذوي الهمم', btn: 'حساب المسار', empty: 'اختر نقطة البداية والوجهة.', dist: 'المسافة:', err: 'لا يوجد مسار متاح' },
       he: { from: 'מוצא:', to: 'יעד:', acc: 'מסלול נגיש (מעליות ורמפות)', btn: 'חשב מסלול', empty: 'בחר מוצא ויעד.', dist: 'מרחק:', err: 'לא נמצא מסלול זמין' }
     };

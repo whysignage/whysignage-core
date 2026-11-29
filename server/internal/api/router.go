@@ -521,9 +521,9 @@ func (s *Server) handleUpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 	if req.DefaultLocale == "" {
 		req.DefaultLocale = wsModel.DefaultLocale
 	} else {
-		loc := strings.ToLower(strings.TrimSpace(req.DefaultLocale))
-		if loc != "it" && loc != "en" && loc != "ar" && loc != "he" {
-			writeError(w, http.StatusBadRequest, "default_locale must be it, en, ar, or he")
+		loc, ok := normalizeSupportedLocale(req.DefaultLocale)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "default_locale must be one of: "+supportedLocalesList)
 			return
 		}
 		req.DefaultLocale = loc
