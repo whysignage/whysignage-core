@@ -30,11 +30,26 @@ func Handler() http.Handler {
 			clean = "index.html"
 		}
 		if _, err := fs.Stat(sub, clean); err == nil {
+			if strings.HasPrefix(clean, "assets/") {
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			} else if clean == "index.html" ||
+				clean == "favicon.ico" ||
+				strings.HasPrefix(clean, "favicon-") ||
+				clean == "apple-touch-icon.png" ||
+				strings.HasPrefix(clean, "brand/") {
+				w.Header().Set("Cache-Control", "no-cache, must-revalidate")
+			}
+			if strings.HasSuffix(clean, ".ico") {
+				w.Header().Set("Content-Type", "image/x-icon")
+			} else if strings.HasSuffix(clean, ".svg") {
+				w.Header().Set("Content-Type", "image/svg+xml")
+			}
 			fileServer.ServeHTTP(w, r)
 			return
 		}
 		// SPA fallback to index.html if built
 		if _, err := fs.Stat(sub, "index.html"); err == nil {
+			w.Header().Set("Cache-Control", "no-cache, must-revalidate")
 			r2 := r.Clone(r.Context())
 			r2.URL.Path = "/"
 			fileServer.ServeHTTP(w, r2)

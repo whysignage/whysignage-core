@@ -37,6 +37,15 @@ export function resolveTheme(pref: ThemePreference, systemDark: boolean): Resolv
   return systemDark ? 'dark' : 'light';
 }
 
+function replaceFaviconLink(selector: string, nextHref: string): void {
+  const el = document.querySelector(selector);
+  if (!el || el.getAttribute('href') === nextHref) return;
+  const clone = el.cloneNode(true) as HTMLLinkElement;
+  clone.setAttribute('href', nextHref);
+  el.parentNode?.insertBefore(clone, el);
+  el.parentNode?.removeChild(el);
+}
+
 export function applyResolvedThemeToDom(resolved: ResolvedTheme): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
@@ -48,21 +57,17 @@ export function applyResolvedThemeToDom(resolved: ResolvedTheme): void {
   if (meta) {
     meta.setAttribute('content', resolved === 'light' ? '#f1f5f9' : '#0a0c10');
   }
-  const fav = document.querySelector('link[data-ws-favicon="true"]');
-  if (fav) {
-    fav.setAttribute(
-      'href',
-      resolved === 'light'
-        ? '/brand/whysignage-icon-light.svg?v=ws2'
-        : '/brand/whysignage-icon-dark.svg?v=ws2'
-    );
-  }
-  const favPng = document.querySelector('link[data-ws-favicon-png="true"]');
-  if (favPng) {
-    favPng.setAttribute(
-      'href',
-      resolved === 'light' ? '/favicon-light-32x32.png?v=ws2' : '/favicon-dark-32x32.png?v=ws2'
-    );
+  replaceFaviconLink(
+    'link[data-ws-favicon-png="true"]',
+    resolved === 'light' ? '/favicon-light-32x32.png?v=ws3' : '/favicon-dark-32x32.png?v=ws3'
+  );
+  replaceFaviconLink(
+    'link[data-ws-favicon-png-16="true"]',
+    resolved === 'light' ? '/favicon-light-16x16.png?v=ws3' : '/favicon-dark-16x16.png?v=ws3'
+  );
+  const mask = document.querySelector('link[rel="mask-icon"]');
+  if (mask) {
+    mask.setAttribute('color', resolved === 'light' ? '#00205B' : '#111827');
   }
 }
 

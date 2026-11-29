@@ -5,10 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#0a0c10" />
-    <link rel="icon" href="/favicon.ico?v=ws2" sizes="any" />
-    <link rel="icon" type="image/png" sizes="32x32" data-ws-favicon-png="true" href="/favicon-dark-32x32.png?v=ws2" />
-    <link rel="icon" type="image/svg+xml" data-ws-favicon="true" href="/brand/whysignage-icon-dark.svg?v=ws2" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=ws2" />
+    <link rel="shortcut icon" href="/favicon.ico?v=ws3" type="image/x-icon" />
+    <link rel="icon" href="/favicon.ico?v=ws3" type="image/x-icon" />
+    <link rel="icon" type="image/png" sizes="32x32" data-ws-favicon-png="true" href="/favicon-dark-32x32.png?v=ws3" />
+    <link rel="icon" type="image/png" sizes="16x16" data-ws-favicon-png-16="true" href="/favicon-dark-16x16.png?v=ws3" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=ws3" />
+    <link rel="mask-icon" href="/brand/safari-pinned-tab.svg?v=ws3" color="#111827" />
     <title>WhySignage — Open-Source Multi-Zone Digital Signage</title>
     <script>
       (function () {
@@ -24,21 +26,23 @@
           root.style.colorScheme = resolved;
           var meta = document.querySelector('meta[name="theme-color"]');
           if (meta) meta.setAttribute('content', resolved === 'light' ? '#f1f5f9' : '#0a0c10');
-          var fav = document.querySelector('link[data-ws-favicon="true"]');
-          if (fav) {
-            fav.setAttribute(
-              'href',
-              resolved === 'light'
-                ? '/brand/whysignage-icon-light.svg?v=ws2'
-                : '/brand/whysignage-icon-dark.svg?v=ws2'
-            );
-          }
           var favPng = document.querySelector('link[data-ws-favicon-png="true"]');
           if (favPng) {
             favPng.setAttribute(
               'href',
-              resolved === 'light' ? '/favicon-light-32x32.png?v=ws2' : '/favicon-dark-32x32.png?v=ws2'
+              resolved === 'light' ? '/favicon-light-32x32.png?v=ws3' : '/favicon-dark-32x32.png?v=ws3'
             );
+          }
+          var favPng16 = document.querySelector('link[data-ws-favicon-png-16="true"]');
+          if (favPng16) {
+            favPng16.setAttribute(
+              'href',
+              resolved === 'light' ? '/favicon-light-16x16.png?v=ws3' : '/favicon-dark-16x16.png?v=ws3'
+            );
+          }
+          var mask = document.querySelector('link[rel="mask-icon"]');
+          if (mask) {
+            mask.setAttribute('color', resolved === 'light' ? '#00205B' : '#111827');
           }
         } catch (e) {}
       })();
