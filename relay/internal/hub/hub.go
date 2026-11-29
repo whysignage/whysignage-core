@@ -10,6 +10,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -112,9 +113,10 @@ type Hub struct {
 	logger           *slog.Logger
 	upgrader         websocket.Upgrader
 
-	mu      sync.RWMutex
-	servers map[string]*serverEntry
-	clients map[string]*clientEntry
+	mu            sync.RWMutex
+	servers       map[string]*serverEntry
+	pinnedServers map[string]string
+	clients       map[string]*clientEntry
 
 	limiter              *ratelimit.Limiter
 	mediaBytesRelayed    atomic.Int64
@@ -139,8 +141,9 @@ func NewHub(bandwidthCapMbps, rateLimitRPM int, logger *slog.Logger) *Hub {
 		upgrader: websocket.Upgrader{
 			CheckOrigin: func(r *http.Request) bool { return true },
 		},
-		servers: make(map[string]*serverEntry),
-		clients: make(map[string]*clientEntry),
+		servers:       make(map[string]*serverEntry),
+		pinnedServers: make(map[string]string),
+		clients:       make(map[string]*clientEntry),
 		limiter: ratelimit.New(rateLimitRPM, rateLimitRPM*3, time.Minute),
 	}
 }
@@ -202,11 +205,13 @@ func (h *Hub) SetSubnetRateLimit(maxPerSubnet int) {
 }
 
 func extractClientIP(r *http.Request) string {
-	if fwd := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); fwd != "" {
-		if first, _, ok := strings.Cut(fwd, ","); ok {
-			return strings.TrimSpace(first)
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("TRUST_PROXY_HEADERS")), "true") {
+		if fwd := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); fwd != "" {
+			if first, _, ok := strings.Cut(fwd, ","); ok {
+				return strings.TrimSpace(first)
+			}
+			return fwd
 		}
-		return fwd
 	}
 	ip, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -348,6 +353,12 @@ func (h *Hub) handleServerWS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.mu.Lock()
+	if pinnedPub, pinned := h.pinnedServers[reg.ServerID]; pinned && pinnedPub != reg.ServerPubB64 {
+		h.mu.Unlock()
+		_ = conn.WriteJSON(protocol.RelayEnvelope{Type: "error", Error: "server_id pinned to a different public key"})
+		return
+	}
+	h.pinnedServers[reg.ServerID] = reg.ServerPubB64
 	if prev, ok := h.servers[reg.ServerID]; ok {
 		_ = prev.conn.Close()
 	}
@@ -383,7 +394,7 @@ func (h *Hub) handleServerWS(w http.ResponseWriter, r *http.Request) {
 		h.mu.RLock()
 		cli := h.clients[env.SessionID]
 		h.mu.RUnlock()
-		if cli == nil {
+		if cli == nil || cli.serverID != reg.ServerID {
 			continue
 		}
 		// Apply Tier 1 fair-use throttling only to bulk media frames; control frames remain unthrottled.
@@ -433,7 +444,15 @@ func (h *Hub) handleClientWS(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		h.mu.Lock()
 		delete(h.clients, sessionID)
+		target := h.servers[serverID]
 		h.mu.Unlock()
+		if target != nil {
+			_ = target.writeEnv(protocol.RelayEnvelope{
+				Type:      "client_close",
+				ServerID:  serverID,
+				SessionID: sessionID,
+			})
+		}
 	}()
 
 	_ = cli.writeEnv(protocol.RelayEnvelope{

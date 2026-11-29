@@ -13,9 +13,20 @@ import (
 type Manager struct {
 	relayURL   string
 	handler    http.Handler
+	wsOpener   VirtualWSOpener
 	logger     *slog.Logger
 	mu         sync.Mutex
 	connectors map[string]*Connector
+}
+
+// SetVirtualWSOpener registers a callback propagated to all tenant connectors for tunneled device WebSockets.
+func (m *Manager) SetVirtualWSOpener(fn VirtualWSOpener) {
+	m.mu.Lock()
+	m.wsOpener = fn
+	for _, c := range m.connectors {
+		c.SetVirtualWSOpener(fn)
+	}
+	m.mu.Unlock()
 }
 
 // NewManager constructs a multi-tenant relay tunnel manager.
@@ -45,6 +56,9 @@ func (m *Manager) EnsureIdentity(ctx context.Context, id Identity) error {
 	if err != nil {
 		m.mu.Unlock()
 		return err
+	}
+	if m.wsOpener != nil {
+		conn.SetVirtualWSOpener(m.wsOpener)
 	}
 	m.connectors[id.ServerID] = conn
 	m.mu.Unlock()

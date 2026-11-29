@@ -31,6 +31,7 @@ type OpenRTBBid struct {
 	PriceCPM float64       `json:"price_cpm"`
 	Crid     string        `json:"crid,omitempty"`
 	NURL     string        `json:"nurl,omitempty"`
+	BURL     string        `json:"burl,omitempty"`
 	ImageURL string        `json:"image_url,omitempty"`
 	AdMarkup string        `json:"adm,omitempty"`
 	Creative *VASTCreative `json:"creative,omitempty"`
@@ -255,7 +256,8 @@ func BuildOpenRTBRequest(reqID, publisherID, deviceID string, width, height int,
 	return raw
 }
 
-// ParseOpenRTBResponse parses an OpenRTB BidResponse and extracts either image URL (iurl) or embedded VAST creative.
+// ParseOpenRTBResponse parses an OpenRTB BidResponse and extracts either video (<VAST) or banner/image creatives,
+// substituting OpenRTB ${AUCTION_PRICE} macros in tracking URLs.
 func ParseOpenRTBResponse(jsonData []byte) (*OpenRTBBid, error) {
 	var resp struct {
 		ID      string `json:"id"`
@@ -265,6 +267,7 @@ func ParseOpenRTBResponse(jsonData []byte) (*OpenRTBBid, error) {
 				Price float64 `json:"price"`
 				Crid  string  `json:"crid"`
 				NURL  string  `json:"nurl"`
+				BURL  string  `json:"burl"`
 				IURL  string  `json:"iurl"`
 				AdM   string  `json:"adm"`
 			} `json:"bid"`
@@ -273,18 +276,28 @@ func ParseOpenRTBResponse(jsonData []byte) (*OpenRTBBid, error) {
 	if err := json.Unmarshal(jsonData, &resp); err != nil {
 		return nil, err
 	}
+	subPrice := func(raw string, price float64) string {
+		if raw == "" || !strings.Contains(raw, "${AUCTION_PRICE}") {
+			return raw
+		}
+		return strings.ReplaceAll(raw, "${AUCTION_PRICE}", fmt.Sprintf("%.4f", price))
+	}
 	for _, sb := range resp.SeatBid {
 		for _, b := range sb.Bid {
 			out := &OpenRTBBid{
 				BidID:    b.ID,
 				PriceCPM: b.Price,
 				Crid:     b.Crid,
-				NURL:     strings.TrimSpace(b.NURL),
-				ImageURL: strings.TrimSpace(b.IURL),
-				AdMarkup: strings.TrimSpace(b.AdM),
+				NURL:     subPrice(strings.TrimSpace(b.NURL), b.Price),
+				BURL:     subPrice(strings.TrimSpace(b.BURL), b.Price),
+				ImageURL: subPrice(strings.TrimSpace(b.IURL), b.Price),
+				AdMarkup: subPrice(strings.TrimSpace(b.AdM), b.Price),
 			}
 			if strings.Contains(out.AdMarkup, "<VAST") {
 				if cr, err := ParseVASTCreative([]byte(out.AdMarkup)); err == nil {
+					for idx := range cr.ImpressionURLs {
+						cr.ImpressionURLs[idx] = subPrice(cr.ImpressionURLs[idx], b.Price)
+					}
 					out.Creative = cr
 				}
 			} else if out.ImageURL != "" {
@@ -294,11 +307,47 @@ func ParseOpenRTBResponse(jsonData []byte) (*OpenRTBBid, error) {
 					MimeType:   "image/jpeg",
 					DurationMs: 10000,
 				}
+			} else if strings.Contains(strings.ToLower(out.AdMarkup), "<img ") {
+				if imgSrc := extractHTMLBannerImgSrc(out.AdMarkup); imgSrc != "" {
+					out.ImageURL = imgSrc
+					out.Creative = &VASTCreative{
+						AdSystem:   "openrtb-banner",
+						MediaURL:   imgSrc,
+						MimeType:   "image/jpeg",
+						DurationMs: 10000,
+					}
+				}
 			}
 			if out.Creative != nil {
+				if out.BURL != "" {
+					out.Creative.ImpressionURLs = append(out.Creative.ImpressionURLs, out.BURL)
+				}
 				return out, nil
 			}
 		}
 	}
 	return nil, errors.New("no valid OpenRTB DOOH bid with playable creative found")
+}
+
+func extractHTMLBannerImgSrc(markup string) string {
+	lower := strings.ToLower(markup)
+	idx := strings.Index(lower, "src=")
+	if idx < 0 {
+		return ""
+	}
+	rest := markup[idx+4:]
+	if len(rest) == 0 {
+		return ""
+	}
+	quote := rest[0]
+	if quote == '"' || quote == '\'' {
+		rest = rest[1:]
+		if end := strings.IndexByte(rest, quote); end > 0 {
+			u := strings.TrimSpace(rest[:end])
+			if strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") {
+				return u
+			}
+		}
+	}
+	return ""
 }

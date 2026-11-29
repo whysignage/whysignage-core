@@ -39,5 +39,16 @@
   "theme.label": "Tema interfaccia",
   "theme.system": "Sistema",
   "theme.light": "Chiaro",
-  "theme.dark": "Scuro"
+  "theme.dark": "Scuro",
+  "nav.group.easy": "Flusso Rapido",
+  "nav.group.operations": "Operatività",
+  "nav.group.content": "Contenuti",
+  "nav.group.modules": "Moduli",
+  "nav.group.system": "Sistema",
+  "ws.live": "Live",
+  "ws.reconnecting": "Riconnessione...",
+  "media.approval.approved": "Approvato",
+  "media.approval.rejected": "Rifiutato",
+  "media.approval.pending": "In attesa",
+  "shell.interrupt": "Interrompi (Ctrl+C)"
 }

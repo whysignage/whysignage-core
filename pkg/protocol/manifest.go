@@ -61,6 +61,10 @@ type DisplayOutputSpec struct {
 	YOffset     int              `json:"y_offset,omitempty"`
 	Mode        string           `json:"mode,omitempty"`
 	BezelConfig *BezelConfigSpec `json:"bezel_config,omitempty"`
+	CropX       float64          `json:"crop_x,omitempty"`
+	CropY       float64          `json:"crop_y,omitempty"`
+	CropW       float64          `json:"crop_w,omitempty"`
+	CropH       float64          `json:"crop_h,omitempty"`
 	Enabled     bool             `json:"enabled"`
 }
 
@@ -154,6 +158,7 @@ type ZoneOverrideSpec struct {
 	ID             string `json:"id"`
 	Name           string `json:"name,omitempty"`
 	ZoneID         string `json:"zone_id"`
+	TemplateID     string `json:"template_id,omitempty"`
 	MediaID        string `json:"media_id,omitempty"`
 	Type           string `json:"type"`
 	URL            string `json:"url,omitempty"`

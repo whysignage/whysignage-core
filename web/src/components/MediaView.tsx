@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
   Clock,
   Eye,
   FileText,
@@ -14,8 +15,9 @@ import {
   Upload,
   Volume2,
   X,
+  XCircle,
 } from 'lucide-react';
-import { api, getHTML5BundleUrl, getMediaContentUrl } from '../api';
+import { api, getHTML5BundleUrl, getMediaContentUrl, getMediaThumbnailUrl } from '../api';
 import type { ChromaKeySpec, MediaAsset, Playlist, Template, TranscodeJob } from '../types';
 import {
   applyChromaKeyToImageData,
@@ -79,6 +81,8 @@ export const MediaView: React.FC<MediaViewProps> = ({
   const [transcodingId, setTranscodingId] = useState<string | null>(null);
   const [transcodeProfiles, setTranscodeProfiles] = useState<Record<string, string>>({});
   const [transcodeJobs, setTranscodeJobs] = useState<TranscodeJob[]>([]);
+  const [thumbErrors, setThumbErrors] = useState<Record<string, boolean>>({});
+  const [approvalBusyId, setApprovalBusyId] = useState<string | null>(null);
 
   const loadTranscodeJobs = async () => {
     try {
@@ -549,6 +553,9 @@ export const MediaView: React.FC<MediaViewProps> = ({
             const canChromaKey = isImage || isVideo;
             const mediaTags = m.tags || [];
             const contentUrl = getMediaContentUrl(m.id);
+            const hasThumbEndpoint = typeof getMediaThumbnailUrl === 'function';
+            const thumbUrl = hasThumbEndpoint ? getMediaThumbnailUrl(m.id) : contentUrl;
+            const isPdfOrOffice = isOfficeMime(m.mime_type) || m.mime_type === 'application/pdf';
 
             return (
               <div
@@ -565,6 +572,14 @@ export const MediaView: React.FC<MediaViewProps> = ({
                       src={contentUrl}
                       alt={m.filename}
                       loading="lazy"
+                      className="max-h-full max-w-full object-contain"
+                    />
+                  ) : (isVideo || isPdfOrOffice) && hasThumbEndpoint && !thumbErrors[m.id] ? (
+                    <img
+                      src={thumbUrl}
+                      alt={`Anteprima ${m.filename}`}
+                      loading="lazy"
+                      onError={() => setThumbErrors((prev) => ({ ...prev, [m.id]: true }))}
                       className="max-h-full max-w-full object-contain"
                     />
                   ) : isVideo ? (
@@ -600,6 +615,23 @@ export const MediaView: React.FC<MediaViewProps> = ({
                     {m.variants && m.variants.length > 0 && (
                       <span className="rounded bg-cyan-800/90 border border-cyan-500/40 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-100">
                         {m.variants.map((v) => v.profile).join(', ')}
+                      </span>
+                    )}
+                    {m.approval_status && (
+                      <span
+                        className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+                          m.approval_status === 'approved'
+                            ? 'bg-emerald-700/90 border-emerald-500 text-white'
+                            : m.approval_status === 'rejected'
+                            ? 'bg-rose-700/90 border-rose-500 text-white'
+                            : 'bg-amber-700/90 border-amber-500 text-white'
+                        }`}
+                      >
+                        {m.approval_status === 'approved'
+                          ? 'Approvato'
+                          : m.approval_status === 'rejected'
+                          ? 'Rifiutato'
+                          : 'In attesa'}
                       </span>
                     )}
                     {m.has_audio && (
@@ -798,9 +830,20 @@ export const MediaView: React.FC<MediaViewProps> = ({
                             <option value="4k_h265">4K H.265</option>
                           </select>
                         ) : (
-                          <span className="rounded-lg border border-slate-800 bg-slate-950 px-2 py-1 text-[10px] font-mono text-slate-300">
-                            office_pdf
-                          </span>
+                          <select
+                            aria-label={`Profilo transcodifica ${m.filename}`}
+                            value={transcodeProfiles[m.id] || 'office_pdf'}
+                            onChange={(e) =>
+                              setTranscodeProfiles((prev) => ({
+                                ...prev,
+                                [m.id]: e.target.value,
+                              }))
+                            }
+                            className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-[11px] text-slate-200"
+                          >
+                            <option value="office_pdf">PDF</option>
+                            <option value="office_images">Slide PNG</option>
+                          </select>
                         )}
                         <button
                           type="button"
@@ -810,19 +853,20 @@ export const MediaView: React.FC<MediaViewProps> = ({
                             if (!api.triggerTranscode) return;
                             const profile = isVideo
                               ? transcodeProfiles[m.id] || '1080p_h264'
-                              : 'office_pdf';
+                              : transcodeProfiles[m.id] || 'office_pdf';
                             setTranscodingId(m.id);
                             try {
                               const job = await api.triggerTranscode(m.id, {
                                 target_profile: profile,
-                                sync: true,
                               });
                               await refreshMediaLists();
                               await loadTranscodeJobs();
                               onNotify(
                                 job.status === 'failed'
                                   ? `Transcodifica fallita: ${job.error_log || 'errore'}`
-                                  : `Variante ${profile} pronta per ${m.filename}`
+                                  : job.status === 'completed'
+                                  ? `Variante ${profile} pronta per ${m.filename}`
+                                  : `Transcodifica in coda (${profile}) per ${m.filename}`
                               );
                             } catch (err) {
                               onNotify(
@@ -836,6 +880,56 @@ export const MediaView: React.FC<MediaViewProps> = ({
                         >
                           <Film className="w-3.5 h-3.5 text-cyan-300" />
                           {transcodingId === m.id ? 'Transcodifica...' : 'Transcodifica'}
+                        </button>
+                      </div>
+                    )}
+                    {api.updateMediaApproval && (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={approvalBusyId === m.id}
+                          aria-label={`Approva media ${m.filename}`}
+                          onClick={async () => {
+                            setApprovalBusyId(m.id);
+                            try {
+                              await api.updateMediaApproval(m.id, 'approved');
+                              await refreshMediaLists();
+                              onNotify(`Media ${m.filename} approvato`);
+                            } catch (err) {
+                              onNotify(
+                                err instanceof Error ? err.message : 'Aggiornamento approvazione fallito'
+                              );
+                            } finally {
+                              setApprovalBusyId(null);
+                            }
+                          }}
+                          className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-50 px-2 py-1 text-[11px] font-semibold text-emerald-200"
+                        >
+                          <Check className="w-3 h-3" />
+                          Approva
+                        </button>
+                        <button
+                          type="button"
+                          disabled={approvalBusyId === m.id}
+                          aria-label={`Rifiuta media ${m.filename}`}
+                          onClick={async () => {
+                            setApprovalBusyId(m.id);
+                            try {
+                              await api.updateMediaApproval(m.id, 'rejected');
+                              await refreshMediaLists();
+                              onNotify(`Media ${m.filename} rifiutato`);
+                            } catch (err) {
+                              onNotify(
+                                err instanceof Error ? err.message : 'Aggiornamento approvazione fallito'
+                              );
+                            } finally {
+                              setApprovalBusyId(null);
+                            }
+                          }}
+                          className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 disabled:opacity-50 px-2 py-1 text-[11px] font-semibold text-rose-200"
+                        >
+                          <XCircle className="w-3 h-3" />
+                          Rifiuta
                         </button>
                       </div>
                     )}
@@ -1024,7 +1118,6 @@ export const MediaView: React.FC<MediaViewProps> = ({
                     onClick={async () => {
                       await api.triggerTranscode(job.media_id, {
                         target_profile: job.target_profile,
-                        sync: true,
                       });
                       await loadTranscodeJobs();
                       await refreshMediaLists();

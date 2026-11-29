@@ -39,5 +39,16 @@
   "theme.label": "ערכת נושא",
   "theme.system": "מערכת",
   "theme.light": "בהיר",
-  "theme.dark": "כהה"
+  "theme.dark": "כהה",
+  "nav.group.easy": "זרימה מהירה",
+  "nav.group.operations": "תפעול",
+  "nav.group.content": "תוכן",
+  "nav.group.modules": "מודולים",
+  "nav.group.system": "מערכת",
+  "ws.live": "מחובר",
+  "ws.reconnecting": "מתחבר מחדש...",
+  "media.approval.approved": "מאושר",
+  "media.approval.rejected": "נדחה",
+  "media.approval.pending": "ממתין לאישור",
+  "shell.interrupt": "עצור (Ctrl+C)"
 }

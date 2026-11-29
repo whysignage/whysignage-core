@@ -998,11 +998,11 @@ func (s *Server) handleQuickApprovalSubmit(w http.ResponseWriter, r *http.Reques
 		}
 		return
 	}
-	if ar.RequiredApprovals > 1 && strings.EqualFold(ar.Policy, "unanimous") {
+	if ar.RequiredApprovals > 1 && (strings.EqualFold(ar.Policy, "unanimous") || strings.EqualFold(ar.Policy, "quorum")) {
 		if wantsJSON {
-			writeError(w, http.StatusForbidden, "multi-reviewer unanimous approvals require authenticated console sign-in")
+			writeError(w, http.StatusForbidden, "multi-reviewer unanimous/quorum approvals require authenticated console sign-in")
 		} else {
-			http.Error(w, "Multi-reviewer unanimous approvals require authenticated login", http.StatusForbidden)
+			http.Error(w, "Multi-reviewer approvals require authenticated login", http.StatusForbidden)
 		}
 		return
 	}

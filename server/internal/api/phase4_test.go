@@ -136,9 +136,28 @@ func TestPhase4EnterpriseEdgeAIDataBoundAndVideowall(t *testing.T) {
 	var oidcProv db.SSOProviderRecord
 	_ = json.Unmarshal(oidcProvRec.Body.Bytes(), &oidcProv)
 
-	oidcLoginRec := doJSON(t, h, http.MethodPost, "/api/v1/auth/sso/oidc/"+oidcProv.ID+"/callback", "", map[string]string{
+	missingStateRec := doJSON(t, h, http.MethodPost, "/api/v1/auth/sso/oidc/"+oidcProv.ID+"/callback", "", map[string]string{
 		"code":          "auth-code-999",
 		"code_verifier": "pkce-verifier",
+	})
+	if missingStateRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 when OIDC state omitted, got %d %s", missingStateRec.Code, missingStateRec.Body.String())
+	}
+
+	oidcStartRec := doJSON(t, h, http.MethodGet, "/api/v1/auth/sso/oidc/"+oidcProv.ID+"/start", "", nil)
+	if oidcStartRec.Code != http.StatusOK {
+		t.Fatalf("OIDC start failed: %d %s", oidcStartRec.Code, oidcStartRec.Body.String())
+	}
+	var oidcStart struct {
+		State        string `json:"state"`
+		CodeVerifier string `json:"code_verifier"`
+	}
+	_ = json.Unmarshal(oidcStartRec.Body.Bytes(), &oidcStart)
+
+	oidcLoginRec := doJSON(t, h, http.MethodPost, "/api/v1/auth/sso/oidc/"+oidcProv.ID+"/callback", "", map[string]string{
+		"code":          "auth-code-999",
+		"code_verifier": oidcStart.CodeVerifier,
+		"state":         oidcStart.State,
 	})
 	if oidcLoginRec.Code != http.StatusOK || !strings.Contains(oidcLoginRec.Body.String(), "oidc.operator@retailitalia.it") {
 		t.Fatalf("OIDC SSO callback failed: %d %s", oidcLoginRec.Code, oidcLoginRec.Body.String())

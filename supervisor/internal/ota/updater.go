@@ -148,7 +148,21 @@ func (u *ABUpdater) ApplyUpdate(
 	prevBin := u.slotBinPath(prevSlot)
 	if _, err := os.Stat(prevBin); os.IsNotExist(err) {
 		_ = os.MkdirAll(filepath.Dir(prevBin), 0o755)
-		_ = os.WriteFile(prevBin, []byte("initial-fallback"), 0o755)
+		var backedUp bool
+		for _, srcPath := range []string{os.Getenv("WHYSIGNAGE_PLAYER_BIN"), func() string { p, _ := os.Readlink(u.currentLinkPath()); return p }()} {
+			if strings.TrimSpace(srcPath) == "" {
+				continue
+			}
+			if raw, rErr := os.ReadFile(srcPath); rErr == nil && len(raw) > 0 {
+				if wErr := os.WriteFile(prevBin, raw, 0o755); wErr == nil {
+					backedUp = true
+					break
+				}
+			}
+		}
+		if !backedUp {
+			_ = os.WriteFile(prevBin, []byte("initial-fallback"), 0o755)
+		}
 	}
 
 	if err := u.atomicSwapSymlink(nextSlot); err != nil {

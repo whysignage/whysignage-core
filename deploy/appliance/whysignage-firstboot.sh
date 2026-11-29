@@ -44,6 +44,9 @@ if [ ! -x "${HELPER_BIN}" ]; then
 fi
 
 echo "[whysignage-firstboot] Verifying Ed25519 signature on ${INIT_FILE}"
+if [ -f /etc/whysignage/provisioning.pub ]; then
+  export WHYSIGNAGE_REQUIRE_PINNED_PROVISIONING=true
+fi
 VERIFIED_PAYLOAD_JSON="$("${HELPER_BIN}" -verify-init "${INIT_FILE}")"
 
 python3 - "${INIT_FILE}" "${PROVISION_OUT}" "${VERIFIED_PAYLOAD_JSON}" <<'PY'

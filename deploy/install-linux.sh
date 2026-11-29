@@ -3,7 +3,7 @@ set -euo pipefail
 
 MODE="server"
 INSTALL_DIR="/opt/whysignage"
-VERSION="v1.2.0"
+VERSION="v2.25.0"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -45,6 +45,10 @@ PORT=8080
 JWT_SECRET=${JWT_SECRET}
 STORAGE_DRIVER=local
 CORS_ALLOWED_ORIGINS=
+TRUST_PROXY_HEADERS=false
+WHYSIGNAGE_ENFORCE_LICENSE=false
+GOTENBERG_URL=
+EDGECACHE_AUTH_TOKEN=
 EOF
   fi
   docker compose pull

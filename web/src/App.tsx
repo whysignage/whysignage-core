@@ -264,88 +264,191 @@ const AppInner: React.FC = () => {
     if (!authenticated) return;
     const token = getStoredToken();
     if (!token) return;
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${proto}//${window.location.host}/api/v1/ws/dashboard?token=${encodeURIComponent(token)}`);
-    ws.onopen = () => setWsLive(true);
-    ws.onclose = () => setWsLive(false);
-    ws.onmessage = (ev) => {
-      try {
-        const msg = JSON.parse(ev.data);
-        if (msg.type === 'live_frame' && msg.payload?.device_id) {
-          setLiveFrames((prev) => ({
-            ...prev,
-            [String(msg.payload.device_id)]: msg.payload as LiveFrameEvent,
-          }));
-          return;
-        }
-        if (msg.type === 'live_stream_stopped') {
-          notify('Sessione streaming live terminata');
-          return;
-        }
-        if (msg.type === 'screenshot_updated' && msg.payload?.device_id) {
-          setLiveScreenshots((prev) => ({
-            ...prev,
-            [String(msg.payload.device_id)]: {
-              device_id: String(msg.payload.device_id),
-              image_b64: String(msg.payload.image_b64 || ''),
-              captured_at: String(msg.payload.captured_at || new Date().toISOString()),
-            },
-          }));
-          return;
-        }
-        if (msg.type === 'device_log' && msg.payload?.device_id) {
-          const devId = String(msg.payload.device_id);
-          const entry: DeviceLogEntry = {
-            device_id: devId,
-            timestamp: String(msg.payload.timestamp || new Date().toISOString()),
-            level: String(msg.payload.level || 'info'),
-            source: String(msg.payload.source || 'player'),
-            message: String(msg.payload.message || ''),
-          };
-          setLiveDeviceLogs((prev) => ({
-            ...prev,
-            [devId]: [...(prev[devId] || []).slice(-199), entry],
-          }));
-          return;
-        }
-        if (msg.type === 'transcode_updated') {
-          setTranscodeRevision((r) => r + 1);
-          refreshAll().catch(() => {});
-          return;
-        }
-        if (msg.type === 'device_location_result') {
-          notify(String(msg.payload?.message || 'Rilevamento posizione non aggiornato'));
-          return;
-        }
-        if (msg.type === 'device_location_updated') {
-          notify(String(msg.payload?.message || 'Posizione display aggiornata automaticamente'));
-        } else if (msg.type === 'emergency_alert') {
-          notify(`EMERGENZA CAP: ${String(msg.payload?.headline || msg.payload?.title || 'Allerta attiva')}`);
-        } else if (msg.type === 'emergency_cleared') {
-          notify('Allerta di emergenza terminata');
-        } else if (msg.type === 'device_offline') {
-          notify(`Dispositivo offline: ${String(msg.payload?.name || msg.payload?.device_id || 'Display')}`);
-        } else if (msg.type === 'plugin_event') {
-          const pluginId = String(msg.payload?.plugin_id || '').trim();
-          const evtName = String(
-            msg.payload?.name || msg.payload?.event || msg.payload?.type || 'aggiornamento'
-          );
-          notify(`Evento plugin${pluginId ? ` ${pluginId}` : ''}: ${evtName}`);
-        } else if (msg.type === 'trigger_fired') {
-          notify(`Trigger attivato: ${String(msg.payload?.name || msg.payload?.rule_id || 'regola')}`);
-        } else if (msg.type === 'tamper_alert') {
-          notify('ALLARME INTEGRITÀ: Rilevata manomissione file su un dispositivo!');
-        } else if (msg.type === 'device_pending') {
-          notify('Nuovo dispositivo in attesa di approvazione');
-        } else if (msg.type === 'approval_created') {
-          notify('Nuova richiesta in attesa di approvazione');
-        }
+    let disposed = false;
+    let ws: WebSocket | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    let attempt = 0;
+    const pendingSlices = new Set<'devices' | 'media' | 'approvals' | 'overrides' | 'all'>();
+
+    const flushTargetedRefresh = () => {
+      const slices = new Set(pendingSlices);
+      pendingSlices.clear();
+      if (slices.has('all')) {
         refreshAll().catch(() => {});
-      } catch {
-        // Ignore malformed frame
+        return;
+      }
+      if (slices.has('devices')) {
+        api.listDevices().then(setDevices).catch(() => {});
+        api
+          .getFleetMap()
+          .then((m) => setMapFeatures(m.features || []))
+          .catch(() => {});
+      }
+      if (slices.has('media')) {
+        api.listMedia().then(setMedia).catch(() => {});
+      }
+      if (slices.has('approvals')) {
+        api.listApprovals().then(setApprovals).catch(() => {});
+      }
+      if (slices.has('overrides')) {
+        api.listOverrides().then(setOverrides).catch(() => {});
+        api.listTemplateSchedules().then(setTemplateSchedules).catch(() => {});
       }
     };
-    return () => ws.close();
+
+    const scheduleSliceRefresh = (
+      slice: 'devices' | 'media' | 'approvals' | 'overrides' | 'all'
+    ) => {
+      pendingSlices.add(slice);
+      if (refreshTimer) return;
+      refreshTimer = setTimeout(() => {
+        refreshTimer = null;
+        if (!disposed) flushTargetedRefresh();
+      }, 250);
+    };
+
+    const connect = () => {
+      if (disposed) return;
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(
+        `${proto}//${window.location.host}/api/v1/ws/dashboard?token=${encodeURIComponent(token)}`
+      );
+      ws.onopen = () => {
+        attempt = 0;
+        setWsLive(true);
+      };
+      ws.onclose = () => {
+        setWsLive(false);
+        if (disposed) return;
+        const delayMs = Math.min(30000, 1000 * Math.pow(2, attempt)) + Math.floor(Math.random() * 400);
+        attempt = Math.min(attempt + 1, 5);
+        reconnectTimer = setTimeout(connect, delayMs);
+      };
+      ws.onerror = () => {
+        // Closed handler handles reconnect backoff cleanly.
+      };
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.type === 'live_frame' && msg.payload?.device_id) {
+            setLiveFrames((prev) => ({
+              ...prev,
+              [String(msg.payload.device_id)]: msg.payload as LiveFrameEvent,
+            }));
+            return;
+          }
+          if (msg.type === 'live_stream_stopped') {
+            notify('Sessione streaming live terminata');
+            return;
+          }
+          if (msg.type === 'screenshot_updated' && msg.payload?.device_id) {
+            setLiveScreenshots((prev) => ({
+              ...prev,
+              [String(msg.payload.device_id)]: {
+                device_id: String(msg.payload.device_id),
+                image_b64: String(msg.payload.image_b64 || ''),
+                captured_at: String(msg.payload.captured_at || new Date().toISOString()),
+              },
+            }));
+            return;
+          }
+          if (msg.type === 'device_log' && msg.payload?.device_id) {
+            const devId = String(msg.payload.device_id);
+            const entry: DeviceLogEntry = {
+              device_id: devId,
+              timestamp: String(msg.payload.timestamp || new Date().toISOString()),
+              level: String(msg.payload.level || 'info'),
+              source: String(msg.payload.source || 'player'),
+              message: String(msg.payload.message || ''),
+            };
+            const sig = `${entry.timestamp}|${entry.level}|${entry.source}|${entry.message}`;
+            setLiveDeviceLogs((prev) => {
+              const existing = prev[devId] || [];
+              if (
+                existing.some(
+                  (e) => `${e.timestamp}|${e.level}|${e.source}|${e.message}` === sig
+                )
+              ) {
+                return prev;
+              }
+              return {
+                ...prev,
+                [devId]: [...existing.slice(-199), entry],
+              };
+            });
+            return;
+          }
+          if (msg.type === 'transcode_updated') {
+            setTranscodeRevision((r) => r + 1);
+            scheduleSliceRefresh('media');
+            return;
+          }
+          if (msg.type === 'device_location_result') {
+            notify(String(msg.payload?.message || 'Rilevamento posizione non aggiornato'));
+            return;
+          }
+          if (msg.type === 'device_location_updated') {
+            notify(String(msg.payload?.message || 'Posizione display aggiornata automaticamente'));
+            scheduleSliceRefresh('devices');
+            return;
+          }
+          if (msg.type === 'emergency_alert') {
+            notify(`EMERGENZA CAP: ${String(msg.payload?.headline || msg.payload?.title || 'Allerta attiva')}`);
+            scheduleSliceRefresh('overrides');
+            return;
+          }
+          if (msg.type === 'emergency_cleared') {
+            notify('Allerta di emergenza terminata');
+            scheduleSliceRefresh('overrides');
+            return;
+          }
+          if (msg.type === 'device_offline' || msg.type === 'device_online' || msg.type === 'device_pending') {
+            if (msg.type === 'device_offline') {
+              notify(`Dispositivo offline: ${String(msg.payload?.name || msg.payload?.device_id || 'Display')}`);
+            } else if (msg.type === 'device_pending') {
+              notify('Nuovo dispositivo in attesa di approvazione');
+            }
+            scheduleSliceRefresh('devices');
+            return;
+          }
+          if (msg.type === 'plugin_event') {
+            const pluginId = String(msg.payload?.plugin_id || '').trim();
+            const evtName = String(
+              msg.payload?.name || msg.payload?.event || msg.payload?.type || 'aggiornamento'
+            );
+            notify(`Evento plugin${pluginId ? ` ${pluginId}` : ''}: ${evtName}`);
+            return;
+          }
+          if (msg.type === 'trigger_fired') {
+            notify(`Trigger attivato: ${String(msg.payload?.name || msg.payload?.rule_id || 'regola')}`);
+            scheduleSliceRefresh('overrides');
+            return;
+          }
+          if (msg.type === 'tamper_alert') {
+            notify('ALLARME INTEGRITÀ: Rilevata manomissione file su un dispositivo!');
+            scheduleSliceRefresh('devices');
+            return;
+          }
+          if (msg.type === 'approval_created') {
+            notify('Nuova richiesta in attesa di approvazione');
+            scheduleSliceRefresh('approvals');
+            return;
+          }
+          scheduleSliceRefresh('all');
+        } catch {
+          // Ignore malformed frame
+        }
+      };
+    };
+
+    connect();
+    return () => {
+      disposed = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (refreshTimer) clearTimeout(refreshTimer);
+      ws?.close();
+    };
   }, [authenticated, workspace?.id, notify, refreshAll]);
 
   const effectiveUIMode = currentUser?.ui_mode || workspace?.ui_mode || 'pro';
@@ -397,61 +500,173 @@ const AppInner: React.FC = () => {
 
   const isEasy = effectiveUIMode === 'easy';
 
-  type NavItem = { id: Tab; label: string; icon: React.ReactNode };
-  const navGroups: Array<{ group: string; items: NavItem[] }> = isEasy
+  type NavItem = { id: Tab; label: string; icon: React.ReactNode; visible?: boolean };
+  const rawNavGroups: Array<{ group: string; items: NavItem[] }> = isEasy
     ? [
         {
-          group: 'Flusso Rapido',
+          group: t('nav.group.easy'),
           items: [
-            { id: 'easy', label: t('nav.easy'), icon: <Sparkles className="w-4 h-4" /> },
-            { id: 'devices', label: t('nav.devices'), icon: <Monitor className="w-4 h-4" /> },
-            { id: 'playlists', label: t('nav.playlists'), icon: <ListVideo className="w-4 h-4" /> },
-            { id: 'media', label: t('nav.media'), icon: <Film className="w-4 h-4" /> },
+            {
+              id: 'easy',
+              label: t('nav.easy'),
+              icon: <Sparkles className="w-4 h-4" />,
+              visible: can('devices.read') || can('media.read') || can('playlists.read'),
+            },
+            {
+              id: 'devices',
+              label: t('nav.devices'),
+              icon: <Monitor className="w-4 h-4" />,
+              visible: can('devices.read'),
+            },
+            {
+              id: 'playlists',
+              label: t('nav.playlists'),
+              icon: <ListVideo className="w-4 h-4" />,
+              visible: can('playlists.read'),
+            },
+            {
+              id: 'media',
+              label: t('nav.media'),
+              icon: <Film className="w-4 h-4" />,
+              visible: can('media.read'),
+            },
           ],
         },
       ]
     : [
         {
-          group: 'Operatività',
+          group: t('nav.group.operations'),
           items: [
-            { id: 'overview', label: t('nav.overview'), icon: <LayoutDashboard className="w-4 h-4" /> },
-            { id: 'devices', label: t('nav.devices'), icon: <Monitor className="w-4 h-4" /> },
-            { id: 'map', label: t('nav.map'), icon: <MapPin className="w-4 h-4" /> },
+            {
+              id: 'overview',
+              label: t('nav.overview'),
+              icon: <LayoutDashboard className="w-4 h-4" />,
+              visible: can('devices.read'),
+            },
+            {
+              id: 'devices',
+              label: t('nav.devices'),
+              icon: <Monitor className="w-4 h-4" />,
+              visible: can('devices.read'),
+            },
+            {
+              id: 'map',
+              label: t('nav.map'),
+              icon: <MapPin className="w-4 h-4" />,
+              visible: can('devices.read'),
+            },
           ],
         },
         {
-          group: 'Contenuti',
+          group: t('nav.group.content'),
           items: [
-            { id: 'media', label: t('nav.media'), icon: <Film className="w-4 h-4" /> },
-            { id: 'playlists', label: t('nav.playlists'), icon: <ListVideo className="w-4 h-4" /> },
-            { id: 'templates', label: t('nav.templates'), icon: <LayoutTemplate className="w-4 h-4" /> },
-            { id: 'overrides', label: t('nav.overrides'), icon: <Clock className="w-4 h-4" /> },
+            {
+              id: 'media',
+              label: t('nav.media'),
+              icon: <Film className="w-4 h-4" />,
+              visible: can('media.read'),
+            },
+            {
+              id: 'playlists',
+              label: t('nav.playlists'),
+              icon: <ListVideo className="w-4 h-4" />,
+              visible: can('playlists.read'),
+            },
+            {
+              id: 'templates',
+              label: t('nav.templates'),
+              icon: <LayoutTemplate className="w-4 h-4" />,
+              visible: can('templates.read'),
+            },
+            {
+              id: 'overrides',
+              label: t('nav.overrides'),
+              icon: <Clock className="w-4 h-4" />,
+              visible: can('templates.read'),
+            },
           ],
         },
         {
-          group: 'Moduli',
+          group: t('nav.group.modules'),
           items: [
-            { id: 'wayfinder', label: t('nav.wayfinder'), icon: <Compass className="w-4 h-4" /> },
-            { id: 'videowall', label: t('nav.videowall'), icon: <Grid className="w-4 h-4" /> },
-            { id: 'databound', label: t('nav.databound'), icon: <Database className="w-4 h-4" /> },
-            { id: 'authweb', label: t('nav.authweb'), icon: <KeyRound className="w-4 h-4" /> },
-            { id: 'dooh', label: t('nav.dooh'), icon: <Megaphone className="w-4 h-4" /> },
-            { id: 'triggers', label: t('nav.triggers'), icon: <Zap className="w-4 h-4" /> },
-            { id: 'plugins', label: t('nav.plugins'), icon: <Package className="w-4 h-4" /> },
+            {
+              id: 'wayfinder',
+              label: t('nav.wayfinder'),
+              icon: <Compass className="w-4 h-4" />,
+              visible: can('templates.read'),
+            },
+            {
+              id: 'videowall',
+              label: t('nav.videowall'),
+              icon: <Grid className="w-4 h-4" />,
+              visible: can('templates.read'),
+            },
+            {
+              id: 'databound',
+              label: t('nav.databound'),
+              icon: <Database className="w-4 h-4" />,
+              visible: can('playlists.read'),
+            },
+            {
+              id: 'authweb',
+              label: t('nav.authweb'),
+              icon: <KeyRound className="w-4 h-4" />,
+              visible: can('media.read') || can('playlists.read'),
+            },
+            {
+              id: 'dooh',
+              label: t('nav.dooh'),
+              icon: <Megaphone className="w-4 h-4" />,
+              visible: can('playlists.read') || can('analytics.read'),
+            },
+            {
+              id: 'triggers',
+              label: t('nav.triggers'),
+              icon: <Zap className="w-4 h-4" />,
+              visible: can('templates.read') || can('workspace.manage'),
+            },
+            {
+              id: 'plugins',
+              label: t('nav.plugins'),
+              icon: <Package className="w-4 h-4" />,
+              visible: can('plugins.manage'),
+            },
           ],
         },
         {
-          group: 'Sistema',
+          group: t('nav.group.system'),
           items: [
-            { id: 'analytics', label: t('nav.analytics'), icon: <BarChart3 className="w-4 h-4" /> },
-            { id: 'governance', label: t('nav.governance'), icon: <Shield className="w-4 h-4" /> },
-            { id: 'enterprise', label: t('nav.enterprise'), icon: <Building2 className="w-4 h-4" /> },
+            {
+              id: 'analytics',
+              label: t('nav.analytics'),
+              icon: <BarChart3 className="w-4 h-4" />,
+              visible: can('analytics.read'),
+            },
+            {
+              id: 'governance',
+              label: t('nav.governance'),
+              icon: <Shield className="w-4 h-4" />,
+              visible:
+                can('approvals.review') || can('users.manage') || can('workspace.manage'),
+            },
+            {
+              id: 'enterprise',
+              label: t('nav.enterprise'),
+              icon: <Building2 className="w-4 h-4" />,
+              visible: can('workspace.manage'),
+            },
           ],
         },
       ];
 
+  const navGroups = rawNavGroups
+    .map((grp) => ({ ...grp, items: grp.items.filter((item) => item.visible !== false) }))
+    .filter((grp) => grp.items.length > 0);
+
   const navItems = navGroups.flatMap((g) => g.items);
-  const activeNavItem = navItems.find((item) => item.id === tab);
+  const effectiveTab: Tab =
+    navItems.length === 0 || navItems.some((item) => item.id === tab) ? tab : navItems[0].id;
+  const activeNavItem = navItems.find((item) => item.id === effectiveTab);
   const approvedDevicesCount = devices.filter((d) => d.pairing_status === 'approved').length;
   const onlineDevicesCount = devices.filter(
     (d) => d.pairing_status === 'approved' && d.status === 'online'
@@ -483,7 +698,7 @@ const AppInner: React.FC = () => {
                 <span className="inline-flex items-center gap-1.5 font-medium">
                   <span className={`h-2 w-2 rounded-full ${wsLive ? 'bg-emerald-400' : 'bg-amber-400'}`} />
                   <span className={wsLive ? 'text-emerald-300' : 'text-amber-300'}>
-                    {wsLive ? 'Live' : 'Offline'}
+                    {wsLive ? t('ws.live') : t('ws.reconnecting')}
                   </span>
                 </span>
                 {workspace?.server_id && (
@@ -561,7 +776,7 @@ const AppInner: React.FC = () => {
                 </div>
               )}
               {grp.items.map((item) => {
-                const active = tab === item.id;
+                const active = effectiveTab === item.id;
                 return (
                   <button
                     key={item.id}
@@ -610,10 +825,10 @@ const AppInner: React.FC = () => {
               )}
             </div>
           </div>
-          {tab === 'easy' && (
+          {effectiveTab === 'easy' && (
             <EasyModeView devices={devices} media={media} onRefresh={refreshAll} onNotify={notify} />
           )}
-          {tab === 'overview' && (
+          {effectiveTab === 'overview' && (
             <OverviewView
               workspace={workspace}
               devices={devices}
@@ -624,7 +839,7 @@ const AppInner: React.FC = () => {
               onNotify={notify}
             />
           )}
-          {tab === 'devices' && (
+          {effectiveTab === 'devices' && (
             <DevicesView
               workspace={workspace}
               devices={devices}
@@ -642,7 +857,7 @@ const AppInner: React.FC = () => {
               onNotify={notify}
             />
           )}
-          {tab === 'map' && (
+          {effectiveTab === 'map' && (
             <FleetMapView
               features={mapFeatures}
               mapTileUrl={mapTileUrl}
@@ -654,7 +869,7 @@ const AppInner: React.FC = () => {
               onNotify={notify}
             />
           )}
-          {tab === 'templates' && (
+          {effectiveTab === 'templates' && (
             <TemplateEditorView
               templates={templates}
               playlists={playlists}
@@ -669,7 +884,7 @@ const AppInner: React.FC = () => {
               onNotify={notify}
             />
           )}
-          {tab === 'playlists' && (
+          {effectiveTab === 'playlists' && (
             <PlaylistsView
               playlists={playlists}
               media={media}
@@ -680,7 +895,7 @@ const AppInner: React.FC = () => {
               onNotify={notify}
             />
           )}
-          {tab === 'overrides' && (
+          {effectiveTab === 'overrides' && (
             <OverridesView
               overrides={overrides}
               media={media}
@@ -691,7 +906,7 @@ const AppInner: React.FC = () => {
               onNotify={notify}
             />
           )}
-          {tab === 'media' && (
+          {effectiveTab === 'media' && (
             <MediaView
               media={media}
               playlists={playlists}
@@ -701,7 +916,7 @@ const AppInner: React.FC = () => {
               onNotify={notify}
             />
           )}
-          {tab === 'governance' && (
+          {effectiveTab === 'governance' && (
             <GovernanceView
               workspace={workspace}
               roles={roles}
@@ -714,7 +929,7 @@ const AppInner: React.FC = () => {
               onNotify={notify}
             />
           )}
-          {tab === 'plugins' && (
+          {effectiveTab === 'plugins' && (
             <PluginStoreView
               catalog={storeCatalog}
               installed={installedPlugins}
@@ -722,7 +937,7 @@ const AppInner: React.FC = () => {
               onNotify={notify}
             />
           )}
-          {tab === 'analytics' && (
+          {effectiveTab === 'analytics' && (
             <AnalyticsOtaView
               popRecords={popRecords}
               interactions={interactions}
@@ -733,9 +948,9 @@ const AppInner: React.FC = () => {
               onNotify={notify}
             />
           )}
-          {tab === 'wayfinder' && <WayfinderEditorView />}
-          {tab === 'triggers' && <TriggersIntegrationsView devices={devices} />}
-          {tab === 'videowall' && (
+          {effectiveTab === 'wayfinder' && <WayfinderEditorView />}
+          {effectiveTab === 'triggers' && <TriggersIntegrationsView devices={devices} />}
+          {effectiveTab === 'videowall' && (
             <VideowallView
               devices={devices}
               playlists={playlists}
@@ -746,9 +961,9 @@ const AppInner: React.FC = () => {
               onRefresh={refreshAll}
             />
           )}
-          {tab === 'databound' && <DataBoundView onNotify={notify} onRefresh={refreshAll} />}
-          {tab === 'authweb' && <AuthDashboardsView onNotify={notify} onRefresh={refreshAll} />}
-          {tab === 'dooh' && (
+          {effectiveTab === 'databound' && <DataBoundView onNotify={notify} onRefresh={refreshAll} />}
+          {effectiveTab === 'authweb' && <AuthDashboardsView onNotify={notify} onRefresh={refreshAll} />}
+          {effectiveTab === 'dooh' && (
             <DoohCampaignsView
               media={media}
               playlists={playlists}
@@ -756,7 +971,7 @@ const AppInner: React.FC = () => {
               onRefresh={refreshAll}
             />
           )}
-          {tab === 'enterprise' && (
+          {effectiveTab === 'enterprise' && (
             <EnterpriseView
               activeWorkspaceId={workspace?.id}
               onRefresh={refreshAll}
@@ -772,7 +987,7 @@ const AppInner: React.FC = () => {
             key={item.id}
             onClick={() => setTab(item.id)}
             className={`flex flex-col items-center shrink-0 gap-1 px-2.5 py-1 text-[11px] ${
-              tab === item.id ? 'text-indigo-400 font-semibold' : 'text-slate-400'
+              effectiveTab === item.id ? 'text-indigo-400 font-semibold' : 'text-slate-400'
             }`}
           >
             {item.icon}

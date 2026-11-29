@@ -49,14 +49,50 @@ func (d CompositeDriver) Name() string {
 	return "noop"
 }
 
+func cecInputPhysicalAddr(input string) string {
+	switch strings.ToUpper(strings.TrimSpace(input)) {
+	case "HDMI2", "HDMI-2":
+		return "20:00"
+	case "HDMI3", "HDMI-3":
+		return "30:00"
+	case "HDMI4", "HDMI-4":
+		return "40:00"
+	default:
+		return "10:00"
+	}
+}
+
+func ddcInputCode(input string) string {
+	switch strings.ToUpper(strings.TrimSpace(input)) {
+	case "HDMI2", "HDMI-2":
+		return "0x12"
+	case "DP", "DP1", "DISPLAYPORT":
+		return "0x0f"
+	case "USB-C", "USBC":
+		return "0x1b"
+	default:
+		return "0x11"
+	}
+}
+
 func (d CompositeDriver) PowerOn(ctx context.Context, input string) error {
 	if path, err := exec.LookPath("cec-client"); err == nil {
+		script := "on 0\nas\n"
+		if strings.TrimSpace(input) != "" {
+			script = fmt.Sprintf("on 0\ntx 4F:82:%s\nas\n", cecInputPhysicalAddr(input))
+		}
 		cmd := exec.CommandContext(ctx, path, "-s", "-d", "1")
-		cmd.Stdin = strings.NewReader("on 0\nas\n")
+		cmd.Stdin = strings.NewReader(script)
 		return cmd.Run()
 	}
 	if path, err := exec.LookPath("ddcutil"); err == nil {
-		return exec.CommandContext(ctx, path, "setvcp", "D6", "01").Run()
+		if err := exec.CommandContext(ctx, path, "setvcp", "D6", "01").Run(); err != nil {
+			return err
+		}
+		if strings.TrimSpace(input) != "" {
+			return exec.CommandContext(ctx, path, "setvcp", "60", ddcInputCode(input)).Run()
+		}
+		return nil
 	}
 	return nil
 }

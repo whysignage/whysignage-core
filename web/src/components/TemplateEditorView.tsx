@@ -627,6 +627,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
               media={media}
               dataSources={dataSources}
               wayfinderBuildings={wayfinderBuildings}
+              isZoneLocked={isZoneLockedByOwner}
               onSelectZone={setSelectedZoneId}
               onUpdateZonesLive={setZones}
               onCommitZones={commitZones}

@@ -34,6 +34,22 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
     api.listPublicSsoProviders(host).then(setSsoProviders).catch(() => {});
 
     if (typeof window !== 'undefined') {
+      const hashRaw = window.location.hash.replace(/^#/, '');
+      if (hashRaw) {
+        const hashParams = new URLSearchParams(hashRaw);
+        const ssoToken = hashParams.get('sso_token');
+        const ssoError = hashParams.get('sso_error');
+        if (ssoError) {
+          window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
+          setError(ssoError);
+        } else if (ssoToken) {
+          window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
+          setStoredToken(ssoToken);
+          onAuthenticated();
+          return;
+        }
+      }
+
       const qs = new URLSearchParams(window.location.search);
       const code = qs.get('code');
       const state = qs.get('state');

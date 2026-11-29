@@ -31,6 +31,7 @@ import (
 	"github.com/whysignage/whysignage-core/server/internal/notify"
 	"github.com/whysignage/whysignage-core/server/internal/pairing"
 	"github.com/whysignage/whysignage-core/server/internal/rbac"
+	"github.com/whysignage/whysignage-core/server/internal/workers"
 	"github.com/whysignage/whysignage-core/server/internal/ws"
 	"github.com/whysignage/whysignage-core/server/webui"
 )
@@ -43,8 +44,9 @@ type Server struct {
 	hub            *ws.Hub
 	notifier       *notify.Dispatcher
 	jwtSecret      []byte
-	loginLimiter   *ipRateLimiter
-	geocodeBaseURL string
+	loginLimiter      *ipRateLimiter
+	pairLimiter       *ipRateLimiter
+	geocodeBaseURL    string
 	pendingLocMu      sync.Mutex
 	pendingLocReq     map[string]time.Time
 	onTenantCreatedMu sync.RWMutex
@@ -70,6 +72,7 @@ func NewServer(repo *db.Repository, cas storage.CASStore, jwtSecret []byte, logg
 		notifier:       notify.NewDispatcher(logger),
 		jwtSecret:      jwtSecret,
 		loginLimiter:   newIPRateLimiter(15, time.Minute),
+		pairLimiter:    newIPRateLimiter(20, time.Minute),
 		geocodeBaseURL: strings.TrimRight(geoBase, "/"),
 		pendingLocReq:  make(map[string]time.Time),
 		logger:         logger,
@@ -86,6 +89,10 @@ func NewServer(repo *db.Repository, cas storage.CASStore, jwtSecret []byte, logg
 			"actual_sha256":   alert.ActualSHA256,
 			"quarantined_at":  alert.QuarantinedAt,
 		})
+	})
+	workers.RegisterTranscodeCompleteHook(repo, func(hookCtx context.Context, wsID, mediaID string) {
+		s.notifyMediaDevices(hookCtx, wsID, mediaID)
+		s.notifySmartPlaylistDevices(hookCtx, wsID)
 	})
 	s.backfillVideoMetadata(context.Background())
 	return s
@@ -105,6 +112,28 @@ func (s *Server) SetOnTenantCreated(fn func(*db.Workspace)) {
 
 // Hub exposes the internal WebSocket hub to background workers.
 func (s *Server) Hub() *ws.Hub { return s.hub }
+
+// OpenTunnelDeviceWS bridges an E2E Relay tunnel session into the real-time device WebSocket hub.
+func (s *Server) OpenTunnelDeviceWS(ctx context.Context, path string, headers map[string]string, push func(any) error, closeFn func()) (onMsg func([]byte), cleanup func(), statusCode int, errMsg string) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return nil, nil, http.StatusBadRequest, err.Error()
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	dev, _, code, msg := s.authenticateDevice(req, false)
+	if dev == nil {
+		return nil, nil, code, msg
+	}
+	unreg := s.hub.RegisterVirtualDevice(ctx, dev, push, closeFn)
+	return func(raw []byte) {
+		var env protocol.WSMessage
+		if json.Unmarshal(raw, &env) == nil && env.Type != "" {
+			s.hub.HandleDeviceMessage(ctx, dev, env)
+		}
+	}, unreg, http.StatusSwitchingProtocols, ""
+}
 
 // Notifier exposes the multi-channel notification dispatcher to background workers.
 func (s *Server) Notifier() *notify.Dispatcher { return s.notifier }
@@ -150,7 +179,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/media", s.requirePermission(rbac.PermMediaRead, s.handleListMedia))
 	mux.HandleFunc("POST /api/v1/media", s.requirePermission(rbac.PermMediaWrite, s.handleUploadMedia))
 	mux.HandleFunc("PATCH /api/v1/media/{id}", s.requirePermission(rbac.PermMediaWrite, s.handleUpdateMedia))
+	mux.HandleFunc("PATCH /api/v1/media/{id}/approval", s.requirePermission(rbac.PermApprovalsReview, s.handleUpdateMediaApproval))
 	mux.HandleFunc("GET /api/v1/media/{id}/content", s.requirePermission(rbac.PermMediaRead, s.handleMediaContent))
+	mux.HandleFunc("GET /api/v1/media/{id}/thumbnail", s.requirePermission(rbac.PermMediaRead, s.handleMediaThumbnail))
 	mux.HandleFunc("DELETE /api/v1/media/{id}", s.requirePermission(rbac.PermMediaWrite, s.handleDeleteMedia))
 
 	// Templates & Playlists & Publish
@@ -184,6 +215,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/device/manifest", s.requireDevice(false, s.handleDeviceManifest))
 	mux.HandleFunc("GET /api/v1/device/blobs/{sha256}", s.requireDevice(false, s.handleDeviceBlob))
 	mux.HandleFunc("POST /api/v1/device/tamper-alert", s.requireDevice(false, s.handleDeviceTamperAlert))
+	mux.HandleFunc("GET /api/v1/sdk/whysignage-sdk.js", s.handleServeSDKJS)
+	mux.HandleFunc("GET /api/v1/device/sdk/whysignage-sdk.js", s.handleServeSDKJS)
 
 	// WebSockets
 	mux.HandleFunc("GET /api/v1/ws/device", s.requireDevice(false, s.handleDeviceWS))
@@ -203,6 +236,10 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePublicDiscovery(w http.ResponseWriter, r *http.Request) {
+	if !s.pairLimiter.Allow(clientIP(r)) {
+		writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
+		return
+	}
 	serverID := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("server_id")))
 	if serverID == "" {
 		writeError(w, http.StatusNotFound, "server not found")
@@ -378,28 +415,31 @@ func (s *Server) handlePairStatus(w http.ResponseWriter, r *http.Request) {
 	deviceID := r.PathValue("device_id")
 	tsRaw := r.Header.Get("X-Device-Timestamp")
 	sigB64 := r.Header.Get("X-Device-Signature")
-	dev, err := s.repo.GetDevice(r.Context(), deviceID)
-	if err != nil {
-		// Zero-Information Disclosure: unknown/decoy device IDs look pending without leaking workspace existence.
+	decoyPending := func() {
 		writeJSON(w, http.StatusOK, protocol.PairStatusResponse{
 			Status:   "pending",
 			DeviceID: deviceID,
 		})
+	}
+	dev, err := s.repo.GetDevice(r.Context(), deviceID)
+	if err != nil {
+		// Zero-Information Disclosure: unknown/decoy device IDs look pending without leaking workspace existence.
+		decoyPending()
 		return
 	}
 
 	ts, err := wscrypto.ParseTimestampHeader(tsRaw)
 	if err != nil {
-		writeError(w, http.StatusUnauthorized, "invalid timestamp")
+		decoyPending()
 		return
 	}
 	pubBytes, err := wscrypto.DecodeBase64(dev.PubEd25519)
 	if err != nil || len(pubBytes) != ed25519.PublicKeySize {
-		writeError(w, http.StatusUnauthorized, "invalid device key")
+		decoyPending()
 		return
 	}
 	if err := wscrypto.VerifyDeviceRequest(ed25519.PublicKey(pubBytes), r.Method, r.URL.Path, ts, nil, sigB64, 5*time.Minute); err != nil {
-		writeError(w, http.StatusUnauthorized, err.Error())
+		decoyPending()
 		return
 	}
 
@@ -629,6 +669,10 @@ func (s *Server) handleApproveDevice(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusPaymentRequired, "QUOTA_EXCEEDED: max_devices limit reached")
 			return
 		}
+	}
+	if err := s.enforceEnterpriseFeature(r.Context(), claims.WorkspaceID, "device_quota"); err != nil {
+		writeError(w, http.StatusPaymentRequired, err.Error())
+		return
 	}
 	dev, err := s.pairing.ApproveDevice(r.Context(), claims.UserID, id, req)
 	if err != nil {
@@ -1430,20 +1474,18 @@ func (s *Server) notifyMediaDevices(ctx context.Context, workspaceID, mediaID st
 	if len(affectedPlaylists) == 0 {
 		return
 	}
-	tpls, err := s.repo.ListTemplates(ctx, workspaceID)
-	if err != nil {
-		return
-	}
 	affectedTemplates := make(map[string]struct{})
-	for _, tpl := range tpls {
-		for _, z := range tpl.Zones {
-			if _, ok := affectedPlaylists[z.PlaylistID]; ok {
-				affectedTemplates[tpl.ID] = struct{}{}
-				break
+	if tpls, err := s.repo.ListTemplates(ctx, workspaceID); err == nil {
+		for _, tpl := range tpls {
+			for _, z := range tpl.Zones {
+				if _, ok := affectedPlaylists[z.PlaylistID]; ok {
+					affectedTemplates[tpl.ID] = struct{}{}
+					break
+				}
 			}
 		}
 	}
-	s.notifyTemplateDevices(ctx, workspaceID, affectedTemplates, map[string]string{"media_id": mediaID})
+	s.notifyContentDevices(ctx, workspaceID, affectedTemplates, affectedPlaylists, map[string]string{"media_id": mediaID})
 }
 
 func (s *Server) backfillVideoMetadata(ctx context.Context) {
@@ -1528,22 +1570,8 @@ func (s *Server) handleDeleteMedia(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if asset != nil && asset.SHA256Hash != "" {
-		if cnt, err := s.repo.CountMediaAssetsBySHA256(r.Context(), asset.SHA256Hash); err == nil && cnt == 0 {
-			_ = s.cas.Delete(r.Context(), asset.SHA256Hash)
-			_ = s.repo.RecordPurgedMediaHash(r.Context(), claims.WorkspaceID, asset.SHA256Hash, asset.ID)
-			if devs, devErr := s.repo.ListDevices(r.Context(), claims.WorkspaceID); devErr == nil {
-				purgePayload := map[string]any{
-					"sha256_hashes": []string{strings.ToLower(asset.SHA256Hash)},
-					"media_id":      asset.ID,
-				}
-				for _, d := range devs {
-					if d.PairingStatus == "approved" {
-						s.hub.SendToDevice(d.ID, "cache_purge", purgePayload)
-					}
-				}
-			}
-		}
+	if asset != nil {
+		workers.PurgeDeletedMediaBlobs(r.Context(), s.repo, s.cas, s.hub, claims.WorkspaceID, asset)
 		s.notifyMediaDevices(r.Context(), claims.WorkspaceID, asset.ID)
 		s.hub.BroadcastWorkspace(claims.WorkspaceID, "media_deleted", map[string]string{
 			"id":          asset.ID,
@@ -1663,6 +1691,105 @@ func (s *Server) computeZoneRequiredApprovals(ctx context.Context, workspaceID s
 	}
 }
 
+func (s *Server) findGatedDeviceGroup(ctx context.Context, workspaceID string, templateIDs map[string]struct{}, playlistID string) *db.DeviceGroup {
+	devs, err := s.repo.ListDevices(ctx, workspaceID)
+	if err != nil {
+		return nil
+	}
+	groupSet := make(map[string]struct{})
+	for _, d := range devs {
+		if d.PairingStatus != "approved" || d.GroupID == "" {
+			continue
+		}
+		matched := false
+		if _, ok := templateIDs[d.TemplateID]; ok {
+			matched = true
+		}
+		if !matched {
+			if outs, oErr := s.repo.ListDisplayOutputs(ctx, d.ID); oErr == nil {
+				for _, o := range outs {
+					if !o.Enabled {
+						continue
+					}
+					if _, ok := templateIDs[o.TemplateID]; ok || (playlistID != "" && o.PlaylistID == playlistID) {
+						matched = true
+						break
+					}
+				}
+			}
+		}
+		if matched {
+			groupSet[d.GroupID] = struct{}{}
+		}
+	}
+	if len(groupSet) == 0 {
+		return nil
+	}
+	gids := make([]string, 0, len(groupSet))
+	for gid := range groupSet {
+		gids = append(gids, gid)
+	}
+	slices.Sort(gids)
+	for _, gid := range gids {
+		grp, gErr := s.repo.GetGroup(ctx, gid)
+		if gErr == nil && grp.WorkspaceID == workspaceID && grp.ApprovalPolicy != "" && grp.ApprovalPolicy != "none" {
+			return grp
+		}
+	}
+	return nil
+}
+
+func (s *Server) respondPendingGroupApproval(
+	w http.ResponseWriter,
+	r *http.Request,
+	claims *UserClaims,
+	g *db.DeviceGroup,
+	resourceType, resourceID string,
+	payloadObj, currentObj any,
+) {
+	reqApprovals := 1
+	switch strings.ToLower(g.ApprovalPolicy) {
+	case "quorum", "unanimous":
+		reqApprovals = g.RequiredApprovals
+		if reqApprovals < 2 {
+			reqApprovals = 2
+		}
+	}
+	payloadRaw, _ := json.Marshal(payloadObj)
+	ar := &db.ApprovalRequest{
+		WorkspaceID:       claims.WorkspaceID,
+		ResourceType:      resourceType,
+		ResourceID:        resourceID,
+		ZoneID:            g.ID,
+		SubmittedBy:       claims.UserID,
+		Status:            "pending_approval",
+		Policy:            g.ApprovalPolicy,
+		RequiredApprovals: reqApprovals,
+		PayloadJSON:       string(payloadRaw),
+		Reviews:           []db.ApprovalReview{},
+	}
+	if err := s.repo.CreateApprovalRequest(r.Context(), ar); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.hub.BroadcastWorkspace(claims.WorkspaceID, "approval_created", ar)
+	reviewURL, _ := s.buildQuickApprovalURL(r, ar)
+	s.dispatchNotifications(claims.WorkspaceID, "approval", map[string]any{
+		"request_id":    ar.ID,
+		"resource_type": ar.ResourceType,
+		"resource_id":   ar.ResourceID,
+		"zone_id":       ar.ZoneID,
+		"status":        ar.Status,
+		"review_url":    reviewURL,
+	})
+	resp := map[string]any{
+		"status":           "pending_approval",
+		"approval_request": ar,
+	}
+	resp[resourceType] = currentObj
+	writeJSON(w, http.StatusAccepted, resp)
+}
+
 func (s *Server) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	id := r.PathValue("id")
@@ -1729,6 +1856,10 @@ func (s *Server) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
+		if g := s.findGatedDeviceGroup(r.Context(), claims.WorkspaceID, map[string]struct{}{t.ID: {}}, ""); g != nil {
+			s.respondPendingGroupApproval(w, r, claims, g, "template", t.ID, t, prev)
+			return
+		}
 	}
 	if err := s.repo.SaveTemplate(r.Context(), &t); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -1739,7 +1870,11 @@ func (s *Server) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) notifyTemplateDevices(ctx context.Context, workspaceID string, templateIDs map[string]struct{}, payload map[string]string) {
-	if len(templateIDs) == 0 {
+	s.notifyContentDevices(ctx, workspaceID, templateIDs, nil, payload)
+}
+
+func (s *Server) notifyContentDevices(ctx context.Context, workspaceID string, templateIDs, playlistIDs map[string]struct{}, payload map[string]string) {
+	if len(templateIDs) == 0 && len(playlistIDs) == 0 {
 		return
 	}
 	devs, err := s.repo.ListDevices(ctx, workspaceID)
@@ -1748,20 +1883,37 @@ func (s *Server) notifyTemplateDevices(ctx context.Context, workspaceID string, 
 	}
 	scheduledTargets := make(map[string]struct{})
 	scheduleAll := false
-	if scheds, err := s.repo.ListTemplateSchedules(ctx, workspaceID); err == nil {
-		for _, sc := range scheds {
-			if !sc.Enabled {
-				continue
+	if len(templateIDs) > 0 {
+		if scheds, err := s.repo.ListTemplateSchedules(ctx, workspaceID); err == nil {
+			for _, sc := range scheds {
+				if !sc.Enabled {
+					continue
+				}
+				if _, ok := templateIDs[sc.TemplateID]; !ok {
+					continue
+				}
+				if len(sc.TargetDeviceIDs) == 0 {
+					scheduleAll = true
+					break
+				}
+				for _, devID := range sc.TargetDeviceIDs {
+					scheduledTargets[devID] = struct{}{}
+				}
 			}
-			if _, ok := templateIDs[sc.TemplateID]; !ok {
-				continue
-			}
-			if len(sc.TargetDeviceIDs) == 0 {
-				scheduleAll = true
-				break
-			}
-			for _, devID := range sc.TargetDeviceIDs {
-				scheduledTargets[devID] = struct{}{}
+		}
+	}
+
+	wallMatched := make(map[string]struct{})
+	if len(playlistIDs) > 0 {
+		if walls, wErr := s.repo.ListVideowalls(ctx, workspaceID); wErr == nil {
+			for _, w := range walls {
+				if w.PlaylistID != "" {
+					if _, ok := playlistIDs[w.PlaylistID]; ok {
+						for devID := range videowallDeviceSet(w) {
+							wallMatched[devID] = struct{}{}
+						}
+					}
+				}
 			}
 		}
 	}
@@ -1774,10 +1926,22 @@ func (s *Server) notifyTemplateDevices(ctx context.Context, workspaceID string, 
 		}
 		_, directMatch := templateIDs[d.TemplateID]
 		if !directMatch {
+			if _, ok := wallMatched[d.ID]; ok {
+				directMatch = true
+			}
+		}
+		if !directMatch {
 			if outs, oErr := s.repo.ListDisplayOutputs(ctx, d.ID); oErr == nil {
 				for _, o := range outs {
-					if o.Enabled {
-						if _, ok := templateIDs[o.TemplateID]; ok {
+					if !o.Enabled {
+						continue
+					}
+					if _, ok := templateIDs[o.TemplateID]; ok {
+						directMatch = true
+						break
+					}
+					if o.PlaylistID != "" {
+						if _, ok := playlistIDs[o.PlaylistID]; ok {
 							directMatch = true
 							break
 						}
@@ -1974,6 +2138,23 @@ func (s *Server) handleUpdatePlaylist(w http.ResponseWriter, r *http.Request) {
 				})
 				return
 			}
+			// Also check whether any DeviceGroup referencing a template/playlist via devices/outputs enforces ApprovalPolicy.
+			usedTplIDs := make(map[string]struct{})
+			for _, tpl := range tpls {
+				for _, z := range tpl.Zones {
+					if z.PlaylistID == id {
+						usedTplIDs[tpl.ID] = struct{}{}
+					}
+				}
+			}
+			if g := s.findGatedDeviceGroup(r.Context(), claims.WorkspaceID, usedTplIDs, id); g != nil {
+				var existing any = prev
+				if prevErr != nil {
+					existing = nil
+				}
+				s.respondPendingGroupApproval(w, r, claims, g, "playlist", p.ID, p, existing)
+				return
+			}
 		}
 	}
 
@@ -1986,8 +2167,8 @@ func (s *Server) handleUpdatePlaylist(w http.ResponseWriter, r *http.Request) {
 			p.Items = resolved
 		}
 	}
+	affected := make(map[string]struct{})
 	if tpls, err := s.repo.ListTemplates(r.Context(), claims.WorkspaceID); err == nil {
-		affected := make(map[string]struct{})
 		for _, tpl := range tpls {
 			for _, z := range tpl.Zones {
 				if z.PlaylistID == p.ID {
@@ -1996,8 +2177,8 @@ func (s *Server) handleUpdatePlaylist(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		s.notifyTemplateDevices(r.Context(), claims.WorkspaceID, affected, map[string]string{"playlist_id": p.ID})
 	}
+	s.notifyContentDevices(r.Context(), claims.WorkspaceID, affected, map[string]struct{}{p.ID: {}}, map[string]string{"playlist_id": p.ID})
 	s.hub.BroadcastWorkspace(claims.WorkspaceID, "playlist_updated", p)
 	writeJSON(w, http.StatusOK, p)
 }
@@ -2324,6 +2505,40 @@ func extractDevicePluginID(rawURL string) string {
 	return unescaped
 }
 
+func computeExtendedOutputCrop(o db.DisplayOutput, fallbackRes string) (cropX, cropY, cropW, cropH float64, tileW, tileH int) {
+	tileW, tileH = videowall.ParseResolutionPx(o.Resolution)
+	if tileW <= 0 || tileH <= 0 {
+		tileW, tileH = videowall.ParseResolutionPx(fallbackRes)
+	}
+	if tileW <= 0 || tileH <= 0 {
+		tileW, tileH = 1920, 1080
+	}
+	totalW, totalH := float64(tileW), float64(tileH)
+	var leftPx, rightPx, topPx, bottomPx float64
+	if o.BezelConfig != nil {
+		if o.BezelConfig.TotalCanvasWidthPx > 0 {
+			totalW = float64(o.BezelConfig.TotalCanvasWidthPx)
+		}
+		if o.BezelConfig.TotalCanvasHeightPx > 0 {
+			totalH = float64(o.BezelConfig.TotalCanvasHeightPx)
+		}
+		// Standard 55" signage active width ~1210mm, height ~680mm for physical bezel offset conversion.
+		pxPerMM := float64(tileW) / 1210.0
+		pyPerMM := float64(tileH) / 680.0
+		leftPx = math.Max(0, o.BezelConfig.LeftMM) * pxPerMM
+		rightPx = math.Max(0, o.BezelConfig.RightMM) * pxPerMM
+		topPx = math.Max(0, o.BezelConfig.TopMM) * pyPerMM
+		bottomPx = math.Max(0, o.BezelConfig.BottomMM) * pyPerMM
+	}
+	effTotalW := math.Max(totalW, float64(o.XOffset)+leftPx+float64(tileW)+rightPx)
+	effTotalH := math.Max(totalH, float64(o.YOffset)+topPx+float64(tileH)+bottomPx)
+	cropX = math.Max(0, math.Min(0.95, (float64(o.XOffset)+leftPx)/effTotalW))
+	cropY = math.Max(0, math.Min(0.95, (float64(o.YOffset)+topPx)/effTotalH))
+	cropW = math.Max(0.05, math.Min(1-cropX, float64(tileW)/effTotalW))
+	cropH = math.Max(0.05, math.Min(1-cropY, float64(tileH)/effTotalH))
+	return cropX, cropY, cropW, cropH, tileW, tileH
+}
+
 func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 	dev := r.Context().Value(ctxDevice).(*db.Device)
 	wsModel, err := s.repo.GetWorkspaceByID(r.Context(), dev.WorkspaceID)
@@ -2468,7 +2683,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 	var matchedOutput *db.DisplayOutput
 	for i := range outputs {
 		o := outputs[i]
-		displayOutputSpecs = append(displayOutputSpecs, protocol.DisplayOutputSpec{
+		spec := protocol.DisplayOutputSpec{
 			ID:          o.ID,
 			OutputPort:  o.OutputPort,
 			Name:        o.Name,
@@ -2481,7 +2696,15 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 			Mode:        o.Mode,
 			BezelConfig: o.BezelConfig,
 			Enabled:     o.Enabled,
-		})
+		}
+		if o.Mode == "extended_videowall" {
+			cx, cy, cw, ch, _, _ := computeExtendedOutputCrop(o, dev.Resolution)
+			spec.CropX = cx
+			spec.CropY = cy
+			spec.CropW = cw
+			spec.CropH = ch
+		}
+		displayOutputSpecs = append(displayOutputSpecs, spec)
 		if outputQuery != "" && o.Enabled && (strings.EqualFold(o.OutputPort, outputQuery) || o.ID == outputQuery) {
 			cp := o
 			matchedOutput = &cp
@@ -2538,30 +2761,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 	// Videowall tile orchestration: compute crop geometry for extended_videowall output OR workspace videowalls
 	var videowallTileSpec *protocol.VideowallTileSpec
 	if matchedOutput != nil && matchedOutput.Mode == "extended_videowall" {
-		tileW, tileH := videowall.ParseResolutionPx(matchedOutput.Resolution)
-		if tileW <= 0 || tileH <= 0 {
-			tileW, tileH = 1920, 1080
-		}
-		totalW := tileW
-		totalH := tileH
-		if matchedOutput.BezelConfig != nil {
-			if matchedOutput.BezelConfig.TotalCanvasWidthPx > 0 {
-				totalW = matchedOutput.BezelConfig.TotalCanvasWidthPx
-			}
-			if matchedOutput.BezelConfig.TotalCanvasHeightPx > 0 {
-				totalH = matchedOutput.BezelConfig.TotalCanvasHeightPx
-			}
-		}
-		if matchedOutput.XOffset+tileW > totalW {
-			totalW = matchedOutput.XOffset + tileW
-		}
-		if matchedOutput.YOffset+tileH > totalH {
-			totalH = matchedOutput.YOffset + tileH
-		}
-		cropX := math.Max(0, math.Min(1, float64(matchedOutput.XOffset)/float64(totalW)))
-		cropY := math.Max(0, math.Min(1, float64(matchedOutput.YOffset)/float64(totalH)))
-		cropW := math.Max(0.05, math.Min(1-cropX, float64(tileW)/float64(totalW)))
-		cropH := math.Max(0.05, math.Min(1-cropY, float64(tileH)/float64(totalH)))
+		cropX, cropY, cropW, cropH, tileW, tileH := computeExtendedOutputCrop(*matchedOutput, dev.Resolution)
 		videowallTileSpec = &protocol.VideowallTileSpec{
 			WallID:       "ext-" + matchedOutput.ID,
 			WallName:     matchedOutput.Name,
@@ -2772,6 +2972,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 				ID:             ov.ID,
 				Name:           ov.Name,
 				ZoneID:         ov.ZoneID,
+				TemplateID:     ov.TemplateID,
 				MediaID:        ov.MediaID,
 				Type:           ov.MediaType,
 				URL:            ov.URL,
@@ -2784,6 +2985,19 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 				Priority:       ov.Priority,
 				Enabled:        ov.Enabled,
 			})
+			if ov.TemplateID != "" && !extraTplSeen[ov.TemplateID] {
+				if extraTpl, tErr := s.repo.GetTemplate(r.Context(), ov.TemplateID); tErr == nil {
+					extraTplSeen[ov.TemplateID] = true
+					extraTemplates = append(extraTemplates, protocol.TemplateSpec{
+						ID:     extraTpl.ID,
+						Name:   extraTpl.Name,
+						Width:  extraTpl.Width,
+						Height: extraTpl.Height,
+						Zones:  extraTpl.Zones,
+					})
+					collectTemplateAssets(extraTpl.Zones)
+				}
+			}
 			collectPluginWidgetAssets(ov.URL)
 			if ov.MediaID != "" {
 				if _, exists := assetMap[ov.MediaID]; !exists {
@@ -2970,7 +3184,67 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, env)
 }
 
+type throttledReadSeeker struct {
+	tr io.Reader
+	rs io.ReadSeeker
+}
+
+func (t *throttledReadSeeker) Read(p []byte) (int, error) {
+	return t.tr.Read(p)
+}
+
+func (t *throttledReadSeeker) Seek(offset int64, whence int) (int64, error) {
+	return t.rs.Seek(offset, whence)
+}
+
+const whySignageSDKJS = `(function(){
+  if (window.WhySignage && window.WhySignage._initialized) return;
+  var existing = window.WhySignage || {};
+  var listeners = existing._listeners || {};
+  var cfg = existing._config || {};
+  function emitLocal(name, detail) {
+    window.dispatchEvent(new CustomEvent('whysignage:' + name, { detail: detail }));
+    var list = listeners[name] || [];
+    for (var i = 0; i < list.length; i++) {
+      try { list[i](detail); } catch (e) {}
+    }
+  }
+  window.WhySignage = Object.assign(existing, {
+    _initialized: true,
+    version: '2.25.0',
+    getConfig: function() { return cfg; },
+    on: function(ev, fn) {
+      listeners[ev] = listeners[ev] || [];
+      listeners[ev].push(fn);
+    },
+    emitEvent: function(name, payload) {
+      try {
+        window.parent.postMessage({ type: 'whysignage:widget_event', name: name, payload: payload || {} }, '*');
+      } catch (e) {}
+    },
+    triggerZone: function(zoneId, mediaId, url) {
+      emitLocal('trigger', { zone_id: zoneId, media_id: mediaId, url: url });
+    }
+  });
+  window.addEventListener('message', function(e) {
+    if (!e || !e.data) return;
+    if (e.data.type === 'whysignage:plugin_config' && e.data.config) {
+      cfg = e.data.config;
+      emitLocal('config', cfg);
+    }
+  });
+  emitLocal('ready', { version: '2.25.0' });
+})();
+`
+
+func (s *Server) handleServeSDKJS(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=300")
+	_, _ = w.Write([]byte(whySignageSDKJS))
+}
+
 func (s *Server) handleDeviceBlob(w http.ResponseWriter, r *http.Request) {
+	dev, _ := r.Context().Value(ctxDevice).(*db.Device)
 	shaHex := strings.ToLower(strings.TrimSpace(r.PathValue("sha256")))
 	rc, meta, err := s.cas.Open(r.Context(), shaHex)
 	if err != nil {
@@ -2979,9 +3253,31 @@ func (s *Server) handleDeviceBlob(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rc.Close()
 
+	var effectiveRate int64
+	if dev != nil {
+		emergency := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("emergency")), "true")
+		if pol, pErr := s.repo.GetBandwidthPolicy(r.Context(), dev.WorkspaceID); pErr == nil {
+			effectiveRate = pol.EffectiveRate(time.Now().UTC(), emergency)
+		}
+		if devCfg, cErr := s.repo.GetDeviceConfig(r.Context(), dev.ID); cErr == nil && devCfg.BandwidthKbps > 0 && !emergency {
+			devBytesPerSec := int64(devCfg.BandwidthKbps) * 1024 / 8
+			if devBytesPerSec > 0 && (effectiveRate == 0 || devBytesPerSec < effectiveRate) {
+				effectiveRate = devBytesPerSec
+			}
+		}
+	}
+
 	w.Header().Set("X-Content-SHA256", meta.SHA256)
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-	http.ServeContent(w, r, meta.SHA256, time.Time{}, rc)
+	var contentReader io.ReadSeeker = rc
+	if effectiveRate > 0 {
+		w.Header().Set("X-RateLimit-BytesPerSec", strconv.FormatInt(effectiveRate, 10))
+		contentReader = &throttledReadSeeker{
+			tr: storage.NewThrottledReader(r.Context(), rc, effectiveRate),
+			rs: rc,
+		}
+	}
+	http.ServeContent(w, r, meta.SHA256, time.Time{}, contentReader)
 }
 
 func (s *Server) handleDeviceTamperAlert(w http.ResponseWriter, r *http.Request) {

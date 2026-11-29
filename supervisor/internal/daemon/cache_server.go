@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"os/exec"
@@ -15,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
@@ -31,6 +31,12 @@ type TamperRecord struct {
 	ActualSHA256   string `json:"actual_sha256"`
 	QuarantinedAt  string `json:"quarantined_at"`
 	DetectedAtUTC  string `json:"detected_at_utc"`
+}
+
+type blobStatEntry struct {
+	size    int64
+	modNano int64
+	sha256  string
 }
 
 // CacheServer exposes the local desktop Supervisor HTTP API for the Flutter player.
@@ -61,6 +67,7 @@ type CacheServer struct {
 	lastPlayerTemplateID string
 	diagLogs             []LogEntry
 	shellSessions        map[string]*shellSessionState
+	statHashCache        map[string]blobStatEntry
 }
 
 // NewCacheServer initializes the Supervisor local cache & telemetry HTTP server.
@@ -80,15 +87,21 @@ func NewCacheServer(dataDir, ntpServer string, logger *slog.Logger) (*CacheServe
 		logger = slog.Default()
 	}
 	return &CacheServer{
-		cas:        cas,
-		ota:        abUpdater,
-		ntpClient:  ntp.NewClient(),
-		ntpServer:  ntpServer,
-		dataDir:    dataDir,
-		startedAt:  time.Now().UTC(),
-		logger:     logger,
-		httpClient: &http.Client{Timeout: 60 * time.Second},
+		cas:           cas,
+		ota:           abUpdater,
+		ntpClient:     ntp.NewClient(),
+		ntpServer:     ntpServer,
+		dataDir:       dataDir,
+		startedAt:     time.Now().UTC(),
+		logger:        logger,
+		httpClient:    &http.Client{Timeout: 60 * time.Second},
+		statHashCache: make(map[string]blobStatEntry),
 	}, nil
+}
+
+// OTA exposes the internal A/B updater instance.
+func (cs *CacheServer) OTA() *ota.ABUpdater {
+	return cs.ota
 }
 
 // SetOTAHealthCheck configures the post-swap A/B health check executed after staging an OTA binary.
@@ -107,6 +120,9 @@ func (cs *CacheServer) SetNTPSlewHook(fn func(ctx context.Context, offsetMs int6
 
 // SetWatchdog attaches the supervised player Watchdog for UI freeze heartbeats and player restarts.
 func (cs *CacheServer) SetWatchdog(wd *Watchdog) {
+	if wd != nil {
+		wd.SetLogSink(cs.RecordLog)
+	}
 	cs.mu.Lock()
 	cs.watchdog = wd
 	cs.mu.Unlock()
@@ -121,14 +137,15 @@ func (cs *CacheServer) defaultNTPSlew(ctx context.Context, offsetMs int64, _ str
 			return "chronyc_burst", nil
 		}
 	}
-	step := float64(offsetMs)
-	if step > 25.0 {
-		step = 25.0
-	} else if step < -25.0 {
-		step = -25.0
-	}
 	cs.mu.Lock()
-	cs.virtualSlewMs += step
+	// Converge virtual clock slew smoothly by up to ±25ms per tick toward offsetMs without sudden jumps.
+	delta := float64(offsetMs) - cs.virtualSlewMs
+	if delta > 25.0 {
+		delta = 25.0
+	} else if delta < -25.0 {
+		delta = -25.0
+	}
+	cs.virtualSlewMs += delta
 	cs.mu.Unlock()
 	return "virtual_slew", nil
 }
@@ -385,7 +402,7 @@ func (cs *CacheServer) handleSyncStatus(w http.ResponseWriter, r *http.Request) 
 		lastSlewStr = lastSlewAt.Format(time.RFC3339)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"utc_now_ms":       time.Now().UTC().UnixMilli() + offsetMs,
+		"utc_now_ms":       time.Now().UTC().UnixMilli() + offsetMs + int64(math.Round(virtualSlewMs)),
 		"ntp_server":       ntpSrv,
 		"ntp_offset_ms":    offsetMs,
 		"drift_warning":    driftWarn,
@@ -400,11 +417,7 @@ func (cs *CacheServer) handleSyncStatus(w http.ResponseWriter, r *http.Request) 
 }
 
 func (cs *CacheServer) handleTelemetry(w http.ResponseWriter, r *http.Request) {
-	var stat syscall.Statfs_t
-	var diskFreeMB int64
-	if err := syscall.Statfs(cs.dataDir, &stat); err == nil {
-		diskFreeMB = int64(stat.Bavail) * int64(stat.Bsize) / (1024 * 1024)
-	}
+	diskFreeMB := freeDiskMB(cs.dataDir)
 	var memStats runtime.MemStats
 	runtime.ReadMemStats(&memStats)
 
@@ -612,12 +625,35 @@ func (cs *CacheServer) handleServeBlob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	actual, _, err := wscrypto.SHA256File(meta.Path)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
+	fi, statErr := os.Stat(meta.Path)
+	actual := ""
+	if statErr == nil && cs.statHashCache != nil {
+		cs.mu.RLock()
+		cached, ok := cs.statHashCache[expected]
+		cs.mu.RUnlock()
+		if ok && cached.size == fi.Size() && cached.modNano == fi.ModTime().UnixNano() && cached.sha256 == expected {
+			actual = cached.sha256
+		}
+	}
+	if actual == "" {
+		actual, _, err = wscrypto.SHA256File(meta.Path)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if actual == expected && statErr == nil {
+			cs.mu.Lock()
+			if cs.statHashCache == nil {
+				cs.statHashCache = make(map[string]blobStatEntry)
+			}
+			cs.statHashCache[expected] = blobStatEntry{size: fi.Size(), modNano: fi.ModTime().UnixNano(), sha256: expected}
+			cs.mu.Unlock()
+		}
 	}
 	if actual != expected {
+		cs.mu.Lock()
+		delete(cs.statHashCache, expected)
+		cs.mu.Unlock()
 		qPath, _ := cs.cas.Quarantine(r.Context(), expected, "pre_playback_tamper")
 		rec := TamperRecord{
 			ExpectedSHA256: expected,
@@ -715,5 +751,16 @@ func (cs *CacheServer) handleOTAApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cs.RecordLog("info", "ota", fmt.Sprintf("OTA update applied version=%s active_slot=%s", res.ActiveVersion, res.ActiveSlot))
+	if !res.RolledBack {
+		if activeBin, bErr := cs.ota.CurrentBinary(); bErr == nil && activeBin != "" {
+			cs.mu.RLock()
+			wd := cs.watchdog
+			cs.mu.RUnlock()
+			if wd != nil {
+				wd.UpdateBinPath(activeBin)
+				wd.RequestRestart()
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, res)
 }

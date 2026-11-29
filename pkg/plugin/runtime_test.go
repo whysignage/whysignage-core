@@ -2,6 +2,13 @@ package plugin
 
 import (
 	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sync"
 	"testing"
 )
 
@@ -101,5 +108,104 @@ func TestWazeroRuntimeExecutionAndIsolation(t *testing.T) {
 	}
 	if len(rt.KVNamespace("com.whysignage.other")) != 0 {
 		t.Fatal("expected isolated KV namespace per plugin")
+	}
+}
+
+func TestRealGoWASMPluginsInWazero(t *testing.T) {
+	var mu sync.Mutex
+	seenPaths := map[string]string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		seenPaths[r.URL.Path] = r.Method + ":" + string(body)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"path":%q,"ok":true}`, r.URL.Path)
+	}))
+	defer srv.Close()
+
+	rt := NewRuntime()
+	rt.SetAllowPrivateHTTP(true)
+
+	cases := []struct {
+		id         string
+		relPath    string
+		eventJSON  string
+		httpPath   string
+		kvKey      string
+		expectInit string
+		expectEv   string
+	}{
+		{
+			id:         "com.whysignage.home-assistant",
+			relPath:    filepath.Join("home-assistant", "backend", "ha_bridge.wasm"),
+			eventJSON:  fmt.Sprintf(`{"name":"ha.sync","ha_url":"%s/ha"}`, srv.URL),
+			httpPath:   "/ha",
+			kvKey:      "last_response",
+			expectInit: "ha.discovery.ready",
+			expectEv:   "ha.state.synced",
+		},
+		{
+			id:         "com.whysignage.n8n",
+			relPath:    filepath.Join("n8n", "backend", "n8n_trigger.wasm"),
+			eventJSON:  fmt.Sprintf(`{"name":"n8n.trigger","webhook_url":"%s/n8n"}`, srv.URL),
+			httpPath:   "/n8n",
+			kvKey:      "last_response",
+			expectInit: "n8n.trigger.ready",
+			expectEv:   "n8n.webhook.dispatched",
+		},
+		{
+			id:         "com.whysignage.nextcloud",
+			relPath:    filepath.Join("nextcloud", "backend", "nextcloud_sync.wasm"),
+			eventJSON:  fmt.Sprintf(`{"name":"nextcloud.sync","sync_url":"%s/nextcloud"}`, srv.URL),
+			httpPath:   "/nextcloud",
+			kvKey:      "last_sync_body",
+			expectInit: "nextcloud.sync.ready",
+			expectEv:   "nextcloud.sync.completed",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.id, func(t *testing.T) {
+			wasmPath := filepath.Join("..", "..", "..", "whysignage-sdk", "plugins", tc.relPath)
+			wasmBytes, err := os.ReadFile(wasmPath)
+			if err != nil {
+				t.Fatalf("read wasm %s: %v", wasmPath, err)
+			}
+			rc, err := rt.LoadAndInit(context.Background(), tc.id, wasmBytes, 64)
+			if err != nil || rc != 0 {
+				t.Fatalf("LoadAndInit(%s) failed: rc=%d err=%v", tc.id, rc, err)
+			}
+			rc, err = rt.InvokeEvent(context.Background(), tc.id, wasmBytes, 64, tc.eventJSON)
+			if err != nil || rc != 0 {
+				t.Fatalf("InvokeEvent(%s) failed: rc=%d err=%v", tc.id, rc, err)
+			}
+			kv := rt.KVNamespace(tc.id)
+			if kv["status"] != "ready" {
+				t.Fatalf("expected status=ready in KV, got %+v", kv)
+			}
+			wantResp := fmt.Sprintf(`{"path":%q,"ok":true}`, tc.httpPath)
+			if kv[tc.kvKey] != wantResp {
+				t.Fatalf("expected kv[%q]=%q, got %q", tc.kvKey, wantResp, kv[tc.kvKey])
+			}
+			mu.Lock()
+			gotHTTP := seenPaths[tc.httpPath]
+			mu.Unlock()
+			if gotHTTP == "" {
+				t.Fatalf("expected ws_http_fetch to hit %s", tc.httpPath)
+			}
+			foundInit, foundEv := false, false
+			for _, ev := range rt.Events() {
+				if ev.PluginID == tc.id && ev.Name == tc.expectInit {
+					foundInit = true
+				}
+				if ev.PluginID == tc.id && ev.Name == tc.expectEv {
+					foundEv = true
+				}
+			}
+			if !foundInit || !foundEv {
+				t.Fatalf("missing expected events (%s, %s) in %+v", tc.expectInit, tc.expectEv, rt.Events())
+			}
+		})
 	}
 }

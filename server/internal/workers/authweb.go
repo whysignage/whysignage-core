@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -233,7 +234,7 @@ func SyncAuthWebSourceWithClient(
 	var snapBytes []byte
 	var snapMime, snapExt string
 	if chromeBin := findChromiumBin(); chromeBin != "" && client.Transport == nil {
-		if data, mime, ext, cErr := captureChromiumCDP(ctx, chromeBin, src, creds, steps); cErr == nil && len(data) > 0 {
+		if data, mime, ext, cErr := captureChromiumCDP(ctx, chromeBin, secret, repo, src, creds, steps); cErr == nil && len(data) > 0 {
 			snapBytes, snapMime, snapExt = data, mime, ext
 		}
 	}
@@ -259,6 +260,17 @@ func SyncAuthWebSourceWithClient(
 					_ = lResp.Body.Close()
 				}
 			}
+			if parsedURL, pErr := url.Parse(src.TargetURL); pErr == nil && len(jar.Cookies(parsedURL)) > 0 && len(secret) > 0 {
+				var cList []storedCookie
+				for _, ck := range jar.Cookies(parsedURL) {
+					cList = append(cList, storedCookie{Name: ck.Name, Value: ck.Value, Domain: ck.Domain, Path: ck.Path})
+				}
+				if rawC, mErr := json.Marshal(cList); mErr == nil {
+					if enc, eErr := EncryptVaultSecret(secret, src.WorkspaceID, src.ID+":cookies", string(rawC)); eErr == nil {
+						_ = repo.UpdateAuthWebSessionCookies(ctx, src.ID, enc)
+					}
+				}
+			}
 			doClient = formClient
 		}
 
@@ -270,6 +282,9 @@ func SyncAuthWebSourceWithClient(
 			return nil, err
 		}
 		ApplyAuthWebCredentials(req, src.AuthType, creds)
+		if cookieHdr := BuildCookieVaultHeader(secret, src); cookieHdr != "" && req.Header.Get("Cookie") == "" {
+			req.Header.Set("Cookie", cookieHdr)
+		}
 		resp, err := doClient.Do(req)
 		if err != nil {
 			_ = repo.UpdateAuthWebSourceSync(ctx, src.ID, src.LastSnapshotMediaID, time.Now().UTC().Format(time.RFC3339), err.Error())
@@ -307,18 +322,33 @@ func SyncAuthWebSourceWithClient(
 		return nil, err
 	}
 	nowStr := time.Now().UTC().Format(time.RFC3339)
-	asset := &db.MediaAsset{
-		WorkspaceID:   src.WorkspaceID,
-		Filename:      "dashboard-" + src.ID + snapExt,
-		MimeType:      snapMime,
-		SizeBytes:     meta.SizeBytes,
-		DurationMs:    15000,
-		SHA256Hash:    meta.SHA256,
-		Tags:          []string{"authweb", "authweb:" + src.ID, src.Name},
-		SourceAssetID: src.ID,
+	filename := "dashboard-" + src.ID + snapExt
+	var asset *db.MediaAsset
+	if strings.TrimSpace(src.LastSnapshotMediaID) != "" {
+		if existing, gErr := repo.GetMediaAsset(ctx, src.LastSnapshotMediaID); gErr == nil && existing != nil {
+			if rErr := repo.ReplaceMediaAssetBlob(ctx, existing.ID, filename, snapMime, meta.SHA256, meta.SizeBytes); rErr == nil {
+				existing.Filename = filename
+				existing.MimeType = snapMime
+				existing.SHA256Hash = meta.SHA256
+				existing.SizeBytes = meta.SizeBytes
+				asset = existing
+			}
+		}
 	}
-	if err := repo.CreateMediaAsset(ctx, asset); err != nil {
-		return nil, err
+	if asset == nil {
+		asset = &db.MediaAsset{
+			WorkspaceID:   src.WorkspaceID,
+			Filename:      filename,
+			MimeType:      snapMime,
+			SizeBytes:     meta.SizeBytes,
+			DurationMs:    15000,
+			SHA256Hash:    meta.SHA256,
+			Tags:          []string{"authweb", "authweb:" + src.ID, src.Name},
+			SourceAssetID: src.ID,
+		}
+		if err := repo.CreateMediaAsset(ctx, asset); err != nil {
+			return nil, err
+		}
 	}
 	_ = repo.ClearPurgedMediaHash(ctx, src.WorkspaceID, meta.SHA256)
 	_ = repo.UpdateAuthWebSourceSync(ctx, src.ID, asset.ID, nowStr, "")
@@ -330,6 +360,7 @@ func SyncAuthWebSourceWithClient(
 			"synced_at": nowStr,
 		})
 	}
+	notifyTranscodeComplete(repo, ctx, src.WorkspaceID, asset.ID)
 	return asset, nil
 }
 
@@ -391,9 +422,67 @@ func (c *cdpSession) call(method string, params map[string]any) (json.RawMessage
 	}
 }
 
+type storedCookie struct {
+	Name   string `json:"name"`
+	Value  string `json:"value"`
+	Domain string `json:"domain,omitempty"`
+	Path   string `json:"path,omitempty"`
+}
+
+// BuildCookieVaultHeader decrypts saved AuthWeb session cookies into an HTTP Cookie header string.
+func BuildCookieVaultHeader(secret []byte, src *db.AuthWebSource) string {
+	if src == nil || strings.TrimSpace(src.SessionCookiesEnc) == "" || len(secret) == 0 {
+		return ""
+	}
+	plain, err := DecryptVaultSecret(secret, src.WorkspaceID, src.ID+":cookies", src.SessionCookiesEnc)
+	if err != nil || strings.TrimSpace(plain) == "" {
+		return ""
+	}
+	var cookies []storedCookie
+	if json.Unmarshal([]byte(plain), &cookies) != nil || len(cookies) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(cookies))
+	for _, c := range cookies {
+		if strings.TrimSpace(c.Name) != "" {
+			parts = append(parts, c.Name+"="+c.Value)
+		}
+	}
+	return strings.Join(parts, "; ")
+}
+
+func (c *cdpSession) evalJS(expression string, returnByValue bool) (json.RawMessage, error) {
+	raw, err := c.call("Runtime.evaluate", map[string]any{
+		"expression":    expression,
+		"returnByValue": returnByValue,
+	})
+	if err != nil {
+		slog.Warn("authweb CDP Runtime.evaluate call failed", "err", err)
+		return nil, err
+	}
+	var res struct {
+		ExceptionDetails *struct {
+			Text      string `json:"text"`
+			Exception *struct {
+				Description string `json:"description"`
+			} `json:"exception"`
+		} `json:"exceptionDetails"`
+	}
+	if json.Unmarshal(raw, &res) == nil && res.ExceptionDetails != nil {
+		msg := res.ExceptionDetails.Text
+		if res.ExceptionDetails.Exception != nil && res.ExceptionDetails.Exception.Description != "" {
+			msg = res.ExceptionDetails.Exception.Description
+		}
+		slog.Warn("authweb CDP JS evaluation exception", "detail", msg)
+	}
+	return raw, nil
+}
+
 func captureChromiumCDP(
 	ctx context.Context,
 	binPath string,
+	secret []byte,
+	repo *db.Repository,
 	src *db.AuthWebSource,
 	creds AuthWebSecretPayload,
 	steps []db.AuthScriptStep,
@@ -504,6 +593,26 @@ func captureChromiumCDP(
 		}
 	}
 
+	if strings.TrimSpace(src.SessionCookiesEnc) != "" && len(secret) > 0 {
+		if plain, decErr := DecryptVaultSecret(secret, src.WorkspaceID, src.ID+":cookies", src.SessionCookiesEnc); decErr == nil && plain != "" {
+			var saved []storedCookie
+			if json.Unmarshal([]byte(plain), &saved) == nil && len(saved) > 0 {
+				cdpCookies := make([]map[string]any, 0, len(saved))
+				for _, ck := range saved {
+					entry := map[string]any{"name": ck.Name, "value": ck.Value, "url": src.TargetURL}
+					if ck.Domain != "" {
+						entry["domain"] = ck.Domain
+					}
+					if ck.Path != "" {
+						entry["path"] = ck.Path
+					}
+					cdpCookies = append(cdpCookies, entry)
+				}
+				_, _ = cdp.call("Network.setCookies", map[string]any{"cookies": cdpCookies})
+			}
+		}
+	}
+
 	if _, err := cdp.call("Page.navigate", map[string]any{"url": src.TargetURL}); err != nil {
 		return nil, "", "", err
 	}
@@ -528,18 +637,18 @@ func captureChromiumCDP(
 			val = strings.ReplaceAll(val, "{{username}}", creds.Username)
 			val = strings.ReplaceAll(val, "{{password}}", creds.Password)
 			js := fmt.Sprintf(`(function(){var el=document.querySelector(%q);if(!el)return false;el.focus();el.value=%q;el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));return true;})()`, st.Selector, val)
-			_, _ = cdp.call("Runtime.evaluate", map[string]any{"expression": js})
+			_, _ = cdp.evalJS(js, false)
 		case "click":
 			js := fmt.Sprintf(`(function(){var el=document.querySelector(%q);if(!el)return false;el.click();return true;})()`, st.Selector)
-			_, _ = cdp.call("Runtime.evaluate", map[string]any{"expression": js})
+			_, _ = cdp.evalJS(js, false)
 			time.Sleep(500 * time.Millisecond)
 		case "dismiss_cookies":
 			js := `(function(){var els=document.querySelectorAll('button,a,[role=button]');for(var i=0;i<els.length;i++){var t=(els[i].innerText||'').toLowerCase();if(/accept|accetta|agree|ok|chiudi|dismiss/.test(t)){els[i].click();return true;}}return false;})()`
-			_, _ = cdp.call("Runtime.evaluate", map[string]any{"expression": js})
+			_, _ = cdp.evalJS(js, false)
 		case "wait_selector":
 			js := fmt.Sprintf(`(function(){return !!document.querySelector(%q);})()`, st.Selector)
 			for i := 0; i < 15; i++ {
-				res, _ := cdp.call("Runtime.evaluate", map[string]any{"expression": js, "returnByValue": true})
+				res, _ := cdp.evalJS(js, true)
 				if strings.Contains(string(res), "true") {
 					break
 				}
@@ -547,6 +656,21 @@ func captureChromiumCDP(
 			}
 		case "pdf":
 			outputPDF = true
+		}
+	}
+
+	if repo != nil && len(secret) > 0 {
+		if cRaw, cErr := cdp.call("Network.getAllCookies", nil); cErr == nil {
+			var parsed struct {
+				Cookies []storedCookie `json:"cookies"`
+			}
+			if json.Unmarshal(cRaw, &parsed) == nil && len(parsed.Cookies) > 0 {
+				if rawC, mErr := json.Marshal(parsed.Cookies); mErr == nil {
+					if enc, eErr := EncryptVaultSecret(secret, src.WorkspaceID, src.ID+":cookies", string(rawC)); eErr == nil {
+						_ = repo.UpdateAuthWebSessionCookies(ctx, src.ID, enc)
+					}
+				}
+			}
 		}
 	}
 

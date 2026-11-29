@@ -48,9 +48,11 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 }
 
 func clientIP(r *http.Request) string {
-	if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
-		parts := strings.Split(fwd, ",")
-		return strings.TrimSpace(parts[0])
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("TRUST_PROXY_HEADERS")), "true") {
+		if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
+			parts := strings.Split(fwd, ",")
+			return strings.TrimSpace(parts[0])
+		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -169,26 +171,85 @@ func (s *Server) parseJWT(tokenStr string) (*UserClaims, error) {
 	return claims, nil
 }
 
+func (s *Server) authenticateUserRequest(r *http.Request) (*UserClaims, int, string) {
+	tokenStr := ""
+	if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
+		tokenStr = strings.TrimPrefix(auth, "Bearer ")
+	} else if q := r.URL.Query().Get("token"); q != "" {
+		tokenStr = q
+	}
+	if tokenStr == "" {
+		return nil, http.StatusUnauthorized, "missing bearer token"
+	}
+	claims, err := s.parseJWT(tokenStr)
+	if err != nil {
+		return nil, http.StatusUnauthorized, "invalid or expired token"
+	}
+	if dbUser, uErr := s.repo.GetUserByID(r.Context(), claims.UserID); uErr != nil {
+		return nil, http.StatusUnauthorized, "user session revoked"
+	} else if dbUser != nil {
+		if claims.WorkspaceID == dbUser.WorkspaceID {
+			claims.Role = dbUser.Role
+			claims.RoleID = dbUser.RoleID
+		} else if dbUser.Role != "super_admin" {
+			return nil, http.StatusForbidden, "workspace role mismatch"
+		}
+	}
+	return claims, http.StatusOK, ""
+}
+
 func (s *Server) requireUser(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		tokenStr := ""
-		if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
-			tokenStr = strings.TrimPrefix(auth, "Bearer ")
-		} else if q := r.URL.Query().Get("token"); q != "" {
-			tokenStr = q
-		}
-		if tokenStr == "" {
-			writeError(w, http.StatusUnauthorized, "missing bearer token")
-			return
-		}
-		claims, err := s.parseJWT(tokenStr)
-		if err != nil {
-			writeError(w, http.StatusUnauthorized, "invalid or expired token")
+		claims, code, msg := s.authenticateUserRequest(r)
+		if claims == nil {
+			writeError(w, code, msg)
 			return
 		}
 		ctx := context.WithValue(r.Context(), ctxUserClaims, claims)
 		next(w, r.WithContext(ctx))
 	}
+}
+
+func (s *Server) authenticateUserSubresource(w http.ResponseWriter, r *http.Request, scope, targetID, cookiePath string) (string, bool) {
+	if claims, _, _ := s.authenticateUserRequest(r); claims != nil {
+		http.SetCookie(w, &http.Cookie{
+			Name:     "ws_subres_u_" + targetID,
+			Value:    s.signScopedCookieToken(scope+":"+targetID, claims.WorkspaceID, 15*time.Minute),
+			Path:     cookiePath,
+			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+			MaxAge:   900,
+		})
+		return claims.WorkspaceID, true
+	}
+	if c, err := r.Cookie("ws_subres_u_" + targetID); err == nil {
+		if wsID, ok := s.verifyScopedCookieToken(c.Value, scope+":"+targetID, ""); ok {
+			return wsID, true
+		}
+	}
+	writeError(w, http.StatusUnauthorized, "missing bearer token")
+	return "", false
+}
+
+func (s *Server) authenticateDeviceSubresource(w http.ResponseWriter, r *http.Request, scope, targetID, cookiePath string) (string, bool) {
+	if dev, _, _, _ := s.authenticateDevice(r, false); dev != nil {
+		http.SetCookie(w, &http.Cookie{
+			Name:     "ws_subres_d_" + targetID,
+			Value:    s.signScopedCookieToken(scope+":"+targetID, dev.WorkspaceID, 15*time.Minute),
+			Path:     cookiePath,
+			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+			MaxAge:   900,
+		})
+		return dev.WorkspaceID, true
+	}
+	if c, err := r.Cookie("ws_subres_d_" + targetID); err == nil {
+		if wsID, ok := s.verifyScopedCookieToken(c.Value, scope+":"+targetID, ""); ok {
+			return wsID, true
+		}
+	}
+	writeError(w, http.StatusUnauthorized, "device authentication required")
+	return "", false
 }
 
 func (s *Server) resolveUserRoleID(ctx context.Context, claims *UserClaims) string {
@@ -275,67 +336,67 @@ func (s *Server) requirePermission(perm string, next http.HandlerFunc) http.Hand
 	})
 }
 
+func (s *Server) authenticateDevice(r *http.Request, allowPending bool) (*db.Device, []byte, int, string) {
+	devID := strings.TrimSpace(r.Header.Get("X-Device-ID"))
+	if devID == "" {
+		devID = strings.TrimSpace(r.URL.Query().Get("device_id"))
+	}
+	tsRaw := strings.TrimSpace(r.Header.Get("X-Device-Timestamp"))
+	if tsRaw == "" {
+		tsRaw = strings.TrimSpace(r.URL.Query().Get("ts"))
+	}
+	sigB64 := strings.TrimSpace(r.Header.Get("X-Device-Signature"))
+	if sigB64 == "" {
+		sigB64 = strings.TrimSpace(r.URL.Query().Get("sig"))
+	}
+
+	if devID == "" || tsRaw == "" || sigB64 == "" {
+		return nil, nil, http.StatusUnauthorized, "missing device authentication headers"
+	}
+	ts, err := wscrypto.ParseTimestampHeader(tsRaw)
+	if err != nil {
+		return nil, nil, http.StatusUnauthorized, "invalid device timestamp"
+	}
+
+	dev, err := s.repo.GetDevice(r.Context(), devID)
+	if err != nil {
+		return nil, nil, http.StatusUnauthorized, "unknown device"
+	}
+	if dev.PairingStatus == "revoked" {
+		return nil, nil, http.StatusForbidden, "device revoked"
+	}
+	if !allowPending && dev.PairingStatus != "approved" {
+		return nil, nil, http.StatusForbidden, "device not approved"
+	}
+
+	pubBytes, err := wscrypto.DecodeBase64(dev.PubEd25519)
+	if err != nil || len(pubBytes) != ed25519.PublicKeySize {
+		return nil, nil, http.StatusUnauthorized, "invalid device key"
+	}
+
+	var body []byte
+	if r.Body != nil {
+		body, err = io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		if err != nil {
+			return nil, nil, http.StatusBadRequest, "failed to read request body"
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+	}
+
+	if err := wscrypto.VerifyDeviceRequest(ed25519.PublicKey(pubBytes), r.Method, r.URL.Path, ts, body, sigB64, 5*time.Minute); err != nil {
+		return nil, nil, http.StatusUnauthorized, err.Error()
+	}
+	return dev, body, http.StatusOK, ""
+}
+
 // requireDevice authenticates paired or pending devices using Ed25519 request signatures.
 func (s *Server) requireDevice(allowPending bool, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		devID := strings.TrimSpace(r.Header.Get("X-Device-ID"))
-		if devID == "" {
-			devID = strings.TrimSpace(r.URL.Query().Get("device_id"))
-		}
-		tsRaw := strings.TrimSpace(r.Header.Get("X-Device-Timestamp"))
-		if tsRaw == "" {
-			tsRaw = strings.TrimSpace(r.URL.Query().Get("ts"))
-		}
-		sigB64 := strings.TrimSpace(r.Header.Get("X-Device-Signature"))
-		if sigB64 == "" {
-			sigB64 = strings.TrimSpace(r.URL.Query().Get("sig"))
-		}
-
-		if devID == "" || tsRaw == "" || sigB64 == "" {
-			writeError(w, http.StatusUnauthorized, "missing device authentication headers")
+		dev, body, code, errMsg := s.authenticateDevice(r, allowPending)
+		if dev == nil {
+			writeError(w, code, errMsg)
 			return
 		}
-		ts, err := wscrypto.ParseTimestampHeader(tsRaw)
-		if err != nil {
-			writeError(w, http.StatusUnauthorized, "invalid device timestamp")
-			return
-		}
-
-		dev, err := s.repo.GetDevice(r.Context(), devID)
-		if err != nil {
-			writeError(w, http.StatusUnauthorized, "unknown device")
-			return
-		}
-		if dev.PairingStatus == "revoked" {
-			writeError(w, http.StatusForbidden, "device revoked")
-			return
-		}
-		if !allowPending && dev.PairingStatus != "approved" {
-			writeError(w, http.StatusForbidden, "device not approved")
-			return
-		}
-
-		pubBytes, err := wscrypto.DecodeBase64(dev.PubEd25519)
-		if err != nil || len(pubBytes) != ed25519.PublicKeySize {
-			writeError(w, http.StatusUnauthorized, "invalid device key")
-			return
-		}
-
-		var body []byte
-		if r.Body != nil {
-			body, err = io.ReadAll(io.LimitReader(r.Body, 1<<20))
-			if err != nil {
-				writeError(w, http.StatusBadRequest, "failed to read request body")
-				return
-			}
-			r.Body = io.NopCloser(bytes.NewReader(body))
-		}
-
-		if err := wscrypto.VerifyDeviceRequest(ed25519.PublicKey(pubBytes), r.Method, r.URL.Path, ts, body, sigB64, 5*time.Minute); err != nil {
-			writeError(w, http.StatusUnauthorized, err.Error())
-			return
-		}
-
 		ctx := context.WithValue(r.Context(), ctxDevice, dev)
 		ctx = context.WithValue(ctx, ctxRawBody, body)
 		next(w, r.WithContext(ctx))

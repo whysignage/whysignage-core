@@ -21,6 +21,35 @@ type LDAPConfig struct {
 	EmailDomain    string `json:"email_domain,omitempty"`
 }
 
+// escapeLDAPDNValue escapes RFC 4514 special characters to prevent LDAP DN injection.
+func escapeLDAPDNValue(v string) string {
+	var b strings.Builder
+	for i, r := range v {
+		switch r {
+		case '\\', ',', '+', '"', '<', '>', ';', '=':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case '#':
+			if i == 0 {
+				b.WriteString(`\#`)
+			} else {
+				b.WriteRune(r)
+			}
+		case ' ':
+			if i == 0 || i == len(v)-1 {
+				b.WriteString(`\ `)
+			} else {
+				b.WriteByte(' ')
+			}
+		case 0:
+			continue
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
 // AuthenticateLDAP performs an LDAPv3 Simple Bind over TCP or TLS using pure-Go ASN.1 BER encoding.
 func AuthenticateLDAP(ctx context.Context, cfg LDAPConfig, username, password string) (SSOIdentity, error) {
 	username = strings.TrimSpace(username)
@@ -28,11 +57,16 @@ func AuthenticateLDAP(ctx context.Context, cfg LDAPConfig, username, password st
 		return SSOIdentity{}, errors.New("ldap address, username, and password are required")
 	}
 
-	bindDN := username
+	safeUser := escapeLDAPDNValue(username)
+	bindDN := safeUser
 	if cfg.UserDNTemplate != "" {
-		bindDN = fmt.Sprintf(cfg.UserDNTemplate, username)
+		if strings.Contains(cfg.UserDNTemplate, "%s@") {
+			bindDN = fmt.Sprintf(cfg.UserDNTemplate, strings.ReplaceAll(username, "\x00", ""))
+		} else {
+			bindDN = fmt.Sprintf(cfg.UserDNTemplate, safeUser)
+		}
 	} else if cfg.BaseDN != "" && !strings.Contains(username, "=") && !strings.Contains(username, "@") {
-		bindDN = fmt.Sprintf("uid=%s,%s", username, cfg.BaseDN)
+		bindDN = fmt.Sprintf("uid=%s,%s", safeUser, cfg.BaseDN)
 	}
 
 	var dialer net.Dialer
@@ -115,16 +149,33 @@ func encodeBERBindRequest(msgID int, bindDN, password string) []byte {
 }
 
 func readBERBindResponse(r io.Reader) (int, string, error) {
-	buf := make([]byte, 512)
-	n, err := r.Read(buf)
-	if err != nil && err != io.EOF {
-		return -1, "", err
-	}
-	if n < 7 {
+	hdr := make([]byte, 2)
+	if _, err := io.ReadFull(r, hdr); err != nil {
 		return -1, "", errors.New("truncated LDAP BindResponse")
 	}
-	data := buf[:n]
-	// Find BindResponse APPLICATION 1 tag (0x61) and its ENUMERATED resultCode (0x0A 0x01 <code>)
+	var payloadLen int
+	if hdr[1]&0x80 == 0 {
+		payloadLen = int(hdr[1])
+	} else {
+		lenOctets := int(hdr[1] & 0x7f)
+		if lenOctets == 0 || lenOctets > 3 {
+			return -1, "", errors.New("invalid BER length in LDAP BindResponse")
+		}
+		lb := make([]byte, lenOctets)
+		if _, err := io.ReadFull(r, lb); err != nil {
+			return -1, "", errors.New("truncated LDAP BindResponse length")
+		}
+		for _, b := range lb {
+			payloadLen = (payloadLen << 8) | int(b)
+		}
+	}
+	if payloadLen < 5 || payloadLen > 64<<10 {
+		return -1, "", errors.New("invalid LDAP BindResponse frame size")
+	}
+	data := make([]byte, payloadLen)
+	if _, err := io.ReadFull(r, data); err != nil {
+		return -1, "", errors.New("truncated LDAP BindResponse body")
+	}
 	idx := bytes.IndexByte(data, 0x61)
 	if idx < 0 || idx+4 >= len(data) {
 		return -1, "", errors.New("missing LDAP BindResponse")

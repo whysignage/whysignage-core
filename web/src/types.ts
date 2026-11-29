@@ -423,6 +423,10 @@ export interface DisplayOutput {
   mode?: 'independent' | 'extended_videowall';
   bezel_config?: BezelConfig;
   enabled: boolean;
+  connected?: boolean;
+  detected_resolution?: string;
+  refresh_hz?: number;
+  last_seen_at?: string;
   created_at: string;
   updated_at: string;
 }
@@ -1000,11 +1004,15 @@ export interface DOOHReportCampaignRow {
   total_played_ms: number;
   devices_reached: number;
   avg_duration_sec: number;
+  pacing_pct?: number;
+  estimated_revenue?: number;
+  effective_cpm?: number;
 }
 
 export interface DOOHReportResponse {
   total_impressions: number;
   total_played_ms: number;
+  total_estimated_revenue?: number;
   campaigns: DOOHReportCampaignRow[];
 }
 

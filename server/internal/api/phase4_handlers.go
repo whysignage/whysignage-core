@@ -55,6 +55,7 @@ func (s *Server) registerPhase4Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/enterprise/sso/providers", s.requirePermission(rbac.PermWorkspaceManage, s.handleCreateSSOProvider))
 	mux.HandleFunc("DELETE /api/v1/enterprise/sso/providers/{id}", s.requirePermission(rbac.PermWorkspaceManage, s.handleDeleteSSOProvider))
 	mux.HandleFunc("GET /api/v1/auth/sso/oidc/{id}/start", s.handleOIDCStart)
+	mux.HandleFunc("GET /api/v1/auth/sso/oidc/{id}/callback", s.handleOIDCCallback)
 	mux.HandleFunc("POST /api/v1/auth/sso/oidc/{id}/callback", s.handleOIDCCallback)
 	mux.HandleFunc("GET /api/v1/auth/sso/saml/{id}/metadata", s.handleSAMLMetadata)
 	mux.HandleFunc("GET /api/v1/auth/sso/saml/{id}/login", s.handleSAMLLogin)
@@ -465,7 +466,36 @@ func (s *Server) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) jitProvisionSSOUser(w http.ResponseWriter, r *http.Request, workspaceID string, id enterprise.SSOIdentity) {
+func (s *Server) enforceEnterpriseFeature(ctx context.Context, workspaceID, feature string) error {
+	if strings.ToLower(strings.TrimSpace(os.Getenv("WHYSIGNAGE_ENFORCE_LICENSE"))) != "true" {
+		return nil
+	}
+	lic, err := s.repo.GetLatestLicense(ctx, workspaceID)
+	if err != nil || lic == nil || strings.TrimSpace(lic.ClaimsJSON) == "" {
+		return errors.New("enterprise license required for " + feature)
+	}
+	var claims enterprise.LicenseClaims
+	if err := json.Unmarshal([]byte(lic.ClaimsJSON), &claims); err != nil {
+		return errors.New("invalid enterprise license claims")
+	}
+	if claims.ExpiresAtUTC != "" {
+		if exp, pErr := time.Parse(time.RFC3339, claims.ExpiresAtUTC); pErr == nil && time.Now().UTC().After(exp) {
+			return errors.New("enterprise license expired")
+		}
+	}
+	if feature == "device_quota" && claims.MaxDevices > 0 {
+		if devs, lErr := s.repo.ListDevices(ctx, workspaceID); lErr == nil && len(devs) >= claims.MaxDevices {
+			return errors.New("enterprise license max_devices quota reached")
+		}
+	}
+	return nil
+}
+
+func (s *Server) jitProvisionSSOUser(w http.ResponseWriter, r *http.Request, workspaceID string, id enterprise.SSOIdentity, redirectBrowser bool) {
+	if err := s.enforceEnterpriseFeature(r.Context(), workspaceID, "sso"); err != nil {
+		writeError(w, http.StatusPaymentRequired, err.Error())
+		return
+	}
 	u, err := s.repo.GetUserByEmail(r.Context(), id.Email)
 	if errors.Is(err, db.ErrNotFound) {
 		if q, active := s.checkTenantBillingActive(r.Context(), workspaceID); !active {
@@ -478,16 +508,26 @@ func (s *Server) jitProvisionSSOUser(w http.ResponseWriter, r *http.Request, wor
 			}
 		}
 		pwHash, _ := wscrypto.HashPassword(uuid.NewString())
+		role := "editor"
+		if len(id.Groups) > 0 {
+			switch strings.ToLower(strings.TrimSpace(id.Groups[0])) {
+			case "admin":
+				role = "admin"
+			case "approver":
+				role = "approver"
+			case "tech_operator":
+				role = "tech_operator"
+			case "viewer":
+				role = "viewer"
+			}
+		}
 		u = &db.User{
 			WorkspaceID:  workspaceID,
 			Email:        id.Email,
 			Name:         id.Name,
 			PasswordHash: pwHash,
-			Role:         "editor",
+			Role:         role,
 			Locale:       "it",
-		}
-		if len(id.Groups) > 0 && strings.EqualFold(id.Groups[0], "super_admin") {
-			u.Role = "super_admin"
 		}
 		if err := s.repo.CreateUser(r.Context(), u); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
@@ -495,6 +535,9 @@ func (s *Server) jitProvisionSSOUser(w http.ResponseWriter, r *http.Request, wor
 		}
 	} else if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	} else if u.WorkspaceID != workspaceID {
+		writeError(w, http.StatusForbidden, "SSO cross-tenant account mismatch")
 		return
 	}
 	token, err := s.signJWT(u)
@@ -510,6 +553,10 @@ func (s *Server) jitProvisionSSOUser(w http.ResponseWriter, r *http.Request, wor
 		TargetID:    u.ID,
 		DetailsJSON: `{"email":"` + u.Email + `"}`,
 	})
+	if redirectBrowser {
+		http.Redirect(w, r, "/#sso_token="+url.QueryEscape(token), http.StatusFound)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"token":    token,
 		"user":     u,
@@ -533,8 +580,22 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		State        string `json:"state"`
 		IDToken      string `json:"id_token"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || (req.Code == "" && req.IDToken == "") {
+	isBrowserGET := r.Method == http.MethodGet
+	if isBrowserGET {
+		req.Code = strings.TrimSpace(r.URL.Query().Get("code"))
+		req.State = strings.TrimSpace(r.URL.Query().Get("state"))
+		req.CodeVerifier = strings.TrimSpace(r.URL.Query().Get("code_verifier"))
+		req.IDToken = strings.TrimSpace(r.URL.Query().Get("id_token"))
+	} else if err := json.NewDecoder(r.Body).Decode(&req); err != nil || (req.Code == "" && req.IDToken == "") {
 		writeError(w, http.StatusBadRequest, "code or id_token required")
+		return
+	}
+	if req.Code == "" && req.IDToken == "" {
+		writeError(w, http.StatusBadRequest, "code or id_token required")
+		return
+	}
+	if strings.TrimSpace(req.Code) != "" && strings.TrimSpace(req.State) == "" {
+		writeError(w, http.StatusUnauthorized, "OIDC state parameter required")
 		return
 	}
 	if strings.TrimSpace(req.State) != "" && !s.verifyAndConsumeOIDCState(prov.ID, req.State) {
@@ -544,7 +605,8 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 
 	if req.IDToken != "" {
 		if jwksURL, ok := prov.Config["jwks_url"].(string); ok && strings.TrimSpace(jwksURL) != "" {
-			resp, jErr := http.Get(strings.TrimSpace(jwksURL))
+			jwksClient := &http.Client{Timeout: 10 * time.Second}
+			resp, jErr := jwksClient.Get(strings.TrimSpace(jwksURL))
 			if jErr != nil || resp.StatusCode != http.StatusOK {
 				writeError(w, http.StatusUnauthorized, "failed fetching OIDC JWKS")
 				return
@@ -557,7 +619,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusUnauthorized, vErr.Error())
 				return
 			}
-			s.jitProvisionSSOUser(w, r, prov.WorkspaceID, id)
+			s.jitProvisionSSOUser(w, r, prov.WorkspaceID, id, isBrowserGET)
 			return
 		}
 	}
@@ -567,7 +629,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, err.Error())
 		return
 	}
-	s.jitProvisionSSOUser(w, r, prov.WorkspaceID, id)
+	s.jitProvisionSSOUser(w, r, prov.WorkspaceID, id, isBrowserGET)
 }
 
 func (s *Server) handleSAMLMetadata(w http.ResponseWriter, r *http.Request) {
@@ -706,7 +768,9 @@ func (s *Server) handleSAMLACS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.jitProvisionSSOUser(w, r, prov.WorkspaceID, id)
+	redirectBrowser := strings.Contains(ct, "application/x-www-form-urlencoded") &&
+		strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/html")
+	s.jitProvisionSSOUser(w, r, prov.WorkspaceID, id, redirectBrowser)
 }
 
 func (s *Server) handleLDAPLogin(w http.ResponseWriter, r *http.Request) {
@@ -745,7 +809,7 @@ func (s *Server) handleLDAPLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, err.Error())
 		return
 	}
-	s.jitProvisionSSOUser(w, r, prov.WorkspaceID, id)
+	s.jitProvisionSSOUser(w, r, prov.WorkspaceID, id, false)
 }
 
 func (s *Server) handleIngestEdgeAIEvents(w http.ResponseWriter, r *http.Request) {
@@ -1246,10 +1310,8 @@ func (s *Server) handleDeleteVideowall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if prev != nil {
-		for _, devID := range prev.Assignments {
-			if devID != "" {
-				s.hub.SendToDevice(devID, "manifest_update", map[string]string{"videowall_deleted": id})
-			}
+		for devID := range videowallDeviceSet(*prev) {
+			s.hub.SendToDevice(devID, "manifest_update", map[string]string{"videowall_deleted": id})
 		}
 	}
 	w.WriteHeader(http.StatusNoContent)

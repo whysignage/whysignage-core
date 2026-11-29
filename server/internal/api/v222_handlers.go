@@ -163,34 +163,7 @@ func (s *Server) notifySmartPlaylistDevices(ctx context.Context, workspaceID str
 			}
 		}
 	}
-	if len(tplUsingSmart) == 0 {
-		return
-	}
-	devs, err := s.repo.ListDevices(ctx, workspaceID)
-	if err != nil {
-		return
-	}
-	for _, d := range devs {
-		if d.PairingStatus != "approved" {
-			continue
-		}
-		notify := false
-		if _, ok := tplUsingSmart[d.TemplateID]; ok {
-			notify = true
-		} else if outs, oErr := s.repo.ListDisplayOutputs(ctx, d.ID); oErr == nil {
-			for _, o := range outs {
-				if o.Enabled {
-					if _, ok := tplUsingSmart[o.TemplateID]; ok {
-						notify = true
-						break
-					}
-				}
-			}
-		}
-		if notify {
-			s.hub.SendToDevice(d.ID, "manifest_update", map[string]string{"reason": "smart_playlist_refresh"})
-		}
-	}
+	s.notifyContentDevices(ctx, workspaceID, tplUsingSmart, smartPLs, map[string]string{"reason": "smart_playlist_refresh"})
 }
 
 func (s *Server) handlePreviewTagExpr(w http.ResponseWriter, r *http.Request) {

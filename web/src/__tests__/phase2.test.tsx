@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { FleetMapView } from '../components/FleetMapView';
 import { GovernanceView } from '../components/GovernanceView';
 import { OverridesView } from '../components/OverridesView';
@@ -21,6 +21,10 @@ const LocaleSwitcherHarness = () => {
 };
 
 describe('Phase 2 Web Dashboard Views & i18n RTL', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
   it('switches locale to Arabic and sets RTL direction', () => {
     render(
       <I18nProvider>

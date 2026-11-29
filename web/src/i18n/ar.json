@@ -39,5 +39,16 @@
   "theme.label": "مظهر الواجهة",
   "theme.system": "النظام",
   "theme.light": "فاتح",
-  "theme.dark": "داكن"
+  "theme.dark": "داكن",
+  "nav.group.easy": "التدفق السريع",
+  "nav.group.operations": "العمليات",
+  "nav.group.content": "المحتوى",
+  "nav.group.modules": "الوحدات",
+  "nav.group.system": "النظام",
+  "ws.live": "مباشر",
+  "ws.reconnecting": "إعادة الاتصال...",
+  "media.approval.approved": "معتمد",
+  "media.approval.rejected": "مرفوض",
+  "media.approval.pending": "قيد الانتظار",
+  "shell.interrupt": "إيقاف (Ctrl+C)"
 }

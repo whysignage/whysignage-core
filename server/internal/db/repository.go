@@ -834,6 +834,21 @@ func (r *Repository) UpdateMediaAsset(ctx context.Context, m *MediaAsset) error 
 	return err
 }
 
+// ReplaceMediaAssetBlob updates filename, mime_type, size_bytes, and sha256_hash in place for dynamic snapshot assets.
+func (r *Repository) ReplaceMediaAssetBlob(ctx context.Context, id, filename, mimeType, sha256Hash string, sizeBytes int64) error {
+	res, err := r.db.Exec(ctx, `
+		UPDATE media_assets SET filename = ?, mime_type = ?, sha256_hash = ?, size_bytes = ? WHERE id = ?`,
+		filename, mimeType, sha256Hash, sizeBytes, id,
+	)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (r *Repository) ListMediaAssets(ctx context.Context, workspaceID string) ([]MediaAsset, error) {
 	return r.ListMediaAssetsWithOptions(ctx, workspaceID, false)
 }
@@ -859,6 +874,23 @@ func (r *Repository) CountMediaAssetsBySHA256(ctx context.Context, sha256Hash st
 	var n int
 	norm := strings.ToLower(strings.TrimSpace(sha256Hash))
 	err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM media_assets WHERE LOWER(sha256_hash) = ? AND COALESCE(archived_at, '') = ''`, norm).Scan(&n)
+	return n, err
+}
+
+// CountMediaReferencesBySHA256 counts non-archived media assets referencing sha256Hash either as primary asset or within transcoded variants.
+func (r *Repository) CountMediaReferencesBySHA256(ctx context.Context, sha256Hash string) (int, error) {
+	norm := strings.ToLower(strings.TrimSpace(sha256Hash))
+	if norm == "" {
+		return 0, nil
+	}
+	var n int
+	pattern := `%"` + norm + `"%`
+	err := r.db.QueryRow(ctx, `
+		SELECT COUNT(*) FROM media_assets
+		WHERE COALESCE(archived_at, '') = ''
+		  AND (LOWER(sha256_hash) = ? OR LOWER(COALESCE(variants_json, '')) LIKE ?)`,
+		norm, pattern,
+	).Scan(&n)
 	return n, err
 }
 

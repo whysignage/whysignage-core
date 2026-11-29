@@ -5,15 +5,22 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/csv"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,6 +41,7 @@ func (s *Server) registerV223Routes(mux *http.ServeMux) {
 
 	// 1.3 Remote Shell, Live Logs & Support Bundle
 	mux.HandleFunc("POST /api/v1/devices/{id}/shell", s.requirePermission(rbac.PermDevicesShell, s.handleDeviceShell))
+	mux.HandleFunc("POST /api/v1/devices/{id}/shell/interrupt", s.requirePermission(rbac.PermDevicesShell, s.handleDeviceShellInterrupt))
 	mux.HandleFunc("GET /api/v1/devices/{id}/logs", s.requirePermission(rbac.PermDevicesShell, s.handleDeviceLogs))
 	mux.HandleFunc("GET /api/v1/devices/{id}/support-bundle", s.requirePermission(rbac.PermDevicesShell, s.handleDeviceSupportBundle))
 
@@ -46,10 +54,10 @@ func (s *Server) registerV223Routes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/v1/auth-web-sources/{id}", s.requirePermission(rbac.PermTemplatesWrite, s.handleUpdateAuthWebSource))
 	mux.HandleFunc("DELETE /api/v1/auth-web-sources/{id}", s.requirePermission(rbac.PermTemplatesWrite, s.handleDeleteAuthWebSource))
 	mux.HandleFunc("POST /api/v1/auth-web-sources/{id}/sync", s.requirePermission(rbac.PermTemplatesWrite, s.handleSyncAuthWebSource))
-	mux.HandleFunc("GET /api/v1/device/auth-proxy/{id}", s.requireDevice(false, s.handleDeviceAuthProxy))
-	mux.HandleFunc("POST /api/v1/device/auth-proxy/{id}", s.requireDevice(false, s.handleDeviceAuthProxy))
-	mux.HandleFunc("GET /api/v1/device/auth-proxy/{id}/{rest...}", s.requireDevice(false, s.handleDeviceAuthProxy))
-	mux.HandleFunc("POST /api/v1/device/auth-proxy/{id}/{rest...}", s.requireDevice(false, s.handleDeviceAuthProxy))
+	for _, m := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
+		mux.HandleFunc(m+" /api/v1/device/auth-proxy/{id}", s.handleDeviceAuthProxy)
+		mux.HandleFunc(m+" /api/v1/device/auth-proxy/{id}/{rest...}", s.handleDeviceAuthProxy)
+	}
 
 	// 3.1 & 3.2 DOOH Share-of-Voice & Programmatic Backfill (VAST / OpenRTB)
 	mux.HandleFunc("GET /api/v1/dooh/campaigns", s.requirePermission(rbac.PermPlaylistsRead, s.handleListDOOHCampaigns))
@@ -194,9 +202,9 @@ func (s *Server) handleTriggerTranscode(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	switch profile {
-	case "1080p_h264", "4k_h265", "office_pdf":
+	case "1080p_h264", "4k_h265", "office_pdf", "office_images":
 	default:
-		writeError(w, http.StatusBadRequest, "unsupported target_profile (expected 1080p_h264, 4k_h265, or office_pdf)")
+		writeError(w, http.StatusBadRequest, "unsupported target_profile (expected 1080p_h264, 4k_h265, office_pdf, or office_images)")
 		return
 	}
 
@@ -278,6 +286,43 @@ func (s *Server) handleDeviceShell(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleDeviceShellInterrupt(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	devID := r.PathValue("id")
+	dev, ok := s.authorizeDeviceScope(r, claims, devID)
+	if !ok {
+		writeError(w, http.StatusForbidden, "device not found or forbidden")
+		return
+	}
+	if dev.PairingStatus != "approved" {
+		writeError(w, http.StatusConflict, "device not approved")
+		return
+	}
+	var req struct {
+		SessionID string `json:"session_id"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req)
+	}
+	sent := s.hub.SendToDevice(dev.ID, "shell_interrupt", map[string]string{
+		"session_id": strings.TrimSpace(req.SessionID),
+	})
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: claims.WorkspaceID,
+		ActorID:     claims.UserID,
+		Action:      "REMOTE_SHELL_INTERRUPT",
+		TargetType:  "device",
+		TargetID:    dev.ID,
+		Severity:    "warning",
+		DetailsJSON: fmt.Sprintf(`{"session_id":%q,"delivered":%t}`, req.SessionID, sent),
+	})
+	if !sent {
+		writeError(w, http.StatusConflict, "device WebSocket tunnel offline")
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"status": "interrupt_sent", "session_id": req.SessionID})
 }
 
 func (s *Server) handleDeviceLogs(w http.ResponseWriter, r *http.Request) {
@@ -671,9 +716,55 @@ func (s *Server) handleSyncAuthWebSource(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, asset)
 }
 
+func (s *Server) signScopedCookieToken(scope, subjectID string, ttl time.Duration) string {
+	exp := time.Now().UTC().Add(ttl).Unix()
+	payload := scope + "|" + subjectID + "|" + strconv.FormatInt(exp, 10)
+	mac := hmac.New(sha256.New, s.jwtSecret)
+	_, _ = mac.Write([]byte("ws-subresource-cookie-v1:" + payload))
+	return payload + "." + hex.EncodeToString(mac.Sum(nil))
+}
+
+func (s *Server) verifyScopedCookieToken(tok, expectedScope, expectedSubject string) (string, bool) {
+	parts := strings.Split(strings.TrimSpace(tok), ".")
+	if len(parts) != 2 {
+		return "", false
+	}
+	fields := strings.Split(parts[0], "|")
+	if len(fields) != 3 || fields[0] != expectedScope || (expectedSubject != "" && fields[1] != expectedSubject) {
+		return "", false
+	}
+	expUnix, err := strconv.ParseInt(fields[2], 10, 64)
+	if err != nil || time.Now().UTC().Unix() > expUnix {
+		return "", false
+	}
+	mac := hmac.New(sha256.New, s.jwtSecret)
+	_, _ = mac.Write([]byte("ws-subresource-cookie-v1:" + parts[0]))
+	expectedSig := hex.EncodeToString(mac.Sum(nil))
+	if !hmac.Equal([]byte(strings.ToLower(parts[1])), []byte(strings.ToLower(expectedSig))) {
+		return "", false
+	}
+	return fields[1], true
+}
+
 func (s *Server) handleDeviceAuthProxy(w http.ResponseWriter, r *http.Request) {
-	dev := r.Context().Value(ctxDevice).(*db.Device)
 	id := r.PathValue("id")
+	cookieName := "ws_authproxy_" + id
+	var dev *db.Device
+	issuedByDeviceAuth := false
+	if d, _, _, _ := s.authenticateDevice(r, false); d != nil {
+		dev = d
+		issuedByDeviceAuth = true
+	} else if c, cErr := r.Cookie(cookieName); cErr == nil {
+		if devID, ok := s.verifyScopedCookieToken(c.Value, "authproxy:"+id, ""); ok {
+			if loaded, dErr := s.repo.GetDevice(r.Context(), devID); dErr == nil && loaded.PairingStatus == "approved" {
+				dev = loaded
+			}
+		}
+	}
+	if dev == nil {
+		writeError(w, http.StatusUnauthorized, "device authentication required")
+		return
+	}
 	src, err := s.repo.GetAuthWebSource(r.Context(), id)
 	if err != nil || src.WorkspaceID != dev.WorkspaceID {
 		writeError(w, http.StatusNotFound, "auth web source not found")
@@ -699,6 +790,8 @@ func (s *Server) handleDeviceAuthProxy(w http.ResponseWriter, r *http.Request) {
 			creds.Token = strings.TrimSpace(plain)
 		}
 	}
+	vaultCookie := workers.BuildCookieVaultHeader(s.jwtSecret, src)
+	proxyPrefix := "/api/v1/device/auth-proxy/" + id
 	rest := strings.TrimPrefix(r.PathValue("rest"), "/")
 	proxy := httputil.NewSingleHostReverseProxy(targetURL)
 	origDirector := proxy.Director
@@ -707,6 +800,22 @@ func (s *Server) handleDeviceAuthProxy(w http.ResponseWriter, r *http.Request) {
 		req.Host = targetURL.Host
 		req.Header.Del("Authorization")
 		req.Header.Del("X-Device-Token")
+		for k := range req.Header {
+			if strings.HasPrefix(strings.ToLower(k), "x-whysignage-") {
+				req.Header.Del(k)
+			}
+		}
+		// Strip our own signed auth-proxy cookie before passing any client cookies upstream.
+		var filteredCookies []string
+		for _, ck := range req.Cookies() {
+			if ck.Name != cookieName && !strings.HasPrefix(ck.Name, "ws_subres_") {
+				filteredCookies = append(filteredCookies, ck.Name+"="+ck.Value)
+			}
+		}
+		req.Header.Del("Cookie")
+		if len(filteredCookies) > 0 {
+			req.Header.Set("Cookie", strings.Join(filteredCookies, "; "))
+		}
 		if rest != "" {
 			basePath := strings.TrimRight(targetURL.Path, "/")
 			req.URL.Path = basePath + "/" + rest
@@ -724,6 +833,14 @@ func (s *Server) handleDeviceAuthProxy(w http.ResponseWriter, r *http.Request) {
 			req.URL.RawQuery = targetURL.RawQuery
 		}
 		workers.ApplyAuthWebCredentials(req, src.AuthType, creds)
+		if vaultCookie != "" {
+			existingC := req.Header.Get("Cookie")
+			if existingC != "" {
+				req.Header.Set("Cookie", existingC+"; "+vaultCookie)
+			} else {
+				req.Header.Set("Cookie", vaultCookie)
+			}
+		}
 	}
 	proxy.ModifyResponse = func(resp *http.Response) error {
 		resp.Header.Del("X-Frame-Options")
@@ -741,13 +858,64 @@ func (s *Server) handleDeviceAuthProxy(w http.ResponseWriter, r *http.Request) {
 				resp.Header.Del("Content-Security-Policy")
 			}
 		}
+		if loc := strings.TrimSpace(resp.Header.Get("Location")); loc != "" {
+			if parsedLoc, lErr := url.Parse(loc); lErr == nil {
+				if !parsedLoc.IsAbs() {
+					cleanLoc := "/" + strings.TrimLeft(parsedLoc.Path, "/")
+					if parsedLoc.RawQuery != "" {
+						cleanLoc += "?" + parsedLoc.RawQuery
+					}
+					resp.Header.Set("Location", proxyPrefix+cleanLoc)
+				} else if strings.EqualFold(parsedLoc.Host, targetURL.Host) {
+					rel := "/" + strings.TrimLeft(parsedLoc.Path, "/")
+					if parsedLoc.RawQuery != "" {
+						rel += "?" + parsedLoc.RawQuery
+					}
+					resp.Header.Set("Location", proxyPrefix+rel)
+				}
+			}
+		}
+		if setCookies := resp.Header.Values("Set-Cookie"); len(setCookies) > 0 {
+			resp.Header.Del("Set-Cookie")
+			for _, sc := range setCookies {
+				resp.Header.Add("Set-Cookie", rewriteUpstreamSetCookie(sc, proxyPrefix+"/"))
+			}
+		}
 		return nil
 	}
 	proxy.ErrorHandler = func(rw http.ResponseWriter, _ *http.Request, pErr error) {
 		writeError(rw, http.StatusBadGateway, pErr.Error())
 	}
+	if issuedByDeviceAuth {
+		http.SetCookie(w, &http.Cookie{
+			Name:     cookieName,
+			Value:    s.signScopedCookieToken("authproxy:"+id, dev.ID, 15*time.Minute),
+			Path:     proxyPrefix,
+			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+			MaxAge:   900,
+		})
+	}
 	w.Header().Del("X-Frame-Options")
 	proxy.ServeHTTP(w, r)
+}
+
+func rewriteUpstreamSetCookie(raw, newPath string) string {
+	parts := strings.Split(raw, ";")
+	out := make([]string, 0, len(parts)+1)
+	if len(parts) > 0 {
+		out = append(out, strings.TrimSpace(parts[0]))
+	}
+	for _, attr := range parts[1:] {
+		trimmed := strings.TrimSpace(attr)
+		low := strings.ToLower(trimmed)
+		if strings.HasPrefix(low, "domain=") || strings.HasPrefix(low, "path=") {
+			continue
+		}
+		out = append(out, trimmed)
+	}
+	out = append(out, "Path="+newPath)
+	return strings.Join(out, "; ")
 }
 
 // --- 3.1 & 3.2 DOOH Share-of-Voice & Programmatic Backfill ---
@@ -950,9 +1118,8 @@ func (s *Server) handleCompileDOOHLoop(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if report.UnfilledBackfillSlots > 0 && len(programmaticAssets) > 0 {
-		slotsToFill := report.UnfilledBackfillSlots
-		for i := 0; i < slotsToFill; i++ {
-			pa := programmaticAssets[i%len(programmaticAssets)]
+		backfillPool := make([]protocol.PlaylistItemSpec, 0, len(programmaticAssets))
+		for _, pa := range programmaticAssets {
 			dur := pa.DurationMs
 			if dur <= 0 {
 				dur = req.DefaultDurationMs
@@ -960,14 +1127,13 @@ func (s *Server) handleCompileDOOHLoop(w http.ResponseWriter, r *http.Request) {
 			if dur <= 0 {
 				dur = 10000
 			}
-			compiledItems = append(compiledItems, protocol.PlaylistItemSpec{
-				ID:         fmt.Sprintf("backfill-%s-%d", pa.ID, len(compiledItems)),
+			backfillPool = append(backfillPool, protocol.PlaylistItemSpec{
 				MediaID:    pa.ID,
 				Type:       "image",
 				DurationMs: dur,
-				Order:      len(compiledItems),
 			})
 		}
+		compiledItems = dooh.InterleaveBackfillSlots(compiledItems, report.UnfilledBackfillSlots, backfillPool)
 		report.UnfilledBackfillSlots = 0
 	}
 	for i := range compiledItems {
@@ -995,8 +1161,8 @@ func (s *Server) handleCompileDOOHLoop(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		savedPlaylistID = pl.ID
+		affected := make(map[string]struct{})
 		if tpls, err := s.repo.ListTemplates(r.Context(), claims.WorkspaceID); err == nil {
-			affected := make(map[string]struct{})
 			for _, tpl := range tpls {
 				for _, z := range tpl.Zones {
 					if z.PlaylistID == pl.ID {
@@ -1005,8 +1171,8 @@ func (s *Server) handleCompileDOOHLoop(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			}
-			s.notifyTemplateDevices(r.Context(), claims.WorkspaceID, affected, map[string]string{"playlist_id": pl.ID})
 		}
+		s.notifyContentDevices(r.Context(), claims.WorkspaceID, affected, map[string]struct{}{pl.ID: {}}, map[string]string{"playlist_id": pl.ID})
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -1018,14 +1184,32 @@ func (s *Server) handleCompileDOOHLoop(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDOOHReports(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
-	fromUTC := strings.TrimSpace(r.URL.Query().Get("from_utc"))
-	toUTC := strings.TrimSpace(r.URL.Query().Get("to_utc"))
-	format := strings.TrimSpace(r.URL.Query().Get("format"))
+	q := r.URL.Query()
+	fromUTC := strings.TrimSpace(q.Get("from_utc"))
+	if fromUTC == "" {
+		fromUTC = strings.TrimSpace(q.Get("from"))
+	}
+	toUTC := strings.TrimSpace(q.Get("to_utc"))
+	if toUTC == "" {
+		toUTC = strings.TrimSpace(q.Get("to"))
+	}
+	campaignFilter := strings.TrimSpace(q.Get("campaign_id"))
+	deviceTagFilter := strings.TrimSpace(q.Get("device_tag"))
+	format := strings.TrimSpace(q.Get("format"))
 
 	camps, err := s.repo.ListCampaignsSoV(r.Context(), claims.WorkspaceID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if campaignFilter != "" {
+		filtered := make([]db.CampaignSoV, 0, 1)
+		for _, c := range camps {
+			if c.ID == campaignFilter {
+				filtered = append(filtered, c)
+			}
+		}
+		camps = filtered
 	}
 	pops, err := s.repo.ListProofOfPlayFiltered(r.Context(), claims.WorkspaceID, "", "", fromUTC, toUTC, 50000)
 	if err != nil {
@@ -1033,23 +1217,57 @@ func (s *Server) handleDOOHReports(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	type campRow struct {
-		CampaignID     string  `json:"campaign_id"`
-		CampaignName   string  `json:"campaign_name"`
-		AdvertiserID   string  `json:"advertiser_id"`
-		AdvertiserName string  `json:"advertiser_name,omitempty"`
-		Category       string  `json:"category,omitempty"`
-		SharePercent   int     `json:"share_percent"`
-		Impressions    int     `json:"impressions"`
-		TotalPlayedMs  int64   `json:"total_played_ms"`
-		DevicesReached int     `json:"devices_reached"`
-		AvgDurationSec float64 `json:"avg_duration_sec"`
+	var allowedDevs map[string]struct{}
+	if deviceTagFilter != "" {
+		allowedDevs = make(map[string]struct{})
+		if devs, dErr := s.repo.ListDevices(r.Context(), claims.WorkspaceID); dErr == nil {
+			for _, d := range devs {
+				for _, dt := range d.Tags {
+					if strings.EqualFold(strings.TrimSpace(dt), deviceTagFilter) {
+						allowedDevs[d.ID] = struct{}{}
+						break
+					}
+				}
+			}
+		}
 	}
 
+	effectiveCPM := 5.0
+	if sources, bErr := s.repo.ListDOOHBackfillSources(r.Context(), claims.WorkspaceID); bErr == nil {
+		var sumCPM float64
+		var cntCPM int
+		for _, src := range sources {
+			if src.MinCPM > 0 {
+				sumCPM += src.MinCPM
+				cntCPM++
+			}
+		}
+		if cntCPM > 0 {
+			effectiveCPM = sumCPM / float64(cntCPM)
+		}
+	}
+
+	type campRow struct {
+		CampaignID       string  `json:"campaign_id"`
+		CampaignName     string  `json:"campaign_name"`
+		AdvertiserID     string  `json:"advertiser_id"`
+		AdvertiserName   string  `json:"advertiser_name,omitempty"`
+		Category         string  `json:"category,omitempty"`
+		SharePercent     int     `json:"share_percent"`
+		Impressions      int     `json:"impressions"`
+		TotalPlayedMs    int64   `json:"total_played_ms"`
+		DevicesReached   int     `json:"devices_reached"`
+		AvgDurationSec   float64 `json:"avg_duration_sec"`
+		PacingPct        float64 `json:"pacing_pct"`
+		EstimatedRevenue float64 `json:"estimated_revenue"`
+	}
+
+	campIdxByID := make(map[string]int, len(camps))
 	mediaToCamps := make(map[string][]int)
 	rows := make([]campRow, len(camps))
 	devSets := make([]map[string]struct{}, len(camps))
 	for i, c := range camps {
+		campIdxByID[c.ID] = i
 		rows[i] = campRow{
 			CampaignID:     c.ID,
 			CampaignName:   c.Name,
@@ -1066,33 +1284,48 @@ func (s *Server) handleDOOHReports(w http.ResponseWriter, r *http.Request) {
 
 	totalImps := 0
 	var totalMs int64
+	var totalRevenue float64
 	matchedPops := make([]protocol.ProofOfPlayRecord, 0)
 	for _, p := range pops {
-		idxs, ok := mediaToCamps[p.MediaID]
-		if !ok {
+		if allowedDevs != nil {
+			if _, ok := allowedDevs[p.DeviceID]; !ok {
+				continue
+			}
+		}
+		targetIdx := -1
+		if idxs, ok := mediaToCamps[p.MediaID]; ok && len(idxs) > 0 {
+			targetIdx = idxs[0]
+		}
+		if targetIdx < 0 {
 			continue
 		}
 		matchedPops = append(matchedPops, p)
-		for _, idx := range idxs {
-			rows[idx].Impressions++
-			rows[idx].TotalPlayedMs += p.PlayedMs
-			devSets[idx][p.DeviceID] = struct{}{}
-			totalImps++
-			totalMs += p.PlayedMs
-		}
+		rows[targetIdx].Impressions++
+		rows[targetIdx].TotalPlayedMs += p.PlayedMs
+		devSets[targetIdx][p.DeviceID] = struct{}{}
+		totalImps++
+		totalMs += p.PlayedMs
 	}
 	for i := range rows {
 		rows[i].DevicesReached = len(devSets[i])
 		if rows[i].Impressions > 0 {
 			rows[i].AvgDurationSec = float64(rows[i].TotalPlayedMs) / float64(rows[i].Impressions) / 1000.0
 		}
+		if totalImps > 0 && rows[i].SharePercent > 0 {
+			expectedShareImps := float64(totalImps) * float64(rows[i].SharePercent) / 100.0
+			if expectedShareImps > 0 {
+				rows[i].PacingPct = float64(int((float64(rows[i].Impressions)*100.0/expectedShareImps)*10)) / 10.0
+			}
+		}
+		rows[i].EstimatedRevenue = float64(int((float64(rows[i].Impressions)/1000.0*effectiveCPM)*100)) / 100.0
+		totalRevenue += rows[i].EstimatedRevenue
 	}
 
 	if strings.EqualFold(format, "csv") {
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 		w.Header().Set("Content-Disposition", `attachment; filename="dooh-sov-report.csv"`)
 		cw := csv.NewWriter(w)
-		_ = cw.Write([]string{"campaign_id", "campaign_name", "advertiser_id", "advertiser_name", "category", "share_percent", "impressions", "total_played_ms", "devices_reached", "avg_duration_sec"})
+		_ = cw.Write([]string{"campaign_id", "campaign_name", "advertiser_id", "advertiser_name", "category", "share_percent", "impressions", "total_played_ms", "devices_reached", "avg_duration_sec", "pacing_pct", "estimated_revenue"})
 		for _, row := range rows {
 			_ = cw.Write([]string{
 				row.CampaignID,
@@ -1105,6 +1338,8 @@ func (s *Server) handleDOOHReports(w http.ResponseWriter, r *http.Request) {
 				fmt.Sprintf("%d", row.TotalPlayedMs),
 				fmt.Sprintf("%d", row.DevicesReached),
 				fmt.Sprintf("%.2f", row.AvgDurationSec),
+				fmt.Sprintf("%.1f", row.PacingPct),
+				fmt.Sprintf("%.2f", row.EstimatedRevenue),
 			})
 		}
 		cw.Flush()
@@ -1117,15 +1352,60 @@ func (s *Server) handleDOOHReports(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Type", "application/pdf")
 		w.Header().Set("Content-Disposition", `attachment; filename="dooh-sov-report.pdf"`)
-		_, _ = w.Write(RenderProofOfPlayPDF(wsLabel, matchedPops))
+		pdfLines := make([]string, 0, len(rows)+2)
+		pdfLines = append(pdfLines, fmt.Sprintf("Total Impressions: %d | Total Revenue: $%.2f | CPM: $%.2f", totalImps, totalRevenue, effectiveCPM))
+		for _, row := range rows {
+			pdfLines = append(pdfLines, fmt.Sprintf("%s (%s) | SoV=%d%% | Imps=%d | Pacing=%.1f%% | Rev=$%.2f",
+				row.CampaignName, row.AdvertiserID, row.SharePercent, row.Impressions, row.PacingPct, row.EstimatedRevenue))
+		}
+		_, _ = w.Write(renderDOOHSoVReportPDF(wsLabel, pdfLines, matchedPops))
 		return
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"total_impressions": totalImps,
 		"total_played_ms":   totalMs,
+		"estimated_revenue": float64(int(totalRevenue*100)) / 100.0,
+		"effective_cpm":     effectiveCPM,
 		"campaigns":         rows,
 	})
+}
+
+func renderDOOHSoVReportPDF(title string, summaryLines []string, pops []protocol.ProofOfPlayRecord) []byte {
+	esc := func(s string) string {
+		s = strings.ReplaceAll(s, "\\", "\\\\")
+		s = strings.ReplaceAll(s, "(", "\\(")
+		s = strings.ReplaceAll(s, ")", "\\)")
+		return s
+	}
+	var stream bytes.Buffer
+	stream.WriteString("BT /F1 12 Tf 40 760 Td (" + esc(title) + ") Tj\n")
+	stream.WriteString("/F1 9 Tf\n")
+	for _, line := range summaryLines {
+		stream.WriteString("0 -16 Td (" + esc(line) + ") Tj\n")
+	}
+	stream.WriteString("0 -12 Td (Recent Proof-of-Play Events: " + fmt.Sprintf("%d", len(pops)) + ") Tj ET\n")
+	content := stream.String()
+
+	var pdf bytes.Buffer
+	offsets := make([]int, 0, 6)
+	pdf.WriteString("%PDF-1.4\n")
+	addObj := func(body string) {
+		offsets = append(offsets, pdf.Len())
+		pdf.WriteString(fmt.Sprintf("%d 0 obj\n%s\nendobj\n", len(offsets), body))
+	}
+	addObj("<< /Type /Catalog /Pages 2 0 R >>")
+	addObj("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+	addObj("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>")
+	addObj(fmt.Sprintf("<< /Length %d >>\nstream\n%sendstream", len(content), content))
+	addObj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+	xrefStart := pdf.Len()
+	pdf.WriteString(fmt.Sprintf("xref\n0 %d\n0000000000 65535 f \n", len(offsets)+1))
+	for _, off := range offsets {
+		pdf.WriteString(fmt.Sprintf("%010d 00000 n \n", off))
+	}
+	pdf.WriteString(fmt.Sprintf("trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(offsets)+1, xrefStart))
+	return pdf.Bytes()
 }
 
 func (s *Server) handleListDOOHBackfill(w http.ResponseWriter, r *http.Request) {
@@ -1234,4 +1514,211 @@ func (s *Server) handleFetchDOOHBackfill(w http.ResponseWriter, r *http.Request)
 		"bid":      res.Bid,
 		"asset":    res.Asset,
 	})
+}
+
+func (s *Server) handleUpdateMediaApproval(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	asset, err := s.repo.GetMediaAsset(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "media asset not found")
+		return
+	}
+	if asset.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	var req struct {
+		ApprovalStatus string `json:"approval_status"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	status := strings.ToLower(strings.TrimSpace(req.ApprovalStatus))
+	switch status {
+	case "approved", "pending", "rejected":
+	default:
+		writeError(w, http.StatusBadRequest, "approval_status must be approved, pending, or rejected")
+		return
+	}
+	asset.ApprovalStatus = status
+	if err := s.repo.UpdateMediaAsset(r.Context(), asset); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: claims.WorkspaceID,
+		ActorID:     claims.UserID,
+		Action:      "MEDIA_APPROVAL_UPDATED",
+		TargetType:  "media",
+		TargetID:    asset.ID,
+		DetailsJSON: fmt.Sprintf(`{"approval_status":%q}`, status),
+	})
+	s.hub.BroadcastWorkspace(claims.WorkspaceID, "media_updated", asset)
+	s.notifyMediaDevices(r.Context(), claims.WorkspaceID, asset.ID)
+	s.notifySmartPlaylistDevices(r.Context(), claims.WorkspaceID)
+	writeJSON(w, http.StatusOK, asset)
+}
+
+func renderMediaFallbackSVG(label, accent, filename string) []byte {
+	safeLabel := html.EscapeString(label)
+	safeName := html.EscapeString(filename)
+	if len(safeName) > 28 {
+		safeName = safeName[:25] + "..."
+	}
+	return []byte(fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180">
+<rect width="320" height="180" rx="12" fill="#0f172a"/>
+<rect x="8" y="8" width="304" height="164" rx="8" fill="#1e293b" stroke="%s" stroke-width="2"/>
+<text x="160" y="78" text-anchor="middle" fill="%s" font-family="system-ui,sans-serif" font-size="22" font-weight="700">%s</text>
+<text x="160" y="116" text-anchor="middle" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="13">%s</text>
+</svg>`, accent, accent, safeLabel, safeName))
+}
+
+func (s *Server) handleMediaThumbnail(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	asset, err := s.repo.GetMediaAsset(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "media asset not found")
+		return
+	}
+	if asset.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	etag := fmt.Sprintf(`"%s-thumb"`, asset.SHA256Hash)
+	if strings.TrimSpace(r.Header.Get("If-None-Match")) == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Cache-Control", "private, max-age=300")
+
+	lowMime := strings.ToLower(strings.TrimSpace(asset.MimeType))
+	if strings.HasPrefix(lowMime, "image/") {
+		rc, _, oErr := s.cas.Open(r.Context(), asset.SHA256Hash)
+		if oErr != nil {
+			writeError(w, http.StatusNotFound, "blob missing from CAS")
+			return
+		}
+		defer rc.Close()
+		w.Header().Set("Content-Type", asset.MimeType)
+		http.ServeContent(w, r, asset.Filename, time.Time{}, rc)
+		return
+	}
+
+	if strings.HasPrefix(lowMime, "video/") {
+		if ffmpegBin, fErr := exec.LookPath("ffmpeg"); fErr == nil {
+			if jpg := s.extractVideoThumbJPEG(r.Context(), ffmpegBin, asset); len(jpg) > 0 {
+				w.Header().Set("Content-Type", "image/jpeg")
+				_, _ = w.Write(jpg)
+				return
+			}
+		}
+		w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
+		_, _ = w.Write(renderMediaFallbackSVG("VIDEO", "#38bdf8", asset.Filename))
+		return
+	}
+
+	if lowMime == "application/pdf" || isOfficeMime(lowMime) {
+		targetSHA := asset.SHA256Hash
+		if lowMime != "application/pdf" {
+			targetSHA = ""
+			for _, v := range asset.Variants {
+				if v.Profile == "office_pdf" && v.SHA256Hash != "" {
+					targetSHA = v.SHA256Hash
+					break
+				}
+			}
+		}
+		if targetSHA != "" {
+			if pdftoppmBin, pErr := exec.LookPath("pdftoppm"); pErr == nil {
+				if pngBytes := s.extractPDFThumbPNG(r.Context(), pdftoppmBin, targetSHA); len(pngBytes) > 0 {
+					w.Header().Set("Content-Type", "image/png")
+					_, _ = w.Write(pngBytes)
+					return
+				}
+			}
+		}
+		w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
+		_, _ = w.Write(renderMediaFallbackSVG("DOC", "#a78bfa", asset.Filename))
+		return
+	}
+
+	w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
+	_, _ = w.Write(renderMediaFallbackSVG("MEDIA", "#34d399", asset.Filename))
+}
+
+func (s *Server) extractVideoThumbJPEG(ctx context.Context, ffmpegBin string, asset *db.MediaAsset) []byte {
+	rc, _, err := s.cas.Open(ctx, asset.SHA256Hash)
+	if err != nil {
+		return nil
+	}
+	tmpDir, err := os.MkdirTemp("", "ws-thumb-*")
+	if err != nil {
+		_ = rc.Close()
+		return nil
+	}
+	defer os.RemoveAll(tmpDir)
+	ext := filepath.Ext(asset.Filename)
+	if ext == "" {
+		ext = ".mp4"
+	}
+	inPath := filepath.Join(tmpDir, "in"+ext)
+	outPath := filepath.Join(tmpDir, "thumb.jpg")
+	f, err := os.Create(inPath)
+	if err != nil {
+		_ = rc.Close()
+		return nil
+	}
+	_, _ = io.Copy(f, rc)
+	_ = f.Close()
+	_ = rc.Close()
+
+	runCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(runCtx, ffmpegBin, "-y", "-ss", "00:00:01", "-i", inPath, "-frames:v", "1", "-vf", "scale=320:-1", outPath)
+	if cmd.Run() != nil {
+		cmd2 := exec.CommandContext(runCtx, ffmpegBin, "-y", "-i", inPath, "-frames:v", "1", "-vf", "scale=320:-1", outPath)
+		if cmd2.Run() != nil {
+			return nil
+		}
+	}
+	data, _ := os.ReadFile(outPath)
+	return data
+}
+
+func (s *Server) extractPDFThumbPNG(ctx context.Context, pdftoppmBin, sha string) []byte {
+	rc, _, err := s.cas.Open(ctx, sha)
+	if err != nil {
+		return nil
+	}
+	tmpDir, err := os.MkdirTemp("", "ws-pdfthumb-*")
+	if err != nil {
+		_ = rc.Close()
+		return nil
+	}
+	defer os.RemoveAll(tmpDir)
+	inPath := filepath.Join(tmpDir, "doc.pdf")
+	f, err := os.Create(inPath)
+	if err != nil {
+		_ = rc.Close()
+		return nil
+	}
+	_, _ = io.Copy(f, rc)
+	_ = f.Close()
+	_ = rc.Close()
+
+	runCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	prefix := filepath.Join(tmpDir, "page")
+	if exec.CommandContext(runCtx, pdftoppmBin, "-png", "-f", "1", "-l", "1", "-scale-to-x", "320", "-scale-to-y", "-1", inPath, prefix).Run() != nil {
+		return nil
+	}
+	matches, _ := filepath.Glob(filepath.Join(tmpDir, "page*.png"))
+	if len(matches) == 0 {
+		return nil
+	}
+	data, _ := os.ReadFile(matches[0])
+	return data
 }

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -316,7 +317,8 @@ func (s *Server) handleWayfinderPWA(w http.ResponseWriter, r *http.Request) {
 	fromParam := r.URL.Query().Get("from")
 	toParam := r.URL.Query().Get("to")
 	accParam := r.URL.Query().Get("accessible") == "true" || r.URL.Query().Get("accessible") == "1"
-	graphJSON, _ := json.Marshal(rec.Graph)
+	rawGraphJSON, _ := json.Marshal(rec.Graph)
+	graphJSON := []byte(strings.ReplaceAll(strings.ReplaceAll(string(rawGraphJSON), "</", `<\/`), "\u2028", `\u2028`))
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = fmt.Fprintf(w, `<!doctype html>
@@ -500,9 +502,23 @@ func (s *Server) handleWayfinderPWA(w http.ResponseWriter, r *http.Request) {
         activeFloorId = data.floors_traversed[0];
       }
       renderFloorMap();
-      const modeTag = offlineMode ? ' <span class="badge">Offline</span>' : '';
-      box.innerHTML = '<strong>' + dict.dist + ' ' + data.total_distance_m + 'm (~' + data.estimated_walk_sec + 's)</strong>' + modeTag + '<ol>' +
-        data.steps.map(s => '<li>' + s.instruction + '</li>').join('') + '</ol>';
+      box.textContent = '';
+      const hdr = document.createElement('strong');
+      hdr.textContent = dict.dist + ' ' + data.total_distance_m + 'm (~' + data.estimated_walk_sec + 's)';
+      box.appendChild(hdr);
+      if (offlineMode) {
+        const sp = document.createElement('span');
+        sp.className = 'badge';
+        sp.textContent = ' Offline';
+        box.appendChild(sp);
+      }
+      const ol = document.createElement('ol');
+      for (const s of (data.steps || [])) {
+        const li = document.createElement('li');
+        li.textContent = s.instruction || '';
+        ol.appendChild(li);
+      }
+      box.appendChild(ol);
     }
     function computeRouteOffline(fromId, toId, accessibleOnly) {
       const nodes = building.nodes || [];
@@ -1052,7 +1068,15 @@ func (s *Server) handleTestIntegration(w http.ResponseWriter, r *http.Request) {
 		}
 		var kioskURL string
 		kioskURL, syncErr = integrations.BuildGrafanaKioskURL(rec.BaseURL, uid, strCfg("theme"), strCfg("refresh"))
+		if syncErr == nil {
+			healthURL := strings.TrimRight(rec.BaseURL, "/") + "/api/health"
+			syncErr = checkHTTPHealthEndpoint(r.Context(), healthURL, strCfg("api_key"))
+		}
 		result = map[string]string{"kiosk_url": kioskURL}
+	case "n8n":
+		healthURL := strings.TrimRight(rec.BaseURL, "/") + "/healthz"
+		syncErr = checkHTTPHealthEndpoint(r.Context(), healthURL, strCfg("api_key"))
+		result = map[string]string{"health_url": healthURL, "status": "reachable"}
 	case "home_assistant":
 		syncErr = integrations.SyncHomeAssistantMQTT(r.Context(), rec.BaseURL, strCfg("username"), strCfg("password"), strCfg("device_id"), rec.Name)
 		result = map[string]string{"published": "homeassistant_discovery"}
@@ -1067,6 +1091,32 @@ func (s *Server) handleTestIntegration(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.repo.UpdateIntegrationSyncStatus(r.Context(), rec.ID, "ok", "")
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "result": result})
+}
+
+func checkHTTPHealthEndpoint(ctx context.Context, rawURL, apiKey string) error {
+	cleanURL := strings.TrimSpace(rawURL)
+	if !strings.HasPrefix(cleanURL, "http://") && !strings.HasPrefix(cleanURL, "https://") {
+		return errors.New("valid http(s) base_url is required")
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, cleanURL, nil)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(apiKey) != "" {
+		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(apiKey))
+		req.Header.Set("X-N8N-API-KEY", strings.TrimSpace(apiKey))
+	}
+	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+	if err != nil {
+		return err
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return fmt.Errorf("health check HTTP %d", resp.StatusCode)
+	}
+	return nil
 }
 
 func (s *Server) handleSyncIntegrationToDataBound(w http.ResponseWriter, r *http.Request) {

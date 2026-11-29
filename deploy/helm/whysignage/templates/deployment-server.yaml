@@ -29,6 +29,12 @@ spec:
               value: "/data/cas"
             - name: STORAGE_DRIVER
               value: {{ .Values.config.storageDriver | quote }}
+            - name: TRUST_PROXY_HEADERS
+              value: {{ .Values.config.trustProxyHeaders | quote }}
+            - name: WHYSIGNAGE_ENFORCE_LICENSE
+              value: {{ .Values.config.enforceLicense | quote }}
+            - name: GOTENBERG_URL
+              value: {{ .Values.config.gotenbergUrl | quote }}
             - name: RELAY_URL
               value: "ws://{{ .Release.Name }}-relay:{{ .Values.service.relayPort }}"
             - name: JWT_SECRET

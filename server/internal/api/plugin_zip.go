@@ -31,21 +31,40 @@ func (s *Server) installPluginZipBytes(
 		return nil, http.StatusBadRequest, "invalid zip archive"
 	}
 
+	const maxZipEntries = 500
+	const maxTotalUnpackedBytes = 64 << 20
+	if len(zr.File) > maxZipEntries {
+		return nil, http.StatusBadRequest, "plugin zip exceeds maximum entry count"
+	}
+	var totalRead int64
 	files := make(map[string][]byte, len(zr.File))
 	for _, f := range zr.File {
+		if strings.Contains(f.Name, "..") {
+			return nil, http.StatusBadRequest, "path traversal forbidden in plugin zip"
+		}
 		clean := path.Clean(strings.TrimLeft(f.Name, "/"))
 		if strings.HasPrefix(clean, "..") || strings.Contains(clean, "../") || f.FileInfo().IsDir() {
 			continue
+		}
+		ext := strings.ToLower(filepath.Ext(clean))
+		switch ext {
+		case ".exe", ".dll", ".bat", ".cmd", ".ps1", ".sh", ".php", ".py", ".rb", ".pl", ".so", ".dylib":
+			return nil, http.StatusBadRequest, "disallowed executable file in plugin zip: " + clean
 		}
 		rc, err := f.Open()
 		if err != nil {
 			continue
 		}
-		raw, err := io.ReadAll(io.LimitReader(rc, 8<<20))
+		raw, err := io.ReadAll(io.LimitReader(rc, (8<<20)+1))
 		_ = rc.Close()
-		if err == nil {
-			files[clean] = raw
+		if err != nil || int64(len(raw)) > (8<<20) {
+			return nil, http.StatusBadRequest, "plugin zip entry exceeds 8 MiB limit: " + clean
 		}
+		totalRead += int64(len(raw))
+		if totalRead > maxTotalUnpackedBytes {
+			return nil, http.StatusBadRequest, "plugin zip uncompressed payload exceeds 64 MiB limit"
+		}
+		files[clean] = raw
 	}
 
 	manifestRaw, ok := files["plugin.json"]

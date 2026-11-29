@@ -22,12 +22,39 @@ const I18nContext = createContext<I18nContextValue>({
   t: (k) => it[k as keyof typeof it] ?? k,
 });
 
+const LOCALE_STORAGE_KEY = 'whysignage_locale';
+
+function isLocaleCode(v: unknown): v is LocaleCode {
+  return v === 'it' || v === 'en' || v === 'ar' || v === 'he';
+}
+
+function readStoredLocale(fallback: LocaleCode): LocaleCode {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(LOCALE_STORAGE_KEY) : null;
+    if (isLocaleCode(raw)) return raw;
+  } catch {
+    // Ignore storage unavailability in restricted contexts.
+  }
+  return fallback;
+}
+
 export const I18nProvider: React.FC<{ initialLocale?: LocaleCode; children: React.ReactNode }> = ({
   initialLocale = 'it',
   children,
 }) => {
-  const [locale, setLocale] = useState<LocaleCode>(initialLocale);
+  const [locale, setLocaleState] = useState<LocaleCode>(() => readStoredLocale(initialLocale));
   const dir: 'ltr' | 'rtl' = locale === 'ar' || locale === 'he' ? 'rtl' : 'ltr';
+
+  const setLocale = (next: LocaleCode) => {
+    setLocaleState(next);
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(LOCALE_STORAGE_KEY, next);
+      }
+    } catch {
+      // Ignore storage unavailability.
+    }
+  };
 
   useEffect(() => {
     document.documentElement.lang = locale;

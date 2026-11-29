@@ -57,6 +57,7 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({
   const [ssoRedirectUri, setSsoRedirectUri] = useState('https://signage.example.local/sso/callback');
   const [ssoJwksUrl, setSsoJwksUrl] = useState('');
   const [samlEntityId, setSamlEntityId] = useState('urn:whysignage:sp');
+  const [samlIdpSsoUrl, setSamlIdpSsoUrl] = useState('');
   const [samlCertPem, setSamlCertPem] = useState('');
   const [ldapAddress, setLdapAddress] = useState('ldap.corp.local:636');
   const [ldapBaseDn, setLdapBaseDn] = useState('dc=corp,dc=local');
@@ -162,6 +163,7 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({
     } else if (ssoKind === 'saml') {
       config = {
         entity_id: samlEntityId,
+        ...(samlIdpSsoUrl.trim() ? { idp_sso_url: samlIdpSsoUrl.trim() } : {}),
         idp_cert_pem: samlCertPem,
       };
     } else {
@@ -462,6 +464,13 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({
                   value={samlEntityId}
                   onChange={(e) => setSamlEntityId(e.target.value)}
                   placeholder="Entity ID (es. urn:whysignage:sp)"
+                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-white"
+                />
+                <input
+                  aria-label="SAML IdP SSO URL"
+                  value={samlIdpSsoUrl}
+                  onChange={(e) => setSamlIdpSsoUrl(e.target.value)}
+                  placeholder="IdP SSO URL (es. https://idp.example.local/sso/saml)"
                   className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-white"
                 />
                 <textarea

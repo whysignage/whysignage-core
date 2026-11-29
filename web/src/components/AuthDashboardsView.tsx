@@ -457,7 +457,11 @@ export const AuthDashboardsView: React.FC<AuthDashboardsViewProps> = ({
         ) : (
           <div className="space-y-2.5">
             {sources.map((src) => {
-              const proxyPath = `/api/v1/device/auth-proxy/${src.id}`;
+              const origin =
+                typeof window !== 'undefined' && window.location?.origin
+                  ? window.location.origin
+                  : '';
+              const proxyPath = `${origin}/api/v1/device/auth-proxy/${src.id}`;
               return (
                 <div
                   key={src.id}

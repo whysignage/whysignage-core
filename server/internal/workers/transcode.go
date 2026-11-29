@@ -1,6 +1,7 @@
 package workers
 
 import (
+	"archive/zip"
 	"bufio"
 	"bytes"
 	"context"
@@ -13,8 +14,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/whysignage/whysignage-core/pkg/storage"
@@ -27,10 +30,100 @@ type TranscodeExecFunc func(ctx context.Context, inputPath, targetProfile, outpu
 
 var errTranscoderUnavailable = errors.New("transcoder binary not installed")
 
+var (
+	transcodeSem = make(chan struct{}, 2)
+
+	mediaVariantMu    sync.Mutex
+	mediaVariantLocks = make(map[string]*sync.Mutex)
+
+	transcodeHooksMu sync.RWMutex
+	transcodeHooks   = make(map[*db.Repository]func(ctx context.Context, workspaceID, mediaID string))
+)
+
+// RegisterTranscodeCompleteHook registers a callback triggered after a transcode job finishes attaching a variant.
+func RegisterTranscodeCompleteHook(repo *db.Repository, fn func(ctx context.Context, workspaceID, mediaID string)) {
+	if repo == nil || fn == nil {
+		return
+	}
+	transcodeHooksMu.Lock()
+	transcodeHooks[repo] = fn
+	transcodeHooksMu.Unlock()
+}
+
+func notifyTranscodeComplete(repo *db.Repository, ctx context.Context, workspaceID, mediaID string) {
+	transcodeHooksMu.RLock()
+	fn := transcodeHooks[repo]
+	transcodeHooksMu.RUnlock()
+	if fn != nil {
+		fn(ctx, workspaceID, mediaID)
+	}
+}
+
+func lockMediaVariants(mediaID string) func() {
+	mediaVariantMu.Lock()
+	mu, ok := mediaVariantLocks[mediaID]
+	if !ok {
+		mu = &sync.Mutex{}
+		mediaVariantLocks[mediaID] = mu
+	}
+	mediaVariantMu.Unlock()
+	mu.Lock()
+	return mu.Unlock
+}
+
+// PurgeDeletedMediaBlobs deletes unreferenced primary and transcoded variant CAS blobs and notifies devices.
+func PurgeDeletedMediaBlobs(ctx context.Context, repo *db.Repository, cas storage.CASStore, hub *ws.Hub, workspaceID string, asset *db.MediaAsset) []string {
+	if asset == nil {
+		return nil
+	}
+	candidates := make([]string, 0, 1+len(asset.Variants))
+	candidates = append(candidates, asset.SHA256Hash)
+	for _, v := range asset.Variants {
+		candidates = append(candidates, v.SHA256Hash)
+	}
+	seen := make(map[string]bool, len(candidates))
+	var purged []string
+	for _, raw := range candidates {
+		norm := strings.ToLower(strings.TrimSpace(raw))
+		if norm == "" || seen[norm] {
+			continue
+		}
+		seen[norm] = true
+		cnt, err := repo.CountMediaReferencesBySHA256(ctx, norm)
+		if err != nil || cnt != 0 {
+			continue
+		}
+		if cas != nil {
+			_ = cas.Delete(ctx, norm)
+		}
+		_ = repo.RecordPurgedMediaHash(ctx, workspaceID, norm, asset.ID)
+		purged = append(purged, norm)
+	}
+	if len(purged) > 0 && hub != nil {
+		purgePayload := map[string]any{
+			"sha256":        purged[0],
+			"sha256_hashes": purged,
+			"media_id":      asset.ID,
+		}
+		hub.BroadcastWorkspace(workspaceID, "cache_purge", purgePayload)
+		if devs, dErr := repo.ListDevices(ctx, workspaceID); dErr == nil {
+			for _, d := range devs {
+				if d.PairingStatus == "approved" {
+					hub.SendToDevice(d.ID, "cache_purge", purgePayload)
+				}
+			}
+		}
+	}
+	return purged
+}
+
 type probedVideoMeta struct {
 	Width      int
 	Height     int
 	Codec      string
+	PixFmt     string
+	Profile    string
+	BitRate    int64
 	DurationMs int64
 }
 
@@ -46,7 +139,7 @@ func probeVideoFFprobe(ctx context.Context, path string) (probedVideoMeta, bool)
 		ffprobeBin,
 		"-v", "error",
 		"-select_streams", "v:0",
-		"-show_entries", "format=duration:stream=width,height,codec_name",
+		"-show_entries", "format=duration,bit_rate:stream=width,height,codec_name,pix_fmt,profile,bit_rate",
 		"-of", "json",
 		path,
 	)
@@ -59,9 +152,13 @@ func probeVideoFFprobe(ctx context.Context, path string) (probedVideoMeta, bool)
 			Width     int    `json:"width"`
 			Height    int    `json:"height"`
 			CodecName string `json:"codec_name"`
+			PixFmt    string `json:"pix_fmt"`
+			Profile   string `json:"profile"`
+			BitRate   string `json:"bit_rate"`
 		} `json:"streams"`
 		Format struct {
 			Duration string `json:"duration"`
+			BitRate  string `json:"bit_rate"`
 		} `json:"format"`
 	}
 	if json.Unmarshal(out, &parsed) != nil {
@@ -69,14 +166,34 @@ func probeVideoFFprobe(ctx context.Context, path string) (probedVideoMeta, bool)
 	}
 	var meta probedVideoMeta
 	if len(parsed.Streams) > 0 {
-		meta.Width = parsed.Streams[0].Width
-		meta.Height = parsed.Streams[0].Height
-		meta.Codec = strings.ToLower(strings.TrimSpace(parsed.Streams[0].CodecName))
+		s0 := parsed.Streams[0]
+		meta.Width = s0.Width
+		meta.Height = s0.Height
+		meta.Codec = strings.ToLower(strings.TrimSpace(s0.CodecName))
+		meta.PixFmt = strings.ToLower(strings.TrimSpace(s0.PixFmt))
+		meta.Profile = strings.ToLower(strings.TrimSpace(s0.Profile))
+		if br, bErr := strconv.ParseInt(strings.TrimSpace(s0.BitRate), 10, 64); bErr == nil && br > 0 {
+			meta.BitRate = br
+		}
+	}
+	if meta.BitRate == 0 {
+		if br, bErr := strconv.ParseInt(strings.TrimSpace(parsed.Format.BitRate), 10, 64); bErr == nil && br > 0 {
+			meta.BitRate = br
+		}
 	}
 	if sec, pErr := strconv.ParseFloat(strings.TrimSpace(parsed.Format.Duration), 64); pErr == nil && sec > 0 {
 		meta.DurationMs = int64(sec*1000.0 + 0.5)
 	}
 	return meta, meta.Width > 0 && meta.Height > 0
+}
+
+func isAllowedH264Profile(profile string) bool {
+	switch strings.ToLower(strings.TrimSpace(profile)) {
+	case "", "high", "main", "baseline", "constrained baseline":
+		return true
+	default:
+		return false
+	}
 }
 
 // SetTranscoder overrides the external FFmpeg/LibreOffice conversion command (useful for tests).
@@ -129,6 +246,13 @@ func RunTranscodeJob(
 	}
 	if !claimed {
 		return nil
+	}
+
+	select {
+	case transcodeSem <- struct{}{}:
+		defer func() { <-transcodeSem }()
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 
 	job, err := repo.GetTranscodeJob(ctx, jobID)
@@ -184,7 +308,11 @@ func RunTranscodeJob(
 
 	inMeta, hasProbe := probeVideoFFprobe(ctx, inPath)
 	if execFn == nil && job.TargetProfile == "1080p_h264" && hasProbe &&
-		inMeta.Codec == "h264" && inMeta.Width <= 1920 && inMeta.Height <= 1080 &&
+		inMeta.Codec == "h264" &&
+		(inMeta.PixFmt == "" || inMeta.PixFmt == "yuv420p") &&
+		isAllowedH264Profile(inMeta.Profile) &&
+		inMeta.BitRate <= 18_000_000 &&
+		inMeta.Width <= 1920 && inMeta.Height <= 1080 &&
 		strings.EqualFold(asset.MimeType, "video/mp4") {
 		variant := db.MediaVariant{
 			Profile:    "1080p_h264",
@@ -194,7 +322,7 @@ func RunTranscodeJob(
 			SHA256Hash: asset.SHA256Hash,
 			SizeBytes:  asset.SizeBytes,
 		}
-		attachMediaVariant(ctx, repo, asset, variant)
+		_ = attachMediaVariant(ctx, repo, asset, variant)
 		job.Status = "completed"
 		job.ProgressPct = 100
 		job.OutputSHA256 = asset.SHA256Hash
@@ -205,12 +333,16 @@ func RunTranscodeJob(
 		if hub != nil {
 			hub.BroadcastWorkspace(job.WorkspaceID, "transcode_updated", job)
 		}
+		notifyTranscodeComplete(repo, ctx, job.WorkspaceID, job.MediaID)
 		return nil
 	}
 
 	outExt := ".mp4"
-	if job.TargetProfile == "office_pdf" {
+	switch job.TargetProfile {
+	case "office_pdf":
 		outExt = ".pdf"
+	case "office_images":
+		outExt = ".zip"
 	}
 	outPath := filepath.Join(tmpDir, "output"+outExt)
 
@@ -270,15 +402,18 @@ func RunTranscodeJob(
 	}
 
 	if outMime == "" {
-		if job.TargetProfile == "office_pdf" {
+		switch job.TargetProfile {
+		case "office_pdf":
 			outMime = "application/pdf"
-		} else {
+		case "office_images":
+			outMime = "application/zip"
+		default:
 			outMime = "video/mp4"
 		}
 	}
 
 	codec, res := profileCodecAndRes(job.TargetProfile)
-	if job.TargetProfile != "office_pdf" {
+	if job.TargetProfile != "office_pdf" && job.TargetProfile != "office_images" {
 		if outMeta, ok := probeVideoFFprobe(ctx, outPath); ok {
 			if outMeta.Codec != "" {
 				codec = outMeta.Codec
@@ -312,13 +447,21 @@ func RunTranscodeJob(
 	if hub != nil {
 		hub.BroadcastWorkspace(job.WorkspaceID, "transcode_updated", job)
 	}
+	notifyTranscodeComplete(repo, ctx, job.WorkspaceID, job.MediaID)
 	return nil
 }
 
 func attachMediaVariant(ctx context.Context, repo *db.Repository, asset *db.MediaAsset, variant db.MediaVariant) error {
-	updated := make([]db.MediaVariant, 0, len(asset.Variants)+1)
+	unlock := lockMediaVariants(asset.ID)
+	defer unlock()
+
+	currentVariants := asset.Variants
+	if fresh, err := repo.GetMediaAsset(ctx, asset.ID); err == nil && fresh != nil {
+		currentVariants = fresh.Variants
+	}
+	updated := make([]db.MediaVariant, 0, len(currentVariants)+1)
 	replaced := false
-	for _, v := range asset.Variants {
+	for _, v := range currentVariants {
 		if v.Profile == variant.Profile {
 			updated = append(updated, variant)
 			replaced = true
@@ -340,6 +483,8 @@ func profileCodecAndRes(profile string) (string, string) {
 		return "h264", "1920x1080"
 	case "office_pdf":
 		return "pdf", ""
+	case "office_images":
+		return "png_zip", "1920x1080"
 	default:
 		return profile, ""
 	}
@@ -417,40 +562,109 @@ func defaultTranscodeExecWithProgress(
 		if onProgress != nil {
 			onProgress(35)
 		}
-		if gotURL := strings.TrimRight(strings.TrimSpace(os.Getenv("GOTENBERG_URL")), "/"); gotURL != "" {
-			pdfBytes, gErr := convertViaGotenberg(runCtx, gotURL, inputPath)
-			if gErr != nil {
-				return "", gErr
-			}
-			if wErr := os.WriteFile(outputPath, pdfBytes, 0o600); wErr != nil {
-				return "", wErr
-			}
-			return "application/pdf", nil
+		if err := convertOfficeToPDF(runCtx, inputPath, outputPath); err != nil {
+			return "", err
 		}
-		sofficeBin, err := exec.LookPath("soffice")
+		return "application/pdf", nil
+
+	case "office_images":
+		if onProgress != nil {
+			onProgress(20)
+		}
+		pdftoppmBin, err := exec.LookPath("pdftoppm")
 		if err != nil {
-			sofficeBin, err = exec.LookPath("libreoffice")
+			return "", fmt.Errorf("%w: pdftoppm binary required for office_images", errTranscoderUnavailable)
 		}
-		if err != nil {
-			return "", fmt.Errorf("%w: soffice/libreoffice or GOTENBERG_URL required for office_pdf", errTranscoderUnavailable)
-		}
-		outDir := filepath.Dir(outputPath)
-		cmd := exec.CommandContext(runCtx, sofficeBin, "--headless", "--convert-to", "pdf", "--outdir", outDir, inputPath)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return "", fmt.Errorf("libreoffice failed: %w: %s", err, strings.TrimSpace(string(out)))
-		}
-		base := strings.TrimSuffix(filepath.Base(inputPath), filepath.Ext(inputPath))
-		generated := filepath.Join(outDir, base+".pdf")
-		if generated != outputPath {
-			if err := os.Rename(generated, outputPath); err != nil {
+		workDir := filepath.Dir(outputPath)
+		pdfPath := inputPath
+		if !strings.EqualFold(filepath.Ext(inputPath), ".pdf") {
+			pdfPath = filepath.Join(workDir, "office_intermediate.pdf")
+			if err := convertOfficeToPDF(runCtx, inputPath, pdfPath); err != nil {
 				return "", err
 			}
 		}
-		return "application/pdf", nil
+		if onProgress != nil {
+			onProgress(55)
+		}
+		slidesPrefix := filepath.Join(workDir, "slide")
+		cmd := exec.CommandContext(runCtx, pdftoppmBin, "-png", "-r", "150", pdfPath, slidesPrefix)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return "", fmt.Errorf("pdftoppm failed: %w: %s", err, strings.TrimSpace(string(out)))
+		}
+		pngPaths, err := filepath.Glob(filepath.Join(workDir, "slide*.png"))
+		if err != nil || len(pngPaths) == 0 {
+			return "", errors.New("pdftoppm produced zero slide images")
+		}
+		sort.Strings(pngPaths)
+		if onProgress != nil {
+			onProgress(85)
+		}
+		zf, err := os.Create(outputPath)
+		if err != nil {
+			return "", err
+		}
+		zw := zip.NewWriter(zf)
+		for idx, p := range pngPaths {
+			data, rErr := os.ReadFile(p)
+			if rErr != nil {
+				_ = zw.Close()
+				_ = zf.Close()
+				return "", rErr
+			}
+			wEntry, wErr := zw.Create(fmt.Sprintf("slide-%03d.png", idx+1))
+			if wErr != nil {
+				_ = zw.Close()
+				_ = zf.Close()
+				return "", wErr
+			}
+			if _, wErr := wEntry.Write(data); wErr != nil {
+				_ = zw.Close()
+				_ = zf.Close()
+				return "", wErr
+			}
+		}
+		if err := zw.Close(); err != nil {
+			_ = zf.Close()
+			return "", err
+		}
+		if err := zf.Close(); err != nil {
+			return "", err
+		}
+		return "application/zip", nil
 
 	default:
 		return "", fmt.Errorf("unsupported transcode target_profile %q", profile)
 	}
+}
+
+func convertOfficeToPDF(ctx context.Context, inputPath, outputPath string) error {
+	if gotURL := strings.TrimRight(strings.TrimSpace(os.Getenv("GOTENBERG_URL")), "/"); gotURL != "" {
+		pdfBytes, gErr := convertViaGotenberg(ctx, gotURL, inputPath)
+		if gErr != nil {
+			return gErr
+		}
+		return os.WriteFile(outputPath, pdfBytes, 0o600)
+	}
+	sofficeBin, err := exec.LookPath("soffice")
+	if err != nil {
+		sofficeBin, err = exec.LookPath("libreoffice")
+	}
+	if err != nil {
+		return fmt.Errorf("%w: soffice/libreoffice or GOTENBERG_URL required for office_pdf", errTranscoderUnavailable)
+	}
+	outDir := filepath.Dir(outputPath)
+	cmd := exec.CommandContext(ctx, sofficeBin, "--headless", "--convert-to", "pdf", "--outdir", outDir, inputPath)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("libreoffice failed: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	base := strings.TrimSuffix(filepath.Base(inputPath), filepath.Ext(inputPath))
+	generated := filepath.Join(outDir, base+".pdf")
+	if generated != outputPath {
+		if err := os.Rename(generated, outputPath); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func convertViaGotenberg(ctx context.Context, baseURL, inputPath string) ([]byte, error) {

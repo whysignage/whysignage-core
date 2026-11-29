@@ -77,6 +77,10 @@ func (c *Client) Query(ctx context.Context, hostPort string) (Sample, error) {
 	if n < ntpPacketLen {
 		return Sample{}, errors.New("short ntp response packet")
 	}
+	stratum := resp[1]
+	if stratum == 0 || stratum > 15 {
+		return Sample{}, errors.New("invalid or kiss-of-death ntp stratum 0 response")
+	}
 	t4 := nowFn().UTC()
 
 	t2 := decodeNTPTimestamp(resp[32:40])

@@ -215,6 +215,20 @@ func (s *Service) ApproveDevice(ctx context.Context, actorID, deviceID string, r
 	if err := s.repo.ApproveDevice(ctx, dev.ID, name, req.GroupID, req.TemplateID); err != nil {
 		return nil, err
 	}
+	if outs, oErr := s.repo.ListDisplayOutputs(ctx, dev.ID); oErr == nil && len(outs) == 0 {
+		_ = s.repo.SaveDisplayOutput(ctx, &db.DisplayOutput{
+			WorkspaceID: dev.WorkspaceID,
+			DeviceID:    dev.ID,
+			OutputPort:  "HDMI-1",
+			Name:        "Primary HDMI-1",
+			TemplateID:  req.TemplateID,
+			Resolution:  dev.Resolution,
+			Orientation: "landscape",
+			Mode:        "independent",
+			Enabled:     true,
+			Connected:   true,
+		})
+	}
 	_ = s.repo.AddAuditLog(ctx, &db.AuditLog{
 		WorkspaceID: dev.WorkspaceID,
 		ActorID:     actorID,

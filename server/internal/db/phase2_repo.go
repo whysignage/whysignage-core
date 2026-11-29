@@ -223,7 +223,7 @@ func (r *Repository) SaveRole(ctx context.Context, role *Role) error {
 }
 
 func (r *Repository) DeleteRole(ctx context.Context, id string) error {
-	_, err := r.db.Exec(ctx, `DELETE FROM roles WHERE id = ? AND is_system = 0`, id)
+	_, err := r.db.Exec(ctx, `DELETE FROM roles WHERE id = ? AND is_system = FALSE`, id)
 	return err
 }
 

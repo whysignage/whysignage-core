@@ -1,12 +1,13 @@
 package daemon
 
 import (
+	"bufio"
 	"context"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -18,6 +19,7 @@ type WatchdogConfig struct {
 	StartupGrace  time.Duration // Defaults to FreezeTimeout when <= 0
 	PollInterval  time.Duration // Defaults to min(1s, FreezeTimeout/4), min 25ms
 	Logger        *slog.Logger
+	LogSink       func(level, source, msg string)
 }
 
 // WatchdogStatus describes live health and restart statistics of the supervised player.
@@ -150,9 +152,50 @@ func (w *Watchdog) Status() WatchdogStatus {
 	}
 }
 
+// SetLogSink installs a log sink callback receiving supervised player stdout/stderr lines.
+func (w *Watchdog) SetLogSink(fn func(level, source, msg string)) {
+	w.mu.Lock()
+	w.cfg.LogSink = fn
+	w.mu.Unlock()
+}
+
+// UpdateBinPath switches the supervised player executable path (e.g. after OTA activation).
+func (w *Watchdog) UpdateBinPath(binPath string) {
+	if binPath == "" {
+		return
+	}
+	w.mu.Lock()
+	w.cfg.BinPath = binPath
+	w.mu.Unlock()
+}
+
+func (w *Watchdog) pipeStreamToLogs(r io.ReadCloser, level string, mirror io.Writer) {
+	if r == nil {
+		return
+	}
+	defer r.Close()
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 16*1024), 256*1024)
+	for sc.Scan() {
+		line := sc.Text()
+		if mirror != nil {
+			_, _ = io.WriteString(mirror, line+"\n")
+		}
+		w.mu.RLock()
+		sink := w.cfg.LogSink
+		w.mu.RUnlock()
+		if sink != nil {
+			sink(level, "player", line)
+		}
+	}
+}
+
 // Run supervises the configured player binary until ctx is canceled.
 func (w *Watchdog) Run(ctx context.Context) {
-	if w.cfg.BinPath == "" {
+	w.mu.RLock()
+	binPath := w.cfg.BinPath
+	w.mu.RUnlock()
+	if binPath == "" {
 		return
 	}
 
@@ -162,12 +205,22 @@ func (w *Watchdog) Run(ctx context.Context) {
 			return
 		}
 
-		cmd := exec.Command(w.cfg.BinPath, w.cfg.Args...)
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
+		w.mu.RLock()
+		curBin := w.cfg.BinPath
+		curArgs := w.cfg.Args
+		w.mu.RUnlock()
+		cmd := exec.Command(curBin, curArgs...)
+		stdoutPipe, outErr := cmd.StdoutPipe()
+		if outErr != nil {
+			cmd.Stdout = os.Stdout
+		}
+		stderrPipe, errErr := cmd.StderrPipe()
+		if errErr != nil {
+			cmd.Stderr = os.Stderr
+		}
 
 		started := time.Now().UTC()
-		w.logger.Info("supervisor launching player", "bin", w.cfg.BinPath)
+		w.logger.Info("supervisor launching player", "bin", curBin)
 		if err := cmd.Start(); err != nil {
 			w.mu.Lock()
 			w.running = false
@@ -193,6 +246,13 @@ func (w *Watchdog) Run(ctx context.Context) {
 		w.healthy = true
 		w.startedAt = started
 		w.mu.Unlock()
+
+		if stdoutPipe != nil {
+			go w.pipeStreamToLogs(stdoutPipe, "info", os.Stdout)
+		}
+		if stderrPipe != nil {
+			go w.pipeStreamToLogs(stderrPipe, "warn", os.Stderr)
+		}
 
 		waitCh := make(chan error, 1)
 		go func() {
@@ -286,7 +346,7 @@ func terminateProcess(cmd *exec.Cmd, waitCh <-chan error) error {
 	if cmd == nil || cmd.Process == nil {
 		return nil
 	}
-	_ = cmd.Process.Signal(syscall.SIGTERM)
+	_ = terminateOSProcess(cmd.Process)
 	select {
 	case err := <-waitCh:
 		return err

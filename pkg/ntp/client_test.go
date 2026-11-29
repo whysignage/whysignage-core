@@ -26,6 +26,7 @@ func TestSNTPClientAgainstLocalMockServer(t *testing.T) {
 		}
 		resp := make([]byte, 48)
 		resp[0] = 0x24 // VN=4, Mode=4 (Server)
+		resp[1] = 2    // Stratum 2
 		copy(resp[24:32], buf[40:48]) // Originate = client T1
 		serverNow := baseTime.Add(skew)
 		encodeNTPTimestamp(resp[32:40], serverNow)

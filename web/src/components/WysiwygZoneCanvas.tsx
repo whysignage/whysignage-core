@@ -13,6 +13,7 @@ import {
   Globe,
   Grid,
   Hand,
+  Lock,
   Maximize2,
   Music,
   ShieldCheck,
@@ -40,6 +41,7 @@ interface WysiwygZoneCanvasProps {
   media: MediaAsset[];
   dataSources: DataBoundSourceRecord[];
   wayfinderBuildings: WayfinderBuildingRecord[];
+  isZoneLocked?: (zone: ZoneSpec) => boolean;
   onSelectZone: (zoneId: string) => void;
   onUpdateZonesLive: (next: ZoneSpec[]) => void;
   onCommitZones: (next: ZoneSpec[]) => void;
@@ -79,6 +81,7 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
   media,
   dataSources,
   wayfinderBuildings,
+  isZoneLocked,
   onSelectZone,
   onUpdateZonesLive,
   onCommitZones,
@@ -175,6 +178,7 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
     if (e.button !== 0) return;
     e.stopPropagation();
     onSelectZone(zone.id);
+    if (isZoneLocked?.(zone)) return;
     dragSessionRef.current = {
       kind: 'move',
       zoneId: zone.id,
@@ -190,6 +194,7 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
     if (e.button !== 0) return;
     e.stopPropagation();
     onSelectZone(zone.id);
+    if (isZoneLocked?.(zone)) return;
     dragSessionRef.current = {
       kind: 'resize',
       zoneId: zone.id,
@@ -269,7 +274,7 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
   };
 
   const applySelectedPatch = (patch: Partial<ZoneSpec>) => {
-    if (!selectedZone) return;
+    if (!selectedZone || isZoneLocked?.(selectedZone)) return;
     onCommitZones(
       zones.map((z) => (z.id === selectedZone.id ? { ...z, ...patch } : z))
     );
@@ -467,7 +472,7 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
           </select>
         </div>
 
-        {selectedZone && (
+        {selectedZone && !isZoneLocked?.(selectedZone) && (
           <div className="flex flex-wrap items-center gap-1">
             <span className="text-slate-400 mr-1">Allinea:</span>
             <button
@@ -584,7 +589,8 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
 
           {sortedZones.map((z, idx) => {
             const isSelected = z.id === selectedZoneId;
-            const isDropTarget = dragOverZoneId === z.id;
+            const locked = Boolean(isZoneLocked?.(z));
+            const isDropTarget = !locked && dragOverZoneId === z.id;
             const pl = playlists.find((p) => p.id === z.playlist_id);
             const accent = ZONE_ACCENTS[idx % ZONE_ACCENTS.length];
 
@@ -592,12 +598,14 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
               <div
                 key={z.id}
                 data-testid={`wysiwyg-zone-${z.id}`}
+                data-locked={locked ? 'true' : undefined}
                 onPointerDown={(e) => beginMove(e, z)}
                 onClick={(e) => {
                   e.stopPropagation();
                   onSelectZone(z.id);
                 }}
                 onDragOver={(e) => {
+                  if (locked) return;
                   e.preventDefault();
                   e.dataTransfer.dropEffect = 'copy';
                   if (dragOverZoneId !== z.id) setDragOverZoneId(z.id);
@@ -608,6 +616,7 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
                 onDrop={(e) => {
                   e.preventDefault();
                   setDragOverZoneId(null);
+                  if (locked) return;
                   const plId =
                     e.dataTransfer.getData('application/x-whysignage-playlist') ||
                     e.dataTransfer.getData('text/plain');
@@ -636,7 +645,7 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
                   backgroundColor:
                     z.background && z.background !== 'transparent' ? z.background : 'transparent',
                 }}
-                className={`absolute border-2 cursor-move overflow-visible transition-shadow ${
+                className={`absolute border-2 ${locked ? 'cursor-not-allowed' : 'cursor-move'} overflow-visible transition-shadow ${
                   isDropTarget
                     ? 'ring-2 ring-emerald-400 shadow-lg'
                     : isSelected
@@ -666,6 +675,7 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
                       {pl ? ` → ${pl.name}` : ''}
                     </span>
                     <span className="inline-flex items-center gap-1 rounded bg-black/80 px-1.5 py-0.5 text-slate-200 shrink-0">
+                      {locked && <Lock className="w-3 h-3 text-amber-400" />}
                       {z.audio_enabled ? (
                         <Volume2 className="w-3 h-3 text-emerald-400" />
                       ) : (
@@ -676,8 +686,9 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
                   </div>
                 </div>
 
-                {/* 8-Point Resize Handles on Selected Zone */}
+                {/* 8-Point Resize Handles on Selected Unlocked Zone */}
                 {isSelected &&
+                  !locked &&
                   HANDLES.map((h) => (
                     <div
                       key={h.id}

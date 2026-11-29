@@ -1,9 +1,9 @@
 package proxy
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -47,11 +47,18 @@ type lruEntry struct {
 }
 
 type inflightCall struct {
-	done chan struct{}
-	err  error
-	code int
-	body []byte
-	mime string
+	done   chan struct{}
+	err    error
+	code   int
+	body   []byte
+	digest string
+	mime   string
+}
+
+type statHashEntry struct {
+	size    int64
+	modNano int64
+	sha256  string
 }
 
 // EdgeCache caches immutable SHA-256 media blobs on the LAN and deduplicates concurrent misses.
@@ -62,12 +69,16 @@ type EdgeCache struct {
 	httpClient   *http.Client
 	reverseProxy *httputil.ReverseProxy
 	maxRateBPS   int64
+	authToken    string
 
 	inflightMu sync.Mutex
 	inflight   map[string]*inflightCall
 
 	mediaHashMu sync.RWMutex
 	mediaHashes map[string]string
+
+	statHashMu sync.RWMutex
+	statHashes map[string]statHashEntry
 
 	lruMu      sync.Mutex
 	lruEntries map[string]*lruEntry
@@ -100,12 +111,19 @@ func New(cacheDir string, upstream string, maxRateBPS int64) (*EdgeCache, error)
 		httpClient:   &http.Client{Timeout: 2 * time.Minute},
 		reverseProxy: rp,
 		maxRateBPS:   maxRateBPS,
+		authToken:    strings.TrimSpace(os.Getenv("EDGECACHE_AUTH_TOKEN")),
 		inflight:     make(map[string]*inflightCall),
 		mediaHashes:  make(map[string]string),
+		statHashes:   make(map[string]statHashEntry),
 		lruEntries:   make(map[string]*lruEntry),
 	}
 	ec.seedLRUFromDisk()
 	return ec, nil
+}
+
+// SetAuthToken configures an optional static shared bearer/header token required on EdgeCache endpoints.
+func (ec *EdgeCache) SetAuthToken(tok string) {
+	ec.authToken = strings.TrimSpace(tok)
 }
 
 // SetMaxCacheBytes configures the disk cache byte budget (0 disables eviction) and prunes oldest blobs immediately if needed.
@@ -236,9 +254,71 @@ func (ec *EdgeCache) Stats() Stats {
 func (ec *EdgeCache) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", ec.handleHealthz)
-	mux.HandleFunc("GET /metrics", ec.handleMetrics)
-	mux.HandleFunc("/", ec.handleAll)
+	mux.HandleFunc("GET /metrics", ec.requireEdgeAuth(ec.handleMetrics))
+	mux.HandleFunc("POST /api/cache/purge", ec.requireEdgeAuth(ec.handlePurge))
+	mux.HandleFunc("/", ec.requireEdgeAuth(ec.handleAll))
 	return mux
+}
+
+func (ec *EdgeCache) requireEdgeAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if ec.authToken != "" {
+			got := strings.TrimSpace(r.Header.Get("X-EdgeCache-Token"))
+			if got == "" {
+				if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
+					got = strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
+				}
+			}
+			if got == "" || subtle.ConstantTimeCompare([]byte(got), []byte(ec.authToken)) != 1 {
+				http.Error(w, "unauthorized edgecache access", http.StatusUnauthorized)
+				return
+			}
+		}
+		next(w, r)
+	}
+}
+
+func (ec *EdgeCache) handlePurge(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		SHA256       string   `json:"sha256"`
+		SHA256Hashes []string `json:"sha256_hashes"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 256<<10)).Decode(&req); err != nil {
+		http.Error(w, "invalid purge json", http.StatusBadRequest)
+		return
+	}
+	targets := append([]string(nil), req.SHA256Hashes...)
+	if strings.TrimSpace(req.SHA256) != "" {
+		targets = append(targets, req.SHA256)
+	}
+	purged := 0
+	for _, raw := range targets {
+		digest := strings.ToLower(strings.TrimSpace(raw))
+		if !sha256HexPattern.MatchString(digest) {
+			continue
+		}
+		ec.lruMu.Lock()
+		if entry, ok := ec.lruEntries[digest]; ok {
+			ec.cacheBytes.Add(-entry.sizeBytes)
+			delete(ec.lruEntries, digest)
+		}
+		ec.lruMu.Unlock()
+		ec.statHashMu.Lock()
+		delete(ec.statHashes, digest)
+		ec.statHashMu.Unlock()
+		if ec.cas.Delete(r.Context(), digest) == nil {
+			purged++
+		}
+		ec.mediaHashMu.Lock()
+		for k, v := range ec.mediaHashes {
+			if v == digest {
+				delete(ec.mediaHashes, k)
+			}
+		}
+		ec.mediaHashMu.Unlock()
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"status": "purged", "count": purged})
 }
 
 func (ec *EdgeCache) handleHealthz(w http.ResponseWriter, _ *http.Request) {
@@ -300,6 +380,27 @@ func forwardAuthHeaders(dst, src *http.Request) {
 	}
 }
 
+func (ec *EdgeCache) streamUpstreamToTemp(ctx context.Context, body io.Reader) (*os.File, string, int64, error) {
+	tmp, err := os.CreateTemp(ec.cacheDir, ".edge-dl-*")
+	if err != nil {
+		return nil, "", 0, err
+	}
+	h := sha256.New()
+	reader := storage.NewThrottledReader(ctx, io.TeeReader(body, h), ec.maxRateBPS)
+	n, copyErr := io.Copy(tmp, reader)
+	if copyErr != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmp.Name())
+		return nil, "", 0, copyErr
+	}
+	if _, sErr := tmp.Seek(0, io.SeekStart); sErr != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmp.Name())
+		return nil, "", 0, sErr
+	}
+	return tmp, hex.EncodeToString(h.Sum(nil)), n, nil
+}
+
 func (ec *EdgeCache) handleMediaContentMiss(w http.ResponseWriter, r *http.Request) {
 	targetURL := ec.upstreamURL.String() + r.URL.RequestURI()
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, targetURL, nil)
@@ -322,15 +423,17 @@ func (ec *EdgeCache) handleMediaContentMiss(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	reader := storage.NewThrottledReader(r.Context(), resp.Body, ec.maxRateBPS)
-	payload, err := io.ReadAll(reader)
+	tmp, digest, _, err := ec.streamUpstreamToTemp(r.Context(), resp.Body)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	sum := sha256.Sum256(payload)
-	digest := hex.EncodeToString(sum[:])
-	meta, err := ec.cas.Put(r.Context(), bytes.NewReader(payload))
+	defer func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmp.Name())
+	}()
+
+	meta, err := ec.cas.Put(r.Context(), tmp)
 	if err == nil {
 		ec.mediaHashMu.Lock()
 		ec.mediaHashes[r.URL.Path] = meta.SHA256
@@ -339,13 +442,19 @@ func (ec *EdgeCache) handleMediaContentMiss(w http.ResponseWriter, r *http.Reque
 		ec.bytesUp.Add(meta.SizeBytes)
 		ec.touchLRU(meta.SHA256, meta.SizeBytes)
 		ec.evictLRU(r.Context(), meta.SHA256)
+		if fi, sErr := os.Stat(meta.Path); sErr == nil {
+			ec.statHashMu.Lock()
+			ec.statHashes[meta.SHA256] = statHashEntry{size: fi.Size(), modNano: fi.ModTime().UnixNano(), sha256: meta.SHA256}
+			ec.statHashMu.Unlock()
+		}
 	}
+	_, _ = tmp.Seek(0, io.SeekStart)
 	w.Header().Set("X-WhySignage-Cache", "MISS")
 	w.Header().Set("X-Content-SHA256", digest)
 	if ct := resp.Header.Get("Content-Type"); ct != "" {
 		w.Header().Set("Content-Type", ct)
 	}
-	_, _ = w.Write(payload)
+	http.ServeContent(w, r, digest, time.Time{}, tmp)
 }
 
 func (ec *EdgeCache) handleCachedBlob(w http.ResponseWriter, r *http.Request, digest string) {
@@ -370,7 +479,7 @@ func (ec *EdgeCache) handleCachedBlob(w http.ResponseWriter, r *http.Request, di
 		return
 	}
 
-	call := &inflightCall{done: make(chan struct{})}
+	call := &inflightCall{done: make(chan struct{}), digest: digest}
 	ec.inflight[digest] = call
 	ec.inflightMu.Unlock()
 
@@ -408,23 +517,24 @@ func (ec *EdgeCache) handleCachedBlob(w http.ResponseWriter, r *http.Request, di
 		return
 	}
 
-	reader := storage.NewThrottledReader(r.Context(), resp.Body, ec.maxRateBPS)
-	payload, err := io.ReadAll(reader)
+	tmp, actual, _, err := ec.streamUpstreamToTemp(r.Context(), resp.Body)
 	if err != nil {
 		call.err = err
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
+	defer func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmp.Name())
+	}()
 
-	sum := sha256.Sum256(payload)
-	actual := hex.EncodeToString(sum[:])
 	if actual != digest {
 		call.err = fmt.Errorf("sha256 mismatch: expected %s got %s", digest, actual)
 		http.Error(w, call.err.Error(), http.StatusBadGateway)
 		return
 	}
 
-	meta, err := ec.cas.Put(r.Context(), bytes.NewReader(payload))
+	meta, err := ec.cas.Put(r.Context(), tmp)
 	if err != nil {
 		call.err = err
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -435,22 +545,25 @@ func (ec *EdgeCache) handleCachedBlob(w http.ResponseWriter, r *http.Request, di
 	ec.bytesUp.Add(meta.SizeBytes)
 	ec.touchLRU(meta.SHA256, meta.SizeBytes)
 	ec.evictLRU(r.Context(), meta.SHA256)
+	if fi, sErr := os.Stat(meta.Path); sErr == nil {
+		ec.statHashMu.Lock()
+		ec.statHashes[meta.SHA256] = statHashEntry{size: fi.Size(), modNano: fi.ModTime().UnixNano(), sha256: meta.SHA256}
+		ec.statHashMu.Unlock()
+	}
 	call.mime = resp.Header.Get("Content-Type")
 	if call.mime == "" {
 		call.mime = "application/octet-stream"
 	}
 
+	_, _ = tmp.Seek(0, io.SeekStart)
 	w.Header().Set("X-WhySignage-Cache", "MISS")
 	w.Header().Set("X-Content-SHA256", digest)
 	w.Header().Set("Content-Type", call.mime)
-	_, _ = w.Write(payload)
+	http.ServeContent(w, r, digest, time.Time{}, tmp)
 }
 
 func (ec *EdgeCache) serveFromCAS(w http.ResponseWriter, r *http.Request, digest string, countHit bool) bool {
 	ctx := r.Context()
-	if ok, err := ec.cas.Verify(ctx, digest); err != nil || !ok {
-		return false
-	}
 	meta, err := ec.cas.Stat(ctx, digest)
 	if err != nil {
 		return false
@@ -461,9 +574,28 @@ func (ec *EdgeCache) serveFromCAS(w http.ResponseWriter, r *http.Request, digest
 	}
 	defer f.Close()
 
+	fi, statErr := f.Stat()
 	modTime := time.Unix(0, 0).UTC()
-	if fi, statErr := f.Stat(); statErr == nil {
+	verifiedFast := false
+	if statErr == nil {
 		modTime = fi.ModTime().UTC()
+		ec.statHashMu.RLock()
+		cached, ok := ec.statHashes[digest]
+		ec.statHashMu.RUnlock()
+		if ok && cached.size == fi.Size() && cached.modNano == fi.ModTime().UnixNano() && cached.sha256 == digest {
+			verifiedFast = true
+		}
+	}
+	if !verifiedFast {
+		ok, vErr := ec.cas.Verify(ctx, digest)
+		if vErr != nil || !ok {
+			return false
+		}
+		if statErr == nil {
+			ec.statHashMu.Lock()
+			ec.statHashes[digest] = statHashEntry{size: fi.Size(), modNano: fi.ModTime().UnixNano(), sha256: digest}
+			ec.statHashMu.Unlock()
+		}
 	}
 
 	ec.touchLRU(digest, meta.SizeBytes)

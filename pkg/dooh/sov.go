@@ -71,6 +71,8 @@ func CompileSoVLoop(
 
 	eligible := make([]*activeCampaignState, 0, len(campaigns))
 	sumPct := 0
+	var baselineDur int64
+	varyingDur := false
 	for _, c := range campaigns {
 		if c.SharePercent < 0 {
 			return nil, SoVCompilationReport{}, fmt.Errorf("campaign %q has negative share_percent", c.Name)
@@ -79,6 +81,15 @@ func CompileSoVLoop(
 			continue
 		}
 		sumPct += c.SharePercent
+		effDur := c.SlotDurationMs
+		if effDur <= 0 {
+			effDur = defaultSlotDurationMs
+		}
+		if baselineDur == 0 {
+			baselineDur = effDur
+		} else if effDur != baselineDur {
+			varyingDur = true
+		}
 		exact := float64(c.SharePercent*totalSlots) / 100.0
 		base := int(math.Floor(exact))
 		eligible = append(eligible, &activeCampaignState{
@@ -91,13 +102,44 @@ func CompileSoVLoop(
 		return nil, SoVCompilationReport{}, fmt.Errorf("total campaign share_percent (%d%%) exceeds 100%%", sumPct)
 	}
 
-	totalAllocated := 0
-	for _, st := range eligible {
-		totalAllocated += st.targetSlots
-	}
 	desiredAdSlots := int(math.Round(float64(sumPct*totalSlots) / 100.0))
 	if desiredAdSlots > totalSlots {
 		desiredAdSlots = totalSlots
+	}
+
+	if varyingDur && len(eligible) > 0 && desiredAdSlots > 0 {
+		// Weight slot counts by SharePercent / SlotDurationMs so loop time shares match SharePercent.
+		type weighted struct {
+			st     *activeCampaignState
+			weight float64
+		}
+		ws := make([]weighted, len(eligible))
+		totalW := 0.0
+		for i, st := range eligible {
+			effDur := st.spec.SlotDurationMs
+			if effDur <= 0 {
+				effDur = defaultSlotDurationMs
+			}
+			w := float64(st.spec.SharePercent) * float64(defaultSlotDurationMs) / float64(effDur)
+			ws[i] = weighted{st: st, weight: w}
+			totalW += w
+		}
+		if totalW > 0 {
+			for _, entry := range ws {
+				exact := float64(desiredAdSlots) * entry.weight / totalW
+				base := int(math.Floor(exact))
+				if base == 0 && entry.st.spec.SharePercent > 0 {
+					base = 1
+				}
+				entry.st.targetSlots = base
+				entry.st.remainderFrac = exact - float64(base)
+			}
+		}
+	}
+
+	totalAllocated := 0
+	for _, st := range eligible {
+		totalAllocated += st.targetSlots
 	}
 	// Hamilton largest-remainder slot allocation
 	remNeeded := desiredAdSlots - totalAllocated
@@ -221,6 +263,38 @@ func CompileSoVLoop(
 		lastCat = strings.ToLower(strings.TrimSpace(bestCamp.spec.Category))
 	}
 
+	// Enforce wrap-around competitor separation (last slot vs first slot).
+	conflictsWith := func(a, b slotEntry) bool {
+		if a.kind != "campaign" || b.kind != "campaign" || a.campaign == nil || b.campaign == nil {
+			return false
+		}
+		advA := strings.ToLower(strings.TrimSpace(a.campaign.spec.AdvertiserID))
+		advB := strings.ToLower(strings.TrimSpace(b.campaign.spec.AdvertiserID))
+		catA := strings.ToLower(strings.TrimSpace(a.campaign.spec.Category))
+		catB := strings.ToLower(strings.TrimSpace(b.campaign.spec.Category))
+		return (advA != "" && advA == advB) || (catA != "" && catA == catB)
+	}
+	if n := len(resultSlots); n > 2 && conflictsWith(resultSlots[n-1], resultSlots[0]) {
+		last := n - 1
+		for k := 1; k < last; k++ {
+			if !conflictsWith(resultSlots[k], resultSlots[0]) &&
+				!conflictsWith(resultSlots[k], resultSlots[last-1]) &&
+				!conflictsWith(resultSlots[last], resultSlots[k-1]) &&
+				!conflictsWith(resultSlots[last], resultSlots[k+1]) {
+				resultSlots[last], resultSlots[k] = resultSlots[k], resultSlots[last]
+				break
+			}
+		}
+		// Recount adjacency + wrap-around violations after swap.
+		violations = 0
+		for i := 0; i < n; i++ {
+			next := (i + 1) % n
+			if conflictsWith(resultSlots[i], resultSlots[next]) {
+				violations++
+			}
+		}
+	}
+
 	items := make([]protocol.PlaylistItemSpec, 0, len(resultSlots))
 	report := SoVCompilationReport{
 		TotalSlots:          totalSlots,
@@ -260,4 +334,36 @@ func CompileSoVLoop(
 		return nil, report, errors.New("no campaigns or editorial items available to compile")
 	}
 	return items, report, nil
+}
+
+// InterleaveBackfillSlots distributes programmatic backfill slots evenly throughout an already-compiled
+// SoV playlist rather than clustering them all at the end of the loop.
+func InterleaveBackfillSlots(
+	items []protocol.PlaylistItemSpec,
+	unfilled int,
+	backfill []protocol.PlaylistItemSpec,
+) []protocol.PlaylistItemSpec {
+	if unfilled <= 0 || len(backfill) == 0 {
+		return items
+	}
+	total := len(items) + unfilled
+	out := make([]protocol.PlaylistItemSpec, 0, total)
+	itemIdx := 0
+	fillEmitted := 0
+	for pos := 0; pos < total; pos++ {
+		idealFill := float64(pos+1) * float64(unfilled) / float64(total)
+		if fillEmitted < unfilled && (itemIdx >= len(items) || idealFill-float64(fillEmitted) >= 0.5) {
+			pa := backfill[fillEmitted%len(backfill)]
+			pa.ID = fmt.Sprintf("backfill-%s-%d", pa.MediaID, pos)
+			pa.Order = len(out)
+			out = append(out, pa)
+			fillEmitted++
+		} else if itemIdx < len(items) {
+			it := items[itemIdx]
+			it.Order = len(out)
+			out = append(out, it)
+			itemIdx++
+		}
+	}
+	return out
 }

@@ -1,0 +1,9 @@
+ALTER TABLE media_assets ALTER COLUMN has_audio DROP DEFAULT;
+ALTER TABLE media_assets ALTER COLUMN has_audio TYPE BOOLEAN USING (has_audio <> 0);
+ALTER TABLE media_assets ALTER COLUMN has_audio SET DEFAULT FALSE;
+
+ALTER TABLE display_outputs ADD COLUMN IF NOT EXISTS connected BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE display_outputs ADD COLUMN IF NOT EXISTS detected_resolution TEXT NOT NULL DEFAULT '';
+ALTER TABLE display_outputs ADD COLUMN IF NOT EXISTS refresh_hz INTEGER NOT NULL DEFAULT 60;
+ALTER TABLE display_outputs ADD COLUMN IF NOT EXISTS last_seen_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE auth_web_sources ADD COLUMN IF NOT EXISTS session_cookies_encrypted TEXT NOT NULL DEFAULT '';

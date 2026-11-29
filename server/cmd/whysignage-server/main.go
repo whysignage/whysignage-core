@@ -119,6 +119,7 @@ func main() {
 
 	if relayURL != "" {
 		tunnelMgr := tunnel.NewManager(relayURL, handler, logger)
+		tunnelMgr.SetVirtualWSOpener(srv.OpenTunnelDeviceWS)
 		registerTenantTunnel := func(w *db.Workspace) {
 			if w == nil || strings.TrimSpace(w.ServerID) == "" {
 				return

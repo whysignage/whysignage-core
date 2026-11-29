@@ -96,6 +96,9 @@ func (p DownloadWindowPolicy) EffectiveRate(now time.Time, emergency bool) int64
 	if emergency && p.BypassForEmergency {
 		return 0
 	}
+	if !p.PauseOutsideWindow && strings.TrimSpace(p.WindowStartHHMM) != "" && strings.TrimSpace(p.WindowEndHHMM) != "" && p.IsWindowOpen(now) {
+		return 0
+	}
 	if p.MaxBytesPerSec <= 0 {
 		return 0
 	}

@@ -32,6 +32,14 @@ type Identity struct {
 	LicenseSigB64    string
 }
 
+// VirtualWSOpener bridges E2E relay-tunneled device WebSocket frames into the central WS hub.
+type VirtualWSOpener func(ctx context.Context, path string, headers map[string]string, push func(any) error, closeFn func()) (onMsg func([]byte), cleanup func(), statusCode int, errMsg string)
+
+type virtualWSSession struct {
+	onMsg   func([]byte)
+	cleanup func()
+}
+
 // Connector maintains an outbound authenticated WebSocket connection to whysignage-relay,
 // enabling zero-config client access via Server ID without opening router ports.
 type Connector struct {
@@ -40,9 +48,12 @@ type Connector struct {
 	edPriv           ed25519.PrivateKey
 	xPriv            *ecdh.PrivateKey
 	handler          http.Handler
+	wsOpener         VirtualWSOpener
 	logger           *slog.Logger
 	mu               sync.Mutex
 	sessions         map[string][]byte
+	wsSessions       map[string]*virtualWSSession
+	activeConn       *websocket.Conn
 	negotiatedTier   string
 	negotiatedRegion string
 	effectiveCapMbps int
@@ -74,14 +85,22 @@ func NewConnector(relayURL string, id Identity, handler http.Handler, logger *sl
 		logger = slog.Default()
 	}
 	return &Connector{
-		relayURL: strings.TrimRight(relayURL, "/"),
-		id:       id,
-		edPriv:   ed25519.PrivateKey(edBytes),
-		xPriv:    xPriv,
-		handler:  handler,
-		logger:   logger,
-		sessions: make(map[string][]byte),
+		relayURL:   strings.TrimRight(relayURL, "/"),
+		id:         id,
+		edPriv:     ed25519.PrivateKey(edBytes),
+		xPriv:      xPriv,
+		handler:    handler,
+		logger:     logger,
+		sessions:   make(map[string][]byte),
+		wsSessions: make(map[string]*virtualWSSession),
 	}, nil
+}
+
+// SetVirtualWSOpener registers a callback used to attach tunneled device WS sessions to the central WS hub.
+func (c *Connector) SetVirtualWSOpener(fn VirtualWSOpener) {
+	c.mu.Lock()
+	c.wsOpener = fn
+	c.mu.Unlock()
 }
 
 // Run connects and reconnects to the relay until ctx is canceled.
@@ -114,7 +133,18 @@ func (c *Connector) connectOnce(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
+	c.mu.Lock()
+	c.activeConn = conn
+	c.mu.Unlock()
+	defer func() {
+		c.closeAllWSSessions()
+		c.mu.Lock()
+		if c.activeConn == conn {
+			c.activeConn = nil
+		}
+		c.mu.Unlock()
+		_ = conn.Close()
+	}()
 
 	if err := c.writeEnvelope(conn, protocol.RelayEnvelope{
 		Type:             "register_server",
@@ -171,8 +201,38 @@ func (c *Connector) connectOnce(ctx context.Context) error {
 		switch env.Type {
 		case "client_handshake":
 			c.handleClientHandshake(conn, env)
+		case "client_close":
+			c.closeWSSession(env.SessionID)
+			c.mu.Lock()
+			delete(c.sessions, env.SessionID)
+			c.mu.Unlock()
 		case "relay_data":
 			c.handleRelayData(conn, env)
+		}
+	}
+}
+
+func (c *Connector) closeWSSession(sessionID string) {
+	c.mu.Lock()
+	vs := c.wsSessions[sessionID]
+	delete(c.wsSessions, sessionID)
+	c.mu.Unlock()
+	if vs != nil && vs.cleanup != nil {
+		vs.cleanup()
+	}
+}
+
+func (c *Connector) closeAllWSSessions() {
+	c.mu.Lock()
+	all := make([]*virtualWSSession, 0, len(c.wsSessions))
+	for _, vs := range c.wsSessions {
+		all = append(all, vs)
+	}
+	c.wsSessions = make(map[string]*virtualWSSession)
+	c.mu.Unlock()
+	for _, vs := range all {
+		if vs != nil && vs.cleanup != nil {
+			vs.cleanup()
 		}
 	}
 }
@@ -200,11 +260,13 @@ func (c *Connector) handleClientHandshake(conn *websocket.Conn, env protocol.Rel
 	c.sessions[env.SessionID] = key
 	c.mu.Unlock()
 
+	xSig := wscrypto.SignEd25519(c.edPriv, []byte("whysignage-x25519:"+c.id.ServerID+":"+env.SessionID+":"+c.id.PubX25519B64))
 	_ = c.writeEnvelope(conn, protocol.RelayEnvelope{
 		Type:         "server_handshake_ack",
 		ServerID:     c.id.ServerID,
 		SessionID:    env.SessionID,
 		ServerX25519: c.id.PubX25519B64,
+		SignatureB64: wscrypto.EncodeBase64(xSig),
 		FrameClass:   "control",
 	})
 }
@@ -228,6 +290,11 @@ func (c *Connector) handleRelayData(conn *websocket.Conn, env protocol.RelayEnve
 
 	var reqMsg protocol.TunnelHTTPRequest
 	if err := json.Unmarshal(plain, &reqMsg); err != nil {
+		return
+	}
+
+	if reqMsg.Method == "WS_OPEN" || reqMsg.Method == "WS_MSG" || reqMsg.Method == "WS_CLOSE" {
+		c.handleTunnelWSFrame(conn, env.SessionID, key, reqMsg)
 		return
 	}
 
@@ -281,4 +348,66 @@ func (c *Connector) handleRelayData(conn *websocket.Conn, env protocol.RelayEnve
 		FrameClass:    frameClass,
 		CiphertextB64: wscrypto.EncodeBase64(sealed),
 	})
+}
+
+func (c *Connector) handleTunnelWSFrame(conn *websocket.Conn, sessionID string, key []byte, reqMsg protocol.TunnelHTTPRequest) {
+	sendEncrypted := func(reqID string, status int, bodyBytes []byte) error {
+		respPayload, _ := json.Marshal(protocol.TunnelHTTPResponse{
+			RequestID:  reqID,
+			StatusCode: status,
+			BodyB64:    base64.StdEncoding.EncodeToString(bodyBytes),
+		})
+		sealed, err := wscrypto.EncryptEnvelope(key, respPayload, []byte(sessionID))
+		if err != nil {
+			return err
+		}
+		return c.writeEnvelope(conn, protocol.RelayEnvelope{
+			Type:          "relay_data",
+			ServerID:      c.id.ServerID,
+			SessionID:     sessionID,
+			FrameClass:    "control",
+			CiphertextB64: wscrypto.EncodeBase64(sealed),
+		})
+	}
+
+	switch reqMsg.Method {
+	case "WS_OPEN":
+		c.mu.Lock()
+		opener := c.wsOpener
+		c.mu.Unlock()
+		if opener == nil {
+			_ = sendEncrypted(reqMsg.RequestID, http.StatusNotImplemented, []byte("virtual ws bridge not configured"))
+			return
+		}
+		pushFn := func(v any) error {
+			raw, _ := json.Marshal(v)
+			return sendEncrypted("ws_push", 200, raw)
+		}
+		closeFn := func() {
+			_ = sendEncrypted("ws_close", 410, nil)
+		}
+		onMsg, cleanup, code, errMsg := opener(context.Background(), reqMsg.Path, reqMsg.Headers, pushFn, closeFn)
+		if code != http.StatusSwitchingProtocols {
+			_ = sendEncrypted(reqMsg.RequestID, code, []byte(errMsg))
+			return
+		}
+		c.closeWSSession(sessionID)
+		c.mu.Lock()
+		c.wsSessions[sessionID] = &virtualWSSession{onMsg: onMsg, cleanup: cleanup}
+		c.mu.Unlock()
+		_ = sendEncrypted(reqMsg.RequestID, http.StatusSwitchingProtocols, []byte(`{"ws":"connected"}`))
+	case "WS_MSG":
+		var bodyBytes []byte
+		if reqMsg.BodyB64 != "" {
+			bodyBytes, _ = base64.StdEncoding.DecodeString(reqMsg.BodyB64)
+		}
+		c.mu.Lock()
+		vs := c.wsSessions[sessionID]
+		c.mu.Unlock()
+		if vs != nil && vs.onMsg != nil && len(bodyBytes) > 0 {
+			vs.onMsg(bodyBytes)
+		}
+	case "WS_CLOSE":
+		c.closeWSSession(sessionID)
+	}
 }

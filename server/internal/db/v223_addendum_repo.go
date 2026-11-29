@@ -43,6 +43,7 @@ type AuthWebSource struct {
 	TargetURL           string           `json:"target_url"`
 	AuthType            string           `json:"auth_type"`
 	SecretEnc           string           `json:"-"`
+	SessionCookiesEnc   string           `json:"-"`
 	HasSecret           bool             `json:"has_secret"`
 	RefreshIntervalS    int              `json:"refresh_interval_s"`
 	Mode                string           `json:"mode"`
@@ -249,7 +250,7 @@ func (r *Repository) UpdateMediaVariants(ctx context.Context, mediaID string, va
 // --- AuthWebSource ---
 
 const authWebSelectCols = `id, workspace_id, name, target_url, auth_type, COALESCE(secret_enc,''),
-	refresh_interval_s, mode, viewport_width, viewport_height, COALESCE(script_steps_json,'[]'), COALESCE(last_snapshot_media_id,''),
+	COALESCE(session_cookies_encrypted,''), refresh_interval_s, mode, viewport_width, viewport_height, COALESCE(script_steps_json,'[]'), COALESCE(last_snapshot_media_id,''),
 	COALESCE(last_sync_at,''), COALESCE(last_error,''), COALESCE(enabled,1), created_at, updated_at`
 
 func scanAuthWebSource(sc interface{ Scan(...any) error }) (AuthWebSource, error) {
@@ -258,7 +259,7 @@ func scanAuthWebSource(sc interface{ Scan(...any) error }) (AuthWebSource, error
 	var stepsRaw string
 	err := sc.Scan(
 		&a.ID, &a.WorkspaceID, &a.Name, &a.TargetURL, &a.AuthType, &a.SecretEnc,
-		&a.RefreshIntervalS, &a.Mode, &a.ViewportWidth, &a.ViewportHeight, &stepsRaw, &a.LastSnapshotMediaID,
+		&a.SessionCookiesEnc, &a.RefreshIntervalS, &a.Mode, &a.ViewportWidth, &a.ViewportHeight, &stepsRaw, &a.LastSnapshotMediaID,
 		&a.LastSyncAt, &a.LastError, &enabledInt, &a.CreatedAt, &a.UpdatedAt,
 	)
 	a.Enabled = enabledInt != 0
@@ -302,11 +303,11 @@ func (r *Repository) SaveAuthWebSource(ctx context.Context, s *AuthWebSource) er
 		s.CreatedAt = now
 		_, err := r.db.Exec(ctx, `
 			INSERT INTO auth_web_sources (
-				id, workspace_id, name, target_url, auth_type, secret_enc,
+				id, workspace_id, name, target_url, auth_type, secret_enc, session_cookies_encrypted,
 				refresh_interval_s, mode, viewport_width, viewport_height, script_steps_json,
 				last_snapshot_media_id, last_sync_at, last_error, enabled, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			s.ID, s.WorkspaceID, s.Name, s.TargetURL, s.AuthType, s.SecretEnc,
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			s.ID, s.WorkspaceID, s.Name, s.TargetURL, s.AuthType, s.SecretEnc, s.SessionCookiesEnc,
 			s.RefreshIntervalS, s.Mode, s.ViewportWidth, s.ViewportHeight, stepsRaw,
 			s.LastSnapshotMediaID, s.LastSyncAt, s.LastError, enabledInt, s.CreatedAt, s.UpdatedAt,
 		)
@@ -360,6 +361,16 @@ func (r *Repository) UpdateAuthWebSourceSync(ctx context.Context, id, mediaID, s
 		SET last_snapshot_media_id = ?, last_sync_at = ?, last_error = ?, updated_at = ?
 		WHERE id = ?`,
 		mediaID, syncAt, lastErr, nowRFC3339(), id,
+	)
+	return err
+}
+
+func (r *Repository) UpdateAuthWebSessionCookies(ctx context.Context, id, enc string) error {
+	_, err := r.db.Exec(ctx, `
+		UPDATE auth_web_sources
+		SET session_cookies_encrypted = ?, updated_at = ?
+		WHERE id = ?`,
+		enc, nowRFC3339(), id,
 	)
 	return err
 }

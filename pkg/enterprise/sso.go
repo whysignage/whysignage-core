@@ -117,6 +117,37 @@ func ExchangeOIDCCode(ctx context.Context, client *http.Client, cfg OIDCConfig, 
 		}
 	}
 
+	if strings.TrimSpace(tok.IDToken) != "" {
+		parts := strings.Split(strings.TrimSpace(tok.IDToken), ".")
+		if len(parts) == 3 {
+			if payloadRaw, err := base64.RawURLEncoding.DecodeString(parts[1]); err == nil {
+				var claims struct {
+					Email  string   `json:"email"`
+					Sub    string   `json:"sub"`
+					Name   string   `json:"name"`
+					Groups []string `json:"groups"`
+				}
+				if err := json.Unmarshal(payloadRaw, &claims); err == nil {
+					email := strings.TrimSpace(claims.Email)
+					if email == "" && strings.Contains(claims.Sub, "@") {
+						email = strings.TrimSpace(claims.Sub)
+					}
+					if email != "" {
+						name := strings.TrimSpace(claims.Name)
+						if name == "" {
+							name = strings.Split(email, "@")[0]
+						}
+						return SSOIdentity{
+							Email:  email,
+							Name:   name,
+							Groups: claims.Groups,
+						}, nil
+					}
+				}
+			}
+		}
+	}
+
 	return SSOIdentity{}, errors.New("oidc userinfo or verified JWKS id_token required")
 }
 

@@ -25,8 +25,8 @@ func (s *Server) registerV12Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/device/telemetry", s.requireDevice(false, s.handleDeviceTelemetry))
 
 	// Plugin asset serving (sandboxed iframe dashboard + client HTML5 widget), signed registry & WASM sandbox execution
-	mux.HandleFunc("GET /api/v1/plugins/{id}/assets/{path...}", s.requireUser(s.handleGetPluginAsset))
-	mux.HandleFunc("GET /api/v1/device/plugins/{id}/assets/{path...}", s.requireDevice(false, s.handleDevicePluginAsset))
+	mux.HandleFunc("GET /api/v1/plugins/{id}/assets/{path...}", s.handleGetPluginAsset)
+	mux.HandleFunc("GET /api/v1/device/plugins/{id}/assets/{path...}", s.handleDevicePluginAsset)
 	mux.HandleFunc("POST /api/v1/plugins/registry/verify", s.requirePermission(rbac.PermPluginsManage, s.handleVerifyPluginRegistry))
 	mux.HandleFunc("POST /api/v1/plugins/registry/install", s.requirePermission(rbac.PermPluginsManage, s.handleInstallRegistryPlugin))
 	mux.HandleFunc("POST /api/v1/plugins/{id}/invoke", s.requirePermission(rbac.PermPluginsManage, s.handleInvokePluginWASM))
@@ -351,13 +351,21 @@ func (s *Server) servePluginAsset(w http.ResponseWriter, r *http.Request, worksp
 }
 
 func (s *Server) handleGetPluginAsset(w http.ResponseWriter, r *http.Request) {
-	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
-	s.servePluginAsset(w, r, claims.WorkspaceID, r.PathValue("id"), r.PathValue("path"), true)
+	id := r.PathValue("id")
+	wsID, ok := s.authenticateUserSubresource(w, r, "plugin", id, "/api/v1/plugins/"+id+"/assets/")
+	if !ok {
+		return
+	}
+	s.servePluginAsset(w, r, wsID, id, r.PathValue("path"), true)
 }
 
 func (s *Server) handleDevicePluginAsset(w http.ResponseWriter, r *http.Request) {
-	dev := r.Context().Value(ctxDevice).(*db.Device)
-	s.servePluginAsset(w, r, dev.WorkspaceID, r.PathValue("id"), r.PathValue("path"), false)
+	id := r.PathValue("id")
+	wsID, ok := s.authenticateDeviceSubresource(w, r, "devplugin", id, "/api/v1/device/plugins/"+id+"/assets/")
+	if !ok {
+		return
+	}
+	s.servePluginAsset(w, r, wsID, id, r.PathValue("path"), false)
 }
 
 func (s *Server) handleVerifyPluginRegistry(w http.ResponseWriter, r *http.Request) {

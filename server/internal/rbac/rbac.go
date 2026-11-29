@@ -76,7 +76,7 @@ func DefaultRoles() []RoleSeed {
 			Slug: "admin",
 			Permissions: []string{
 				PermDevicesRead, PermDevicesWrite, PermDevicesApprove,
-				PermDevicesPreview, PermDevicesStream, PermDevicesShell,
+				PermDevicesPreview, PermDevicesStream,
 				PermMediaRead, PermMediaWrite,
 				PermTemplatesRead, PermTemplatesWrite,
 				PermPlaylistsRead, PermPlaylistsWrite,

@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/whysignage/whysignage-core/supervisor/internal/daemon"
@@ -41,7 +40,7 @@ func main() {
 	}
 
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), shutdownSignals()...)
 	defer stop()
 
 	cs, err := daemon.NewCacheServer(*dataDir, *ntpServer, logger)
@@ -90,7 +89,13 @@ func main() {
 		}
 	}()
 
-	if *playerBin != "" {
+	launchBin := strings.TrimSpace(*playerBin)
+	if launchBin == "" && strings.EqualFold(strings.TrimSpace(os.Getenv("WHYSIGNAGE_USE_OTA_BINARY")), "1") {
+		if otaBin, oErr := cs.OTA().CurrentBinary(); oErr == nil && otaBin != "" {
+			launchBin = otaBin
+		}
+	}
+	if launchBin != "" {
 		var args []string
 		if strings.TrimSpace(*playerArgs) != "" {
 			args = strings.Fields(*playerArgs)
@@ -98,7 +103,7 @@ func main() {
 		freezeDur := time.Duration(max(0, *watchdogFreezeSec)) * time.Second
 		startupGrace := max(45*time.Second, freezeDur)
 		wd := daemon.NewWatchdog(daemon.WatchdogConfig{
-			BinPath:       *playerBin,
+			BinPath:       launchBin,
 			Args:          args,
 			FreezeTimeout: freezeDur,
 			StartupGrace:  startupGrace,

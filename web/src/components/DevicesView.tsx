@@ -2167,6 +2167,28 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                         <span className="text-slate-500 font-mono">
                                           {out.resolution || 'auto'} • {out.orientation} ({out.x_offset},{out.y_offset})
                                         </span>
+                                        {typeof out.connected === 'boolean' && (
+                                          <span
+                                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                              out.connected
+                                                ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-300'
+                                                : 'bg-slate-800 border border-slate-700 text-slate-400'
+                                            }`}
+                                          >
+                                            {out.connected ? 'Connessa' : 'Scollegata'}
+                                          </span>
+                                        )}
+                                        {(out.detected_resolution || out.refresh_hz) && (
+                                          <span className="text-[10px] font-mono text-cyan-300">
+                                            {out.detected_resolution || ''}
+                                            {out.refresh_hz ? `@${out.refresh_hz}Hz` : ''}
+                                          </span>
+                                        )}
+                                        {out.last_seen_at && (
+                                          <span className="text-[10px] font-mono text-slate-500">
+                                            visto {out.last_seen_at}
+                                          </span>
+                                        )}
                                         {out.mode === 'extended_videowall' && (
                                           <span className="rounded bg-indigo-500/20 border border-indigo-500/40 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-200">
                                             Videowall Esteso
@@ -2652,6 +2674,25 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                         >
                           {shellBusy ? 'Esecuzione...' : 'Esegui'}
                         </button>
+                        {api.interruptDeviceShell && canShell && (
+                          <button
+                            type="button"
+                            aria-label={`Interrompi shell ${d.name || d.id}`}
+                            onClick={async () => {
+                              try {
+                                await api.interruptDeviceShell(d.id, shellSessionByDevice[d.id]);
+                                onNotify(`Segnale Ctrl+C inviato a ${d.name || d.id}`);
+                              } catch (err) {
+                                onNotify(
+                                  err instanceof Error ? err.message : 'Interrupt shell fallito'
+                                );
+                              }
+                            }}
+                            className="self-end rounded-lg border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 px-3 py-1.5 font-semibold text-amber-200"
+                          >
+                            Interrompi (Ctrl+C)
+                          </button>
+                        )}
                       </div>
 
                       {shellResultByDevice[d.id] && (
@@ -2702,10 +2743,19 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                           </button>
                         </div>
                         {(() => {
-                          const mergedLogs = [
+                          const combinedLogs = [
                             ...(logsByDevice[d.id] || []),
                             ...(liveLogsByDevice[d.id] || []),
-                          ].slice(-200);
+                          ];
+                          const seenLogKeys = new Set<string>();
+                          const mergedLogs = combinedLogs
+                            .filter((entry) => {
+                              const sig = `${entry.timestamp}|${entry.level}|${entry.source}|${entry.message}`;
+                              if (seenLogKeys.has(sig)) return false;
+                              seenLogKeys.add(sig);
+                              return true;
+                            })
+                            .slice(-200);
                           if (mergedLogs.length === 0) {
                             return (
                               <div className="text-slate-400 text-[11px]">

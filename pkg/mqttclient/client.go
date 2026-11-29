@@ -4,23 +4,29 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"strings"
 	"sync"
 	"time"
 )
 
-// Options configures a pure-Go MQTT 3.1.1 TCP client.
+const maxMQTTFrameBytes = 1 << 20 // 1 MiB safety cap per MQTT frame
+
+// Options configures a pure-Go MQTT 3.1.1 TCP/TLS client.
 type Options struct {
 	BrokerAddr string
 	ClientID   string
 	Username   string
 	Password   string
 	KeepAlive  time.Duration
+	UseTLS     bool
+	TLSConfig  *tls.Config
 }
 
 // Packet represents a simplified decoded MQTT control packet.
@@ -38,13 +44,29 @@ type Client struct {
 	mu        sync.Mutex
 	nextMsgID uint16
 	closed    bool
+	stopPing  chan struct{}
 }
 
 // Dial connects to the MQTT broker and performs an MQTT 3.1.1 CONNECT/CONNACK handshake.
 func Dial(ctx context.Context, opts Options) (*Client, error) {
-	if opts.BrokerAddr == "" {
+	addr := strings.TrimSpace(opts.BrokerAddr)
+	if addr == "" {
 		return nil, errors.New("mqtt broker address is required")
 	}
+	useTLS := opts.UseTLS
+	switch {
+	case strings.HasPrefix(strings.ToLower(addr), "mqtts://"):
+		addr = addr[len("mqtts://"):]
+		useTLS = true
+	case strings.HasPrefix(strings.ToLower(addr), "tls://"):
+		addr = addr[len("tls://"):]
+		useTLS = true
+	case strings.HasPrefix(strings.ToLower(addr), "mqtt://"):
+		addr = addr[len("mqtt://"):]
+	case strings.HasPrefix(strings.ToLower(addr), "tcp://"):
+		addr = addr[len("tcp://"):]
+	}
+	addr = strings.TrimRight(addr, "/")
 	if opts.ClientID == "" {
 		opts.ClientID = fmt.Sprintf("whysignage-%d", time.Now().UnixNano())
 	}
@@ -53,7 +75,19 @@ func Dial(ctx context.Context, opts Options) (*Client, error) {
 	}
 
 	var d net.Dialer
-	conn, err := d.DialContext(ctx, "tcp", opts.BrokerAddr)
+	var conn net.Conn
+	var err error
+	if useTLS {
+		tlsCfg := opts.TLSConfig
+		if tlsCfg == nil {
+			host, _, _ := net.SplitHostPort(addr)
+			tlsCfg = &tls.Config{MinVersion: tls.VersionTLS12, ServerName: host}
+		}
+		td := tls.Dialer{NetDialer: &d, Config: tlsCfg}
+		conn, err = td.DialContext(ctx, "tcp", addr)
+	} else {
+		conn, err = d.DialContext(ctx, "tcp", addr)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -62,12 +96,33 @@ func Dial(ctx context.Context, opts Options) (*Client, error) {
 		conn:      conn,
 		reader:    bufio.NewReader(conn),
 		nextMsgID: 1,
+		stopPing:  make(chan struct{}),
 	}
 	if err := c.connect(ctx); err != nil {
 		_ = conn.Close()
 		return nil, err
 	}
+	go c.keepaliveLoop()
 	return c, nil
+}
+
+func (c *Client) keepaliveLoop() {
+	interval := c.opts.KeepAlive / 2
+	if interval < 2*time.Second {
+		interval = 2 * time.Second
+	}
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-c.stopPing:
+			return
+		case <-t.C:
+			if err := c.Ping(); err != nil {
+				return
+			}
+		}
+	}
 }
 
 func (c *Client) connect(ctx context.Context) error {
@@ -186,29 +241,34 @@ func (c *Client) Ping() error {
 	return c.writeFrame(0xC0, nil)
 }
 
-// ReadPacket reads the next incoming MQTT packet from the broker.
+// ReadPacket reads the next incoming non-keepalive MQTT packet from the broker.
 func (c *Client) ReadPacket() (Packet, error) {
-	hdr, body, err := readFrame(c.reader)
-	if err != nil {
-		return Packet{}, err
-	}
-	typ := hdr >> 4
-	pkt := Packet{Type: typ}
-	if typ == 3 && len(body) >= 2 {
-		tLen := int(binary.BigEndian.Uint16(body[:2]))
-		if 2+tLen <= len(body) {
-			pkt.Topic = string(body[2 : 2+tLen])
-			offset := 2 + tLen
-			// QoS 1/2 carries a 2-byte Packet Identifier after topic
-			if (hdr&0x06) != 0 && offset+2 <= len(body) {
-				offset += 2
-			}
-			pkt.Payload = append([]byte(nil), body[offset:]...)
+	for {
+		hdr, body, err := readFrame(c.reader)
+		if err != nil {
+			return Packet{}, err
 		}
-	} else {
-		pkt.Payload = body
+		typ := hdr >> 4
+		if typ == 13 { // PINGRESP
+			continue
+		}
+		pkt := Packet{Type: typ}
+		if typ == 3 && len(body) >= 2 {
+			tLen := int(binary.BigEndian.Uint16(body[:2]))
+			if 2+tLen <= len(body) {
+				pkt.Topic = string(body[2 : 2+tLen])
+				offset := 2 + tLen
+				// QoS 1/2 carries a 2-byte Packet Identifier after topic
+				if (hdr&0x06) != 0 && offset+2 <= len(body) {
+					offset += 2
+				}
+				pkt.Payload = append([]byte(nil), body[offset:]...)
+			}
+		} else {
+			pkt.Payload = body
+		}
+		return pkt, nil
 	}
-	return pkt, nil
 }
 
 // Close sends DISCONNECT and closes the underlying TCP socket.
@@ -219,6 +279,9 @@ func (c *Client) Close() error {
 		return nil
 	}
 	c.closed = true
+	if c.stopPing != nil {
+		close(c.stopPing)
+	}
 	_ = c.writeFrame(0xE0, nil)
 	return c.conn.Close()
 }
@@ -264,10 +327,16 @@ func readFrame(r *bufio.Reader) (byte, []byte, error) {
 			return 0, nil, err
 		}
 		remLen += int(b&127) * mult
+		if remLen > maxMQTTFrameBytes {
+			return 0, nil, fmt.Errorf("mqtt frame exceeds max allowed size (%d bytes)", remLen)
+		}
 		if (b & 128) == 0 {
 			break
 		}
 		mult *= 128
+	}
+	if remLen > maxMQTTFrameBytes {
+		return 0, nil, fmt.Errorf("mqtt frame exceeds max allowed size (%d bytes)", remLen)
 	}
 	body := make([]byte, remLen)
 	if _, err := io.ReadFull(r, body); err != nil {

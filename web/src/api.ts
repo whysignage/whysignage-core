@@ -50,6 +50,13 @@ export function getMediaContentUrl(id: string): string {
     : `/api/v1/media/${id}/content`;
 }
 
+export function getMediaThumbnailUrl(id: string): string {
+  const token = getStoredToken();
+  return token
+    ? `/api/v1/media/${id}/thumbnail?token=${encodeURIComponent(token)}`
+    : `/api/v1/media/${id}/thumbnail`;
+}
+
 export function getHTML5BundleUrl(id: string): string {
   const token = getStoredToken();
   return token
@@ -890,6 +897,11 @@ export const api = {
         body: JSON.stringify(payload ?? {}),
       }
     ),
+  updateMediaApproval: (mediaId: string, status: 'approved' | 'rejected' | 'pending') =>
+    request<MediaAsset>(`/api/v1/media/${encodeURIComponent(mediaId)}/approval`, {
+      method: 'PATCH',
+      body: JSON.stringify({ approval_status: status }),
+    }),
 
   execDeviceShell: (
     deviceId: string,
@@ -900,6 +912,14 @@ export const api = {
       {
         method: 'POST',
         body: JSON.stringify(payload),
+      }
+    ),
+  interruptDeviceShell: (deviceId: string, sessionId?: string) =>
+    request<{ status: string; device_id: string; session_id?: string }>(
+      `/api/v1/devices/${encodeURIComponent(deviceId)}/shell/interrupt`,
+      {
+        method: 'POST',
+        body: JSON.stringify(sessionId ? { session_id: sessionId } : {}),
       }
     ),
   getDeviceLogs: (deviceId: string, opts?: { subscribe?: boolean; tail?: number }) => {
@@ -977,21 +997,40 @@ export const api = {
     save_to_playlist_id?: string;
     total_slots?: number;
     default_duration_ms?: number;
+    device_tags?: string[];
   }) =>
     request<import('./types').DOOHCompileResponse>('/api/v1/dooh/compile', {
       method: 'POST',
       body: JSON.stringify(payload ?? {}),
     }),
-  getDoohReports: () =>
-    request<import('./types').DOOHReportResponse>('/api/v1/dooh/reports'),
+  getDoohReports: (opts?: {
+    from_utc?: string;
+    to_utc?: string;
+    campaign_id?: string;
+    device_tag?: string;
+  }) => {
+    const params = new URLSearchParams();
+    if (opts?.from_utc) params.set('from_utc', opts.from_utc);
+    if (opts?.to_utc) params.set('to_utc', opts.to_utc);
+    if (opts?.campaign_id) params.set('campaign_id', opts.campaign_id);
+    if (opts?.device_tag) params.set('device_tag', opts.device_tag);
+    const qs = params.toString();
+    return request<import('./types').DOOHReportResponse>(
+      `/api/v1/dooh/reports${qs ? `?${qs}` : ''}`
+    );
+  },
   exportDoohReport: async (
     format: 'csv' | 'pdf',
     fromUtc?: string,
-    toUtc?: string
+    toUtc?: string,
+    campaignId?: string,
+    deviceTag?: string
   ): Promise<Blob> => {
     const params = new URLSearchParams({ format });
     if (fromUtc) params.set('from_utc', fromUtc);
     if (toUtc) params.set('to_utc', toUtc);
+    if (campaignId) params.set('campaign_id', campaignId);
+    if (deviceTag) params.set('device_tag', deviceTag);
     const token = getStoredToken();
     const res = await fetch(`/api/v1/dooh/reports?${params.toString()}`, {
       headers: token ? { Authorization: `Bearer ${token}` } : undefined,

@@ -10,13 +10,29 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 )
 
+type samlSigRefXML struct {
+	URI         string `xml:"URI,attr"`
+	DigestValue string `xml:"DigestValue"`
+}
+
+type samlSignatureXML struct {
+	SignedInfo struct {
+		Reference samlSigRefXML `xml:"Reference"`
+	} `xml:"SignedInfo"`
+	SignatureValue string `xml:"SignatureValue"`
+}
+
 type samlSignedDoc struct {
-	XMLName   xml.Name `xml:"Response"`
+	XMLName   xml.Name          `xml:"Response"`
+	ID        string            `xml:"ID,attr"`
+	Signature *samlSignatureXML `xml:"Signature"`
 	Assertion struct {
+		ID         string `xml:"ID,attr"`
 		RawXML     string `xml:",innerxml"`
 		Subject    struct {
 			NameID string `xml:"NameID"`
@@ -24,16 +40,55 @@ type samlSignedDoc struct {
 		Conditions struct {
 			NotOnOrAfter string `xml:"NotOnOrAfter,attr"`
 		} `xml:"Conditions"`
-		Signature *struct {
-			SignedInfo struct {
-				CanonicalXML string `xml:",innerxml"`
-				Reference    struct {
-					DigestValue string `xml:"DigestValue"`
-				} `xml:"Reference"`
-			} `xml:"SignedInfo"`
-			SignatureValue string `xml:"SignatureValue"`
-		} `xml:"Signature"`
+		Signature *samlSignatureXML `xml:"Signature"`
 	} `xml:"Assertion"`
+}
+
+var interTagWSRe = regexp.MustCompile(`>\s+<`)
+
+func canonicalizeXMLFragment(raw string) string {
+	s := strings.TrimSpace(raw)
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = interTagWSRe.ReplaceAllString(s, "><")
+	return s
+}
+
+func extractElementLocal(xmlStr, localName string) (string, error) {
+	// Match <localName...> or <prefix:localName...> through its matching closing tag.
+	openPrefix := -1
+	var matchedPrefix string
+	for i := 0; i < len(xmlStr); i++ {
+		if xmlStr[i] != '<' || i+1 >= len(xmlStr) {
+			continue
+		}
+		if xmlStr[i+1] == '/' || xmlStr[i+1] == '?' || xmlStr[i+1] == '!' {
+			continue
+		}
+		end := strings.IndexAny(xmlStr[i+1:], " \t\r\n/>")
+		if end < 0 {
+			continue
+		}
+		tagName := xmlStr[i+1 : i+1+end]
+		if tagName == localName {
+			openPrefix = i
+			matchedPrefix = ""
+			break
+		}
+		if colon := strings.IndexByte(tagName, ':'); colon > 0 && tagName[colon+1:] == localName {
+			openPrefix = i
+			matchedPrefix = tagName[:colon+1]
+			break
+		}
+	}
+	if openPrefix < 0 {
+		return "", fmt.Errorf("element <%s> not found", localName)
+	}
+	closeTag := "</" + matchedPrefix + localName + ">"
+	eIdx := strings.Index(xmlStr[openPrefix:], closeTag)
+	if eIdx < 0 {
+		return "", fmt.Errorf("closing %s not found", closeTag)
+	}
+	return xmlStr[openPrefix : openPrefix+eIdx+len(closeTag)], nil
 }
 
 // VerifySAMLResponseWithCert verifies RSA-SHA256 XML-DSig on a SAML 2.0 Assertion against certPEM.
@@ -43,7 +98,7 @@ func VerifySAMLResponseWithCert(rawOrB64 []byte, certPEM []byte, now time.Time) 
 }
 
 // VerifySAMLResponseStrict enforces XML-DSig unless allowUnsigned is explicitly set, validates Audience/NotBefore/NotOnOrAfter,
-// and returns the parsed identity plus Assertion ID and NotOnOrAfter for anti-replay tracking.
+// binds Reference URI targets against XSW attacks, and returns Assertion ID and NotOnOrAfter for anti-replay tracking.
 func VerifySAMLResponseStrict(rawOrB64, certPEM []byte, expectedAudience string, allowUnsigned bool, now time.Time) (SSOIdentity, string, string, error) {
 	if len(strings.TrimSpace(string(certPEM))) == 0 {
 		if !allowUnsigned {
@@ -78,33 +133,68 @@ func VerifySAMLResponseStrict(rawOrB64, certPEM []byte, expectedAudience string,
 	if err := xml.Unmarshal(xmlBytes, &doc); err != nil {
 		return SSOIdentity{}, "", "", fmt.Errorf("invalid SAML XML: %w", err)
 	}
-	if doc.Assertion.Signature == nil {
-		return SSOIdentity{}, "", "", errors.New("missing XML-DSig <Signature> inside SAML Assertion")
+	sigObj := doc.Assertion.Signature
+	sigScope := "Assertion"
+	if sigObj == nil && doc.Signature != nil {
+		sigObj = doc.Signature
+		sigScope = "Response"
+	}
+	if sigObj == nil {
+		return SSOIdentity{}, "", "", errors.New("missing XML-DSig <Signature> inside SAML Response/Assertion")
 	}
 
-	sigBytes, err := base64.StdEncoding.DecodeString(strings.TrimSpace(doc.Assertion.Signature.SignatureValue))
+	sigBytes, err := base64.StdEncoding.DecodeString(strings.TrimSpace(sigObj.SignatureValue))
 	if err != nil {
 		return SSOIdentity{}, "", "", fmt.Errorf("invalid SAML SignatureValue encoding: %w", err)
 	}
 
-	// Extract canonical <SignedInfo>...</SignedInfo> span cleanly
-	signedInfoXML, err := extractElement(string(xmlBytes), "SignedInfo")
+	signedInfoXML, err := extractElementLocal(string(xmlBytes), "SignedInfo")
 	if err != nil {
 		return SSOIdentity{}, "", "", err
 	}
-	sum := sha256.Sum256([]byte(signedInfoXML))
-	if err := rsa.VerifyPKCS1v15(rsaPub, crypto.SHA256, sum[:], sigBytes); err != nil {
+	verified := false
+	for _, candidate := range []string{signedInfoXML, canonicalizeXMLFragment(signedInfoXML)} {
+		sum := sha256.Sum256([]byte(candidate))
+		if rsa.VerifyPKCS1v15(rsaPub, crypto.SHA256, sum[:], sigBytes) == nil {
+			verified = true
+			break
+		}
+	}
+	if !verified {
 		return SSOIdentity{}, "", "", errors.New("SAML XML-DSig RSA-SHA256 signature verification failed")
 	}
 
-	// Verify Reference DigestValue if present against canonical assertion without Signature
-	if digestB64 := strings.TrimSpace(doc.Assertion.Signature.SignedInfo.Reference.DigestValue); digestB64 != "" {
-		sigBlock, _ := extractElement(string(xmlBytes), "Signature")
-		assertionWithoutSig, _ := extractElement(strings.Replace(string(xmlBytes), sigBlock, "", 1), "Assertion")
-		aSum := sha256.Sum256([]byte(strings.TrimSpace(assertionWithoutSig)))
-		if base64.StdEncoding.EncodeToString(aSum[:]) != digestB64 {
-			return SSOIdentity{}, "", "", errors.New("SAML Assertion digest mismatch (XML tampered)")
+	digestB64 := strings.TrimSpace(sigObj.SignedInfo.Reference.DigestValue)
+	if digestB64 == "" {
+		return SSOIdentity{}, "", "", errors.New("SAML XML-DSig Reference DigestValue is required")
+	}
+	refURI := strings.TrimSpace(sigObj.SignedInfo.Reference.URI)
+	if strings.HasPrefix(refURI, "#") {
+		targetID := strings.TrimPrefix(refURI, "#")
+		if sigScope == "Assertion" && doc.Assertion.ID != "" && doc.Assertion.ID != targetID {
+			return SSOIdentity{}, "", "", errors.New("SAML Reference URI does not match Assertion ID (XSW protection)")
 		}
+		if sigScope == "Response" && doc.ID != "" && doc.ID != targetID {
+			return SSOIdentity{}, "", "", errors.New("SAML Reference URI does not match Response ID (XSW protection)")
+		}
+	}
+
+	sigBlock, _ := extractElementLocal(string(xmlBytes), "Signature")
+	strippedXML := strings.Replace(string(xmlBytes), sigBlock, "", 1)
+	targetElem, err := extractElementLocal(strippedXML, sigScope)
+	if err != nil {
+		return SSOIdentity{}, "", "", err
+	}
+	digestMatched := false
+	for _, candidate := range []string{strings.TrimSpace(targetElem), canonicalizeXMLFragment(targetElem)} {
+		aSum := sha256.Sum256([]byte(candidate))
+		if base64.StdEncoding.EncodeToString(aSum[:]) == digestB64 {
+			digestMatched = true
+			break
+		}
+	}
+	if !digestMatched {
+		return SSOIdentity{}, "", "", errors.New("SAML Assertion digest mismatch (XML tampered)")
 	}
 
 	return ParseSAMLResponseDetailed(xmlBytes, expectedAudience, now)
@@ -131,7 +221,6 @@ func SignSAMLAssertionForTest(assertionInnerXML string, priv *rsa.PrivateKey) st
 }
 
 func parsePEMCert(pemData []byte) (*x509.Certificate, error) {
-	// Support either full PEM block or raw base64 DER
 	trimmed := strings.TrimSpace(string(pemData))
 	if strings.Contains(trimmed, "BEGIN CERTIFICATE") {
 		start := strings.Index(trimmed, "-----BEGIN CERTIFICATE-----")
@@ -148,23 +237,4 @@ func parsePEMCert(pemData []byte) (*x509.Certificate, error) {
 		return nil, fmt.Errorf("invalid certificate base64: %w", err)
 	}
 	return x509.ParseCertificate(der)
-}
-
-func extractElement(xmlStr, localName string) (string, error) {
-	openTag := "<" + localName
-	closeTag := "</" + localName + ">"
-	sIdx := strings.Index(xmlStr, openTag)
-	if sIdx < 0 {
-		openTag = "<ds:" + localName
-		closeTag = "</ds:" + localName + ">"
-		sIdx = strings.Index(xmlStr, openTag)
-	}
-	if sIdx < 0 {
-		return "", fmt.Errorf("element <%s> not found", localName)
-	}
-	eIdx := strings.Index(xmlStr[sIdx:], closeTag)
-	if eIdx < 0 {
-		return "", fmt.Errorf("closing </%s> not found", localName)
-	}
-	return xmlStr[sIdx : sIdx+eIdx+len(closeTag)], nil
 }

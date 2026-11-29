@@ -51,6 +51,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
     plugin: InstalledPlugin;
     entrypoint: string;
     heightPx: number;
+    nonce: string;
   } | null>(null);
   const [wasmResultByPlugin, setWasmResultByPlugin] = useState<
     Record<
@@ -88,7 +89,28 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
     if (!configPlugin) return;
     const onMessage = async (ev: MessageEvent) => {
       if (ev.origin !== window.location.origin) return;
-      if (ev.data && typeof ev.data === 'object' && ev.data.type === 'whysignage:save_config') {
+      if (!ev.data || typeof ev.data !== 'object') return;
+      if (ev.data.type === 'whysignage:request_config') {
+        if (ev.data.nonce !== configPlugin.nonce) return;
+        let parsedCfg: Record<string, unknown> = {};
+        try {
+          parsedCfg = JSON.parse(configPlugin.plugin.config_json || '{}') as Record<string, unknown>;
+        } catch {
+          parsedCfg = {};
+        }
+        (ev.source as WindowProxy | null)?.postMessage(
+          {
+            type: 'whysignage:plugin_config',
+            plugin_id: configPlugin.plugin.id,
+            nonce: configPlugin.nonce,
+            config: parsedCfg,
+          },
+          window.location.origin
+        );
+        return;
+      }
+      if (ev.data.type === 'whysignage:save_config') {
+        if (ev.data.nonce !== configPlugin.nonce) return;
         await api.updatePluginConfig(configPlugin.plugin.id, ev.data.config || {});
         await onRefresh();
         onNotify(`Configurazione plugin ${configPlugin.plugin.name} salvata`);
@@ -406,13 +428,18 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                   </button>
                   {dashLayer && (
                     <button
-                      onClick={() =>
+                      onClick={() => {
+                        const nonce =
+                          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+                            ? crypto.randomUUID()
+                            : `n-${Date.now()}-${Math.random().toString(36).slice(2)}`;
                         setConfigPlugin({
                           plugin: p,
                           entrypoint: dashLayer.entrypoint,
                           heightPx: dashLayer.heightPx,
-                        })
-                      }
+                          nonce,
+                        });
+                      }}
                       className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-300"
                     >
                       <Settings className="w-3 h-3" />
@@ -535,7 +562,11 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
             <iframe
               title={`Configurazione ${configPlugin.plugin.name}`}
               sandbox="allow-scripts"
-              src={api.getPluginAssetUrl(configPlugin.plugin.id, configPlugin.entrypoint)}
+              src={(() => {
+                const base = api.getPluginAssetUrl(configPlugin.plugin.id, configPlugin.entrypoint);
+                const sep = base.includes('?') ? '&' : '?';
+                return `${base}${sep}nonce=${encodeURIComponent(configPlugin.nonce)}`;
+              })()}
               style={{ height: `${configPlugin.heightPx}px` }}
               className="w-full rounded-xl border border-slate-800 bg-slate-950"
             />

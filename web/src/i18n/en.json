@@ -39,5 +39,16 @@
   "theme.label": "Interface theme",
   "theme.system": "System",
   "theme.light": "Light",
-  "theme.dark": "Dark"
+  "theme.dark": "Dark",
+  "nav.group.easy": "Quick Flow",
+  "nav.group.operations": "Operations",
+  "nav.group.content": "Content",
+  "nav.group.modules": "Modules",
+  "nav.group.system": "System",
+  "ws.live": "Live",
+  "ws.reconnecting": "Reconnecting...",
+  "media.approval.approved": "Approved",
+  "media.approval.rejected": "Rejected",
+  "media.approval.pending": "Pending",
+  "shell.interrupt": "Interrupt (Ctrl+C)"
 }

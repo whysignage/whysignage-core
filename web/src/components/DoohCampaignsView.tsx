@@ -55,7 +55,14 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
   const [editorialPlaylistId, setEditorialPlaylistId] = useState('');
   const [savePlaylistId, setSavePlaylistId] = useState('');
   const [totalSlots, setTotalSlots] = useState(20);
+  const [compileDeviceTags, setCompileDeviceTags] = useState('');
   const [compiling, setCompiling] = useState(false);
+
+  // Reports filters
+  const [reportFromUtc, setReportFromUtc] = useState('');
+  const [reportToUtc, setReportToUtc] = useState('');
+  const [reportCampaignId, setReportCampaignId] = useState('');
+  const [reportDeviceTag, setReportDeviceTag] = useState('');
 
   // Backfill creation/edit form
   const [editingBfId, setEditingBfId] = useState<string | null>(null);
@@ -66,6 +73,18 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
   const [bfMinCpm, setBfMinCpm] = useState(2.5);
   const [bfTimeoutMs, setBfTimeoutMs] = useState(4000);
   const [fetchingBfId, setFetchingBfId] = useState<string | null>(null);
+
+  const buildReportFilters = () => ({
+    ...(reportFromUtc.trim() ? { from_utc: reportFromUtc.trim() } : {}),
+    ...(reportToUtc.trim() ? { to_utc: reportToUtc.trim() } : {}),
+    ...(reportCampaignId ? { campaign_id: reportCampaignId } : {}),
+    ...(reportDeviceTag.trim() ? { device_tag: reportDeviceTag.trim() } : {}),
+  });
+
+  const loadReports = async (opts = buildReportFilters()) => {
+    const rep = await api.getDoohReports(Object.keys(opts).length > 0 ? opts : undefined);
+    setReports(rep || null);
+  };
 
   const loadAll = async () => {
     try {
@@ -139,10 +158,15 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
   const handleCompileLoop = async () => {
     setCompiling(true);
     try {
+      const parsedDeviceTags = compileDeviceTags
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
       const res = await api.compileDoohLoop({
         ...(editorialPlaylistId ? { editorial_playlist_id: editorialPlaylistId } : {}),
         ...(savePlaylistId ? { save_to_playlist_id: savePlaylistId } : {}),
         total_slots: Number(totalSlots) || 20,
+        ...(parsedDeviceTags.length > 0 ? { device_tags: parsedDeviceTags } : {}),
       });
       setCompiled(res);
       if (res.saved_playlist_id) {
@@ -468,7 +492,7 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
           Compilatore Loop SoV Deterministico
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-3 items-end">
           <label className="block text-slate-200">
             Playlist Editoriale / Backfill
             <select
@@ -516,6 +540,18 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
             />
           </label>
 
+          <label className="block text-slate-200">
+            Device Tags (CSV)
+            <input
+              aria-label="Device Tags Compilatore Loop"
+              type="text"
+              value={compileDeviceTags}
+              onChange={(e) => setCompileDeviceTags(e.target.value)}
+              placeholder="lobby,outdoor,milan"
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-white font-mono"
+            />
+          </label>
+
           <button
             type="button"
             disabled={compiling}
@@ -556,7 +592,11 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
               Report Proof-of-Play Inserzionisti
               {reports && (
                 <span className="font-mono text-xs text-emerald-300">
-                  ({reports.total_impressions} passaggi totali)
+                  ({reports.total_impressions} passaggi totali
+                  {reports.total_estimated_revenue != null
+                    ? ` • €${reports.total_estimated_revenue.toFixed(2)}`
+                    : ''}
+                  )
                 </span>
               )}
             </div>
@@ -568,7 +608,21 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
                   onClick={async () => {
                     if (!api.exportDoohReport) return;
                     try {
-                      const blob = await api.exportDoohReport(fmt);
+                      const hasExtraFilters = Boolean(
+                        reportFromUtc.trim() ||
+                          reportToUtc.trim() ||
+                          reportCampaignId ||
+                          reportDeviceTag.trim()
+                      );
+                      const blob = hasExtraFilters
+                        ? await api.exportDoohReport(
+                            fmt,
+                            reportFromUtc.trim() || undefined,
+                            reportToUtc.trim() || undefined,
+                            reportCampaignId || undefined,
+                            reportDeviceTag.trim() || undefined
+                          )
+                        : await api.exportDoohReport(fmt);
                       try {
                         const url = URL.createObjectURL(blob);
                         const a = document.createElement('a');
@@ -592,6 +646,64 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
               ))}
             </div>
           </div>
+          <div className="grid grid-cols-1 sm:grid-cols-5 gap-2 items-end pb-2">
+            <label className="block text-slate-300">
+              Da (UTC ISO)
+              <input
+                aria-label="Report Da UTC"
+                type="text"
+                value={reportFromUtc}
+                onChange={(e) => setReportFromUtc(e.target.value)}
+                placeholder="2026-01-01T00:00:00Z"
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-white font-mono"
+              />
+            </label>
+            <label className="block text-slate-300">
+              A (UTC ISO)
+              <input
+                aria-label="Report A UTC"
+                type="text"
+                value={reportToUtc}
+                onChange={(e) => setReportToUtc(e.target.value)}
+                placeholder="2026-12-31T23:59:59Z"
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-white font-mono"
+              />
+            </label>
+            <label className="block text-slate-300">
+              Campagna
+              <select
+                aria-label="Filtro Campagna Report"
+                value={reportCampaignId}
+                onChange={(e) => setReportCampaignId(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-white"
+              >
+                <option value="">Tutte</option>
+                {campaigns.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block text-slate-300">
+              Device Tag
+              <input
+                aria-label="Filtro Device Tag Report"
+                type="text"
+                value={reportDeviceTag}
+                onChange={(e) => setReportDeviceTag(e.target.value)}
+                placeholder="es. lobby"
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-white font-mono"
+              />
+            </label>
+            <button
+              type="button"
+              onClick={() => void loadReports()}
+              className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 px-3 py-1.5 font-semibold text-emerald-200"
+            >
+              Applica Filtri Report
+            </button>
+          </div>
           {!reports || reports.campaigns.length === 0 ? (
             <div className="text-slate-300">Nessuna statistica Proof-of-Play disponibile.</div>
           ) : (
@@ -604,6 +716,8 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
                     <th className="py-2 pr-3">Categoria</th>
                     <th className="py-2 pr-3">Target %</th>
                     <th className="py-2 pr-3">Passaggi PoP</th>
+                    <th className="py-2 pr-3">Pacing %</th>
+                    <th className="py-2 pr-3">Ricavo Stima</th>
                     <th className="py-2 pr-3">Dispositivi</th>
                     <th className="py-2">Durata Media</th>
                   </tr>
@@ -616,6 +730,12 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
                       <td className="py-2 pr-3">{r.category || '—'}</td>
                       <td className="py-2 pr-3 font-mono">{r.share_percent}%</td>
                       <td className="py-2 pr-3 font-mono">{r.impressions}</td>
+                      <td className="py-2 pr-3 font-mono">
+                        {r.pacing_pct != null ? `${r.pacing_pct.toFixed(1)}%` : '—'}
+                      </td>
+                      <td className="py-2 pr-3 font-mono text-emerald-300">
+                        {r.estimated_revenue != null ? `€${r.estimated_revenue.toFixed(2)}` : '—'}
+                      </td>
                       <td className="py-2 pr-3 font-mono">{r.devices_reached}</td>
                       <td className="py-2 font-mono">{r.avg_duration_sec.toFixed(1)}s</td>
                     </tr>

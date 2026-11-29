@@ -100,7 +100,9 @@ describe('v1.2 UI features', () => {
     fireEvent.click(screen.getByText('Configura UI'));
     const iframe = screen.getByTitle('Configurazione Acme Panel') as HTMLIFrameElement;
     expect(iframe.getAttribute('sandbox')).toBe('allow-scripts');
-    expect(iframe.getAttribute('src')).toBe('/api/v1/plugins/com.acme.panel/assets/dashboard/index.html');
+    expect(iframe.getAttribute('src')).toMatch(
+      /^\/api\/v1\/plugins\/com\.acme\.panel\/assets\/dashboard\/index\.html\?nonce=/
+    );
   });
 
   it('updates remote device config (rotation, volume, bandwidth) from DevicesView', async () => {

@@ -5,11 +5,11 @@ replicaCount:
 image:
   server:
     repository: ghcr.io/whysignage/server
-    tag: "1.2.0"
+    tag: "2.25.0"
     pullPolicy: IfNotPresent
   relay:
     repository: ghcr.io/whysignage/relay
-    tag: "1.2.0"
+    tag: "2.25.0"
     pullPolicy: IfNotPresent
 
 service:
@@ -32,6 +32,9 @@ config:
   databaseUrl: "sqlite:///data/whysignage.db"
   storageDriver: "local"
   corsAllowedOrigins: ""
+  trustProxyHeaders: "false"
+  enforceLicense: "false"
+  gotenbergUrl: ""
   smtpHost: ""
   smtpPort: "587"
   smtpFrom: ""

@@ -321,7 +321,6 @@ describe('v2.23 Addendum Web UI', () => {
     await waitFor(() => {
       expect(api.triggerTranscode).toHaveBeenCalledWith('med-vid', {
         target_profile: '4k_h265',
-        sync: true,
       });
     });
   });

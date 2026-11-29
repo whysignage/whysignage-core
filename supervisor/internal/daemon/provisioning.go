@@ -1,13 +1,36 @@
 package daemon
 
 import (
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"strings"
 
 	"github.com/whysignage/whysignage-core/pkg/protocol"
 )
+
+func loadPinnedProvisioningPubKey() (ed25519.PublicKey, error) {
+	rawB64 := strings.TrimSpace(os.Getenv("WHYSIGNAGE_PROVISIONING_PUBKEY_B64"))
+	if rawB64 == "" {
+		if data, err := os.ReadFile("/etc/whysignage/provisioning.pub"); err == nil {
+			rawB64 = strings.TrimSpace(string(data))
+		}
+	}
+	if rawB64 == "" {
+		if strings.EqualFold(strings.TrimSpace(os.Getenv("WHYSIGNAGE_REQUIRE_PINNED_PROVISIONING")), "true") {
+			return nil, errors.New("pinned provisioning public key required but not configured")
+		}
+		return nil, nil
+	}
+	pub, err := base64.StdEncoding.DecodeString(rawB64)
+	if err != nil || len(pub) != ed25519.PublicKeySize {
+		return nil, errors.New("invalid pinned provisioning ed25519 public key")
+	}
+	return ed25519.PublicKey(pub), nil
+}
 
 // VerifiedProvisioning holds verified zero-touch appliance bootstrap configuration.
 type VerifiedProvisioning struct {
@@ -18,6 +41,15 @@ type VerifiedProvisioning struct {
 
 // VerifyApplianceInitFile loads and verifies a signed whysignage-init.json bundle using Ed25519.
 func VerifyApplianceInitFile(path string) (*VerifiedProvisioning, error) {
+	pinnedPub, err := loadPinnedProvisioningPubKey()
+	if err != nil {
+		return nil, err
+	}
+	return VerifyApplianceInitFileWithPub(path, pinnedPub)
+}
+
+// VerifyApplianceInitFileWithPub loads and verifies a signed whysignage-init.json bundle against an explicit pinned key.
+func VerifyApplianceInitFileWithPub(path string, expectedPub ed25519.PublicKey) (*VerifiedProvisioning, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -36,7 +68,7 @@ func VerifyApplianceInitFile(path string) (*VerifiedProvisioning, error) {
 		}
 		env = wrapped.Envelope
 	}
-	payload, err := protocol.VerifyApplianceInit(env, nil)
+	payload, err := protocol.VerifyApplianceInit(env, expectedPub)
 	if err != nil {
 		return nil, err
 	}

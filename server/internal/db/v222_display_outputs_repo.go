@@ -15,27 +15,32 @@ import (
 // DisplayOutput represents an independent physical video output (e.g., HDMI-1, HDMI-2)
 // attached to a multi-output player node, supporting independent or extended videowall modes.
 type DisplayOutput struct {
-	ID          string                    `json:"id"`
-	WorkspaceID string                    `json:"workspace_id"`
-	DeviceID    string                    `json:"device_id"`
-	OutputPort  string                    `json:"output_port"`
-	Name        string                    `json:"name"`
-	TemplateID  string                    `json:"template_id"`
-	PlaylistID  string                    `json:"playlist_id,omitempty"`
-	Resolution  string                    `json:"resolution"`
-	Orientation string                    `json:"orientation"`
-	XOffset     int                       `json:"x_offset"`
-	YOffset     int                       `json:"y_offset"`
-	Mode        string                    `json:"mode"`
-	BezelConfig *protocol.BezelConfigSpec `json:"bezel_config,omitempty"`
-	Enabled     bool                      `json:"enabled"`
-	CreatedAt   string                    `json:"created_at"`
-	UpdatedAt   string                    `json:"updated_at"`
+	ID                 string                    `json:"id"`
+	WorkspaceID        string                    `json:"workspace_id"`
+	DeviceID           string                    `json:"device_id"`
+	OutputPort         string                    `json:"output_port"`
+	Name               string                    `json:"name"`
+	TemplateID         string                    `json:"template_id"`
+	PlaylistID         string                    `json:"playlist_id,omitempty"`
+	Resolution         string                    `json:"resolution"`
+	Orientation        string                    `json:"orientation"`
+	XOffset            int                       `json:"x_offset"`
+	YOffset            int                       `json:"y_offset"`
+	Mode               string                    `json:"mode"`
+	BezelConfig        *protocol.BezelConfigSpec `json:"bezel_config,omitempty"`
+	Enabled            bool                      `json:"enabled"`
+	Connected          bool                      `json:"connected"`
+	DetectedResolution string                    `json:"detected_resolution,omitempty"`
+	RefreshHz          int                       `json:"refresh_hz,omitempty"`
+	LastSeenAt         string                    `json:"last_seen_at,omitempty"`
+	CreatedAt          string                    `json:"created_at"`
+	UpdatedAt          string                    `json:"updated_at"`
 }
 
 const displayOutputSelectCols = `id, workspace_id, device_id, output_port, COALESCE(name,''), COALESCE(template_id,''),
 	COALESCE(playlist_id,''), COALESCE(resolution,''), COALESCE(orientation,'landscape'), COALESCE(x_offset,0), COALESCE(y_offset,0),
-	COALESCE(NULLIF(mode,''),'independent'), COALESCE(bezel_config_json,'{}'), COALESCE(enabled,1), created_at, updated_at`
+	COALESCE(NULLIF(mode,''),'independent'), COALESCE(bezel_config_json,'{}'), COALESCE(enabled,1),
+	COALESCE(connected,1), COALESCE(detected_resolution,''), COALESCE(refresh_hz,60), COALESCE(last_seen_at,''), created_at, updated_at`
 
 func scanDisplayOutput(sc interface{ Scan(...any) error }) (DisplayOutput, error) {
 	var o DisplayOutput
@@ -44,7 +49,8 @@ func scanDisplayOutput(sc interface{ Scan(...any) error }) (DisplayOutput, error
 	err := sc.Scan(
 		&o.ID, &o.WorkspaceID, &o.DeviceID, &o.OutputPort, &o.Name,
 		&o.TemplateID, &o.PlaylistID, &o.Resolution, &o.Orientation, &o.XOffset, &o.YOffset,
-		&o.Mode, &bezelRaw, &enabledInt, &o.CreatedAt, &o.UpdatedAt,
+		&o.Mode, &bezelRaw, &enabledInt,
+		&o.Connected, &o.DetectedResolution, &o.RefreshHz, &o.LastSeenAt, &o.CreatedAt, &o.UpdatedAt,
 	)
 	o.Enabled = enabledInt != 0
 	if bezelRaw != "" && bezelRaw != "{}" && bezelRaw != "null" {
@@ -54,6 +60,34 @@ func scanDisplayOutput(sc interface{ Scan(...any) error }) (DisplayOutput, error
 		}
 	}
 	return o, err
+}
+
+// UpdateDisplayOutputTelemetry records live plug status, EDID resolution, and refresh rate for an output port.
+func (r *Repository) UpdateDisplayOutputTelemetry(ctx context.Context, deviceID string, outputs []protocol.DisplayOutputTelemetry) error {
+	if deviceID == "" || len(outputs) == 0 {
+		return nil
+	}
+	now := nowRFC3339()
+	for _, item := range outputs {
+		port := strings.TrimSpace(item.OutputPort)
+		if port == "" {
+			continue
+		}
+		hz := item.RefreshHz
+		if hz <= 0 {
+			hz = 60
+		}
+		_, err := r.db.Exec(ctx, `
+			UPDATE display_outputs
+			SET connected = ?, detected_resolution = ?, refresh_hz = ?, last_seen_at = ?
+			WHERE device_id = ? AND LOWER(output_port) = LOWER(?)`,
+			item.Connected, strings.TrimSpace(item.Resolution), hz, now, deviceID, port,
+		)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // SaveDisplayOutput creates or updates an output slot for a device.

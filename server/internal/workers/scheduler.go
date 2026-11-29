@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/whysignage/whysignage-core/pkg/databound"
+	"github.com/whysignage/whysignage-core/pkg/dooh"
 	"github.com/whysignage/whysignage-core/pkg/mqttclient"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
 	"github.com/whysignage/whysignage-core/pkg/storage"
@@ -38,6 +39,8 @@ type Scheduler struct {
 	offlineThreshold time.Duration
 	mu               sync.Mutex
 	alertedOffline   map[string]bool
+	lastDOOHSig      map[string]string
+	mqttLoops        map[string]context.CancelFunc
 	transcoder       TranscodeExecFunc
 	secret           []byte
 	httpClient       *http.Client
@@ -60,6 +63,8 @@ func NewScheduler(repo *db.Repository, hub *ws.Hub, logger *slog.Logger) *Schedu
 		hub:              hub,
 		offlineThreshold: thresh,
 		alertedOffline:   make(map[string]bool),
+		lastDOOHSig:      make(map[string]string),
+		mqttLoops:        make(map[string]context.CancelFunc),
 		logger:           logger,
 	}
 }
@@ -107,10 +112,13 @@ func (s *Scheduler) Start(ctx context.Context) {
 				s.ProcessTranscodeJobs(ctx)
 				s.SyncAuthWebSourcesAll(ctx)
 				s.ProcessDOOHBackfillAll(ctx)
+				s.ReconcileDOOHSchedules(ctx)
+				s.reconcileMQTTIntegrations(ctx)
 			}
 		}
 	}()
 
+	s.reconcileMQTTIntegrations(ctx)
 	if broker := strings.TrimSpace(os.Getenv("MQTT_BROKER_ADDR")); broker != "" {
 		user := os.Getenv("MQTT_USER")
 		pass := os.Getenv("MQTT_PASS")
@@ -430,15 +438,28 @@ func (s *Scheduler) SyncTriggerFeedsAll(ctx context.Context) int {
 		existingOvs, _ := s.repo.ListZoneOverrides(ctx, t.ID)
 		activeByName := make(map[string]bool, len(existingOvs))
 		for _, ov := range existingOvs {
-			if ov.Enabled {
-				activeByName[ov.Name] = true
+			if !ov.Enabled {
+				continue
 			}
+			// Ignore (and retire non-recurring) overrides whose EndTimeUTC has already passed
+			// so recurring calendar/weather/feed triggers can re-fire when active again.
+			if ov.EndTimeUTC != "" {
+				if endT, pErr := time.Parse(time.RFC3339, ov.EndTimeUTC); pErr == nil && !now.Before(endT.UTC()) {
+					if strings.TrimSpace(ov.RecurrenceRule) == "" {
+						ov.Enabled = false
+						_ = s.repo.SaveZoneOverride(ctx, &ov)
+					}
+					continue
+				}
+			}
+			activeByName[ov.Name] = true
 		}
 
 		for _, rule := range rules {
 			if !rule.Enabled || strings.TrimSpace(rule.URL) == "" {
 				continue
 			}
+			cleanURL := stripURLUserInfo(rule.URL)
 			srcType := strings.ToLower(strings.TrimSpace(rule.SourceType))
 			switch srcType {
 			case "ical", "caldav":
@@ -461,6 +482,7 @@ func (s *Scheduler) SyncTriggerFeedsAll(ctx context.Context) int {
 					if activeByName[ovName] {
 						continue
 					}
+					ovURL := formatTriggerSummaryURL(cleanURL, rule.MediaID, ev.Summary, ev.Location)
 					ov := &db.ZoneOverride{
 						WorkspaceID:     rule.WorkspaceID,
 						Name:            ovName,
@@ -468,7 +490,7 @@ func (s *Scheduler) SyncTriggerFeedsAll(ctx context.Context) int {
 						TargetDeviceIDs: rule.TargetDeviceIDs,
 						MediaID:         rule.MediaID,
 						MediaType:       rule.MediaType,
-						URL:             rule.URL,
+						URL:             ovURL,
 						StartTimeUTC:    start.Format(time.RFC3339),
 						EndTimeUTC:      end.Format(time.RFC3339),
 						Priority:        protocol.PriorityTrigger,
@@ -516,7 +538,7 @@ func (s *Scheduler) SyncTriggerFeedsAll(ctx context.Context) int {
 					TargetDeviceIDs: rule.TargetDeviceIDs,
 					MediaID:         rule.MediaID,
 					MediaType:       rule.MediaType,
-					URL:             rule.URL,
+					URL:             formatTriggerSummaryURL(cleanURL, rule.MediaID, alert.Headline, alert.Severity),
 					StartTimeUTC:    now.Format(time.RFC3339),
 					EndTimeUTC:      now.Add(time.Duration(durSec) * time.Second).Format(time.RFC3339),
 					Priority:        protocol.PriorityEmergency,
@@ -579,7 +601,7 @@ func (s *Scheduler) SyncTriggerFeedsAll(ctx context.Context) int {
 					TargetDeviceIDs: rule.TargetDeviceIDs,
 					MediaID:         rule.MediaID,
 					MediaType:       rule.MediaType,
-					URL:             rule.URL,
+					URL:             cleanURL,
 					StartTimeUTC:    now.Format(time.RFC3339),
 					EndTimeUTC:      now.Add(time.Duration(durSec) * time.Second).Format(time.RFC3339),
 					Priority:        prio,
@@ -722,29 +744,9 @@ func (s *Scheduler) ProcessMediaLifecycleAll(ctx context.Context) (archived int,
 		for _, m := range assets {
 			if m.ArchivedAt != "" {
 				if archAt, ok := protocol.ParseAssetTimestampUTC(m.ArchivedAt); ok && now.Sub(archAt) >= time.Duration(retDays)*24*time.Hour {
-					sha := m.SHA256Hash
+					mCopy := m
 					if delErr := s.repo.DeleteMediaAsset(ctx, m.ID); delErr == nil {
-						if cnt, cErr := s.repo.CountMediaAssetsBySHA256(ctx, sha); cErr == nil && cnt == 0 {
-							_ = s.repo.RecordPurgedMediaHash(ctx, t.ID, sha, m.ID)
-							if s.cas != nil {
-								_ = s.cas.Delete(ctx, sha)
-							}
-							if s.hub != nil {
-								purgePayload := map[string]any{
-									"sha256":        sha,
-									"sha256_hashes": []string{strings.ToLower(sha)},
-									"media_id":      m.ID,
-								}
-								s.hub.BroadcastWorkspace(t.ID, "cache_purge", purgePayload)
-								if devs, dErr := s.repo.ListDevices(ctx, t.ID); dErr == nil {
-									for _, d := range devs {
-										if d.PairingStatus == "approved" {
-											s.hub.SendToDevice(d.ID, "cache_purge", purgePayload)
-										}
-									}
-								}
-							}
-						}
+						PurgeDeletedMediaBlobs(ctx, s.repo, s.cas, s.hub, t.ID, &mCopy)
 					}
 				}
 				continue
@@ -928,4 +930,157 @@ func (s *Scheduler) RunMQTTTriggerLoop(ctx context.Context, brokerAddr, user, pa
 		}
 		_ = client.Close()
 	}
+}
+
+func stripURLUserInfo(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return raw
+	}
+	u.User = nil
+	return u.String()
+}
+
+func formatTriggerSummaryURL(cleanURL, mediaID, title, subtitle string) string {
+	if strings.TrimSpace(mediaID) != "" {
+		return cleanURL
+	}
+	u, err := url.Parse(cleanURL)
+	if err != nil {
+		return cleanURL
+	}
+	q := u.Query()
+	if strings.TrimSpace(title) != "" {
+		q.Set("ws_summary", strings.TrimSpace(title))
+	}
+	if strings.TrimSpace(subtitle) != "" {
+		q.Set("ws_detail", strings.TrimSpace(subtitle))
+	}
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+// ReconcileDOOHSchedules recompiles SoV playlists when campaigns enter or leave their active start/end date window.
+func (s *Scheduler) ReconcileDOOHSchedules(ctx context.Context) int {
+	tenants, err := s.repo.ListTenantWorkspaces(ctx)
+	if err != nil {
+		return 0
+	}
+	todayUTC := time.Now().UTC().Format("2006-01-02")
+	recompiled := 0
+	for _, t := range tenants {
+		camps, err := s.repo.ListCampaignsSoV(ctx, t.ID)
+		if err != nil || len(camps) == 0 {
+			continue
+		}
+		var specs []dooh.CampaignSpec
+		var sigParts []string
+		for _, c := range camps {
+			if !c.Enabled {
+				continue
+			}
+			if len(c.StartDate) >= 10 && todayUTC < c.StartDate[:10] {
+				continue
+			}
+			if len(c.EndDate) >= 10 && todayUTC > c.EndDate[:10] {
+				continue
+			}
+			sigParts = append(sigParts, fmt.Sprintf("%s:%d:%s", c.ID, c.SharePercent, strings.Join(c.MediaIDs, ",")))
+			specs = append(specs, dooh.CampaignSpec{
+				ID:             c.ID,
+				Name:           c.Name,
+				AdvertiserID:   c.AdvertiserID,
+				AdvertiserName: c.AdvertiserName,
+				Category:       c.Category,
+				SharePercent:   c.SharePercent,
+				MediaIDs:       c.MediaIDs,
+				SlotDurationMs: c.SlotDurationMs,
+			})
+		}
+		sig := todayUTC + "|" + strings.Join(sigParts, ";")
+		s.mu.Lock()
+		prevSig, hasPrev := s.lastDOOHSig[t.ID]
+		s.lastDOOHSig[t.ID] = sig
+		s.mu.Unlock()
+		if !hasPrev || prevSig == sig {
+			continue
+		}
+		pls, pErr := s.repo.ListPlaylists(ctx, t.ID)
+		if pErr != nil {
+			continue
+		}
+		for i := range pls {
+			pl := pls[i]
+			isSoVPlaylist := false
+			var editorial []protocol.PlaylistItemSpec
+			for _, it := range pl.Items {
+				if strings.HasPrefix(it.ID, "sov-") {
+					isSoVPlaylist = true
+				} else if !strings.HasPrefix(it.ID, "backfill-") {
+					editorial = append(editorial, it)
+				}
+			}
+			if !isSoVPlaylist {
+				continue
+			}
+			if compiled, _, cErr := dooh.CompileSoVLoop(specs, editorial, max(len(pl.Items), 10), 10000); cErr == nil {
+				pl.Items = compiled
+				if s.repo.SavePlaylist(ctx, &pl) == nil {
+					recompiled++
+					s.notifyDevices(ctx, t.ID, nil, map[string]string{"playlist_id": pl.ID, "reason": "dooh_schedule_rollover"})
+				}
+			}
+		}
+	}
+	return recompiled
+}
+
+func (s *Scheduler) reconcileMQTTIntegrations(ctx context.Context) {
+	tenants, err := s.repo.ListTenantWorkspaces(ctx)
+	if err != nil {
+		return
+	}
+	strCfg := func(cfg map[string]any, k string) string {
+		if v, ok := cfg[k].(string); ok {
+			return strings.TrimSpace(v)
+		}
+		return ""
+	}
+	desired := make(map[string]struct{})
+	for _, t := range tenants {
+		list, err := s.repo.ListIntegrations(ctx, t.ID)
+		if err != nil {
+			continue
+		}
+		for _, rec := range list {
+			if !rec.Enabled || !strings.EqualFold(strings.TrimSpace(rec.Kind), "mqtt") || strings.TrimSpace(rec.BaseURL) == "" {
+				continue
+			}
+			topic := strCfg(rec.Config, "topic")
+			if topic == "" {
+				topic = "whysignage/triggers/#"
+			}
+			user := strCfg(rec.Config, "username")
+			pass := strCfg(rec.Config, "password")
+			loopKey := rec.ID + "|" + rec.BaseURL + "|" + topic + "|" + user
+			desired[loopKey] = struct{}{}
+
+			s.mu.Lock()
+			_, running := s.mqttLoops[loopKey]
+			if !running {
+				loopCtx, cancel := context.WithCancel(ctx)
+				s.mqttLoops[loopKey] = cancel
+				go s.RunMQTTTriggerLoop(loopCtx, rec.BaseURL, user, pass, topic)
+			}
+			s.mu.Unlock()
+		}
+	}
+	s.mu.Lock()
+	for key, cancel := range s.mqttLoops {
+		if _, ok := desired[key]; !ok {
+			cancel()
+			delete(s.mqttLoops, key)
+		}
+	}
+	s.mu.Unlock()
 }

@@ -124,20 +124,33 @@ func FetchAndStoreDOOHBackfill(
 	if bid != nil && strings.TrimSpace(bid.NURL) != "" {
 		nurl = strings.TrimSpace(bid.NURL)
 	}
-	asset := &db.MediaAsset{
-		WorkspaceID:    src.WorkspaceID,
-		Filename:       "dooh-" + src.ID + "-" + meta.SHA256[:8],
-		MimeType:       mime,
-		SizeBytes:      meta.SizeBytes,
-		DurationMs:     creative.DurationMs,
-		SHA256Hash:     meta.SHA256,
-		Tags:           []string{"dooh", "programmatic", src.Name},
-		SourceAssetID:  src.ID,
-		ImpressionURLs: creative.ImpressionURLs,
-		NURL:           nurl,
+	var asset *db.MediaAsset
+	if existingAssets, lErr := repo.ListMediaAssets(ctx, src.WorkspaceID); lErr == nil {
+		for i := range existingAssets {
+			m := existingAssets[i]
+			if m.ArchivedAt == "" && strings.EqualFold(m.SHA256Hash, meta.SHA256) && m.SourceAssetID == src.ID {
+				cp := m
+				asset = &cp
+				break
+			}
+		}
 	}
-	if err := repo.CreateMediaAsset(ctx, asset); err != nil {
-		return nil, err
+	if asset == nil {
+		asset = &db.MediaAsset{
+			WorkspaceID:    src.WorkspaceID,
+			Filename:       "dooh-" + src.ID + "-" + meta.SHA256[:8],
+			MimeType:       mime,
+			SizeBytes:      meta.SizeBytes,
+			DurationMs:     creative.DurationMs,
+			SHA256Hash:     meta.SHA256,
+			Tags:           []string{"dooh", "programmatic", src.Name},
+			SourceAssetID:  src.ID,
+			ImpressionURLs: creative.ImpressionURLs,
+			NURL:           nurl,
+		}
+		if err := repo.CreateMediaAsset(ctx, asset); err != nil {
+			return nil, err
+		}
 	}
 	_ = repo.ClearPurgedMediaHash(ctx, src.WorkspaceID, meta.SHA256)
 	nowStr := time.Now().UTC().Format(time.RFC3339)

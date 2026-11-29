@@ -62,6 +62,14 @@ services:
     volumes:
       - whysignage_edgecache:/data/edgecache
 
+  # Optional sidecar for office document transcoding (set GOTENBERG_URL=http://gotenberg:3000 on server)
+  gotenberg:
+    image: gotenberg/gotenberg:8
+    profiles: ["office"]
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+
 volumes:
   whysignage_data:
   whysignage_pg:

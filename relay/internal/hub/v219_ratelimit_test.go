@@ -8,6 +8,7 @@ import (
 )
 
 func TestRelayHubIPAndSubnetRateLimitBackoff(t *testing.T) {
+	t.Setenv("TRUST_PROXY_HEADERS", "true")
 	relayHub := NewHub(5, 2, nil)
 	relayHub.SetSubnetRateLimit(3)
 	srv := httptest.NewServer(relayHub.Handler())
@@ -67,5 +68,30 @@ func TestRelayHubIPAndSubnetRateLimitBackoff(t *testing.T) {
 	}
 	if bans, _ := stats["active_bans"].(float64); bans < 2 {
 		t.Fatalf("expected >= 2 active bans in stats, got %+v", stats)
+	}
+}
+
+func TestRelayHubIgnoresUntrustedXForwardedFor(t *testing.T) {
+	relayHub := NewHub(5, 2, nil)
+	srv := httptest.NewServer(relayHub.Handler())
+	defer srv.Close()
+
+	for i := 0; i < 3; i++ {
+		req, err := http.NewRequest(http.MethodGet, srv.URL+"/ws/client?server_id=srv-nonexistent", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-Forwarded-For", "203.0.113."+string(rune('1'+i)))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if i < 2 && resp.StatusCode == http.StatusTooManyRequests {
+			t.Fatalf("unexpected 429 on attempt %d", i)
+		}
+		if i == 2 && resp.StatusCode != http.StatusTooManyRequests {
+			t.Fatalf("expected spoofed X-Forwarded-For to be ignored when TRUST_PROXY_HEADERS is unset, got %d", resp.StatusCode)
+		}
 	}
 }

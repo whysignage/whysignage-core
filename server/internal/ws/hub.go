@@ -19,6 +19,8 @@ import (
 
 type clientConn struct {
 	conn        *websocket.Conn
+	writeFn     func(v any) error
+	closeFn     func()
 	mu          sync.Mutex
 	workspaceID string
 	permissions []string
@@ -27,8 +29,23 @@ type clientConn struct {
 func (c *clientConn) writeJSON(v any) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.writeFn != nil {
+		return c.writeFn(v)
+	}
+	if c.conn == nil {
+		return nil
+	}
 	_ = c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	return c.conn.WriteJSON(v)
+}
+
+func (c *clientConn) close() {
+	if c.closeFn != nil {
+		c.closeFn()
+	}
+	if c.conn != nil {
+		_ = c.conn.Close()
+	}
 }
 
 // LiveStreamSession tracks an on-demand real-time remote screen stream from a player.
@@ -145,12 +162,12 @@ func (h *Hub) RegisterDashboard(conn *websocket.Conn, workspaceID string, permis
 	}
 }
 
-// RegisterDevice registers an authenticated paired device WebSocket and processes heartbeat/telemetry/tamper/live_frame messages.
-func (h *Hub) RegisterDevice(ctx context.Context, dev *db.Device, conn *websocket.Conn) {
-	cc := &clientConn{conn: conn}
+// RegisterVirtualDevice registers an E2E relay-tunneled virtual WebSocket connection for dev.
+func (h *Hub) RegisterVirtualDevice(ctx context.Context, dev *db.Device, writeFn func(any) error, closeFn func()) func() {
+	cc := &clientConn{writeFn: writeFn, closeFn: closeFn}
 	h.mu.Lock()
 	if prev, ok := h.devices[dev.ID]; ok {
-		_ = prev.conn.Close()
+		prev.close()
 	}
 	h.devices[dev.ID] = cc
 	h.mu.Unlock()
@@ -158,7 +175,7 @@ func (h *Hub) RegisterDevice(ctx context.Context, dev *db.Device, conn *websocke
 	_ = h.repo.UpdateDeviceStatus(ctx, dev.ID, "online", "")
 	h.BroadcastWorkspace(dev.WorkspaceID, "device_online", map[string]any{"device_id": dev.ID, "name": dev.Name})
 
-	defer func() {
+	return func() {
 		h.mu.Lock()
 		if cur, ok := h.devices[dev.ID]; ok && cur == cc {
 			delete(h.devices, dev.ID)
@@ -171,6 +188,20 @@ func (h *Hub) RegisterDevice(ctx context.Context, dev *db.Device, conn *websocke
 		}
 		_ = h.repo.UpdateDeviceStatus(context.Background(), dev.ID, "offline", "")
 		h.BroadcastWorkspace(dev.WorkspaceID, "device_offline", map[string]any{"device_id": dev.ID})
+	}
+}
+
+// RegisterDevice registers an authenticated paired device WebSocket and processes heartbeat/telemetry/tamper/live_frame messages.
+func (h *Hub) RegisterDevice(ctx context.Context, dev *db.Device, conn *websocket.Conn) {
+	cleanup := h.RegisterVirtualDevice(ctx, dev, nil, nil)
+	// Attach the concrete WebSocket conn cleanly
+	h.mu.Lock()
+	if cur, ok := h.devices[dev.ID]; ok {
+		cur.conn = conn
+	}
+	h.mu.Unlock()
+	defer func() {
+		cleanup()
 		_ = conn.Close()
 	}()
 
@@ -179,116 +210,125 @@ func (h *Hub) RegisterDevice(ctx context.Context, dev *db.Device, conn *websocke
 		if err := conn.ReadJSON(&msg); err != nil {
 			return
 		}
-		switch msg.Type {
-		case "heartbeat":
-			_ = h.repo.UpdateDeviceStatus(ctx, dev.ID, "online", "")
-			var hb struct {
-				AppVersion string `json:"app_version"`
+		h.HandleDeviceMessage(ctx, dev, msg)
+	}
+}
+
+// HandleDeviceMessage processes a single decoded WSMessage from a direct or relay-tunneled device.
+func (h *Hub) HandleDeviceMessage(ctx context.Context, dev *db.Device, msg protocol.WSMessage) {
+	switch msg.Type {
+	case "heartbeat":
+		_ = h.repo.UpdateDeviceStatus(ctx, dev.ID, "online", "")
+		var hb struct {
+			AppVersion string `json:"app_version"`
+		}
+		if len(msg.Payload) > 0 && json.Unmarshal(msg.Payload, &hb) == nil {
+			if cleanVer := hb.AppVersion; cleanVer != "" && cleanVer != dev.AppVersion {
+				_ = h.repo.UpdateDeviceAppVersion(ctx, dev.ID, cleanVer)
+				dev.AppVersion = cleanVer
 			}
-			if len(msg.Payload) > 0 && json.Unmarshal(msg.Payload, &hb) == nil {
-				if cleanVer := hb.AppVersion; cleanVer != "" && cleanVer != dev.AppVersion {
-					_ = h.repo.UpdateDeviceAppVersion(ctx, dev.ID, cleanVer)
-					dev.AppVersion = cleanVer
-				}
+		}
+	case "telemetry":
+		_ = h.repo.UpdateDeviceStatus(ctx, dev.ID, "online", string(msg.Payload))
+		var tel struct {
+			AppVersion string                           `json:"app_version"`
+			Outputs    []protocol.DisplayOutputTelemetry `json:"outputs"`
+		}
+		if len(msg.Payload) > 0 && json.Unmarshal(msg.Payload, &tel) == nil {
+			if cleanVer := tel.AppVersion; cleanVer != "" && cleanVer != dev.AppVersion {
+				_ = h.repo.UpdateDeviceAppVersion(ctx, dev.ID, cleanVer)
+				dev.AppVersion = cleanVer
 			}
-		case "telemetry":
-			_ = h.repo.UpdateDeviceStatus(ctx, dev.ID, "online", string(msg.Payload))
-			var tel struct {
-				AppVersion string `json:"app_version"`
+			if len(tel.Outputs) > 0 {
+				_ = h.repo.UpdateDisplayOutputTelemetry(ctx, dev.ID, tel.Outputs)
 			}
-			if len(msg.Payload) > 0 && json.Unmarshal(msg.Payload, &tel) == nil {
-				if cleanVer := tel.AppVersion; cleanVer != "" && cleanVer != dev.AppVersion {
-					_ = h.repo.UpdateDeviceAppVersion(ctx, dev.ID, cleanVer)
-					dev.AppVersion = cleanVer
-				}
-			}
-			h.BroadcastWorkspace(dev.WorkspaceID, "device_telemetry", map[string]any{
-				"device_id": dev.ID,
-				"telemetry": json.RawMessage(msg.Payload),
-			})
-		case "live_frame":
-			var frame map[string]any
-			if err := json.Unmarshal(msg.Payload, &frame); err == nil && frame != nil {
-				h.RelayLiveFrame(dev.ID, dev.WorkspaceID, frame)
-			}
-		case "tamper_alert":
-			var alert protocol.TamperAlertPayload
-			_ = json.Unmarshal(msg.Payload, &alert)
-			_ = h.repo.UpdateDeviceStatus(ctx, dev.ID, "tamper_alert", "")
-			_ = h.repo.AddAuditLog(ctx, &db.AuditLog{
-				WorkspaceID: dev.WorkspaceID,
-				ActorID:     dev.ID,
-				Action:      "TAMPER_DETECTED",
-				TargetType:  "media_asset",
-				TargetID:    alert.AssetID,
-				Severity:    "critical",
-				DetailsJSON: fmt.Sprintf(`{"expected_sha256":%q,"actual_sha256":%q,"quarantined_at":%q}`, alert.ExpectedSHA256, alert.ActualSHA256, alert.QuarantinedAt),
-			})
-			h.BroadcastWorkspace(dev.WorkspaceID, "tamper_alert", map[string]any{
-				"device_id": dev.ID,
-				"alert":     alert,
-			})
+		}
+		h.BroadcastWorkspace(dev.WorkspaceID, "device_telemetry", map[string]any{
+			"device_id": dev.ID,
+			"telemetry": json.RawMessage(msg.Payload),
+		})
+	case "live_frame":
+		var frame map[string]any
+		if err := json.Unmarshal(msg.Payload, &frame); err == nil && frame != nil {
+			h.RelayLiveFrame(dev.ID, dev.WorkspaceID, frame)
+		}
+	case "tamper_alert":
+		var alert protocol.TamperAlertPayload
+		_ = json.Unmarshal(msg.Payload, &alert)
+		_ = h.repo.UpdateDeviceStatus(ctx, dev.ID, "tamper_alert", "")
+		_ = h.repo.AddAuditLog(ctx, &db.AuditLog{
+			WorkspaceID: dev.WorkspaceID,
+			ActorID:     dev.ID,
+			Action:      "TAMPER_DETECTED",
+			TargetType:  "media_asset",
+			TargetID:    alert.AssetID,
+			Severity:    "critical",
+			DetailsJSON: fmt.Sprintf(`{"expected_sha256":%q,"actual_sha256":%q,"quarantined_at":%q}`, alert.ExpectedSHA256, alert.ActualSHA256, alert.QuarantinedAt),
+		})
+		h.BroadcastWorkspace(dev.WorkspaceID, "tamper_alert", map[string]any{
+			"device_id": dev.ID,
+			"alert":     alert,
+		})
+		h.mu.RLock()
+		onTamper := h.onTamper
+		h.mu.RUnlock()
+		if onTamper != nil {
+			onTamper(dev.WorkspaceID, dev.ID, dev.Name, alert)
+		}
+	case "shell_output":
+		var res ShellExecResult
+		if json.Unmarshal(msg.Payload, &res) == nil && res.RequestID != "" {
+			res.DeviceID = dev.ID
 			h.mu.RLock()
-			onTamper := h.onTamper
+			ch := h.pendingShell[res.RequestID]
 			h.mu.RUnlock()
-			if onTamper != nil {
-				onTamper(dev.WorkspaceID, dev.ID, dev.Name, alert)
-			}
-		case "shell_output":
-			var res ShellExecResult
-			if json.Unmarshal(msg.Payload, &res) == nil && res.RequestID != "" {
-				res.DeviceID = dev.ID
-				h.mu.RLock()
-				ch := h.pendingShell[res.RequestID]
-				h.mu.RUnlock()
-				if ch != nil {
-					select {
-					case ch <- res:
-					default:
-					}
-				}
-				h.BroadcastDashboardPermission(dev.WorkspaceID, rbac.PermDevicesShell, "shell_output", res)
-			}
-		case "device_log":
-			var batch struct {
-				Entries []DeviceLogEntry `json:"entries"`
-			}
-			var entries []DeviceLogEntry
-			if json.Unmarshal(msg.Payload, &batch) == nil && len(batch.Entries) > 0 {
-				entries = batch.Entries
-			} else {
-				var single DeviceLogEntry
-				if json.Unmarshal(msg.Payload, &single) == nil && single.Message != "" {
-					entries = []DeviceLogEntry{single}
+			if ch != nil {
+				select {
+				case ch <- res:
+				default:
 				}
 			}
-			if len(entries) > 0 {
-				h.mu.Lock()
-				for i := range entries {
-					entries[i].DeviceID = dev.ID
-				}
-				buf := append(h.deviceLogs[dev.ID], entries...)
-				if len(buf) > 200 {
-					buf = buf[len(buf)-200:]
-				}
-				h.deviceLogs[dev.ID] = buf
-				h.mu.Unlock()
-				h.BroadcastDashboardPermission(dev.WorkspaceID, rbac.PermDevicesShell, "device_log", map[string]any{
-					"device_id": dev.ID,
-					"entries":   entries,
-				})
+			h.BroadcastDashboardPermission(dev.WorkspaceID, rbac.PermDevicesShell, "shell_output", res)
+		}
+	case "device_log":
+		var batch struct {
+			Entries []DeviceLogEntry `json:"entries"`
+		}
+		var entries []DeviceLogEntry
+		if json.Unmarshal(msg.Payload, &batch) == nil && len(batch.Entries) > 0 {
+			entries = batch.Entries
+		} else {
+			var single DeviceLogEntry
+			if json.Unmarshal(msg.Payload, &single) == nil && single.Message != "" {
+				entries = []DeviceLogEntry{single}
 			}
-		case "support_bundle_ready":
-			var res SupportBundleResult
-			if json.Unmarshal(msg.Payload, &res) == nil && res.RequestID != "" {
-				h.mu.RLock()
-				ch := h.pendingBundle[res.RequestID]
-				h.mu.RUnlock()
-				if ch != nil {
-					select {
-					case ch <- res:
-					default:
-					}
+		}
+		if len(entries) > 0 {
+			h.mu.Lock()
+			for i := range entries {
+				entries[i].DeviceID = dev.ID
+			}
+			buf := append(h.deviceLogs[dev.ID], entries...)
+			if len(buf) > 200 {
+				buf = buf[len(buf)-200:]
+			}
+			h.deviceLogs[dev.ID] = buf
+			h.mu.Unlock()
+			h.BroadcastDashboardPermission(dev.WorkspaceID, rbac.PermDevicesShell, "device_log", map[string]any{
+				"device_id": dev.ID,
+				"entries":   entries,
+			})
+		}
+	case "support_bundle_ready":
+		var res SupportBundleResult
+		if json.Unmarshal(msg.Payload, &res) == nil && res.RequestID != "" {
+			h.mu.RLock()
+			ch := h.pendingBundle[res.RequestID]
+			h.mu.RUnlock()
+			if ch != nil {
+				select {
+				case ch <- res:
+				default:
 				}
 			}
 		}
@@ -435,7 +475,7 @@ func (h *Hub) KickDevice(deviceID string) {
 	h.mu.Lock()
 	delete(h.streams, deviceID)
 	if cc, ok := h.devices[deviceID]; ok {
-		_ = cc.conn.Close()
+		cc.close()
 		delete(h.devices, deviceID)
 	}
 	h.mu.Unlock()

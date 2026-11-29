@@ -26,8 +26,8 @@ func (s *Server) registerV14Routes(mux *http.ServeMux) {
 
 	// Offline HTML5 .ZIP package upload & sandboxed asset serving
 	mux.HandleFunc("POST /api/v1/media/html5-zip", s.requirePermission(rbac.PermMediaWrite, s.handleUploadHTML5Zip))
-	mux.HandleFunc("GET /api/v1/media/html5/{id}/{path...}", s.requireUser(s.handleGetHTML5Asset))
-	mux.HandleFunc("GET /api/v1/device/html5/{id}/{path...}", s.requireDevice(false, s.handleDeviceHTML5Asset))
+	mux.HandleFunc("GET /api/v1/media/html5/{id}/{path...}", s.handleGetHTML5Asset)
+	mux.HandleFunc("GET /api/v1/device/html5/{id}/{path...}", s.handleDeviceHTML5Asset)
 }
 
 func (s *Server) handleListTemplateSchedules(w http.ResponseWriter, r *http.Request) {
@@ -165,6 +165,13 @@ func (s *Server) handleUploadHTML5Zip(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	const maxZipEntries = 500
+	const maxTotalUnpackedBytes = 64 << 20
+	if len(zr.File) > maxZipEntries {
+		writeError(w, http.StatusBadRequest, "html5 zip exceeds maximum entry count")
+		return
+	}
+	var totalUnpacked int64
 	unpacked := make(map[string][]byte, len(zr.File))
 	for _, f := range zr.File {
 		if strings.Contains(f.Name, "..") {
@@ -179,11 +186,18 @@ func (s *Server) handleUploadHTML5Zip(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			continue
 		}
-		raw, err := io.ReadAll(io.LimitReader(rc, 16<<20))
+		raw, err := io.ReadAll(io.LimitReader(rc, (16<<20)+1))
 		_ = rc.Close()
-		if err == nil {
-			unpacked[clean] = raw
+		if err != nil || int64(len(raw)) > (16<<20) {
+			writeError(w, http.StatusBadRequest, "html5 zip entry exceeds 16 MiB limit: "+clean)
+			return
 		}
+		totalUnpacked += int64(len(raw))
+		if totalUnpacked > maxTotalUnpackedBytes {
+			writeError(w, http.StatusBadRequest, "html5 zip uncompressed payload exceeds 64 MiB limit")
+			return
+		}
+		unpacked[clean] = raw
 	}
 	if _, hasIndex := unpacked["index.html"]; !hasIndex {
 		writeError(w, http.StatusBadRequest, "index.html missing at html5 zip root")
@@ -264,11 +278,19 @@ func (s *Server) serveHTML5BundleAsset(w http.ResponseWriter, r *http.Request, w
 }
 
 func (s *Server) handleGetHTML5Asset(w http.ResponseWriter, r *http.Request) {
-	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
-	s.serveHTML5BundleAsset(w, r, claims.WorkspaceID, r.PathValue("id"), r.PathValue("path"), true)
+	id := r.PathValue("id")
+	wsID, ok := s.authenticateUserSubresource(w, r, "html5", id, "/api/v1/media/html5/"+id+"/")
+	if !ok {
+		return
+	}
+	s.serveHTML5BundleAsset(w, r, wsID, id, r.PathValue("path"), true)
 }
 
 func (s *Server) handleDeviceHTML5Asset(w http.ResponseWriter, r *http.Request) {
-	dev := r.Context().Value(ctxDevice).(*db.Device)
-	s.serveHTML5BundleAsset(w, r, dev.WorkspaceID, r.PathValue("id"), r.PathValue("path"), false)
+	id := r.PathValue("id")
+	wsID, ok := s.authenticateDeviceSubresource(w, r, "devhtml5", id, "/api/v1/device/html5/"+id+"/")
+	if !ok {
+		return
+	}
+	s.serveHTML5BundleAsset(w, r, wsID, id, r.PathValue("path"), false)
 }
