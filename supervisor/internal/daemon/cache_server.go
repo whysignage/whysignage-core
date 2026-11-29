@@ -525,9 +525,17 @@ func (cs *CacheServer) handleServeBlob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
+	stat, err := f.Stat()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
 	w.Header().Set("X-Content-SHA256", expected)
+	w.Header().Set("ETag", `"`+expected+`"`)
+	w.Header().Set("Accept-Ranges", "bytes")
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	w.Header().Set("Content-Type", "application/octet-stream")
-	_, _ = io.Copy(w, f)
+	http.ServeContent(w, r, expected, stat.ModTime(), f)
 }
 
 func (cs *CacheServer) handleTamperEvents(w http.ResponseWriter, r *http.Request) {

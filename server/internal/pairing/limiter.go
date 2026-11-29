@@ -1,61 +1,24 @@
 package pairing
 
 import (
-	"sync"
 	"time"
+
+	"github.com/whysignage/whysignage-core/pkg/ratelimit"
 )
 
-// RateLimiter implements a sliding-window IP rate limiter with temporary exponential ban backoff.
+// RateLimiter implements a sliding-window IP and subnet (/24 IPv4, /48 IPv6)
+// rate limiter with temporary exponential ban backoff.
 type RateLimiter struct {
-	mu           sync.Mutex
-	maxPerWindow int
-	window       time.Duration
-	hits         map[string][]time.Time
-	bannedUntil  map[string]time.Time
-	strikes      map[string]int
+	*ratelimit.Limiter
 }
 
-// NewRateLimiter creates an IP rate limiter allowing maxPerWindow requests per window.
+// NewRateLimiter creates an IP/subnet rate limiter allowing maxPerWindow requests per IP
+// and 3x maxPerWindow per /24 IPv4 or /48 IPv6 subnet per window.
 func NewRateLimiter(maxPerWindow int, window time.Duration) *RateLimiter {
-	return &RateLimiter{
-		maxPerWindow: maxPerWindow,
-		window:       window,
-		hits:         make(map[string][]time.Time),
-		bannedUntil:  make(map[string]time.Time),
-		strikes:      make(map[string]int),
-	}
+	return &RateLimiter{Limiter: ratelimit.New(maxPerWindow, maxPerWindow*3, window)}
 }
 
-// Allow checks whether key (IP/subnet) may proceed.
-func (l *RateLimiter) Allow(key string, now time.Time) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-
-	if until, ok := l.bannedUntil[key]; ok {
-		if now.Before(until) {
-			return false
-		}
-		delete(l.bannedUntil, key)
-	}
-
-	cutoff := now.Add(-l.window)
-	prev := l.hits[key]
-	kept := prev[:0]
-	for _, ts := range prev {
-		if ts.After(cutoff) {
-			kept = append(kept, ts)
-		}
-	}
-
-	if len(kept) >= l.maxPerWindow {
-		l.strikes[key]++
-		backoff := time.Duration(1<<min(l.strikes[key], 5)) * 15 * time.Second
-		l.bannedUntil[key] = now.Add(backoff)
-		l.hits[key] = kept
-		return false
-	}
-
-	kept = append(kept, now)
-	l.hits[key] = kept
-	return true
+// NewRateLimiterWithSubnet creates a sliding-window IP and subnet rate limiter with explicit caps.
+func NewRateLimiterWithSubnet(maxPerIP, maxPerSubnet int, window time.Duration) *RateLimiter {
+	return &RateLimiter{Limiter: ratelimit.New(maxPerIP, maxPerSubnet, window)}
 }

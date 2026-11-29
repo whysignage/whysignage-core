@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"github.com/gorilla/websocket"
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
+	"github.com/whysignage/whysignage-core/pkg/ratelimit"
 )
 
 type tokenBucket struct {
@@ -104,8 +107,7 @@ type Hub struct {
 	servers map[string]*serverEntry
 	clients map[string]*clientEntry
 
-	ipMu   sync.Mutex
-	ipHits map[string][]time.Time
+	limiter *ratelimit.Limiter
 }
 
 // NewHub initializes a Relay Hub. Set bandwidthCapMbps=0 for unlimited Tier 2 self-hosted operation.
@@ -125,32 +127,37 @@ func NewHub(bandwidthCapMbps, rateLimitRPM int, logger *slog.Logger) *Hub {
 		},
 		servers: make(map[string]*serverEntry),
 		clients: make(map[string]*clientEntry),
-		ipHits:  make(map[string][]time.Time),
+		limiter: ratelimit.New(rateLimitRPM, rateLimitRPM*3, time.Minute),
 	}
 }
 
-func (h *Hub) allowIP(r *http.Request) bool {
+// SetSubnetRateLimit configures the per-subnet (/24 IPv4, /48 IPv6) request limit per minute.
+func (h *Hub) SetSubnetRateLimit(maxPerSubnet int) {
+	h.limiter.SetSubnetLimit(maxPerSubnet)
+}
+
+func extractClientIP(r *http.Request) string {
+	if fwd := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); fwd != "" {
+		if first, _, ok := strings.Cut(fwd, ","); ok {
+			return strings.TrimSpace(first)
+		}
+		return fwd
+	}
 	ip, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		ip = r.RemoteAddr
+		return r.RemoteAddr
 	}
-	h.ipMu.Lock()
-	defer h.ipMu.Unlock()
-	now := time.Now()
-	cutoff := now.Add(-time.Minute)
-	hits := h.ipHits[ip]
-	kept := hits[:0]
-	for _, ts := range hits {
-		if ts.After(cutoff) {
-			kept = append(kept, ts)
-		}
-	}
-	if len(kept) >= h.rateLimitRPM {
-		h.ipHits[ip] = kept
-		return false
-	}
-	h.ipHits[ip] = append(kept, now)
-	return true
+	return ip
+}
+
+func (h *Hub) allowIPWithRetryAfter(r *http.Request, now time.Time) (bool, time.Duration) {
+	return h.limiter.AllowWithRetryAfter(extractClientIP(r), now)
+}
+
+func writeRateLimited(w http.ResponseWriter, retryAfter time.Duration) {
+	sec := max(1, int(math.Ceil(retryAfter.Seconds())))
+	w.Header().Set("Retry-After", strconv.Itoa(sec))
+	http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
 }
 
 // Handler returns the Relay HTTP/WebSocket handler.
@@ -176,12 +183,13 @@ func (h *Hub) handleStats(w http.ResponseWriter, r *http.Request) {
 		"connected_servers":  srvCount,
 		"active_sessions":    cliCount,
 		"bandwidth_cap_mbps": h.bandwidthCapMbps,
+		"active_bans":        h.limiter.ActiveBans(time.Now()),
 	})
 }
 
 func (h *Hub) handleServerWS(w http.ResponseWriter, r *http.Request) {
-	if !h.allowIP(r) {
-		http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
+	if ok, retryAfter := h.allowIPWithRetryAfter(r, time.Now()); !ok {
+		writeRateLimited(w, retryAfter)
 		return
 	}
 	conn, err := h.upgrader.Upgrade(w, r, nil)
@@ -273,8 +281,8 @@ func (h *Hub) handleServerWS(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Hub) handleClientWS(w http.ResponseWriter, r *http.Request) {
-	if !h.allowIP(r) {
-		http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
+	if ok, retryAfter := h.allowIPWithRetryAfter(r, time.Now()); !ok {
+		writeRateLimited(w, retryAfter)
 		return
 	}
 	serverID := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("server_id")))

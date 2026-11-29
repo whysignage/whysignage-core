@@ -253,6 +253,74 @@ func ResolveActiveTemplateInLocation(now time.Time, loc *time.Location, defaultT
 	return byID[matching[0].TemplateID]
 }
 
+// MatchesRecurrenceRule evaluates ZoneOverride recurrence rules:
+// "", "daily", "always", "weekdays", "weekends", RFC5545 "RRULE:..." (BYDAY),
+// or comma-separated days ("mon,wed,fri", "mo,we,fr", "0,6").
+func MatchesRecurrenceRule(rule string, wd time.Weekday) bool {
+	r := strings.ToLower(strings.TrimSpace(rule))
+	switch r {
+	case "", "daily", "always":
+		return true
+	case "weekdays":
+		return wd != time.Saturday && wd != time.Sunday
+	case "weekends":
+		return wd == time.Saturday || wd == time.Sunday
+	}
+
+	daySpec := r
+	if strings.HasPrefix(r, "rrule:") {
+		parts := strings.Split(strings.TrimPrefix(r, "rrule:"), ";")
+		foundByDay := false
+		for _, part := range parts {
+			if strings.HasPrefix(part, "byday=") {
+				daySpec = strings.TrimPrefix(part, "byday=")
+				foundByDay = true
+				break
+			}
+		}
+		if !foundByDay {
+			return true
+		}
+	}
+
+	tokens := strings.Split(daySpec, ",")
+	var allowed [7]bool
+	parsedCount := 0
+	for _, raw := range tokens {
+		tok := strings.TrimSpace(raw)
+		if tok == "" {
+			continue
+		}
+		switch tok {
+		case "sun", "su", "0", "7":
+			allowed[time.Sunday] = true
+			parsedCount++
+		case "mon", "mo", "1":
+			allowed[time.Monday] = true
+			parsedCount++
+		case "tue", "tu", "2":
+			allowed[time.Tuesday] = true
+			parsedCount++
+		case "wed", "we", "3":
+			allowed[time.Wednesday] = true
+			parsedCount++
+		case "thu", "th", "4":
+			allowed[time.Thursday] = true
+			parsedCount++
+		case "fri", "fr", "5":
+			allowed[time.Friday] = true
+			parsedCount++
+		case "sat", "sa", "6":
+			allowed[time.Saturday] = true
+			parsedCount++
+		}
+	}
+	if parsedCount == 0 {
+		return true
+	}
+	return allowed[wd]
+}
+
 func isOverrideActiveInLocation(nowUTC time.Time, loc *time.Location, ov ZoneOverrideSpec) bool {
 	if ov.StartTimeUTC != "" {
 		start, err := time.Parse(time.RFC3339, ov.StartTimeUTC)
@@ -267,12 +335,8 @@ func isOverrideActiveInLocation(nowUTC time.Time, loc *time.Location, ov ZoneOve
 		}
 	}
 	eval := evalClockForMode(nowUTC, loc, ov.TimeMode)
-	switch strings.ToLower(strings.TrimSpace(ov.RecurrenceRule)) {
-	case "weekdays":
-		wd := eval.Weekday()
-		if wd == time.Saturday || wd == time.Sunday {
-			return false
-		}
+	if !MatchesRecurrenceRule(ov.RecurrenceRule, eval.Weekday()) {
+		return false
 	}
 	if ov.DailyStartHHMM != "" && ov.DailyEndHHMM != "" {
 		hhmm := fmt.Sprintf("%02d:%02d", eval.Hour(), eval.Minute())

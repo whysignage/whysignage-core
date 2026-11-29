@@ -1,13 +1,17 @@
 package workers
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,6 +20,7 @@ import (
 	"github.com/whysignage/whysignage-core/pkg/databound"
 	"github.com/whysignage/whysignage-core/pkg/mqttclient"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
+	"github.com/whysignage/whysignage-core/pkg/storage"
 	"github.com/whysignage/whysignage-core/server/internal/db"
 	"github.com/whysignage/whysignage-core/server/internal/integrations"
 	"github.com/whysignage/whysignage-core/server/internal/notify"
@@ -23,9 +28,10 @@ import (
 	"github.com/whysignage/whysignage-core/server/internal/ws"
 )
 
-// Scheduler runs background DataBound polling, trigger feed polling, offline watchdog, and MQTT listeners.
+// Scheduler runs background DataBound polling, integration syncing, trigger feed polling, offline watchdog, and MQTT listeners.
 type Scheduler struct {
 	repo             *db.Repository
+	cas              storage.CASStore
 	hub              *ws.Hub
 	notifier         *notify.Dispatcher
 	offlineThreshold time.Duration
@@ -52,6 +58,11 @@ func NewScheduler(repo *db.Repository, hub *ws.Hub, logger *slog.Logger) *Schedu
 		alertedOffline:   make(map[string]bool),
 		logger:           logger,
 	}
+}
+
+// SetStorage attaches the Content-Addressable Storage backend for scheduled Nextcloud media sync.
+func (s *Scheduler) SetStorage(cas storage.CASStore) {
+	s.cas = cas
 }
 
 // SetNotifier attaches a multi-channel notification dispatcher to the background scheduler.
@@ -145,7 +156,7 @@ func (s *Scheduler) SyncDataBoundAll(ctx context.Context) int {
 	return synced
 }
 
-// SyncIntegrationsAll periodically refreshes WordPress and CalDAV integrations that have a linked "Sync: <name>" DataBound source.
+// SyncIntegrationsAll periodically refreshes WordPress, CalDAV, and Nextcloud integrations.
 func (s *Scheduler) SyncIntegrationsAll(ctx context.Context) int {
 	tenants, err := s.repo.ListTenantWorkspaces(ctx)
 	if err != nil {
@@ -158,8 +169,8 @@ func (s *Scheduler) SyncIntegrationsAll(ctx context.Context) int {
 			continue
 		}
 		sources, err := s.repo.ListDataBoundSources(ctx, t.ID)
-		if err != nil || len(sources) == 0 {
-			continue
+		if err != nil {
+			sources = nil
 		}
 		sourceByName := make(map[string]db.DataBoundSourceRecord, len(sources))
 		for _, src := range sources {
@@ -176,13 +187,20 @@ func (s *Scheduler) SyncIntegrationsAll(ctx context.Context) int {
 			if !rec.Enabled {
 				continue
 			}
+			kind := strings.ToLower(strings.TrimSpace(rec.Kind))
+			if kind == "nextcloud" {
+				if s.syncNextcloudIntegration(ctx, t.ID, rec, strCfg(rec.Config, "username"), strCfg(rec.Config, "password")) {
+					synced++
+				}
+				continue
+			}
 			linked, hasLinked := sourceByName["Sync: "+rec.Name]
 			if !hasLinked {
 				continue
 			}
 			var rows []map[string]any
 			var syncErr error
-			switch strings.ToLower(strings.TrimSpace(rec.Kind)) {
+			switch kind {
 			case "wordpress":
 				posts, fetchErr := integrations.FetchWordPressPosts(ctx, nil, rec.BaseURL, 20)
 				syncErr = fetchErr
@@ -233,6 +251,109 @@ func (s *Scheduler) SyncIntegrationsAll(ctx context.Context) int {
 		}
 	}
 	return synced
+}
+
+func (s *Scheduler) syncNextcloudIntegration(ctx context.Context, workspaceID string, rec db.IntegrationRecord, username, password string) bool {
+	if s.cas == nil || strings.TrimSpace(rec.BaseURL) == "" {
+		return false
+	}
+	remoteFiles, err := integrations.ListNextcloudWebDAV(ctx, nil, rec.BaseURL, username, password)
+	if err != nil {
+		_ = s.repo.UpdateIntegrationSyncStatus(ctx, rec.ID, "error", err.Error())
+		return false
+	}
+	existingAssets, err := s.repo.ListMediaAssets(ctx, workspaceID)
+	if err != nil {
+		return false
+	}
+	existingByHash := make(map[string]struct{}, len(existingAssets))
+	for _, a := range existingAssets {
+		if a.SHA256Hash != "" {
+			existingByHash[a.SHA256Hash] = struct{}{}
+		}
+	}
+	quota, _ := s.repo.GetTenantQuota(ctx, workspaceID)
+	usedBytes, _ := s.repo.GetWorkspaceStorageBytes(ctx, workspaceID)
+
+	imported := 0
+	var syncErrors []string
+	for _, rf := range remoteFiles {
+		trimmedHref := strings.TrimSpace(rf.Href)
+		if trimmedHref == "" || strings.HasSuffix(trimmedHref, "/") {
+			continue
+		}
+		candidateName := path.Base(trimmedHref)
+		if !integrations.IsSupportedSignageMedia(candidateName, rf.ContentType) {
+			continue
+		}
+		dlName, dlMime, data, dlErr := integrations.DownloadWebDAVFile(ctx, nil, rec.BaseURL, trimmedHref, username, password, 256*1024*1024)
+		if dlErr != nil {
+			syncErrors = append(syncErrors, candidateName+": "+dlErr.Error())
+			continue
+		}
+		if len(data) == 0 {
+			continue
+		}
+		sum := sha256.Sum256(data)
+		sumHex := hex.EncodeToString(sum[:])
+		if _, exists := existingByHash[sumHex]; exists {
+			continue
+		}
+		if quota != nil && quota.MaxStorageMB > 0 {
+			if usedBytes+int64(len(data)) > int64(quota.MaxStorageMB)*1024*1024 {
+				syncErrors = append(syncErrors, "quota max_storage_mb exceeded")
+				break
+			}
+		}
+		blobMeta, putErr := s.cas.Put(ctx, bytes.NewReader(data))
+		if putErr != nil {
+			syncErrors = append(syncErrors, candidateName+": "+putErr.Error())
+			continue
+		}
+		if dlMime == "" || dlMime == "application/octet-stream" {
+			dlMime = integrations.GuessMimeFromFilename(dlName)
+		}
+		var durationMs int64
+		if strings.HasPrefix(dlMime, "image/") || dlMime == "application/pdf" {
+			durationMs = 10000
+		}
+		asset := &db.MediaAsset{
+			WorkspaceID: workspaceID,
+			Filename:    dlName,
+			MimeType:    dlMime,
+			SizeBytes:   blobMeta.SizeBytes,
+			DurationMs:  durationMs,
+			SHA256Hash:  blobMeta.SHA256,
+			Tags:        []string{"nextcloud", rec.Name},
+		}
+		if createErr := s.repo.CreateMediaAsset(ctx, asset); createErr != nil {
+			syncErrors = append(syncErrors, candidateName+": "+createErr.Error())
+			continue
+		}
+		_ = s.repo.ClearPurgedMediaHash(ctx, workspaceID, blobMeta.SHA256)
+		existingByHash[blobMeta.SHA256] = struct{}{}
+		usedBytes += blobMeta.SizeBytes
+		imported++
+	}
+
+	syncStatus := "ok"
+	lastErr := ""
+	if len(syncErrors) > 0 && imported == 0 {
+		syncStatus = "partial_error"
+		lastErr = strings.Join(syncErrors, "; ")
+	}
+	_ = s.repo.UpdateIntegrationSyncStatus(ctx, rec.ID, syncStatus, lastErr)
+	if imported > 0 {
+		if s.hub != nil {
+			s.hub.BroadcastWorkspace(workspaceID, "media_updated", map[string]any{
+				"integration_id": rec.ID,
+				"imported":       imported,
+			})
+		}
+		s.notifyDevices(ctx, workspaceID, nil, map[string]string{"integration_id": rec.ID})
+		return true
+	}
+	return false
 }
 
 // ProcessMQTTMessage evaluates incoming topic/payload against enabled MQTT TriggerRules and activates Priority 2 overrides.
@@ -567,21 +688,36 @@ func (s *Scheduler) dispatchWorkspaceWebhooks(ctx context.Context, workspaceID, 
 	if s.notifier == nil {
 		return
 	}
-	hooks, err := s.repo.ListWebhooks(ctx, workspaceID)
-	if err != nil || len(hooks) == 0 {
-		return
-	}
 	var targets []notify.WebhookTarget
-	for _, h := range hooks {
-		if !h.Enabled {
-			continue
-		}
-		if len(h.Events) == 0 || hasString(h.Events, event) || hasString(h.Events, "*") {
-			targets = append(targets, notify.WebhookTarget{Name: h.Name, URL: h.URL})
+	if hooks, err := s.repo.ListWebhooks(ctx, workspaceID); err == nil {
+		for _, h := range hooks {
+			if !h.Enabled {
+				continue
+			}
+			if len(h.Events) == 0 || hasString(h.Events, event) || hasString(h.Events, "*") {
+				targets = append(targets, notify.WebhookTarget{Name: h.Name, URL: h.URL})
+			}
 		}
 	}
-	if len(targets) > 0 {
-		s.notifier.Send(ctx, targets, event, payload)
+
+	var smtpOverride *notify.SMTPConfig
+	if wsSMTP, err := s.repo.GetWorkspaceSMTPConfig(ctx, workspaceID); err == nil && wsSMTP != nil && wsSMTP.Enabled &&
+		strings.TrimSpace(wsSMTP.Host) != "" && strings.TrimSpace(wsSMTP.FromAddr) != "" && strings.TrimSpace(wsSMTP.ToAddrs) != "" {
+		cfg := notify.SMTPConfig{
+			Host: strings.TrimSpace(wsSMTP.Host),
+			Port: strings.TrimSpace(wsSMTP.Port),
+			User: strings.TrimSpace(wsSMTP.Username),
+			Pass: wsSMTP.Password,
+			From: strings.TrimSpace(wsSMTP.FromAddr),
+			To:   strings.TrimSpace(wsSMTP.ToAddrs),
+		}
+		smtpOverride = &cfg
+	}
+
+	envSMTP := s.notifier.EnvSMTP()
+	hasEnvSMTP := strings.TrimSpace(envSMTP.Host) != "" && strings.TrimSpace(envSMTP.From) != "" && strings.TrimSpace(envSMTP.To) != ""
+	if len(targets) > 0 || smtpOverride != nil || hasEnvSMTP {
+		s.notifier.SendWithSMTP(ctx, targets, smtpOverride, event, payload)
 	}
 }
 

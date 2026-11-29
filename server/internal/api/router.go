@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -25,6 +26,7 @@ import (
 	"github.com/whysignage/whysignage-core/pkg/videowall"
 	"github.com/whysignage/whysignage-core/pkg/wayfinder"
 	"github.com/whysignage/whysignage-core/server/internal/db"
+	"github.com/whysignage/whysignage-core/server/internal/integrations"
 	"github.com/whysignage/whysignage-core/server/internal/notify"
 	"github.com/whysignage/whysignage-core/server/internal/pairing"
 	"github.com/whysignage/whysignage-core/server/internal/rbac"
@@ -336,6 +338,12 @@ func (s *Server) handlePairRequest(w http.ResponseWriter, r *http.Request) {
 	resp, dev, err := s.pairing.HandlePairRequest(r.Context(), clientIP(r), req)
 	if err != nil {
 		if errors.Is(err, pairing.ErrRateLimited) {
+			retryAfterSec := 15
+			var rlErr *pairing.RateLimitError
+			if errors.As(err, &rlErr) && rlErr.RetryAfter > 0 {
+				retryAfterSec = max(1, int(math.Ceil(rlErr.RetryAfter.Seconds())))
+			}
+			w.Header().Set("Retry-After", strconv.Itoa(retryAfterSec))
 			writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
 			return
 		}
@@ -1392,29 +1400,7 @@ func (s *Server) backfillVideoMetadata(ctx context.Context) {
 }
 
 func guessMimeFromFilename(name string) string {
-	lower := strings.ToLower(name)
-	switch {
-	case strings.HasSuffix(lower, ".mp4"):
-		return "video/mp4"
-	case strings.HasSuffix(lower, ".webm"):
-		return "video/webm"
-	case strings.HasSuffix(lower, ".mkv"):
-		return "video/x-matroska"
-	case strings.HasSuffix(lower, ".png"):
-		return "image/png"
-	case strings.HasSuffix(lower, ".jpg"), strings.HasSuffix(lower, ".jpeg"):
-		return "image/jpeg"
-	case strings.HasSuffix(lower, ".webp"):
-		return "image/webp"
-	case strings.HasSuffix(lower, ".svg"):
-		return "image/svg+xml"
-	case strings.HasSuffix(lower, ".pdf"):
-		return "application/pdf"
-	case strings.HasSuffix(lower, ".mp3"):
-		return "audio/mpeg"
-	default:
-		return "application/octet-stream"
-	}
+	return integrations.GuessMimeFromFilename(name)
 }
 
 func (s *Server) handleMediaContent(w http.ResponseWriter, r *http.Request) {

@@ -16,11 +16,19 @@ import (
 )
 
 var (
-	ErrInvalidCode        = errors.New("invalid or expired confirmation code")
-	ErrDeviceNotFound     = errors.New("device not found")
-	ErrDeviceNotPending   = errors.New("device is not pending approval")
-	ErrRateLimited        = errors.New("rate limited")
+	ErrInvalidCode      = errors.New("invalid or expired confirmation code")
+	ErrDeviceNotFound   = errors.New("device not found")
+	ErrDeviceNotPending = errors.New("device is not pending approval")
+	ErrRateLimited      = errors.New("rate limited")
 )
+
+// RateLimitError wraps ErrRateLimited with the remaining backoff duration for HTTP Retry-After headers.
+type RateLimitError struct {
+	RetryAfter time.Duration
+}
+
+func (e *RateLimitError) Error() string { return ErrRateLimited.Error() }
+func (e *RateLimitError) Unwrap() error { return ErrRateLimited }
 
 // Service orchestrates the 4-phase Zero-Trust Pairing state machine and anti-bruteforce defenses.
 type Service struct {
@@ -52,8 +60,8 @@ func uniformQueuedResponse(deviceID string) protocol.PairResponse {
 // HandlePairRequest processes an unauthenticated device pairing request with Zero-Information Disclosure.
 func (s *Service) HandlePairRequest(ctx context.Context, clientIP string, req protocol.PairRequest) (protocol.PairResponse, *db.Device, error) {
 	now := time.Now().UTC()
-	if !s.limiter.Allow(clientIP, now) {
-		return protocol.PairResponse{}, nil, ErrRateLimited
+	if ok, retryAfter := s.limiter.AllowWithRetryAfter(clientIP, now); !ok {
+		return protocol.PairResponse{}, nil, &RateLimitError{RetryAfter: retryAfter}
 	}
 
 	pubBytes, err := wscrypto.DecodeBase64(req.DevicePubEd25519)

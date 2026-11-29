@@ -256,13 +256,54 @@ func IsSupportedSignageMedia(filename, contentType string) bool {
 	}
 	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(filename)))
 	switch ext {
-	case ".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif",
+	case ".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif", ".avif",
 		".mp4", ".webm", ".mkv", ".mov",
-		".mp3", ".aac", ".ogg", ".flac",
+		".mp3", ".aac", ".ogg", ".flac", ".m4a",
 		".pdf":
 		return true
 	default:
 		return false
+	}
+}
+
+// GuessMimeFromFilename infers standard signage MIME types from filename extensions.
+func GuessMimeFromFilename(name string) string {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	switch {
+	case strings.HasSuffix(lower, ".mp4"):
+		return "video/mp4"
+	case strings.HasSuffix(lower, ".webm"):
+		return "video/webm"
+	case strings.HasSuffix(lower, ".mkv"):
+		return "video/x-matroska"
+	case strings.HasSuffix(lower, ".mov"):
+		return "video/quicktime"
+	case strings.HasSuffix(lower, ".png"):
+		return "image/png"
+	case strings.HasSuffix(lower, ".jpg"), strings.HasSuffix(lower, ".jpeg"):
+		return "image/jpeg"
+	case strings.HasSuffix(lower, ".webp"):
+		return "image/webp"
+	case strings.HasSuffix(lower, ".gif"):
+		return "image/gif"
+	case strings.HasSuffix(lower, ".avif"):
+		return "image/avif"
+	case strings.HasSuffix(lower, ".svg"):
+		return "image/svg+xml"
+	case strings.HasSuffix(lower, ".pdf"):
+		return "application/pdf"
+	case strings.HasSuffix(lower, ".mp3"):
+		return "audio/mpeg"
+	case strings.HasSuffix(lower, ".aac"):
+		return "audio/aac"
+	case strings.HasSuffix(lower, ".ogg"):
+		return "audio/ogg"
+	case strings.HasSuffix(lower, ".flac"):
+		return "audio/flac"
+	case strings.HasSuffix(lower, ".m4a"):
+		return "audio/mp4"
+	default:
+		return "application/octet-stream"
 	}
 }
 

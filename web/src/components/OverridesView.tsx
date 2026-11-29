@@ -48,6 +48,7 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
   const [mediaId, setMediaId] = useState('');
   const [url, setUrl] = useState('');
   const [recurrence, setRecurrence] = useState('daily');
+  const [customDays, setCustomDays] = useState<string[]>(['mon', 'wed', 'fri']);
   const [dailyStart, setDailyStart] = useState('12:00');
   const [dailyEnd, setDailyEnd] = useState('12:05');
   const [ovTimeMode, setOvTimeMode] = useState<ScheduleTimeMode>('utc');
@@ -72,6 +73,7 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
     setMediaId('');
     setUrl('');
     setRecurrence('daily');
+    setCustomDays(['mon', 'wed', 'fri']);
     setDailyStart('12:00');
     setDailyEnd('12:05');
     setOvTimeMode('utc');
@@ -129,6 +131,12 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
     const resolvedType = inferOverrideMediaType(mediaId, url);
     const startTimeUtc = recurrence === '' ? toUtcIsoIfSet(singleStartIso) : undefined;
     const endTimeUtc = recurrence === '' ? toUtcIsoIfSet(singleEndIso) : undefined;
+    const effectiveRecurrence =
+      recurrence === 'custom'
+        ? customDays.length > 0
+          ? customDays.join(',')
+          : 'daily'
+        : recurrence;
     const payload: Partial<ZoneOverride> = {
       name: name || 'Slot Programmato',
       zone_id: zoneId,
@@ -137,7 +145,7 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
       media_id: mediaId,
       media_type: resolvedType,
       url,
-      recurrence_rule: recurrence,
+      recurrence_rule: effectiveRecurrence,
       daily_start_hhmm: dailyStart,
       daily_end_hhmm: dailyEnd,
       ...(startTimeUtc ? { start_time_utc: startTimeUtc } : {}),
@@ -276,12 +284,15 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
           <div>
             <label className="text-slate-400">Ricorrenza</label>
             <select
+              aria-label="Ricorrenza override"
               value={recurrence}
               onChange={(e) => setRecurrence(e.target.value)}
               className="w-full mt-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-white"
             >
               <option value="daily">Ogni giorno</option>
               <option value="weekdays">Lun-Ven</option>
+              <option value="weekends">Sab-Dom (Weekend)</option>
+              <option value="custom">Giorni specifici...</option>
               <option value="">Singola</option>
             </select>
           </div>
@@ -306,6 +317,41 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
             />
           </div>
         </div>
+
+        {recurrence === 'custom' && (
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Giorni specifici override">
+            {[
+              { code: 'mon', label: 'Lun' },
+              { code: 'tue', label: 'Mar' },
+              { code: 'wed', label: 'Mer' },
+              { code: 'thu', label: 'Gio' },
+              { code: 'fri', label: 'Ven' },
+              { code: 'sat', label: 'Sab' },
+              { code: 'sun', label: 'Dom' },
+            ].map((d) => {
+              const active = customDays.includes(d.code);
+              return (
+                <button
+                  key={d.code}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() =>
+                    setCustomDays((prev) =>
+                      prev.includes(d.code) ? prev.filter((x) => x !== d.code) : [...prev, d.code]
+                    )
+                  }
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                    active
+                      ? 'border-indigo-500 bg-indigo-600/25 text-indigo-200'
+                      : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {d.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         <p className="text-[11px] text-slate-400">
           {ovTimeMode === 'local'
@@ -409,7 +455,16 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
                 )}
               </div>
               <div className="text-slate-400 mt-0.5 font-mono">
-                Zona: {ov.zone_id} • {ov.daily_start_hhmm}–{ov.daily_end_hhmm} ({ov.recurrence_rule || 'always'})
+                Zona: {ov.zone_id} • {ov.daily_start_hhmm}–{ov.daily_end_hhmm} (
+                {(() => {
+                  const r = (ov.recurrence_rule || '').trim().toLowerCase();
+                  if (!r) return 'singola';
+                  if (r === 'daily' || r === 'always') return 'ogni giorno';
+                  if (r === 'weekdays') return 'lun-ven';
+                  if (r === 'weekends') return 'sab-dom';
+                  return ov.recurrence_rule;
+                })()}
+                )
               </div>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
@@ -440,7 +495,29 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
                   setPriority(ov.priority || 3);
                   setMediaId(ov.media_id || '');
                   setUrl(ov.url || '');
-                  setRecurrence(ov.recurrence_rule || '');
+                  const rule = (ov.recurrence_rule || '').trim().toLowerCase();
+                  if (rule === '' || rule === 'daily' || rule === 'weekdays' || rule === 'weekends') {
+                    setRecurrence(rule);
+                  } else {
+                    setRecurrence('custom');
+                    const mapTok: Record<string, string> = {
+                      mon: 'mon', mo: 'mon', '1': 'mon',
+                      tue: 'tue', tu: 'tue', '2': 'tue',
+                      wed: 'wed', we: 'wed', '3': 'wed',
+                      thu: 'thu', th: 'thu', '4': 'thu',
+                      fri: 'fri', fr: 'fri', '5': 'fri',
+                      sat: 'sat', sa: 'sat', '6': 'sat',
+                      sun: 'sun', su: 'sun', '0': 'sun', '7': 'sun',
+                    };
+                    const cleanSpec = rule.startsWith('rrule:')
+                      ? (rule.split(';').find((p) => p.startsWith('byday='))?.replace('byday=', '') ?? '')
+                      : rule;
+                    const parsedDays = cleanSpec
+                      .split(',')
+                      .map((s) => mapTok[s.trim()])
+                      .filter((v): v is string => Boolean(v));
+                    setCustomDays(parsedDays.length > 0 ? parsedDays : ['mon', 'wed', 'fri']);
+                  }
                   setDailyStart(ov.daily_start_hhmm || '12:00');
                   setDailyEnd(ov.daily_end_hhmm || '12:05');
                   setOvTimeMode(ov.time_mode === 'local' ? 'local' : 'utc');
