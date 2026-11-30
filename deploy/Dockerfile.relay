@@ -8,7 +8,7 @@ COPY relay/ ./relay/
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/whysignage-relay ./relay/cmd/whysignage-relay
 
 # Stage 2: Minimal non-root runtime
-FROM alpine:3.21
+FROM alpine:3.24
 RUN addgroup -S whysignage && adduser -S -G whysignage whysignage
 COPY --from=go-builder /out/whysignage-relay /usr/local/bin/whysignage-relay
 USER whysignage
