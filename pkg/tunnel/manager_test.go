@@ -55,11 +55,14 @@ func TestRelayManagerMultiTenantRoutingAndIdempotency(t *testing.T) {
 			_ = ws.Close()
 			return
 		}
+		if err := ws.WriteJSON(protocol.RelayEnvelope{Type: "registered", ServerID: reg.ServerID}); err != nil {
+			_ = ws.Close()
+			return
+		}
 		mu.Lock()
 		serverConns[reg.ServerID] = ws
 		serverPubs[reg.ServerID] = ed25519.PublicKey(pubBytes)
 		mu.Unlock()
-		_ = ws.WriteJSON(protocol.RelayEnvelope{Type: "registered", ServerID: reg.ServerID})
 	})
 
 	relaySrv := httptest.NewServer(relayMux)

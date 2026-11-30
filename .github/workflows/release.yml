@@ -87,6 +87,9 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ghcr.io/whysignage/server:${{ github.ref_name }},ghcr.io/whysignage/server:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/whysignage/whysignage-core
+            org.opencontainers.image.licenses=AGPL-3.0-or-later
       - uses: docker/build-push-action@v6
         with:
           context: .
@@ -94,6 +97,9 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ghcr.io/whysignage/relay:${{ github.ref_name }},ghcr.io/whysignage/relay:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/whysignage/whysignage-core
+            org.opencontainers.image.licenses=AGPL-3.0-or-later
       - uses: docker/build-push-action@v6
         with:
           context: .
@@ -101,3 +107,6 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ghcr.io/whysignage/edge-cache:${{ github.ref_name }},ghcr.io/whysignage/edge-cache:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/whysignage/whysignage-core
+            org.opencontainers.image.licenses=AGPL-3.0-or-later

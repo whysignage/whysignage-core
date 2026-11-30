@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions & Community Discussions
+    url: https://github.com/whysignage/whysignage-core/discussions
+    about: Ask questions, share setups, or propose ideas before opening an issue.
+  - name: Security Vulnerability Reporting
+    url: https://github.com/whysignage/whysignage-core/blob/main/SECURITY.md
+    about: Do NOT report security vulnerabilities in public issues. Follow our private reporting policy.
