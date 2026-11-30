@@ -14,6 +14,7 @@ import {
   ShieldOff,
 } from 'lucide-react';
 import { api } from '../api';
+import { useI18n } from '../i18n';
 import type { AuditLog, Device, Workspace, ZoneOverride } from '../types';
 
 interface OverviewViewProps {
@@ -35,6 +36,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onRefresh,
   onNotify,
 }) => {
+  const { t } = useI18n();
   const [copiedId, setCopiedId] = useState(false);
 
   // 1-Click Emergency Alert state
@@ -139,6 +141,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       csvContent = await api.exportAuditLogsCsv({
         q: auditQuery.trim() || undefined,
         severity: auditSeverity === 'all' ? undefined : auditSeverity,
+        from: auditFrom ? new Date(auditFrom).toISOString() : undefined,
+        to: auditTo ? new Date(auditTo).toISOString() : undefined,
       });
     } catch {
       const rows = ['id,created_at,severity,action,actor_id,target_type,target_id,details_json'];
@@ -382,9 +386,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       <section className="rounded-2xl border border-slate-800 bg-[var(--ws-panel)] overflow-hidden">
         <div className="px-5 py-3.5 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <h3 className="text-sm font-semibold text-white">Audit Log di Sicurezza Recenti</h3>
+            <h3 className="text-sm font-semibold text-white">{t('overview.auditTitle')}</h3>
             <span className="text-[11px] font-mono text-slate-500 ws-kpi-num">
-              {filteredLogs.length}/{auditLogs.length} eventi
+              {filteredLogs.length}/{activeLogs.length} eventi
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -448,12 +452,13 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </button>
             <button
               type="button"
+              disabled={activeLogs.length < 50}
               onClick={() => {
                 const next = auditOffset + 50;
                 setAuditOffset(next);
                 void loadFilteredAudit(auditFrom, auditTo, next);
               }}
-              className="rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-2 py-1 text-xs text-slate-200"
+              className="rounded-lg border border-slate-700 bg-[var(--ws-recessed)] disabled:opacity-40 px-2 py-1 text-xs text-slate-200"
             >
               Successiva
             </button>
@@ -463,7 +468,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-[var(--ws-recessed)] hover:border-blue-500 px-2.5 py-1 text-xs font-semibold text-slate-200"
             >
               <Download className="w-3.5 h-3.5" />
-              Esporta CSV
+              {t('overview.exportCsv')}
             </button>
           </div>
         </div>

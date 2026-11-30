@@ -1,5 +1,23 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { LocaleCode, useI18n } from '../i18n';
 import type { ClockConfigSpec } from '../types';
+
+const BCP47_BY_LOCALE: Record<LocaleCode, string> = {
+  it: 'it-IT',
+  en: 'en-US',
+  es: 'es-ES',
+  fr: 'fr-FR',
+  de: 'de-DE',
+  'pt-PT': 'pt-PT',
+  'pt-BR': 'pt-BR',
+  pl: 'pl-PL',
+  ru: 'ru-RU',
+  zh: 'zh-CN',
+  hi: 'hi-IN',
+  ja: 'ja-JP',
+  ar: 'ar-SA',
+  he: 'he-IL',
+};
 
 export const DEFAULT_CLOCK_CONFIG: ClockConfigSpec = {
   mode: 'analog',
@@ -53,11 +71,16 @@ function extractZonedParts(now: Date, timezone?: string) {
   }
 }
 
-function formatZonedDate(now: Date, timezone?: string, fmt?: ClockConfigSpec['date_format']) {
+function formatZonedDate(
+  now: Date,
+  timezone?: string,
+  fmt?: ClockConfigSpec['date_format'],
+  bcp47Locale = 'it-IT'
+) {
   const tz = !timezone || timezone === 'local' ? undefined : timezone;
   try {
     if (fmt === 'short') {
-      return new Intl.DateTimeFormat('it-IT', {
+      return new Intl.DateTimeFormat(bcp47Locale, {
         timeZone: tz,
         day: '2-digit',
         month: '2-digit',
@@ -65,14 +88,14 @@ function formatZonedDate(now: Date, timezone?: string, fmt?: ClockConfigSpec['da
       }).format(now);
     }
     if (fmt === 'long') {
-      return new Intl.DateTimeFormat('it-IT', {
+      return new Intl.DateTimeFormat(bcp47Locale, {
         timeZone: tz,
         day: 'numeric',
         month: 'long',
         year: 'numeric',
       }).format(now);
     }
-    return new Intl.DateTimeFormat('it-IT', {
+    return new Intl.DateTimeFormat(bcp47Locale, {
       timeZone: tz,
       weekday: 'long',
       day: 'numeric',
@@ -87,6 +110,8 @@ export const ClockWidgetPreview: React.FC<{
   config?: ClockConfigSpec;
   compact?: boolean;
 }> = ({ config, compact = false }) => {
+  const { locale } = useI18n();
+  const bcp47Locale = BCP47_BY_LOCALE[locale] || 'it-IT';
   const cfg = { ...DEFAULT_CLOCK_CONFIG, ...config };
   const [now, setNow] = useState<Date>(() => new Date());
 
@@ -112,8 +137,8 @@ export const ClockWidgetPreview: React.FC<{
   }, [hours, minutes, seconds, cfg.format_24h, cfg.show_seconds]);
 
   const dateText = useMemo(
-    () => (cfg.show_date ? formatZonedDate(now, cfg.timezone, cfg.date_format) : ''),
-    [now, cfg.timezone, cfg.show_date, cfg.date_format]
+    () => (cfg.show_date ? formatZonedDate(now, cfg.timezone, cfg.date_format, bcp47Locale) : ''),
+    [now, cfg.timezone, cfg.show_date, cfg.date_format, bcp47Locale]
   );
 
   const secAngle = seconds * 6;

@@ -482,7 +482,7 @@ const AppInner: React.FC = () => {
           variant="full"
           className="h-24 w-auto rounded-xl border border-slate-800/80 shadow-sm"
         />
-        <span>Caricamento WhySignage...</span>
+        <span>{t('app.loading')}</span>
       </div>
     );
   }
@@ -693,7 +693,17 @@ const AppInner: React.FC = () => {
       : undefined;
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
+    <div
+      className="min-h-screen bg-slate-950 text-slate-100 flex flex-col"
+      style={
+        customPrimaryColor
+          ? ({
+              '--ws-accent': customPrimaryColor,
+              '--ws-accent-hover': customPrimaryColor,
+            } as React.CSSProperties)
+          : undefined
+      }
+    >
       <header className="sticky top-0 z-30 border-b ws-chrome backdrop-blur-md px-4 lg:px-6 py-2.5">
         <div className="w-full flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
@@ -729,7 +739,7 @@ const AppInner: React.FC = () => {
             <ThemeSwitcher />
 
             <select
-              aria-label="Language"
+              aria-label={t('app.language')}
               value={locale}
               onChange={(e) => setLocale(e.target.value as LocaleCode)}
               className="rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-600 transition-colors"
@@ -752,7 +762,7 @@ const AppInner: React.FC = () => {
             {currentUser && (
               <button
                 type="button"
-                aria-label="Profilo Utente"
+                aria-label={t('app.profile')}
                 onClick={() => setProfileOpen(true)}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[var(--ws-recessed)] hover:border-blue-500/60 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors"
                 title={currentUser.email}
@@ -830,12 +840,12 @@ const AppInner: React.FC = () => {
               <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-800 bg-[var(--ws-panel)] px-2.5 py-1">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
                 <span>
-                  {onlineDevicesCount}/{approvedDevicesCount} schermi online
+                  {onlineDevicesCount}/{approvedDevicesCount} {t('app.screensOnline')}
                 </span>
               </span>
               {pendingDevicesCount > 0 && (
                 <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-amber-300 font-medium">
-                  {pendingDevicesCount} in attesa
+                  {pendingDevicesCount} {t('app.pending')}
                 </span>
               )}
             </div>
@@ -965,7 +975,9 @@ const AppInner: React.FC = () => {
             />
           )}
           {effectiveTab === 'wayfinder' && <WayfinderEditorView />}
-          {effectiveTab === 'triggers' && <TriggersIntegrationsView devices={devices} />}
+          {effectiveTab === 'triggers' && (
+            <TriggersIntegrationsView devices={devices} media={media} />
+          )}
           {effectiveTab === 'videowall' && (
             <VideowallView
               devices={devices}
@@ -1001,6 +1013,11 @@ const AppInner: React.FC = () => {
               onRefresh={refreshAll}
               onNotify={notify}
             />
+          )}
+          {branding?.brand_name && branding.brand_name !== 'WhySignage' && !branding.hide_powered_by && (
+            <footer className="pt-4 border-t border-slate-800/60 text-right text-[11px] text-slate-400">
+              Powered by WhySignage
+            </footer>
           )}
         </main>
       </div>

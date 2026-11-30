@@ -110,16 +110,35 @@ type NotificationWebhook struct {
 	CreatedAt   string   `json:"created_at"`
 }
 
-// EnsureSystemRoles seeds the 6 standard RBAC roles for workspaceID.
+// EnsureSystemRoles seeds the 6 standard RBAC roles for workspaceID and idempotently backfills newly introduced default permissions on upgrades.
 func (r *Repository) EnsureSystemRoles(ctx context.Context, workspaceID string) error {
 	for _, seed := range rbac.DefaultRoles() {
 		permsRaw, _ := json.Marshal(seed.Permissions)
-		var count int
-		if err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM roles WHERE workspace_id = ? AND slug = ?`, workspaceID, seed.Slug).Scan(&count); err != nil {
-			return err
-		}
-		if count > 0 {
+		var existingID, existingPermsRaw string
+		err := r.db.QueryRow(ctx, `SELECT id, COALESCE(permissions_json, '[]') FROM roles WHERE workspace_id = ? AND slug = ? LIMIT 1`, workspaceID, seed.Slug).Scan(&existingID, &existingPermsRaw)
+		if err == nil && existingID != "" {
+			var cur []string
+			_ = json.Unmarshal([]byte(existingPermsRaw), &cur)
+			have := make(map[string]bool, len(cur))
+			for _, p := range cur {
+				have[p] = true
+			}
+			added := false
+			for _, defPerm := range seed.Permissions {
+				if !have[defPerm] {
+					cur = append(cur, defPerm)
+					have[defPerm] = true
+					added = true
+				}
+			}
+			if added {
+				mergedRaw, _ := json.Marshal(cur)
+				_, _ = r.db.Exec(ctx, `UPDATE roles SET permissions_json = ? WHERE id = ? AND is_system = ?`, string(mergedRaw), existingID, true)
+			}
 			continue
+		}
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
 		}
 		roleID := seed.ID
 		if workspaceID != "ws-default" {

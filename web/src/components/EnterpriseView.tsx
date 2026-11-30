@@ -555,6 +555,8 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({
                     )}
                   </div>
                   <button
+                    type="button"
+                    aria-label={`Elimina provider SSO ${p.name}`}
                     onClick={() => void api.deleteSsoProvider(p.id).then(loadAll)}
                     className="text-slate-400 hover:text-rose-400 p-1"
                   >
@@ -799,7 +801,12 @@ export const EnterpriseView: React.FC<EnterpriseViewProps> = ({
       </section>
 
       {licenseModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Attivazione Licenza Commerciale Ed25519"
+          className="fixed inset-0 z-50 flex items-center justify-center ws-backdrop p-4"
+        >
           <form
             onSubmit={handleActivateLicense}
             className="w-full max-w-lg rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-3"

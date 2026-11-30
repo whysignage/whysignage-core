@@ -465,8 +465,12 @@ func (cs *CacheServer) handleSyncStatus(w http.ResponseWriter, r *http.Request) 
 	if !lastSlewAt.IsZero() {
 		lastSlewStr = lastSlewAt.Format(time.RFC3339)
 	}
+	effectiveOffsetMs := offsetMs
+	if lastSlewMethod == "virtual_slew" {
+		effectiveOffsetMs = int64(math.Round(virtualSlewMs))
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"utc_now_ms":       time.Now().UTC().UnixMilli() + offsetMs + int64(math.Round(virtualSlewMs)),
+		"utc_now_ms":       time.Now().UTC().UnixMilli() + effectiveOffsetMs,
 		"ntp_server":       ntpSrv,
 		"ntp_offset_ms":    offsetMs,
 		"drift_warning":    driftWarn,

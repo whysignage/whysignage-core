@@ -398,6 +398,7 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
           </h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
             <input
+              aria-label="Nome utente"
               type="text"
               required
               placeholder="Nome"
@@ -406,6 +407,7 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
               className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
             />
             <input
+              aria-label="Email utente"
               type="email"
               required
               placeholder="Email"
@@ -414,6 +416,7 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
               className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
             />
             <input
+              aria-label="Password utente"
               type="password"
               required
               minLength={8}
@@ -423,6 +426,7 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
               className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
             />
             <select
+              aria-label="Ruolo utente"
               value={roleSlug}
               onChange={(e) => setRoleSlug(e.target.value)}
               className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
@@ -479,6 +483,7 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
                   {u.role !== 'super_admin' && (
                     <button
                       type="button"
+                      aria-label={`Elimina utente ${u.email}`}
                       onClick={async () => {
                         await api.deleteUser(u.id);
                         await onRefresh();
@@ -730,18 +735,22 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
             </p>
             <div className="flex gap-2 text-xs">
               <input
+                aria-label="Nome webhook"
                 placeholder="Nome (es. Slack)"
                 value={hookName}
                 onChange={(e) => setHookName(e.target.value)}
                 className="w-32 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
               />
               <input
+                aria-label="URL webhook"
                 placeholder="https://hooks.slack.com/..."
                 value={hookUrl}
                 onChange={(e) => setHookUrl(e.target.value)}
                 className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
               />
               <button
+                type="button"
+                aria-label="Aggiungi webhook"
                 onClick={async () => {
                   if (!hookUrl) return;
                   const chosen = hookEvents.length > 0 ? hookEvents : ['approval', 'tamper'];

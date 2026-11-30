@@ -1252,13 +1252,16 @@ func (r *Repository) WorkspaceReferencesSHA256(ctx context.Context, workspaceID,
 	if err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM html5_bundle_assets h JOIN media_assets m ON m.id = h.media_id WHERE m.workspace_id = ? AND LOWER(h.sha256) = ?`, workspaceID, norm).Scan(&cnt); err == nil && cnt > 0 {
 		return true, nil
 	}
-	if err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM ota_releases WHERE (workspace_id = ? OR workspace_id = '' OR workspace_id = 'global' OR workspace_id = 'default') AND LOWER(sha256) = ?`, workspaceID, norm).Scan(&cnt); err == nil && cnt > 0 {
+	if err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM ota_releases WHERE (workspace_id = ? OR workspace_id = '' OR workspace_id = 'global' OR workspace_id = 'default') AND LOWER(COALESCE(binary_sha256, '')) = ?`, workspaceID, norm).Scan(&cnt); err == nil && cnt > 0 {
 		return true, nil
 	}
-	if err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM wayfinder_buildings WHERE workspace_id = ? AND LOWER(COALESCE(floors_json, '')) LIKE ?`, workspaceID, "%"+norm+"%").Scan(&cnt); err == nil && cnt > 0 {
+	if err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM wayfinder_buildings WHERE workspace_id = ? AND LOWER(COALESCE(graph_json, '')) LIKE ?`, workspaceID, "%"+norm+"%").Scan(&cnt); err == nil && cnt > 0 {
 		return true, nil
 	}
-	if err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM installed_plugins WHERE workspace_id = ? AND LOWER(COALESCE(manifest_json, '')) LIKE ?`, workspaceID, "%"+norm+"%").Scan(&cnt); err == nil && cnt > 0 {
+	if err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM installed_plugins WHERE workspace_id = ? AND (LOWER(COALESCE(manifest_json, '')) LIKE ? OR LOWER(COALESCE(wasm_sha256, '')) = ?)`, workspaceID, "%"+norm+"%", norm).Scan(&cnt); err == nil && cnt > 0 {
+		return true, nil
+	}
+	if err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM plugin_assets WHERE workspace_id = ? AND LOWER(COALESCE(sha256, '')) = ?`, workspaceID, norm).Scan(&cnt); err == nil && cnt > 0 {
 		return true, nil
 	}
 	return false, nil

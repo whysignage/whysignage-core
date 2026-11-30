@@ -333,11 +333,19 @@ export const api = {
     const qs = params.toString();
     return request<AuditLog[]>(`/api/v1/audit-logs${qs ? `?${qs}` : ''}`);
   },
-  exportAuditLogsCsv: async (filters?: { q?: string; severity?: string; action?: string }): Promise<string> => {
+  exportAuditLogsCsv: async (filters?: {
+    q?: string;
+    severity?: string;
+    action?: string;
+    from?: string;
+    to?: string;
+  }): Promise<string> => {
     const params = new URLSearchParams({ format: 'csv', limit: '1000' });
     if (filters?.q) params.set('q', filters.q);
     if (filters?.severity) params.set('severity', filters.severity);
     if (filters?.action) params.set('action', filters.action);
+    if (filters?.from) params.set('from', filters.from);
+    if (filters?.to) params.set('to', filters.to);
     const token = getStoredToken();
     const headers = new Headers();
     if (token) headers.set('Authorization', `Bearer ${token}`);

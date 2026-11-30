@@ -193,6 +193,10 @@ func (s *Scheduler) SyncAuthWebSource(ctx context.Context, src *db.AuthWebSource
 var htmlTitleRe = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
 var htmlTagStripRe = regexp.MustCompile(`(?s)<[^>]*>`)
 
+func shouldUseChromiumCDP(chromeBin string, customClient bool) bool {
+	return strings.TrimSpace(chromeBin) != "" && !customClient
+}
+
 // RefreshAuthWebFormCookies logs into a form-authenticated target and stores encrypted session cookies.
 func RefreshAuthWebFormCookies(
 	ctx context.Context,
@@ -265,6 +269,7 @@ func SyncAuthWebSourceWithClient(
 		_ = repo.UpdateAuthWebSourceSync(ctx, src.ID, src.LastSnapshotMediaID, time.Now().UTC().Format(time.RFC3339), "blocked target_url: "+err.Error())
 		return nil, err
 	}
+	customClient := client != nil
 	if client == nil {
 		client = netguard.NewHTTPClient(20*time.Second, netguard.AllowPrivateURLs())
 	}
@@ -300,7 +305,7 @@ func SyncAuthWebSourceWithClient(
 	var snapBytes []byte
 	var snapMime, snapExt, syncWarning string
 	chromeBin := findChromiumBin()
-	if chromeBin != "" && client.Transport == nil {
+	if shouldUseChromiumCDP(chromeBin, customClient) {
 		data, mime, ext, cErr := captureChromiumCDP(ctx, chromeBin, secret, repo, src, creds, steps)
 		if cErr == nil && len(data) > 0 {
 			snapBytes, snapMime, snapExt = data, mime, ext

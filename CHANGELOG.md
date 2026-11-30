@@ -1,5 +1,20 @@
 # Changelog — WhySignage Core
 
+## v2.28.0 (2026-11-29)
+### Spec v1.4 & Addendum Final Closure, Grayscale Dark Identity, PostgreSQL 028 Fix, Relay Non-Blocking QoS, Multi-OS Packaging & Full 14-Locale UI
+- **Database & Blob Security (`server/internal/db`, `server/internal/api`):** Allineata migrazione PostgreSQL `028_v227_agentic_palinsesto.sql` a `INTEGER` (`require_signature`, `agents_frozen`), corretto `WorkspaceReferencesSHA256` per `ota_releases.binary_sha256`, `wayfinder_buildings.graph_json`, `installed_plugins.wasm_sha256` e `plugin_assets.sha256`; backfill idempotente dei nuovi permessi RBAC sui ruoli di sistema aggiornati.
+- **Worker, AuthWeb, SMTP & SSRF Hardening (`server/internal/workers`, `server/internal/notify`, `server/internal/integrations`):** Riabilitata cattura Headless Chromium CDP su AuthWeb, aggiunto supporto implicito TLS (porta `465`/`SMTP_TLS`) e `STARTTLS` su `SendEmail`, propagato `TargetTagExpr` nei trigger MQTT/CalDAV/CAP/Feed/Edge-AI e `triggerMatchesDevice` su HID, applicata validazione SSRF `netguard` su `SyncTriggerFeedsAll`, `FetchCalDAVEvents` e `checkHTTPHealthEndpoint`, riattivato fast-path `ffprobe` pass-through e progress live in `ProcessTranscodeJobs`.
+- **Supervisor & Relay (`supervisor/`, `relay/internal/hub`):** Implementato Windows Service Control Manager (`golang.org/x/sys/windows/svc`), env fallback `HELPER_LISTEN_ADDR`, fix double-counting `virtualSlewMs` su `/api/sync/status`, guard `WHYSIGNAGE_DISABLE_REMOTE_SHELL=1` su PTY `/local/v1/shell/pty/open`, coda media non-bloccante sul Relay affinché i frame di controllo/emergenza non restino in coda dietro chunk media throttled.
+- **WASM Runtime & Store Assets (`pkg/plugin/runtime.go`, `server/internal/pluginstore/assets.go`):** Aggiunti host import `ws_mqtt_publish` e `ws_ingest_media`, export `plugin_on_event` su moduli ufficiali e dashboard/widget specializzati per i plugin del catalogo.
+- **Web Console & Brand Identity (`web/`):** Icona/logo dark-mode in scala di grigi (`#F2F4F7`/`#9CA3AF` su `#0A0B0D`), favicon multi-risoluzione BMP/DIB + `safari-pinned-tab.svg` per Safari, publishing tag-expression-only senza device espliciti, wiring `edge_cache_token`, POI editor 14 lingue, timezone-safe `OverridesView`, contrasto Light Mode (`orange-300`, `violet-200`, `ws-backdrop`, `ws-keep-white`) e accessibilità `aria-*`/`role="dialog"`.
+- **Infra, CI/CD & Docs:** Aggiunto `whysignage-mcp` al `Makefile`/CI/Release, job CI PostgreSQL 16 + `Dockerfile.edge-cache`, corretto port/env `RELAY_PORT: 8443` sull'Helm chart, fissato `install-linux.sh` e allineati slot appliance.
+
+## v2.27.0 (2026-11-29)
+- Piano di controllo agentico Zero-Trust (MCP Streamable HTTP `2025-03-26`, SSE, A2A JSON-RPC, bridge CLI `whysignage-mcp`, firme HMAC-SHA256, simulate/stage/commit/rollback, kill-switch workspace) e supporto completo 14 lingue (`it`, `en`, `ar`, `he`, `es`, `fr`, `de`, `pt-PT`, `pt-BR`, `pl`, `ru`, `zh`, `hi`, `ja`).
+
+## v2.18.0 – v2.26.0 (2026-11-27 – 2026-11-29)
+- Hardening sicurezza end-to-end, PostgreSQL parity `001`–`027`, shell PTY remota & bundle diagnostico, DOOH SoV + VAST/OpenRTB backfill, Authenticated Dashboards, multi-output display routing, tag expressions & smart playlists, transcoding FFmpeg/Gotenberg, Edge AI & hardware trigger, videowall bezel & sync epoch, USB appliance provisioning.
+
 ## v1.6.0 (2026-11-26)
 ### Server SNTP v4 Integrato, Bridge OTA A/B Atomico e Controllo OTA Remoto
 - **Server SNTP v4 Opzionale Integrato (`pkg/ntp/server.go`, `server/cmd/whysignage-server/main.go`):** Attivabile via variabile `SNTP_LISTEN_ADDR` (es. `:123` / `127.0.0.1:18123`) per sincronizzazione orologio NTP locale in flotte LAN/air-gapped senza dipendenza da internet.

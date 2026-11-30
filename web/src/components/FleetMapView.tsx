@@ -1056,11 +1056,20 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
                 <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 space-y-2 text-xs">
                   <div className="font-semibold text-slate-300">Telemetria Hardware</div>
                   <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px] text-slate-400">
+                    {selected.properties.template_id && (
+                      <div className="col-span-2 text-slate-200 truncate">
+                        Template in onda: {selected.properties.template_id}
+                      </div>
+                    )}
                     <div>CPU: {(selected.properties.telemetry?.cpu_percent ?? 0).toFixed(1)}%</div>
                     <div>RAM libera: {selected.properties.telemetry?.memory_free_mb ?? 0} MB</div>
                     <div>Disco libero: {selected.properties.telemetry?.disk_free_mb ?? 0} MB</div>
                     <div>Temp SoC: {selected.properties.telemetry?.soc_temp_c ?? 0}°C</div>
                     <div>Latenza: {selected.properties.telemetry?.net_latency_ms ?? 0} ms</div>
+                    <div>Drift NTP: {selected.properties.telemetry?.ntp_offset_ms ?? 0} ms</div>
+                    {selected.properties.telemetry?.uptime_sec !== undefined && (
+                      <div>Uptime: {Math.floor((selected.properties.telemetry.uptime_sec ?? 0) / 60)}m</div>
+                    )}
                     {selected.properties.telemetry?.app_version && (
                       <div>App: v{selected.properties.telemetry.app_version}</div>
                     )}
@@ -1097,7 +1106,7 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
                       Avvisi: {selected.properties.warnings.join(', ')}
                     </div>
                   )}
-                  <div className="space-y-1.5 pt-2 border-t border-slate-800/80">
+                  <div key={selected.properties.device_id} className="space-y-1.5 pt-2 border-t border-slate-800/80">
                     <div className="text-[11px] font-semibold text-amber-300">
                       Override Rapido Immediato
                     </div>
@@ -1165,6 +1174,7 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
                           enabled: true,
                         });
                         onNotify(`Override P${prio} immediato (${mins}m) inviato a ${selected.properties.name}`);
+                        await onRefresh();
                       }}
                       className="w-full rounded-lg bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 py-1.5 text-xs font-semibold text-amber-300"
                     >
@@ -1255,16 +1265,20 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="text-slate-400">Latitudine</label>
+                    <label htmlFor="fleet-lat-input" className="text-slate-400">Latitudine</label>
                     <input
+                      id="fleet-lat-input"
+                      aria-label="Latitudine"
                       value={latInput}
                       onChange={(e) => setLatInput(e.target.value)}
                       className="w-full mt-0.5 rounded bg-slate-950 border border-slate-700 px-2 py-1 text-white"
                     />
                   </div>
                   <div>
-                    <label className="text-slate-400">Longitudine</label>
+                    <label htmlFor="fleet-lng-input" className="text-slate-400">Longitudine</label>
                     <input
+                      id="fleet-lng-input"
+                      aria-label="Longitudine"
                       value={lngInput}
                       onChange={(e) => setLngInput(e.target.value)}
                       className="w-full mt-0.5 rounded bg-slate-950 border border-slate-700 px-2 py-1 text-white"
@@ -1272,12 +1286,14 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
                   </div>
                 </div>
                 <input
+                  aria-label="Etichetta luogo"
                   placeholder="Etichetta luogo (es. Milano Duomo)"
                   value={locLabel}
                   onChange={(e) => setLocLabel(e.target.value)}
                   className="w-full rounded bg-slate-950 border border-slate-700 px-2 py-1.5 text-white"
                 />
                 <select
+                  aria-label="Canale OTA"
                   value={otaChannel}
                   onChange={(e) => setOtaChannel(e.target.value)}
                   className="w-full rounded bg-slate-950 border border-slate-700 px-2 py-1.5 text-white"

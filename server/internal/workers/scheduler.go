@@ -21,6 +21,7 @@ import (
 	"github.com/whysignage/whysignage-core/pkg/databound"
 	"github.com/whysignage/whysignage-core/pkg/dooh"
 	"github.com/whysignage/whysignage-core/pkg/mqttclient"
+	"github.com/whysignage/whysignage-core/pkg/netguard"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
 	"github.com/whysignage/whysignage-core/pkg/storage"
 	"github.com/whysignage/whysignage-core/server/internal/db"
@@ -400,6 +401,7 @@ func (s *Scheduler) ProcessMQTTMessage(ctx context.Context, topic string, payloa
 				Name:            "MQTT: " + rule.Name,
 				ZoneID:          rule.ZoneID,
 				TargetDeviceIDs: rule.TargetDeviceIDs,
+				TargetTagExpr:   rule.TargetTagExpr,
 				MediaID:         rule.MediaID,
 				MediaType:       rule.MediaType,
 				URL:             rule.URL,
@@ -427,7 +429,8 @@ func (s *Scheduler) SyncTriggerFeedsAll(ctx context.Context) int {
 		return 0
 	}
 	now := time.Now().UTC()
-	client := &http.Client{Timeout: 10 * time.Second}
+	allowPrivate := netguard.AllowPrivateURLs()
+	client := netguard.NewHTTPClient(10*time.Second, allowPrivate)
 	fired := 0
 
 	for _, t := range tenants {
@@ -459,6 +462,9 @@ func (s *Scheduler) SyncTriggerFeedsAll(ctx context.Context) int {
 			if !rule.Enabled || strings.TrimSpace(rule.URL) == "" {
 				continue
 			}
+			if err := netguard.ValidateURL(rule.URL, allowPrivate); err != nil {
+				continue
+			}
 			cleanURL := stripURLUserInfo(rule.URL)
 			srcType := strings.ToLower(strings.TrimSpace(rule.SourceType))
 			switch srcType {
@@ -488,6 +494,7 @@ func (s *Scheduler) SyncTriggerFeedsAll(ctx context.Context) int {
 						Name:            ovName,
 						ZoneID:          rule.ZoneID,
 						TargetDeviceIDs: rule.TargetDeviceIDs,
+						TargetTagExpr:   rule.TargetTagExpr,
 						MediaID:         rule.MediaID,
 						MediaType:       rule.MediaType,
 						URL:             ovURL,
@@ -536,6 +543,7 @@ func (s *Scheduler) SyncTriggerFeedsAll(ctx context.Context) int {
 					Name:            ovName,
 					ZoneID:          rule.ZoneID,
 					TargetDeviceIDs: rule.TargetDeviceIDs,
+					TargetTagExpr:   rule.TargetTagExpr,
 					MediaID:         rule.MediaID,
 					MediaType:       rule.MediaType,
 					URL:             formatTriggerSummaryURL(cleanURL, rule.MediaID, alert.Headline, alert.Severity),
@@ -599,6 +607,7 @@ func (s *Scheduler) SyncTriggerFeedsAll(ctx context.Context) int {
 					Name:            ovName,
 					ZoneID:          rule.ZoneID,
 					TargetDeviceIDs: rule.TargetDeviceIDs,
+					TargetTagExpr:   rule.TargetTagExpr,
 					MediaID:         rule.MediaID,
 					MediaType:       rule.MediaType,
 					URL:             cleanURL,

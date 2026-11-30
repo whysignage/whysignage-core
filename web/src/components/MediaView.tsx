@@ -24,6 +24,7 @@ import {
   formatDuration,
   probeLocalMedia,
 } from '../utils/mediaProbe';
+import { useI18n } from '../i18n';
 
 interface MediaViewProps {
   media: MediaAsset[];
@@ -63,6 +64,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
   onRefresh,
   onNotify,
 }) => {
+  const { t } = useI18n();
   const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [uploadTagsText, setUploadTagsText] = useState('');
@@ -216,7 +218,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
     try {
       const res = await api.uploadHTML5Zip(files[0]);
       onNotify(`Pacchetto HTML5 estratto (${res.files_count} file): ${res.entrypoint_url}`);
-      await onRefresh();
+      await refreshMediaLists();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Upload HTML5 ZIP fallito');
     } finally {
@@ -235,7 +237,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
     const updatedTags = [...current, clean];
     await api.updateMedia(asset.id, { tags: updatedTags });
     setNewTagDrafts((prev) => ({ ...prev, [asset.id]: '' }));
-    await onRefresh();
+    await refreshMediaLists();
     onNotify(`Tag "${clean}" aggiunto`);
   };
 
@@ -244,7 +246,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
       (t) => t.toLowerCase() !== tagToRemove.toLowerCase()
     );
     await api.updateMedia(asset.id, { tags: updatedTags });
-    await onRefresh();
+    await refreshMediaLists();
   };
 
   const openChromaModal = (asset: MediaAsset) => {
@@ -261,7 +263,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
     setSavingChroma(true);
     try {
       await api.updateMedia(chromaTarget.id, { chroma_key: chromaDraft });
-      await onRefresh();
+      await refreshMediaLists();
       onNotify(
         chromaDraft.enabled
           ? `Greenscreen / Chroma Key salvato su ${chromaTarget.filename}`
@@ -630,10 +632,10 @@ export const MediaView: React.FC<MediaViewProps> = ({
                         }`}
                       >
                         {m.approval_status === 'approved'
-                          ? 'Approvato'
+                          ? t('media.approval.approved')
                           : m.approval_status === 'rejected'
-                          ? 'Rifiutato'
-                          : 'In attesa'}
+                          ? t('media.approval.rejected')
+                          : t('media.approval.pending')}
                       </span>
                     )}
                     {m.has_audio && (
@@ -708,7 +710,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
                         aria-label={`Elimina media ${m.filename}`}
                         onClick={async () => {
                           await api.deleteMedia(m.id);
-                          await onRefresh();
+                          await refreshMediaLists();
                         }}
                         className="text-slate-500 hover:text-rose-400 shrink-0"
                       >
@@ -1086,7 +1088,9 @@ export const MediaView: React.FC<MediaViewProps> = ({
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
-                    <span className="font-mono font-semibold text-white">{job.target_profile}</span>
+                    <span className="truncate font-mono font-semibold text-white max-w-[240px]">
+                      {(media.find((a) => a.id === job.media_id)?.filename || job.media_id) + ' · ' + job.target_profile}
+                    </span>
                     <span
                       className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                         job.status === 'done' || job.status === 'completed'
@@ -1137,7 +1141,12 @@ export const MediaView: React.FC<MediaViewProps> = ({
 
       {/* Chroma Key (Greenscreen) Config Modal */}
       {chromaTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center ws-backdrop p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Greenscreen ${chromaTarget.filename}`}
+          className="fixed inset-0 z-50 flex items-center justify-center ws-backdrop p-4"
+        >
           <div className="w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-900 p-5 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-white flex items-center gap-2">
@@ -1146,6 +1155,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
               </h3>
               <button
                 type="button"
+                aria-label="Chiudi Modale Chroma Key"
                 onClick={() => setChromaTarget(null)}
                 className="rounded-lg p-1 text-slate-400 hover:text-white"
               >
@@ -1270,7 +1280,12 @@ export const MediaView: React.FC<MediaViewProps> = ({
       )}
 
       {html5PreviewAsset && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center ws-backdrop p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Anteprima HTML5 ${html5PreviewAsset.filename}`}
+          className="fixed inset-0 z-50 flex items-center justify-center ws-backdrop p-4"
+        >
           <div className="w-full max-w-3xl rounded-2xl border border-slate-700 bg-slate-900 p-4 space-y-3 shadow-2xl">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-white flex items-center gap-2">

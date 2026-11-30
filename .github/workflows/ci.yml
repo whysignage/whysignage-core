@@ -26,6 +26,20 @@ jobs:
   go:
     needs: web
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: whysignage
+          POSTGRES_USER: whysignage
+          POSTGRES_PASSWORD: whysignage_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -33,7 +47,9 @@ jobs:
           go-version: "1.26"
       - run: |
           go test -race -v ./pkg/... ./server/... ./relay/... ./supervisor/... ./edgecache/...
+          DATABASE_URL="postgres://whysignage:whysignage_ci_password@127.0.0.1:5432/whysignage?sslmode=disable" go test -v ./server/internal/db/...
           CGO_ENABLED=0 go build ./server/cmd/whysignage-server
+          CGO_ENABLED=0 go build ./server/cmd/whysignage-mcp
           CGO_ENABLED=0 go build ./relay/cmd/whysignage-relay
           CGO_ENABLED=0 go build ./supervisor/cmd/whysignage-helper
           CGO_ENABLED=0 go build ./edgecache/cmd/whysignage-edge-cache
@@ -56,3 +72,9 @@ jobs:
           file: deploy/Dockerfile.relay
           push: false
           tags: ghcr.io/whysignage/relay:ci
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile.edge-cache
+          push: false
+          tags: ghcr.io/whysignage/edge-cache:ci

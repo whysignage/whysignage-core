@@ -274,9 +274,6 @@ func (s *Scheduler) ProcessTranscodeJobs(ctx context.Context) int {
 	s.mu.Lock()
 	fn := s.transcoder
 	s.mu.Unlock()
-	if fn == nil {
-		fn = defaultTranscodeExec
-	}
 
 	processed := 0
 	for _, job := range jobs {

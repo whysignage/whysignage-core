@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
+	"github.com/whysignage/whysignage-core/pkg/netguard"
 	"github.com/whysignage/whysignage-core/pkg/plugin"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
 	"github.com/whysignage/whysignage-core/server/internal/db"
@@ -565,6 +567,51 @@ func (s *Server) runPluginWASM(
 
 	rt := plugin.NewRuntime()
 	rt.SeedKV(target.ID, kvSeed)
+	rt.SetMediaIngestHandler(func(inCtx context.Context, _ string, rawURL, title string) error {
+		if s.cas == nil {
+			return fmt.Errorf("cas store unavailable")
+		}
+		allowPriv := netguard.AllowPrivateURLs()
+		if err := netguard.ValidateURL(rawURL, allowPriv); err != nil {
+			return err
+		}
+		httpCli := netguard.NewHTTPClient(15*time.Second, allowPriv)
+		req, err := http.NewRequestWithContext(inCtx, http.MethodGet, rawURL, nil)
+		if err != nil {
+			return err
+		}
+		resp, err := httpCli.Do(req)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return fmt.Errorf("media ingest HTTP %d", resp.StatusCode)
+		}
+		const maxBytes = 64 << 20
+		meta, err := s.cas.Put(inCtx, io.LimitReader(resp.Body, maxBytes))
+		if err != nil {
+			return err
+		}
+		mimeType := strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0])
+		if mimeType == "" {
+			mimeType = "application/octet-stream"
+		}
+		name := strings.TrimSpace(title)
+		if name == "" {
+			name = path.Base(rawURL)
+		}
+		asset := &db.MediaAsset{
+			WorkspaceID: workspaceID,
+			Filename:    name,
+			MimeType:    mimeType,
+			SHA256Hash:  meta.SHA256,
+			SizeBytes:   meta.SizeBytes,
+			DurationMs:  10000,
+			Tags:        []string{"plugin-ingest", target.ID},
+		}
+		return s.repo.CreateMediaAsset(inCtx, asset)
+	})
 	execCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 

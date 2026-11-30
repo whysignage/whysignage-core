@@ -47,9 +47,9 @@ func newTokenBucket(mbps int) *tokenBucket {
 	}
 }
 
-func (tb *tokenBucket) consume(bytesCount int) {
+func (tb *tokenBucket) consume(done <-chan struct{}, bytesCount int) bool {
 	if tb == nil || bytesCount <= 0 {
-		return
+		return true
 	}
 	for {
 		tb.mu.Lock()
@@ -63,12 +63,25 @@ func (tb *tokenBucket) consume(bytesCount int) {
 		if tb.tokens >= float64(bytesCount) {
 			tb.tokens -= float64(bytesCount)
 			tb.mu.Unlock()
-			return
+			return true
 		}
 		needed := (float64(bytesCount) - tb.tokens) / tb.refillRate
 		tb.mu.Unlock()
-		time.Sleep(time.Duration(needed * float64(time.Second)))
+		wait := time.Duration(needed * float64(time.Second))
+		if wait < time.Millisecond {
+			wait = time.Millisecond
+		}
+		select {
+		case <-done:
+			return false
+		case <-time.After(wait):
+		}
 	}
+}
+
+type relayMediaJob struct {
+	cli *clientEntry
+	env protocol.RelayEnvelope
 }
 
 type serverEntry struct {
@@ -80,6 +93,8 @@ type serverEntry struct {
 	bucket           *tokenBucket
 	tier             string
 	effectiveCapMbps int
+	mediaQueue       chan relayMediaJob
+	done             chan struct{}
 }
 
 func (se *serverEntry) writeEnv(env protocol.RelayEnvelope) error {
@@ -388,7 +403,23 @@ func (h *Hub) handleServerWS(w http.ResponseWriter, r *http.Request) {
 		bucket:           newTokenBucket(effectiveCap),
 		tier:             tier,
 		effectiveCapMbps: effectiveCap,
+		mediaQueue:       make(chan relayMediaJob, 256),
+		done:             make(chan struct{}),
 	}
+
+	mediaDone := make(chan struct{})
+	go func() {
+		defer close(mediaDone)
+		for job := range entry.mediaQueue {
+			if entry.bucket != nil {
+				h.throttledFrames.Add(1)
+				if !entry.bucket.consume(entry.done, len(job.env.CiphertextB64)) {
+					return
+				}
+			}
+			_ = job.cli.writeEnv(job.env)
+		}
+	}()
 
 	h.mu.Lock()
 	if pinnedPub, pinned := h.pinnedServers[reg.ServerID]; pinned && pinnedPub != reg.ServerPubB64 {
@@ -405,6 +436,9 @@ func (h *Hub) handleServerWS(w http.ResponseWriter, r *http.Request) {
 	h.mu.Unlock()
 
 	defer func() {
+		close(entry.done)
+		close(entry.mediaQueue)
+		<-mediaDone
 		h.mu.Lock()
 		if cur, ok := h.servers[reg.ServerID]; ok && cur == entry {
 			delete(h.servers, reg.ServerID)
@@ -436,16 +470,17 @@ func (h *Hub) handleServerWS(w http.ResponseWriter, r *http.Request) {
 		if cli == nil || cli.serverID != reg.ServerID {
 			continue
 		}
-		// Apply Tier 1 fair-use throttling only to bulk media frames; control frames remain unthrottled.
+		// Apply Tier 1 fair-use throttling off the read loop so control frames are never blocked by bulk media.
 		if env.FrameClass == "media" {
 			h.mediaBytesRelayed.Add(int64(len(env.CiphertextB64)))
-			if entry.bucket != nil {
+			select {
+			case entry.mediaQueue <- relayMediaJob{cli: cli, env: env}:
+			default:
 				h.throttledFrames.Add(1)
-				entry.bucket.consume(len(env.CiphertextB64))
 			}
-		} else {
-			h.controlFramesRelayed.Add(1)
+			continue
 		}
+		h.controlFramesRelayed.Add(1)
 		_ = cli.writeEnv(env)
 	}
 }

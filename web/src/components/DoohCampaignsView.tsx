@@ -151,7 +151,7 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
         cpm_rate: Number(cpmRate) > 0 ? Number(cpmRate) : 0,
         budget_cap: Number(budgetCap) > 0 ? Number(budgetCap) : 0,
         media_ids: selectedMediaIds,
-        enabled: true,
+        enabled: editingCampId ? (campaigns.find((c) => c.id === editingCampId)?.enabled ?? true) : true,
       };
       if (editingCampId) {
         await api.updateDoohCampaign(editingCampId, payload);
@@ -207,7 +207,7 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
         publisher_id: bfPublisherId.trim() || undefined,
         min_cpm: Number(bfMinCpm) || 0,
         timeout_ms: Number(bfTimeoutMs) || 4000,
-        enabled: true,
+        enabled: editingBfId ? (backfillSources.find((b) => b.id === editingBfId)?.enabled ?? true) : true,
       };
       if (editingBfId) {
         await api.updateDoohBackfill(editingBfId, payload);
@@ -508,6 +508,22 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      aria-label={`${c.enabled ? 'Disabilita' : 'Abilita'} campagna ${c.name}`}
+                      onClick={async () => {
+                        await api.updateDoohCampaign(c.id, { enabled: !c.enabled });
+                        await loadAll();
+                        onNotify(`Campagna ${c.name} ${c.enabled ? 'disabilitata' : 'abilitata'}`);
+                      }}
+                      className={`rounded-lg border px-2 py-1 text-[11px] font-semibold ${
+                        c.enabled
+                          ? 'border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-200'
+                          : 'border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-200'
+                      }`}
+                    >
+                      {c.enabled ? 'Disabilita' : 'Abilita'}
+                    </button>
                     <button
                       type="button"
                       aria-label={`Modifica campagna ${c.name}`}
@@ -950,6 +966,22 @@ export const DoohCampaignsView: React.FC<DoohCampaignsViewProps> = ({
                   )}
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    aria-label={`${bf.enabled ? 'Disabilita' : 'Abilita'} backfill ${bf.name}`}
+                    onClick={async () => {
+                      await api.updateDoohBackfill(bf.id, { enabled: !bf.enabled });
+                      await loadAll();
+                      onNotify(`Backfill ${bf.name} ${bf.enabled ? 'disabilitato' : 'abilitato'}`);
+                    }}
+                    className={`rounded-lg border px-2.5 py-1.5 font-semibold ${
+                      bf.enabled
+                        ? 'border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-200'
+                        : 'border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-200'
+                    }`}
+                  >
+                    {bf.enabled ? 'Disabilita' : 'Abilita'}
+                  </button>
                   <button
                     type="button"
                     aria-label={`Modifica backfill ${bf.name}`}

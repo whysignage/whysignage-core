@@ -40,6 +40,7 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
   const [filterFrom, setFilterFrom] = useState('');
   const [filterTo, setFilterTo] = useState('');
   const [filteredPop, setFilteredPop] = useState<ProofOfPlayRecord[] | null>(null);
+  const [showAllPop, setShowAllPop] = useState(false);
   const [exporting, setExporting] = useState(false);
 
   const displayedPop = filteredPop ?? popRecords;
@@ -145,7 +146,7 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
         <div className="p-5">
           <div className="text-xs font-medium text-slate-400">Passaggi Proof-of-Play</div>
           <div className="text-3xl font-bold tracking-tight text-emerald-300 mt-1.5 ws-kpi-num">
-            {popRecords.length}
+            {displayedPop.length}
           </div>
         </div>
       </div>
@@ -390,7 +391,7 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60">
-                {displayedPop.slice(0, 20).map((r) => (
+                {(showAllPop ? displayedPop : displayedPop.slice(0, 20)).map((r) => (
                   <tr key={r.id}>
                     <td className="py-2 pr-3 font-mono text-slate-300">{r.device_id}</td>
                     <td className="py-2 pr-3 text-slate-300">{r.zone_id}</td>
@@ -401,6 +402,17 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
                 ))}
               </tbody>
             </table>
+            {displayedPop.length > 20 && (
+              <div className="pt-2 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setShowAllPop((v) => !v)}
+                  className="rounded-lg border border-slate-700 bg-[var(--ws-recessed)] hover:border-blue-500 px-2.5 py-1 text-[11px] font-semibold text-slate-200"
+                >
+                  {showAllPop ? 'Mostra solo ultime 20' : `Mostra tutti (${displayedPop.length})`}
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -414,6 +426,7 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
 
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
           <select
+            aria-label="Canale OTA"
             value={channel}
             onChange={(e) => setChannel(e.target.value)}
             className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
@@ -423,12 +436,14 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
             <option value="canary">Canary</option>
           </select>
           <input
+            aria-label="Versione OTA"
             value={version}
             onChange={(e) => setVersion(e.target.value)}
             placeholder="Versione"
             className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
           />
           <select
+            aria-label="Sistema Operativo OTA"
             value={osType}
             onChange={(e) => setOsType(e.target.value)}
             className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
@@ -439,6 +454,7 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
             <option value="android">Android</option>
           </select>
           <select
+            aria-label="Architettura OTA"
             value={arch}
             onChange={(e) => setArch(e.target.value)}
             className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"

@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Radio, Square, Video, X } from 'lucide-react';
 import { api } from '../api';
 import type { LiveFrameEvent, LiveStreamSession } from '../types';
+import { useI18n } from '../i18n';
 
 interface LiveScreenModalProps {
   deviceId: string;
@@ -18,19 +19,35 @@ export const LiveScreenModal: React.FC<LiveScreenModalProps> = ({
   onClose,
   onNotify,
 }) => {
+  const { t } = useI18n();
   const [fps, setFps] = useState(2);
   const [quality, setQuality] = useState<'low' | 'medium' | 'high'>('medium');
   const [session, setSession] = useState<LiveStreamSession | null>(null);
   const [streaming, setStreaming] = useState(false);
   const [busy, setBusy] = useState(false);
+  const streamingRef = useRef(false);
+  streamingRef.current = streaming;
 
   useEffect(() => {
+    let cancelled = false;
+    void api
+      .getLiveStreamStatus?.(deviceId)
+      ?.then((res) => {
+        if (cancelled) return;
+        if (res?.active && res.session) {
+          setSession(res.session);
+          setStreaming(true);
+        }
+      })
+      .catch(() => {});
     return () => {
-      if (streaming) {
+      cancelled = true;
+      if (streamingRef.current) {
+        streamingRef.current = false;
         void api.stopLiveStream(deviceId).catch(() => {});
       }
     };
-  }, [deviceId, streaming]);
+  }, [deviceId]);
 
   const handleStart = async () => {
     setBusy(true);
@@ -65,7 +82,12 @@ export const LiveScreenModal: React.FC<LiveScreenModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center ws-backdrop p-4">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Streaming Live Schermo ${deviceName}`}
+      className="fixed inset-0 z-50 flex items-center justify-center ws-backdrop p-4"
+    >
       <div className="w-full max-w-3xl rounded-2xl border border-slate-800 bg-[var(--ws-panel)] p-5 space-y-4 shadow-2xl">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
@@ -76,7 +98,7 @@ export const LiveScreenModal: React.FC<LiveScreenModalProps> = ({
                 {streaming && (
                   <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 border border-rose-500/40 px-2 py-0.5 text-[10px] font-bold text-rose-300">
                     <Radio className="w-3 h-3 animate-pulse" />{' '}
-                    {liveFrame ? `LIVE · ${session?.fps ?? fps} FPS` : 'CONNESSIONE...'}
+                    {liveFrame ? `${t('stream.active')} · ${session?.fps ?? fps} FPS` : t('stream.connecting')}
                   </span>
                 )}
               </h4>
@@ -84,9 +106,12 @@ export const LiveScreenModal: React.FC<LiveScreenModalProps> = ({
             </div>
           </div>
           <button
+            type="button"
             aria-label="Chiudi Streaming Live"
             onClick={async () => {
-              if (streaming) {
+              if (streamingRef.current) {
+                streamingRef.current = false;
+                setStreaming(false);
                 await api.stopLiveStream(deviceId).catch(() => {});
               }
               onClose();

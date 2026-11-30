@@ -1138,6 +1138,10 @@ func validateDOOHCampaignInput(c *db.CampaignSoV) error {
 
 func (s *Server) handleCreateDOOHCampaign(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	if err := s.enforceEnterpriseFeature(r.Context(), claims.WorkspaceID, "dooh"); err != nil {
+		writeError(w, http.StatusPaymentRequired, err.Error())
+		return
+	}
 	var c db.CampaignSoV
 	if err := json.NewDecoder(r.Body).Decode(&c); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -1677,6 +1681,10 @@ func (s *Server) handleListDOOHBackfill(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) handleCreateDOOHBackfill(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	if err := s.enforceEnterpriseFeature(r.Context(), claims.WorkspaceID, "dooh"); err != nil {
+		writeError(w, http.StatusPaymentRequired, err.Error())
+		return
+	}
 	var b db.DOOHBackfillSource
 	if err := json.NewDecoder(r.Body).Decode(&b); err != nil || strings.TrimSpace(b.EndpointURL) == "" {
 		writeError(w, http.StatusBadRequest, "endpoint_url required")

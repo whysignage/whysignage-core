@@ -39,7 +39,7 @@ type Bridge struct {
 func NewBridge(serverURL, token, signingSecret string) (*Bridge, error) {
 	base := strings.TrimRight(strings.TrimSpace(serverURL), "/")
 	if base == "" {
-		base = "http://127.0.0.1:8090"
+		base = "http://127.0.0.1:8080"
 	}
 	u, err := url.Parse(base)
 	if err != nil || u.Scheme == "" || u.Host == "" {

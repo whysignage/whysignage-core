@@ -55,7 +55,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.server
-    image: "ghcr.io/whysignage/server:${WHYSIGNAGE_VERSION:-v2.26.0}"
+    image: "ghcr.io/whysignage/server:${WHYSIGNAGE_VERSION:-v2.28.0}"
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
@@ -71,10 +71,13 @@ services:
       S3_SECRET_KEY: "${S3_SECRET_KEY}"
       JWT_SECRET: "${JWT_SECRET:?set a 32+ char JWT_SECRET in .env}"
       CORS_ALLOWED_ORIGINS: "https://${DOMAIN}"
+      TRUST_PROXY_HEADERS: "${TRUST_PROXY_HEADERS:-false}"
+      WHYSIGNAGE_ENFORCE_LICENSE: "${WHYSIGNAGE_ENFORCE_LICENSE:-false}"
       RELAY_URL: "wss://relay.${DOMAIN}"
       GOTENBERG_URL: "${GOTENBERG_URL:-}"
       SMTP_HOST: "${SMTP_HOST:-}"
       SMTP_PORT: "${SMTP_PORT:-587}"
+      SMTP_TLS: "${SMTP_TLS:-}"
       SMTP_USER: "${SMTP_USER:-}"
       SMTP_PASS: "${SMTP_PASS:-}"
       SMTP_FROM: "${SMTP_FROM:-}"
@@ -100,7 +103,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.relay
-    image: "ghcr.io/whysignage/relay:${WHYSIGNAGE_VERSION:-v2.26.0}"
+    image: "ghcr.io/whysignage/relay:${WHYSIGNAGE_VERSION:-v2.28.0}"
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
@@ -112,7 +115,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.edge-cache
-    image: "ghcr.io/whysignage/edge-cache:${WHYSIGNAGE_VERSION:-v2.26.0}"
+    image: "ghcr.io/whysignage/edge-cache:${WHYSIGNAGE_VERSION:-v2.28.0}"
     profiles: ["edge"]
     restart: unless-stopped
     security_opt:
@@ -123,6 +126,7 @@ services:
       EDGECACHE_PORT: "8090"
       UPSTREAM_URL: "http://server:8080"
       CACHE_DIR: "/data/edgecache"
+      EDGECACHE_AUTH_TOKEN: "${EDGECACHE_AUTH_TOKEN:-}"
     volumes:
       - whysignage_edgecache:/data/edgecache
 

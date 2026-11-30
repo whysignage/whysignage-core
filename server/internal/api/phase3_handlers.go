@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/whysignage/whysignage-core/pkg/netguard"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
 	"github.com/whysignage/whysignage-core/pkg/storage"
 	"github.com/whysignage/whysignage-core/pkg/tagexpr"
@@ -913,7 +914,7 @@ func (s *Server) handleDeviceHIDTrigger(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	for _, rule := range rules {
-		if rule.Enabled && rule.SourceType == "hid" && (rule.Name == req.Code || strings.Contains(rule.URL, req.Code)) {
+		if rule.Enabled && rule.SourceType == "hid" && (rule.Name == req.Code || strings.Contains(rule.URL, req.Code)) && s.triggerMatchesDevice(rule, dev) {
 			now := time.Now().UTC()
 			ov := &db.ZoneOverride{
 				WorkspaceID:     dev.WorkspaceID,
@@ -1166,6 +1167,10 @@ func checkHTTPHealthEndpoint(ctx context.Context, rawURL, apiKey string) error {
 	if !strings.HasPrefix(cleanURL, "http://") && !strings.HasPrefix(cleanURL, "https://") {
 		return errors.New("valid http(s) base_url is required")
 	}
+	allowPriv := netguard.AllowPrivateURLs()
+	if err := netguard.ValidateURL(cleanURL, allowPriv); err != nil {
+		return fmt.Errorf("blocked base_url: %w", err)
+	}
 	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, cleanURL, nil)
@@ -1176,7 +1181,7 @@ func checkHTTPHealthEndpoint(ctx context.Context, rawURL, apiKey string) error {
 		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(apiKey))
 		req.Header.Set("X-N8N-API-KEY", strings.TrimSpace(apiKey))
 	}
-	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+	resp, err := netguard.NewHTTPClient(5*time.Second, allowPriv).Do(req)
 	if err != nil {
 		return err
 	}

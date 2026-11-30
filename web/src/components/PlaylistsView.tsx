@@ -234,9 +234,12 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
     setDurationDrafts({});
     setDurationError('');
     setWebUrl('');
+    setStreamUrl('');
     setDaypartStart('');
     setDaypartEnd('');
     setDaypartTimeMode('utc');
+    setExpandedScheduleId(null);
+    setExpandedClockId(null);
     setMediaQuery('');
     setMediaTypeFilter('all');
     setMediaTagFilter('');
@@ -580,6 +583,8 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
       epoch_anchor_ms: pl.epoch_anchor_ms || 1767225600000,
       default_transition: pl.default_transition || 'fade',
       default_transition_direction: pl.default_transition_direction || 'left',
+      ...(pl.smart_rule ? { smart_rule: pl.smart_rule } : {}),
+      ...(pl.smart_sort ? { smart_sort: pl.smart_sort } : {}),
       items: pl.items,
     });
     await onRefresh();
@@ -1078,9 +1083,9 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
               <span>{items.length === 0 ? 'Aggiungi contenuti dalla libreria a destra' : ''}</span>
             </div>
 
-            {items.map((it, idx) => {
+              {items.map((it, idx) => {
               const asset = findAsset(it.media_id);
-              const isVideoOrAudio = it.type === 'video' || it.type === 'audio';
+              const isVideoOrAudio = it.type === 'video' || it.type === 'audio' || it.type === 'stream';
               const audioOn = it.audio_enabled ?? asset?.has_audio ?? true;
               const effectiveTr = (it.transition_override
                 ? it.transition || defaultTransition

@@ -3,6 +3,7 @@ package notify
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -279,7 +280,22 @@ func SendEmail(ctx context.Context, cfg SMTPConfig, subject, body string) error 
 		from, strings.Join(recipients, ", "), subj, body)
 
 	dialer := &net.Dialer{Timeout: 8 * time.Second}
-	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	tlsCfg := &tls.Config{
+		ServerName:         cfg.Host,
+		MinVersion:         tls.VersionTLS12,
+		InsecureSkipVerify: strings.EqualFold(strings.TrimSpace(os.Getenv("SMTP_INSECURE_SKIP_VERIFY")), "true"), // #nosec G402 -- explicit opt-in only
+	}
+	smtpTLSEnv := strings.ToLower(strings.TrimSpace(os.Getenv("SMTP_TLS")))
+	useImplicitTLS := strings.TrimSpace(cfg.Port) == "465" || smtpTLSEnv == "true" || smtpTLSEnv == "implicit"
+
+	var conn net.Conn
+	var err error
+	if useImplicitTLS {
+		td := tls.Dialer{NetDialer: dialer, Config: tlsCfg}
+		conn, err = td.DialContext(ctx, "tcp", addr)
+	} else {
+		conn, err = dialer.DialContext(ctx, "tcp", addr)
+	}
 	if err != nil {
 		return err
 	}
@@ -289,6 +305,13 @@ func SendEmail(ctx context.Context, cfg SMTPConfig, subject, body string) error 
 		return err
 	}
 	defer client.Close()
+	if !useImplicitTLS {
+		if ok, _ := client.Extension("STARTTLS"); ok {
+			if err := client.StartTLS(tlsCfg); err != nil {
+				return err
+			}
+		}
+	}
 	if auth != nil {
 		if ok, _ := client.Extension("AUTH"); ok {
 			if err := client.Auth(auth); err != nil {

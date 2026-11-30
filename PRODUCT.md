@@ -15,8 +15,9 @@ WhySignage is an open-source, self-hosted, multi-zone digital signage platform b
   - **Modalità Avanzata (Pro Mode)**: full fleet map, multizone Konva layer editor, playlist sync with cross-content transitions & per-slot audio, chroma key transparency, dayparting overrides, wayfinder, videowall, hardware triggers, plugins, governance, OTA, and enterprise quotas.
 - **Offline-First & Deterministic Sync**: Content-addressed (CAS) SHA-256 media caching, smart LRU storage management, server-wide tombstone purges, tamper self-healing, and SNTP clock-synchronized playlist boundaries.
 - **Remote Window & Kiosk Control**: Remote fullscreen, always-on-top, and kiosk mode enforcement with a local safety escape hatch (`ESC` × 10 within 10s on `localhost`/`127.0.0.1`).
-- **Localization**: Italian (`it`, primary), English (`en`), and Arabic (`ar` with RTL support).
+- **Localization**: Full 14-locale support (`it`, `en`, `ar` RTL, `he` RTL, `es`, `fr`, `de`, `pt-PT`, `pt-BR`, `pl`, `ru`, `zh`, `hi`, `ja`).
+- **Agentic Palinsesto Control**: Zero-Trust MCP (`2025-03-26`) + A2A JSON-RPC with simulate, stage, commit, rollback, HMAC-SHA256 request signing, scoped permissions, and workspace kill-switch.
 
 ## Platform
 - **Control Plane UI**: `web` (React 18, TypeScript, Vite, Tailwind CSS v4, Lucide icons, MapLibre GL, Konva).
-- **Player Clients**: `native desktop` (Flutter for macOS, Linux, Windows).
+- **Player Clients**: native Flutter apps for macOS, Linux, Windows, Android, and iOS.

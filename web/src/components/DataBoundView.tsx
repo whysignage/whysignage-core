@@ -106,7 +106,9 @@ export const DataBoundView: React.FC<{
       name: srcName,
       kind: srcKind,
       url: srcUrl,
-      ...(srcKind === 'json_rest' && srcRootPath.trim() ? { root_path: srcRootPath.trim() } : {}),
+      ...( ['json_rest', 'weather', 'transit', 'queue'].includes(srcKind) && srcRootPath.trim()
+        ? { root_path: srcRootPath.trim() }
+        : {} ),
       ...(Object.keys(parsedHeaders).length > 0 ? { headers: parsedHeaders } : {}),
       ...(srcKind === 'manual' && csvDraft.trim() ? { csv_text: csvDraft } : {}),
     });
@@ -248,9 +250,15 @@ export const DataBoundView: React.FC<{
                   )}
                   <button
                     type="button"
+                    aria-label={`Elimina sorgente ${s.name}`}
                     onClick={async (e) => {
                       e.stopPropagation();
                       await api.deleteDataBoundSource(s.id);
+                      if (selectedSourceId === s.id) {
+                        setSelectedSourceId('');
+                        setCsvDraft('');
+                        setPreviewRows([]);
+                      }
                       await loadSources();
                       if (onRefresh) await onRefresh();
                     }}

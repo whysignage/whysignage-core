@@ -19,13 +19,13 @@ spec:
           image: "{{ .Values.image.relay.repository }}:{{ .Values.image.relay.tag }}"
           imagePullPolicy: {{ .Values.image.relay.pullPolicy }}
           ports:
-            - containerPort: 8090
+            - containerPort: 8443
           env:
-            - name: PORT
-              value: "8090"
+            - name: RELAY_PORT
+              value: "8443"
           livenessProbe:
             httpGet:
               path: /healthz
-              port: 8090
+              port: 8443
             initialDelaySeconds: 5
             periodSeconds: 15

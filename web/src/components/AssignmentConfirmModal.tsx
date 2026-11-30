@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertTriangle, CheckCircle2, Lock, MapPin, Monitor, X } from 'lucide-react';
+import { useI18n } from '../i18n';
 import type { Device } from '../types';
 
 export function extractCityFromLocation(
@@ -36,6 +37,7 @@ export const AssignmentConfirmModal: React.FC<{
   targetSummary: string;
   devices: Device[];
   lockedDevices?: Device[];
+  targetTagExpr?: string;
   confirming?: boolean;
   confirmLabel?: string;
   onConfirm: () => void;
@@ -46,12 +48,16 @@ export const AssignmentConfirmModal: React.FC<{
   targetSummary,
   devices,
   lockedDevices = [],
+  targetTagExpr = '',
   confirming = false,
-  confirmLabel = 'Conferma Assegnazione',
+  confirmLabel,
   onConfirm,
   onCancel,
 }) => {
+  const { t } = useI18n();
   if (!open) return null;
+  const cleanTagExpr = targetTagExpr.trim();
+  const effectiveConfirmLabel = confirmLabel || t('assign.confirm');
 
   return (
     <div
@@ -85,33 +91,44 @@ export const AssignmentConfirmModal: React.FC<{
           <div className="px-3 py-2 border-b border-slate-800 flex items-center justify-between text-xs">
             <span className="font-semibold text-slate-200 flex items-center gap-1.5">
               <Monitor className="w-3.5 h-3.5 text-sky-400" />
-              Display coinvolti ({devices.length})
+              {t('assign.involvedDisplays')} ({devices.length})
             </span>
-            <span className="text-[11px] text-slate-400">Verifica città / location prima di applicare</span>
+            <span className="text-[11px] text-slate-400">{t('assign.verifyHint')}</span>
           </div>
           <div className="max-h-56 overflow-y-auto divide-y divide-slate-800/70">
-            {devices.map((d) => {
-              const city = extractCityFromLocation(d.location_label, d.lat, d.lng);
-              return (
-                <div
-                  key={d.id}
-                  className="px-3 py-2 flex items-center justify-between gap-3 text-xs"
-                >
-                  <div className="min-w-0">
-                    <div className="font-semibold text-white truncate">
-                      {d.name || d.hostname || d.id}
+            {cleanTagExpr && (
+              <div className="px-3 py-2 border-b border-slate-800 bg-indigo-500/10 text-[11px] text-indigo-200 font-mono">
+                Target Tag Expression: {cleanTagExpr}
+              </div>
+            )}
+            {devices.length === 0 && cleanTagExpr ? (
+              <div className="px-3 py-3 text-xs text-slate-300">
+                Assegnazione dinamica basata su espressione tag senza selezione manuale di singoli display.
+              </div>
+            ) : (
+              devices.map((d) => {
+                const city = extractCityFromLocation(d.location_label, d.lat, d.lng);
+                return (
+                  <div
+                    key={d.id}
+                    className="px-3 py-2 flex items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-white truncate">
+                        {d.name || d.hostname || d.id}
+                      </div>
+                      <div className="text-[11px] text-slate-400 font-mono">
+                        {d.resolution || 'auto'} • {d.status}
+                      </div>
                     </div>
-                    <div className="text-[11px] text-slate-400 font-mono">
-                      {d.resolution || 'auto'} • {d.status}
+                    <div className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/45 bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-sky-200 shrink-0">
+                      <MapPin className="w-3 h-3 text-sky-400" />
+                      <span>{city}</span>
                     </div>
                   </div>
-                  <div className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/45 bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-sky-200 shrink-0">
-                    <MapPin className="w-3 h-3 text-sky-400" />
-                    <span>{city}</span>
-                  </div>
-                </div>
-              );
-            })}
+                );
+              })
+            )}
           </div>
         </div>
 
@@ -139,12 +156,12 @@ export const AssignmentConfirmModal: React.FC<{
           </button>
           <button
             type="button"
-            disabled={confirming || devices.length === 0}
+            disabled={confirming || (devices.length === 0 && !cleanTagExpr)}
             onClick={onConfirm}
             className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 px-4 py-2 font-semibold text-white"
           >
             <CheckCircle2 className="w-3.5 h-3.5" />
-            {confirmLabel}
+            {effectiveConfirmLabel}
           </button>
         </div>
       </div>

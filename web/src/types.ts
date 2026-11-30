@@ -235,6 +235,7 @@ export interface FleetMapFeature {
       cache_status?: string;
       decode_errors?: number;
       last_decode_error?: string;
+      uptime_sec?: number;
     };
   };
 }
@@ -762,6 +763,7 @@ export interface DeviceConfig {
   kiosk_password_set?: boolean;
   emergency_arrow_direction?: EmergencyArrowDirection;
   edge_cache_url?: string;
+  edge_cache_token?: string;
   updated_at?: string;
 }
 

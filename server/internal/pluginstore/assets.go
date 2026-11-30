@@ -2,7 +2,6 @@ package pluginstore
 
 import (
 	"bytes"
-	"encoding/binary"
 	"html"
 )
 
@@ -29,6 +28,21 @@ func uleb128(n uint32) []byte {
 	return out
 }
 
+func sleb128(v int32) []byte {
+	var out []byte
+	uv := uint32(v)
+	for {
+		b := byte(uv & 0x7f)
+		uv >>= 7
+		if (uv == 0 && (b&0x40) == 0) || (uv == ^uint32(0) && (b&0x40) != 0) {
+			out = append(out, b)
+			break
+		}
+		out = append(out, b|0x80)
+	}
+	return out
+}
+
 func wasmSection(id byte, payload []byte) []byte {
 	var b bytes.Buffer
 	b.WriteByte(id)
@@ -38,27 +52,35 @@ func wasmSection(id byte, payload []byte) []byte {
 }
 
 // BuildOfficialPluginWASM generates a compact valid WebAssembly binary module compatible with pkg/plugin.Runtime.
-// It imports whysignage.ws_log and whysignage.ws_kv_set, exports memory + plugin_init()->i32, logs initialization, and writes status=ready.
+// It imports whysignage.ws_log and whysignage.ws_kv_set, exports memory + plugin_init()->i32 + plugin_on_event(i32,i32)->i32,
+// logs lifecycle initialization/events, and writes status=ready into isolated plugin KV.
 func BuildOfficialPluginWASM(pluginSlug string) []byte {
 	msg := []byte("plugin initialized: " + pluginSlug)
+	evMsg := []byte("event received: " + pluginSlug)
 	key := []byte("status")
 	val := []byte("ready")
 
 	const (
-		msgPtr = uint32(16)
-		keyPtr = uint32(256)
-		valPtr = uint32(300)
+		msgPtr   = uint32(16)
+		keyPtr   = uint32(256)
+		valPtr   = uint32(300)
+		evMsgPtr = uint32(352)
 	)
 
 	var mod bytes.Buffer
 	mod.Write([]byte{0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00})
 
-	// Type section: type 0 = (i32, i32, i32)->(), type 1 = (i32, i32, i32, i32)->i32, type 2 = ()->i32
+	// Type section:
+	// type 0 = (i32, i32, i32)->()
+	// type 1 = (i32, i32, i32, i32)->i32
+	// type 2 = ()->i32
+	// type 3 = (i32, i32)->i32
 	var typeSec bytes.Buffer
-	typeSec.WriteByte(3)
+	typeSec.WriteByte(4)
 	typeSec.Write([]byte{0x60, 3, 0x7f, 0x7f, 0x7f, 0})
 	typeSec.Write([]byte{0x60, 4, 0x7f, 0x7f, 0x7f, 0x7f, 1, 0x7f})
 	typeSec.Write([]byte{0x60, 0, 1, 0x7f})
+	typeSec.Write([]byte{0x60, 2, 0x7f, 0x7f, 1, 0x7f})
 	mod.Write(wasmSection(1, typeSec.Bytes()))
 
 	// Import section: whysignage.ws_log (func 0, type 0), whysignage.ws_kv_set (func 1, type 1)
@@ -76,75 +98,68 @@ func BuildOfficialPluginWASM(pluginSlug string) []byte {
 	impSec.Write([]byte{0x00, 1})
 	mod.Write(wasmSection(2, impSec.Bytes()))
 
-	// Function section: local func 2 -> type 2 (()->i32)
-	mod.Write(wasmSection(3, []byte{1, 2}))
+	// Function section: local func 2 -> type 2 (plugin_init), local func 3 -> type 3 (plugin_on_event)
+	mod.Write(wasmSection(3, []byte{2, 2, 3}))
 
 	// Memory section: 1 page
 	mod.Write(wasmSection(5, []byte{1, 0, 1}))
 
-	// Export section: "memory" (mem 0), "plugin_init" (func 2)
+	// Export section: memory, plugin_init, plugin_on_event
 	var expSec bytes.Buffer
-	expSec.WriteByte(2)
+	expSec.WriteByte(3)
 	writeStr(&expSec, "memory")
 	expSec.Write([]byte{0x02, 0})
 	writeStr(&expSec, "plugin_init")
 	expSec.Write([]byte{0x00, 2})
+	writeStr(&expSec, "plugin_on_event")
+	expSec.Write([]byte{0x00, 3})
 	mod.Write(wasmSection(7, expSec.Bytes()))
 
-	// Code section: plugin_init body
-	var body bytes.Buffer
-	body.WriteByte(0) // 0 locals
-	writeI32Const := func(v int32) {
-		body.WriteByte(0x41)
-		// signed LEB128 for small positive ints fits in 1-2 bytes cleanly
-		uv := uint32(v)
-		for {
-			b := byte(uv & 0x7f)
-			uv >>= 7
-			if (uv == 0 && (b&0x40) == 0) || (uv == ^uint32(0) && (b&0x40) != 0) {
-				body.WriteByte(b)
-				break
-			}
-			body.WriteByte(b | 0x80)
-		}
+	writeI32 := func(b *bytes.Buffer, v int32) {
+		b.WriteByte(0x41)
+		b.Write(sleb128(v))
 	}
-	writeI32Const(1)
-	writeI32Const(int32(msgPtr))
-	writeI32Const(int32(len(msg)))
-	body.Write([]byte{0x10, 0}) // call ws_log
 
-	writeI32Const(int32(keyPtr))
-	writeI32Const(int32(len(key)))
-	writeI32Const(int32(valPtr))
-	writeI32Const(int32(len(val)))
-	body.Write([]byte{0x10, 1, 0x1a}) // call ws_kv_set + drop
+	// Code body 0: plugin_init() -> i32
+	var initBody bytes.Buffer
+	initBody.WriteByte(0)
+	writeI32(&initBody, 1)
+	writeI32(&initBody, int32(msgPtr))
+	writeI32(&initBody, int32(len(msg)))
+	initBody.Write([]byte{0x10, 0})
+	writeI32(&initBody, int32(keyPtr))
+	writeI32(&initBody, int32(len(key)))
+	writeI32(&initBody, int32(valPtr))
+	writeI32(&initBody, int32(len(val)))
+	initBody.Write([]byte{0x10, 1, 0x1a})
+	writeI32(&initBody, 0)
+	initBody.WriteByte(0x0b)
 
-	writeI32Const(0)
-	body.WriteByte(0x0b) // end
+	// Code body 1: plugin_on_event(ptr, len) -> i32
+	var evBody bytes.Buffer
+	evBody.WriteByte(0)
+	writeI32(&evBody, 1)
+	writeI32(&evBody, int32(evMsgPtr))
+	writeI32(&evBody, int32(len(evMsg)))
+	evBody.Write([]byte{0x10, 0})
+	writeI32(&evBody, 0)
+	evBody.WriteByte(0x0b)
 
 	var codeSec bytes.Buffer
-	codeSec.WriteByte(1)
-	codeSec.Write(uleb128(uint32(body.Len())))
-	codeSec.Write(body.Bytes())
+	codeSec.WriteByte(2)
+	codeSec.Write(uleb128(uint32(initBody.Len())))
+	codeSec.Write(initBody.Bytes())
+	codeSec.Write(uleb128(uint32(evBody.Len())))
+	codeSec.Write(evBody.Bytes())
 	mod.Write(wasmSection(10, codeSec.Bytes()))
 
-	// Data section: active segments for msg, key, val
+	// Data section: active segments for msg, key, val, evMsg
 	var dataSec bytes.Buffer
-	dataSec.WriteByte(3)
+	dataSec.WriteByte(4)
 	writeSeg := func(offset uint32, raw []byte) {
 		dataSec.WriteByte(0)
 		dataSec.WriteByte(0x41)
-		// unsigned encode for small <= 512 offset fits 1-2 bytes signed
-		uv := offset
-		for {
-			b := byte(uv & 0x7f)
-			uv >>= 7
-			if uv == 0 && (b&0x40) == 0 {
-				dataSec.WriteByte(b)
-				break
-			}
-			dataSec.WriteByte(b | 0x80)
-		}
+		dataSec.Write(sleb128(int32(offset)))
 		dataSec.WriteByte(0x0b)
 		dataSec.Write(uleb128(uint32(len(raw))))
 		dataSec.Write(raw)
@@ -152,10 +167,60 @@ func BuildOfficialPluginWASM(pluginSlug string) []byte {
 	writeSeg(msgPtr, msg)
 	writeSeg(keyPtr, key)
 	writeSeg(valPtr, val)
-	_ = binary.LittleEndian
+	writeSeg(evMsgPtr, evMsg)
 	mod.Write(wasmSection(11, dataSec.Bytes()))
 
 	return mod.Bytes()
+}
+
+func wrapDashboardHTML(escID, escName, escDesc, fieldsHTML, readExpr, fillExpr string) string {
+	return `<!doctype html><html lang="it"><head><meta charset="utf-8"><script src="/api/v1/sdk/whysignage-sdk.js"></script><style>body{margin:0;padding:12px;font-family:system-ui,sans-serif;background:#0f172a;color:#f8fafc;font-size:13px}.card{border:1px solid #334155;border-radius:10px;padding:12px;background:#111827}label{display:block;font-size:11px;color:#94a3b8;margin-top:8px}input,select,textarea,button{font:inherit}input,select,textarea{width:100%;box-sizing:border-box;margin:4px 0 8px;padding:6px 8px;border-radius:6px;border:1px solid #475569;background:#020617;color:#f8fafc}button{padding:7px 12px;border:0;border-radius:6px;background:#2563eb;color:#fff;font-weight:600;cursor:pointer;margin-top:6px}.msg{margin-top:8px;color:#34d399;font-size:12px}</style></head><body><div class="card"><strong>` + escName + `</strong> <span style="color:#94a3b8">(` + escID + `)</span><p style="color:#cbd5e1;margin:6px 0 10px">` + escDesc + `</p>` + fieldsHTML + `<button id="save" type="button">Salva Configurazione</button><div id="msg" class="msg"></div></div><script>(function(){var msg=document.getElementById('msg');var qNonce='';try{qNonce=new URLSearchParams(window.location.search).get('nonce')||'';}catch(e){}function fill(c){c=c||{};` + fillExpr + `}window.addEventListener('message',function(e){if(e.data&&e.data.type==='whysignage:plugin_config'){if(qNonce&&e.data.nonce&&e.data.nonce!==qNonce)return;fill(e.data.config||{});}});document.getElementById('save').onclick=function(){try{var parsed=(` + readExpr + `);window.parent.postMessage({type:'whysignage:save_config',plugin_id:'` + escID + `',nonce:qNonce,config:parsed},window.location.origin);msg.style.color='#34d399';msg.textContent='Configurazione salvata';}catch(err){msg.style.color='#fb7185';msg.textContent='Configurazione non valida: '+err.message;}};window.parent.postMessage({type:'whysignage:request_config',plugin_id:'` + escID + `',nonce:qNonce},window.location.origin);})();</script></body></html>`
+}
+
+func buildSpecificDashboardHTML(id, escID, escName, escDesc string) string {
+	switch id {
+	case "com.whysignage.hello-ticker":
+		return wrapDashboardHTML(escID, escName, escDesc,
+			`<label>Testo Ticker</label><input id="f_text" placeholder="Benvenuti — Info in tempo reale"/><label>Velocità (px/s)</label><input id="f_speed" type="number" min="20" max="240" value="65"/>`,
+			`{text:document.getElementById('f_text').value||'Benvenuti in WhySignage',speed:Number(document.getElementById('f_speed').value||65)}`,
+			`document.getElementById('f_text').value=c.text||'';document.getElementById('f_speed').value=c.speed||65;`)
+	case "com.whysignage.weather-widget":
+		return wrapDashboardHTML(escID, escName, escDesc,
+			`<label>Città</label><input id="f_city" placeholder="Milano"/><label>Unità</label><select id="f_unit"><option value="C">°C (Celsius)</option><option value="F">°F (Fahrenheit)</option></select><label>Latitudine / Longitudine (opzionale)</label><input id="f_coords" placeholder="45.4642,9.1900"/>`,
+			`{city:document.getElementById('f_city').value||'Milano',unit:document.getElementById('f_unit').value||'C',coords:document.getElementById('f_coords').value||''}`,
+			`document.getElementById('f_city').value=c.city||'Milano';document.getElementById('f_unit').value=c.unit||'C';document.getElementById('f_coords').value=c.coords||'';`)
+	case "com.whysignage.rss-board":
+		return wrapDashboardHTML(escID, escName, escDesc,
+			`<label>Feed RSS/Atom URL</label><input id="f_url" placeholder="https://example.org/feed.xml"/><label>Numero massimo notizie</label><input id="f_limit" type="number" min="1" max="25" value="8"/>`,
+			`{feed_url:document.getElementById('f_url').value||'',limit:Number(document.getElementById('f_limit').value||8)}`,
+			`document.getElementById('f_url').value=c.feed_url||'';document.getElementById('f_limit').value=c.limit||8;`)
+	case "com.whysignage.qr-feedback":
+		return wrapDashboardHTML(escID, escName, escDesc,
+			`<label>URL / Messaggio QR</label><input id="f_url" placeholder="https://feedback.example.org"/><label>Titolo Call-To-Action</label><input id="f_cta" placeholder="Scansiona il QR per lasciare un feedback"/>`,
+			`{target_url:document.getElementById('f_url').value||window.location.origin,cta:document.getElementById('f_cta').value||'Scansiona per interagire'}`,
+			`document.getElementById('f_url').value=c.target_url||'';document.getElementById('f_cta').value=c.cta||'';`)
+	case "com.whysignage.clock":
+		return wrapDashboardHTML(escID, escName, escDesc,
+			`<label>Modalità Orologio</label><select id="f_mode"><option value="digital">Digitale</option><option value="analog">Analogico SVG</option></select><label>Timezone IANA</label><input id="f_tz" placeholder="Europe/Rome"/>`,
+			`{mode:document.getElementById('f_mode').value||'digital',timezone:document.getElementById('f_tz').value||'Europe/Rome'}`,
+			`document.getElementById('f_mode').value=c.mode||'digital';document.getElementById('f_tz').value=c.timezone||'Europe/Rome';`)
+	default:
+		return wrapDashboardHTML(escID, escName, escDesc,
+			`<label>Endpoint / Server URL</label><input id="f_endpoint" placeholder="https://integration.local"/><label>Configurazione JSON</label><textarea id="cfg" rows="4">{}</textarea>`,
+			`Object.assign(JSON.parse(document.getElementById('cfg').value||'{}'),document.getElementById('f_endpoint').value?{endpoint:document.getElementById('f_endpoint').value}:{})`,
+			`document.getElementById('f_endpoint').value=c.endpoint||c.ha_url||c.url||c.base_url||'';document.getElementById('cfg').value=JSON.stringify(c,null,2);`)
+	}
+}
+
+func buildSpecificWidgetHTML(id, escName, escDesc string) string {
+	switch id {
+	case "com.whysignage.clock":
+		return `<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><script src="/api/v1/device/sdk/whysignage-sdk.js"></script><style>html,body{margin:0;width:100%;height:100%;background:#020617;color:#f8fafc;font-family:ui-monospace,SFMono-Regular,monospace;display:flex;align-items:center;justify-content:center}.box{text-align:center;padding:24px}.time{font-size:clamp(36px,9vw,84px);font-weight:700;letter-spacing:0.04em}.date{margin-top:8px;color:#94a3b8;font-size:15px}</style></head><body><div class="box"><div id="t" class="time">--:--:--</div><div id="d" class="date"></div></div><script>(function(){function tick(){var ws=window.WhySignage;var cfg=(ws&&ws.getConfig&&ws.getConfig())||{};var tz=cfg.timezone||undefined;var now=new Date();try{document.getElementById('t').textContent=now.toLocaleTimeString([],{timeZone:tz,hour:'2-digit',minute:'2-digit',second:'2-digit'});document.getElementById('d').textContent=now.toLocaleDateString([],{timeZone:tz,weekday:'long',day:'2-digit',month:'long',year:'numeric'});}catch(e){document.getElementById('t').textContent=now.toLocaleTimeString();}}tick();setInterval(tick,1000);})();</script></body></html>`
+	case "com.whysignage.hello-ticker":
+		return `<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><script src="/api/v1/device/sdk/whysignage-sdk.js"></script><style>html,body{margin:0;width:100%;height:100%;background:#0a0f1c;color:#f8fafc;font-family:system-ui,sans-serif;overflow:hidden;display:flex;align-items:center}.track{white-space:nowrap;font-size:clamp(20px,4vw,38px);font-weight:700;padding-left:100%;animation:marq 18s linear infinite}@keyframes marq{0%{transform:translateX(0)}100%{transform:translateX(-100%)}}</style></head><body><div id="ticker" class="track">` + escName + ` — ` + escDesc + `</div><script>(function(){function apply(){var ws=window.WhySignage;var c=(ws&&ws.getConfig&&ws.getConfig())||{};var el=document.getElementById('ticker');if(c.text)el.textContent=c.text;}window.addEventListener('whysignage:ready',apply);apply();})();</script></body></html>`
+	default:
+		return `<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><script src="/api/v1/device/sdk/whysignage-sdk.js"></script><style>html,body{margin:0;width:100%;height:100%;background:#020617;color:#f8fafc;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center}.panel{padding:24px;border-radius:16px;background:#0f172a;border:1px solid #334155;min-width:280px;max-width:92%;text-align:center;box-shadow:0 12px 32px rgba(0,0,0,.4)}h1{margin:0 0 8px;font-size:20px;color:#f1f5f9}p{margin:0;font-size:13px;color:#cbd5e1}.kv{margin-top:12px;font-size:12px;color:#94a3b8;font-family:ui-monospace,monospace}</style></head><body><main class="panel"><h1>` + escName + `</h1><p>` + escDesc + `</p><div id="status" style="margin-top:10px;font-size:12px;color:#34d399">SDK Ready</div><div id="kv" class="kv"></div></main><script>(function(){function refresh(){var s=document.getElementById('status'),kv=document.getElementById('kv'),ws=window.WhySignage;if(s){s.textContent='Connected ('+((ws&&ws.version)||'2.28.0')+')';}if(kv&&ws&&typeof ws.getConfig==='function'){var c=ws.getConfig();if(c&&Object.keys(c).length){kv.textContent=JSON.stringify(c);}}}window.addEventListener('whysignage:ready',refresh);setTimeout(refresh,50);})();</script></body></html>`
+	}
 }
 
 // CatalogPluginAssets synthesizes runnable WASM / Dashboard HTML / Client Widget HTML files
@@ -175,20 +240,18 @@ func CatalogPluginAssets(entry CatalogEntry) []CatalogAssetFile {
 	}
 
 	if entry.Manifest.Layers.DashboardUI != nil && entry.Manifest.Layers.DashboardUI.Entrypoint != "" {
-		dashHTML := `<!doctype html><html lang="it"><head><meta charset="utf-8"><script src="/api/v1/sdk/whysignage-sdk.js"></script><style>body{margin:0;padding:12px;font-family:system-ui,sans-serif;background:#0f172a;color:#f8fafc;font-size:13px}.card{border:1px solid #334155;border-radius:10px;padding:12px;background:#111827}input,textarea,button{font:inherit}input,textarea{width:100%;box-sizing:border-box;margin:6px 0 10px;padding:6px 8px;border-radius:6px;border:1px solid #475569;background:#020617;color:#f8fafc}button{padding:6px 12px;border:0;border-radius:6px;background:#4f46e5;color:#fff;font-weight:600;cursor:pointer}.msg{margin-top:8px;color:#34d399;font-size:12px}</style></head><body><div class="card"><strong>` + escName + `</strong> <span style="color:#94a3b8">(` + escID + `)</span><p style="color:#cbd5e1;margin:6px 0">` + escDesc + `</p><label for="cfg">Configurazione JSON</label><textarea id="cfg" rows="4">{}</textarea><button id="save" type="button">Salva Configurazione</button><div id="msg" class="msg"></div></div><script>(function(){var cfg=document.getElementById('cfg'),msg=document.getElementById('msg');var qNonce='';try{qNonce=new URLSearchParams(window.location.search).get('nonce')||'';}catch(e){}window.addEventListener('message',function(e){if(e.data&&e.data.type==='whysignage:plugin_config'){if(qNonce&&e.data.nonce&&e.data.nonce!==qNonce)return;cfg.value=JSON.stringify(e.data.config||{},null,2);}});document.getElementById('save').onclick=function(){try{var parsed=JSON.parse(cfg.value||'{}');window.parent.postMessage({type:'whysignage:save_config',plugin_id:'` + escID + `',nonce:qNonce,config:parsed},window.location.origin);msg.textContent='Configurazione inviata alla console';}catch(err){msg.style.color='#fb7185';msg.textContent='JSON non valido';}};window.parent.postMessage({type:'whysignage:request_config',plugin_id:'` + escID + `',nonce:qNonce},window.location.origin);})();</script></body></html>`
 		files = append(files, CatalogAssetFile{
 			Path:     entry.Manifest.Layers.DashboardUI.Entrypoint,
 			MimeType: "text/html; charset=utf-8",
-			Content:  []byte(dashHTML),
+			Content:  []byte(buildSpecificDashboardHTML(entry.ID, escID, escName, escDesc)),
 		})
 	}
 
 	if entry.Manifest.Layers.ClientWidget != nil && entry.Manifest.Layers.ClientWidget.Entrypoint != "" {
-		widgetHTML := `<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><script src="/api/v1/device/sdk/whysignage-sdk.js"></script><style>html,body{margin:0;width:100%;height:100%;background:#020617;color:#f8fafc;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center}.panel{padding:24px;border-radius:16px;background:#0f172a;border:1px solid #334155;min-width:280px;max-width:92%;text-align:center;box-shadow:0 12px 32px rgba(0,0,0,.4)}h1{margin:0 0 8px;font-size:20px;color:#38bdf8}p{margin:0;font-size:13px;color:#cbd5e1}.kv{margin-top:12px;font-size:12px;color:#94a3b8;font-family:ui-monospace,monospace}</style></head><body><main class="panel"><h1>` + escName + `</h1><p>` + escDesc + `</p><div id="status" style="margin-top:10px;font-size:12px;color:#34d399">SDK Ready</div><div id="kv" class="kv"></div></main><script>(function(){function refresh(){var s=document.getElementById('status'),kv=document.getElementById('kv'),ws=window.WhySignage;if(s){s.textContent='Connected ('+((ws&&ws.version)||'2.25.0')+')';}if(kv&&ws&&typeof ws.getConfig==='function'){var c=ws.getConfig();if(c&&Object.keys(c).length){kv.textContent=JSON.stringify(c);}}}window.addEventListener('whysignage:ready',refresh);setTimeout(refresh,50);})();</script></body></html>`
 		files = append(files, CatalogAssetFile{
 			Path:     entry.Manifest.Layers.ClientWidget.Entrypoint,
 			MimeType: "text/html; charset=utf-8",
-			Content:  []byte(widgetHTML),
+			Content:  []byte(buildSpecificWidgetHTML(entry.ID, escName, escDesc)),
 		})
 	}
 

@@ -65,6 +65,9 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
   const [tplSchedStart, setTplSchedStart] = useState('08:00');
   const [tplSchedEnd, setTplSchedEnd] = useState('12:00');
   const [tplSchedDays, setTplSchedDays] = useState<number[]>([]);
+  const [tplSchedStartDate, setTplSchedStartDate] = useState('');
+  const [tplSchedEndDate, setTplSchedEndDate] = useState('');
+  const [tplSchedPriority, setTplSchedPriority] = useState(5);
   const [tplSchedTimeMode, setTplSchedTimeMode] = useState<ScheduleTimeMode>('utc');
 
   const resetOverrideForm = () => {
@@ -94,6 +97,9 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
     setTplSchedStart('08:00');
     setTplSchedEnd('12:00');
     setTplSchedDays([]);
+    setTplSchedStartDate('');
+    setTplSchedEndDate('');
+    setTplSchedPriority(5);
     setTplSchedTimeMode('utc');
   };
 
@@ -138,6 +144,14 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
     if (!localVal.trim()) return undefined;
     const d = new Date(localVal);
     return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
+  };
+
+  const utcIsoToLocalInput = (iso?: string): string => {
+    if (!iso || !iso.trim()) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso.slice(0, 16);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
   };
 
   const handleSaveOverride = async (e: React.FormEvent) => {
@@ -191,10 +205,12 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
       template_id: tplSchedTemplateId,
       target_device_ids: tplSchedDeviceId ? [tplSchedDeviceId] : [],
       days_of_week: tplSchedDays,
+      start_date: tplSchedStartDate.trim() || undefined,
+      end_date: tplSchedEndDate.trim() || undefined,
       start_hhmm: tplSchedStart,
       end_hhmm: tplSchedEnd,
       time_mode: tplSchedTimeMode,
-      priority: 5,
+      priority: Number(tplSchedPriority) || 5,
       enabled: true,
     };
     if (editingTplSchedId) {
@@ -588,8 +604,8 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
                   setDailyEnd(ov.daily_end_hhmm || '12:05');
                   setOvTimeMode(ov.time_mode === 'local' ? 'local' : 'utc');
                   setTargetDeviceId(ov.target_device_ids?.[0] || '');
-                  setSingleStartIso(ov.start_time_utc ? ov.start_time_utc.slice(0, 16) : '');
-                  setSingleEndIso(ov.end_time_utc ? ov.end_time_utc.slice(0, 16) : '');
+                  setSingleStartIso(utcIsoToLocalInput(ov.start_time_utc));
+                  setSingleEndIso(utcIsoToLocalInput(ov.end_time_utc));
                 }}
                 className="rounded-lg border border-slate-700 bg-slate-900 p-1.5 text-slate-300 hover:text-white"
               >
@@ -658,11 +674,13 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
             className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
           >
             <option value="">Tutti gli schermi</option>
-            {devices.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name}
-              </option>
-            ))}
+            {devices
+              .filter((d) => d.pairing_status === 'approved')
+              .map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
           </select>
           <select
             aria-label="Fuso Orario Fascia Template"
@@ -694,6 +712,41 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
           >
             {editingTplSchedId ? 'Salva Modifiche' : 'Aggiungi Fascia'}
           </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+          <label className="block">
+            <span className="text-[11px] text-slate-400">Data Inizio (opzionale)</span>
+            <input
+              aria-label="Data Inizio Fascia Template"
+              type="date"
+              value={tplSchedStartDate}
+              onChange={(e) => setTplSchedStartDate(e.target.value)}
+              className="mt-0.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white font-mono"
+            />
+          </label>
+          <label className="block">
+            <span className="text-[11px] text-slate-400">Data Fine (opzionale)</span>
+            <input
+              aria-label="Data Fine Fascia Template"
+              type="date"
+              value={tplSchedEndDate}
+              onChange={(e) => setTplSchedEndDate(e.target.value)}
+              className="mt-0.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white font-mono"
+            />
+          </label>
+          <label className="block">
+            <span className="text-[11px] text-slate-400">Priorità Fascia</span>
+            <input
+              aria-label="Priorità Fascia Template"
+              type="number"
+              min={1}
+              max={100}
+              value={tplSchedPriority}
+              onChange={(e) => setTplSchedPriority(Number(e.target.value) || 5)}
+              className="mt-0.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white font-mono"
+            />
+          </label>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
@@ -736,7 +789,8 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
                   </span>
                 )}
                 <span className="text-slate-400 font-mono">
-                  Template: {ts.template_id} • {ts.start_hhmm}–{ts.end_hhmm}
+                  Template: {templates.find((t) => t.id === ts.template_id)?.name || ts.template_id} • {ts.start_hhmm}–{ts.end_hhmm}
+                  {ts.start_date || ts.end_date ? ` (${ts.start_date || '...'}→${ts.end_date || '...'})` : ''} • P{ts.priority ?? 5}
                 </span>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
@@ -767,6 +821,9 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
                     setTplSchedStart(ts.start_hhmm || '08:00');
                     setTplSchedEnd(ts.end_hhmm || '12:00');
                     setTplSchedDays(ts.days_of_week || []);
+                    setTplSchedStartDate(ts.start_date || '');
+                    setTplSchedEndDate(ts.end_date || '');
+                    setTplSchedPriority(ts.priority ?? 5);
                     setTplSchedTimeMode(ts.time_mode === 'local' ? 'local' : 'utc');
                   }}
                   className="rounded-lg border border-slate-700 bg-slate-900 p-1.5 text-slate-300 hover:text-white"

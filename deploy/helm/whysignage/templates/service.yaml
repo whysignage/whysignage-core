@@ -19,7 +19,7 @@ spec:
   type: {{ .Values.service.type }}
   ports:
     - port: {{ .Values.service.relayPort }}
-      targetPort: 8090
+      targetPort: 8443
       name: http
   selector:
     app.kubernetes.io/name: whysignage-relay

@@ -221,42 +221,45 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
     [devices]
   );
 
+  const onKeyDownRef = React.useRef<(e: KeyboardEvent) => void>(() => {});
+  onKeyDownRef.current = (e: KeyboardEvent) => {
+    const target = e.target as HTMLElement | null;
+    if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      if (e.shiftKey) redo();
+      else undo();
+      return;
+    }
+    if (!selectedZone || selectedZoneLocked) return;
+    const step = e.shiftKey ? 0.05 : 0.01;
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      commitZones(zones.map((z) => (z.id === selectedZone.id ? { ...z, x: Math.max(0, Number((z.x - step).toFixed(3))) } : z)));
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      commitZones(zones.map((z) => (z.id === selectedZone.id ? { ...z, x: Math.min(1 - z.w, Number((z.x + step).toFixed(3))) } : z)));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      commitZones(zones.map((z) => (z.id === selectedZone.id ? { ...z, y: Math.max(0, Number((z.y - step).toFixed(3))) } : z)));
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      commitZones(zones.map((z) => (z.id === selectedZone.id ? { ...z, y: Math.min(1 - z.h, Number((z.y + step).toFixed(3))) } : z)));
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && zones.length > 1) {
+      e.preventDefault();
+      const next = zones.filter((z) => z.id !== selectedZone.id);
+      commitZones(next);
+      setSelectedZoneId(next[0]?.id || '');
+    }
+  };
+
   // Keyboard shortcuts (Ctrl/Cmd+Z, Arrow nudge, Delete)
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
-
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
-        e.preventDefault();
-        if (e.shiftKey) redo();
-        else undo();
-        return;
-      }
-      if (!selectedZone || selectedZoneLocked) return;
-      const step = e.shiftKey ? 0.05 : 0.01;
-      if (e.key === 'ArrowLeft') {
-        e.preventDefault();
-        commitZones(zones.map((z) => (z.id === selectedZone.id ? { ...z, x: Math.max(0, Number((z.x - step).toFixed(3))) } : z)));
-      } else if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        commitZones(zones.map((z) => (z.id === selectedZone.id ? { ...z, x: Math.min(1 - z.w, Number((z.x + step).toFixed(3))) } : z)));
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        commitZones(zones.map((z) => (z.id === selectedZone.id ? { ...z, y: Math.max(0, Number((z.y - step).toFixed(3))) } : z)));
-      } else if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        commitZones(zones.map((z) => (z.id === selectedZone.id ? { ...z, y: Math.min(1 - z.h, Number((z.y + step).toFixed(3))) } : z)));
-      } else if ((e.key === 'Delete' || e.key === 'Backspace') && zones.length > 1) {
-        e.preventDefault();
-        const next = zones.filter((z) => z.id !== selectedZone.id);
-        commitZones(next);
-        setSelectedZoneId(next[0]?.id || '');
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  });
+    const listener = (e: KeyboardEvent) => onKeyDownRef.current(e);
+    window.addEventListener('keydown', listener);
+    return () => window.removeEventListener('keydown', listener);
+  }, []);
 
   const updateSelected = (patch: Partial<ZoneSpec>) => {
     if (!selectedZone || selectedZoneLocked) return;
@@ -340,6 +343,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
       : [];
     setTargetDeviceIds(preselected.length > 0 ? preselected : unlocked.map((d) => d.id));
     setTargetGroupIds([]);
+    setPublishTagExpr('');
     setPublishConfirmOpen(false);
     setPublishModalOpen(true);
   };
@@ -507,8 +511,13 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
           />
           <select
             aria-label="Risoluzione Template"
-            value={`${canvasDim.width}x${canvasDim.height}`}
+            value={
+              ASPECT_PRESETS.some((p) => p.w === canvasDim.width && p.h === canvasDim.height)
+                ? `${canvasDim.width}x${canvasDim.height}`
+                : 'custom'
+            }
             onChange={(e) => {
+              if (e.target.value === 'custom') return;
               const [w, h] = e.target.value.split('x').map(Number);
               setCanvasDim({ width: w, height: h });
             }}
@@ -519,7 +528,39 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                 {p.label}
               </option>
             ))}
+            <option value="custom">Custom ({canvasDim.width}x{canvasDim.height})</option>
           </select>
+          <div className="inline-flex items-center gap-1 text-xs">
+            <input
+              aria-label="Larghezza Canvas px"
+              type="number"
+              min={320}
+              max={7680}
+              value={canvasDim.width}
+              onChange={(e) =>
+                setCanvasDim((cur) => ({
+                  ...cur,
+                  width: Math.max(320, Number(e.target.value) || 1920),
+                }))
+              }
+              className="w-20 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white font-mono"
+            />
+            <span className="text-slate-400">×</span>
+            <input
+              aria-label="Altezza Canvas px"
+              type="number"
+              min={240}
+              max={4320}
+              value={canvasDim.height}
+              onChange={(e) =>
+                setCanvasDim((cur) => ({
+                  ...cur,
+                  height: Math.max(240, Number(e.target.value) || 1080),
+                }))
+              }
+              className="w-20 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white font-mono"
+            />
+          </div>
           <select
             aria-label="Preset Layout Zone"
             defaultValue=""
@@ -1692,6 +1733,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
         targetSummary={`Template: ${name} (${zones.length} zone)`}
         devices={targetSummary.unlocked}
         lockedDevices={targetSummary.locked}
+        targetTagExpr={publishTagExpr}
         confirming={publishing}
         confirmLabel="Conferma & Pubblica"
         onConfirm={() => void handleConfirmPublish()}

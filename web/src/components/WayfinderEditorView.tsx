@@ -716,6 +716,7 @@ export const WayfinderEditorView: React.FC = () => {
                     ),
                   });
                 };
+                const extraLocales = SUPPORTED_LOCALES.filter((l) => l.code !== 'it');
                 return (
                   <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5 space-y-1.5 text-xs">
                     <div className="text-slate-400 font-semibold">Traduzioni POI ({activePoi.name})</div>
@@ -742,6 +743,25 @@ export const WayfinderEditorView: React.FC = () => {
                       onChange={(e) => setPoiLocaleName('he', e.target.value)}
                       className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-white"
                     />
+                    <details className="pt-1">
+                      <summary className="cursor-pointer text-[11px] text-sky-400 hover:underline">
+                        Altre lingue ({extraLocales.filter((l) => !['en', 'ar', 'he'].includes(l.code)).length})
+                      </summary>
+                      <div className="mt-1.5 space-y-1.5">
+                        {extraLocales
+                          .filter((l) => !['en', 'ar', 'he'].includes(l.code))
+                          .map((loc) => (
+                            <input
+                              key={loc.code}
+                              aria-label={`POI Nome ${loc.shortLabel}`}
+                              placeholder={`Nome ${loc.shortLabel} (${loc.nativeLabel})`}
+                              value={activePoi.i18n_names?.[loc.code] ?? ''}
+                              onChange={(e) => setPoiLocaleName(loc.code, e.target.value)}
+                              className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-white"
+                            />
+                          ))}
+                      </div>
+                    </details>
                   </div>
                 );
               })()}

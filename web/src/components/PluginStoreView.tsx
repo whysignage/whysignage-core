@@ -485,7 +485,12 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
       )}
 
       {registryModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Verifica Registry Plugin Firmato"
+          className="fixed inset-0 z-50 flex items-center justify-center ws-backdrop p-4"
+        >
           <form
             onSubmit={handleVerifyRegistry}
             className="w-full max-w-lg rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-3"
@@ -551,7 +556,12 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
       )}
 
       {configPlugin && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Impostazioni Plugin ${configPlugin.plugin.name}`}
+          className="fixed inset-0 z-50 flex items-center justify-center ws-backdrop p-4"
+        >
           <div className="w-full max-w-2xl rounded-2xl border border-slate-800 bg-slate-900 p-4 space-y-3">
             <div className="flex items-center justify-between">
               <div>
@@ -586,7 +596,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
 
       {kvPlugin && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center ws-backdrop p-4"
           role="dialog"
           aria-modal="true"
           aria-label="Storage KV Plugin"

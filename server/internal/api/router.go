@@ -3242,7 +3242,7 @@ func (t *throttledReadSeeker) Seek(offset int64, whence int) (int64, error) {
 }
 
 const whySignageSDKJS = `(function(){
-  if (window.WhySignage && window.WhySignage.__initialized && window.WhySignage.version === '2.26.0') return;
+  if (window.WhySignage && window.WhySignage.__initialized && window.WhySignage.version === '2.28.0') return;
   var existing = window.WhySignage || {};
   var listeners = existing._listeners || {};
   var cfg = existing._config || {};
@@ -3277,7 +3277,7 @@ const whySignageSDKJS = `(function(){
   window.WhySignage = Object.assign(existing, {
     _initialized: true,
     __initialized: true,
-    version: '2.26.0',
+    version: '2.28.0',
     getContext: function() { return Object.assign({}, ctx, { config: cfg }); },
     getConfig: function() { return cfg; },
     on: function(ev, fn) {
@@ -3324,7 +3324,7 @@ const whySignageSDKJS = `(function(){
       emitLocal('config', cfg);
     }
   });
-  emitLocal('ready', { version: '2.26.0' });
+  emitLocal('ready', { version: '2.28.0' });
 })();
 `
 
@@ -3422,11 +3422,23 @@ func (s *Server) handleDeviceWS(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
+	go func(wsID, devID, devName string) {
+		evCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		s.dispatchWASMPluginEvent(evCtx, wsID, "device_online", map[string]any{
+			"device_id": devID,
+			"name":      devName,
+		})
+	}(dev.WorkspaceID, dev.ID, dev.Name)
 	s.hub.RegisterDevice(r.Context(), dev, conn)
-	s.dispatchWASMPluginEvent(r.Context(), dev.WorkspaceID, "device_online", map[string]any{
-		"device_id": dev.ID,
-		"name":      dev.Name,
-	})
+	go func(wsID, devID, devName string) {
+		evCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		s.dispatchWASMPluginEvent(evCtx, wsID, "device_offline", map[string]any{
+			"device_id": devID,
+			"name":      devName,
+		})
+	}(dev.WorkspaceID, dev.ID, dev.Name)
 }
 
 func (s *Server) handleDashboardWS(w http.ResponseWriter, r *http.Request) {

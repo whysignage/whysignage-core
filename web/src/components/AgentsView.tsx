@@ -794,6 +794,7 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
               </h3>
               <button
                 type="button"
+                aria-label="Chiudi modale policy agente"
                 onClick={() => setFormOpen(false)}
                 className="rounded-lg p-1 text-slate-400 hover:text-white"
               >
@@ -974,6 +975,7 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
               </div>
               <button
                 type="button"
+                aria-label="Chiudi modale credenziali agente"
                 onClick={() => setRevealedCreds(null)}
                 className="rounded-lg p-1 text-slate-400 hover:text-white"
               >
@@ -1033,7 +1035,7 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
                   {copiedKey === 'snippet' ? 'Copied' : 'Copy JSON'}
                 </button>
               </div>
-              <pre className="overflow-x-auto rounded-lg border border-slate-800 bg-black p-3 font-mono text-[11px] text-slate-200">
+              <pre className="overflow-x-auto rounded-lg border border-slate-800 bg-black ws-keep-white p-3 font-mono text-[11px] text-slate-200">
                 {mcpClientSnippet}
               </pre>
             </div>

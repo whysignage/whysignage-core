@@ -16,16 +16,23 @@ mkdir -p \
   "${TARGET_ROOT}/etc/systemd/system/multi-user.target.wants" \
   "${TARGET_ROOT}/etc/systemd/system.conf.d" \
   "${TARGET_ROOT}/etc/whysignage" \
-  "${TARGET_ROOT}/opt/whysignage/slot-a" \
-  "${TARGET_ROOT}/opt/whysignage/slot-b" \
+  "${TARGET_ROOT}/var/lib/whysignage/slots/slot_a" \
+  "${TARGET_ROOT}/var/lib/whysignage/slots/slot_b" \
   "${TARGET_ROOT}/var/lib/whysignage/cas" \
   "${TARGET_ROOT}/var/lib/whysignage/quarantine" \
   "${TARGET_ROOT}/usr/local/bin"
 
-# 1. Install helper binary if prebuilt in bin/
+# 1. Install helper & player binaries if prebuilt
 if [ -x "${CORE_ROOT}/bin/whysignage-helper" ]; then
-  install -m 0755 "${CORE_ROOT}/bin/whysignage-helper" "${TARGET_ROOT}/opt/whysignage/slot-a/whysignage-helper"
-  ln -sf /opt/whysignage/slot-a/whysignage-helper "${TARGET_ROOT}/usr/local/bin/whysignage-helper"
+  install -m 0755 "${CORE_ROOT}/bin/whysignage-helper" "${TARGET_ROOT}/usr/local/bin/whysignage-helper"
+fi
+if [ -x "${CORE_ROOT}/bin/whysignage-player" ]; then
+  install -m 0755 "${CORE_ROOT}/bin/whysignage-player" "${TARGET_ROOT}/var/lib/whysignage/slots/slot_a/whysignage-player"
+  ln -sf /var/lib/whysignage/slots/slot_a/whysignage-player "${TARGET_ROOT}/usr/local/bin/whysignage-player"
+fi
+if [ -f "${CORE_ROOT}/deploy/systemd/whysignage-helper.service" ]; then
+  install -m 0644 "${SCRIPT_DIR}/../systemd/whysignage-helper.service" "${TARGET_ROOT}/etc/systemd/system/whysignage-helper.service"
+  ln -sf /etc/systemd/system/whysignage-helper.service "${TARGET_ROOT}/etc/systemd/system/multi-user.target.wants/whysignage-helper.service"
 fi
 
 # 2. A/B GPT partition layout descriptor for automated image provisioning tools (sfdisk)

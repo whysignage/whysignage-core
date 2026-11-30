@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Check, CheckCircle2, Globe, LayoutTemplate, Lock, Monitor, Send, Upload, Volume2, VolumeX } from 'lucide-react';
 import { api } from '../api';
+import { useI18n } from '../i18n';
 import type { Device, MediaAsset, PlaylistItemSpec, ZoneSpec } from '../types';
 import { probeLocalMedia } from '../utils/mediaProbe';
 import { AssignmentConfirmModal, extractCityFromLocation } from './AssignmentConfirmModal';
@@ -108,6 +109,7 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
   onRefresh,
   onNotify,
 }) => {
+  const { t } = useI18n();
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [preset, setPreset] = useState<PresetDef>(PRESETS[0]);
   const [zoneMedia, setZoneMedia] = useState<Record<string, string[]>>({});
@@ -216,7 +218,10 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
         zones: zonesSpec,
       });
 
-      const targets = selectedDevices.length > 0 ? selectedDevices : approvedDevices.map((d) => d.id);
+      const targets =
+        selectedDevices.length > 0
+          ? selectedDevices
+          : approvedDevices.filter((d) => !d.assignment_locked).map((d) => d.id);
       if (targets.length > 0) {
         await api.publish({ template_id: tpl.id, device_ids: targets });
       }
@@ -279,7 +284,11 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
                     <span className="font-semibold text-white">{p.label}</span>
                     <div className="flex items-center gap-1.5">
                       <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-medium text-slate-300">
-                        {p.height > p.width ? 'Verticale 9:16' : 'Orizzontale 16:9'}
+                        {p.height > p.width
+                          ? 'Verticale 9:16'
+                          : p.width / p.height > 2
+                          ? 'Ultrawide 21:9'
+                          : 'Orizzontale 16:9'}
                       </span>
                       {preset.id === p.id && <CheckCircle2 className="w-5 h-5 text-indigo-400" />}
                     </div>
@@ -415,7 +424,7 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
                     )}
                     {chosen.length > 1 && (
                       <p className="text-[11px] text-indigo-300/90">
-                        {chosen.length} contenuti selezionati: ruoteranno automaticamente ogni 10s (durata e ordine modificabili nella scheda Playlist).
+                        {chosen.length} contenuti selezionati: ruoteranno automaticamente in sequenza (immagini ogni 10s, video alla loro durata reale; modificabili nella scheda Playlist).
                       </p>
                     )}
                   </div>
@@ -513,7 +522,7 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
                 className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-6 py-2.5 text-sm font-semibold text-white"
               >
                 <Send className="w-4 h-4" />
-                {publishing ? 'Pubblicazione...' : 'Pubblica'}
+                {publishing ? 'Pubblicazione...' : t('easy.publishBtn')}
               </button>
             </div>
           </div>

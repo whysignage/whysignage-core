@@ -104,7 +104,7 @@ export const AuthDashboardsView: React.FC<AuthDashboardsViewProps> = ({
         viewport_width: Number(viewportWidth) || 1920,
         viewport_height: Number(viewportHeight) || 1080,
         script_steps: scriptSteps,
-        enabled: true,
+        enabled: editingId ? (sources.find((s) => s.id === editingId)?.enabled ?? true) : true,
         ...(Object.keys(credentials).length > 0 ? { credentials } : {}),
       };
 
@@ -509,6 +509,24 @@ export const AuthDashboardsView: React.FC<AuthDashboardsViewProps> = ({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      aria-label={`${src.enabled === false ? 'Abilita' : 'Disabilita'} sorgente ${src.name}`}
+                      onClick={async () => {
+                        await api.updateAuthWebSource(src.id, { enabled: src.enabled === false });
+                        await loadSources();
+                        onNotify(
+                          `Dashboard ${src.name} ${src.enabled === false ? 'abilitata' : 'disabilitata'}`
+                        );
+                      }}
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-semibold ${
+                        src.enabled === false
+                          ? 'border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-200'
+                          : 'border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-200'
+                      }`}
+                    >
+                      {src.enabled === false ? 'Abilita' : 'Disabilita'}
+                    </button>
                     <button
                       type="button"
                       aria-label={`Modifica sorgente ${src.name}`}

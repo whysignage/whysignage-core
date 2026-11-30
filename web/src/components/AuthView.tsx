@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { KeyRound, ShieldCheck } from 'lucide-react';
 import { api, setStoredToken } from '../api';
+import { LocaleCode, SUPPORTED_LOCALES, useI18n } from '../i18n';
 import { ThemeSwitcher } from '../theme';
 import type { PublicSSOProvider, TenantBranding } from '../types';
 import { WhySignageLogo } from './WhySignageLogo';
@@ -11,6 +12,7 @@ interface AuthViewProps {
 }
 
 export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated }) => {
+  const { locale, setLocale, t } = useI18n();
   const [email, setEmail] = useState('');
   const [name, setName] = useState('Amministratore');
   const [workspaceName, setWorkspaceName] = useState('WhySignage Studio');
@@ -171,7 +173,19 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
 
   return (
     <div className="min-h-screen flex flex-col items-center justify-center ws-studio-grid p-4 sm:p-6">
-      <div className="w-full max-w-md flex justify-end mb-3">
+      <div className="w-full max-w-md flex items-center justify-end gap-2 mb-3">
+        <select
+          aria-label={t('app.language')}
+          value={locale}
+          onChange={(e) => setLocale(e.target.value as LocaleCode)}
+          className="rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-600 transition-colors"
+        >
+          {SUPPORTED_LOCALES.map((loc) => (
+            <option key={loc.code} value={loc.code}>
+              {loc.shortLabel}
+            </option>
+          ))}
+        </select>
         <ThemeSwitcher />
       </div>
       <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-[var(--ws-panel)] p-6 sm:p-8 shadow-[var(--ws-card-shadow)]">
@@ -210,12 +224,10 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
         )}
 
         <h2 className="text-base font-semibold text-white mb-1.5">
-          {needsSetup ? 'Configurazione Iniziale Server' : 'Accedi alla Dashboard'}
+          {needsSetup ? t('auth.setupTitle') : t('auth.loginTitle')}
         </h2>
         <p className="text-sm text-slate-400 mb-6 max-w-[36ch] leading-relaxed">
-          {needsSetup
-            ? 'Crea il primo account Super Admin per gestire la flotta schermi.'
-            : 'Inserisci le tue credenziali per gestire schermi, contenuti e layout.'}
+          {needsSetup ? t('auth.setupSubtitle') : t('auth.loginSubtitle')}
         </p>
 
         {error && (
@@ -235,7 +247,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
                   htmlFor="auth-workspace-name"
                   className="block text-xs font-medium text-slate-300 mb-1.5"
                 >
-                  Nome Organizzazione
+                  {t('auth.workspaceName')}
                 </label>
                 <input
                   id="auth-workspace-name"
@@ -251,7 +263,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
                   htmlFor="auth-admin-name"
                   className="block text-xs font-medium text-slate-300 mb-1.5"
                 >
-                  Nome
+                  {t('auth.adminName')}
                 </label>
                 <input
                   id="auth-admin-name"
@@ -270,7 +282,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
               htmlFor="auth-email"
               className="block text-xs font-medium text-slate-300 mb-1.5"
             >
-              Email
+              {t('auth.email')}
             </label>
             <input
               id="auth-email"
@@ -289,7 +301,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
               htmlFor="auth-password"
               className="block text-xs font-medium text-slate-300 mb-1.5"
             >
-              Password
+              {t('auth.password')}
             </label>
             <input
               id="auth-password"
@@ -311,7 +323,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
             className="w-full flex items-center justify-center gap-2 rounded-lg bg-[#2563eb] hover:bg-[#1d4ed8] disabled:opacity-50 px-4 py-2.5 text-sm font-semibold text-white transition-colors"
           >
             <ShieldCheck className="w-4 h-4" />
-            {busy ? 'Attendere...' : needsSetup ? 'Inizializza Server' : 'Accedi'}
+            {busy ? t('auth.wait') : needsSetup ? t('auth.setupSubmit') : t('auth.loginSubmit')}
           </button>
         </form>
 

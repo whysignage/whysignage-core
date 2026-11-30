@@ -160,7 +160,7 @@ export const VideowallView: React.FC<{
       const nextAssignments: Record<string, string> = {};
       wallTilesDraft.forEach((t, idx) => {
         if (t.device_id) {
-          nextAssignments[`${t.row}:${t.col || idx}`] = t.device_id;
+          nextAssignments[`${t.row}:${t.col ?? idx}`] = t.device_id;
         }
       });
       const res = await api.updateVideowall(selectedWall.id, {

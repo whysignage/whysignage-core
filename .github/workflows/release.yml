@@ -52,9 +52,10 @@ jobs:
             GOARCH="${os_arch#*/}"
             EXT=""
             if [ "$GOOS" = "windows" ]; then EXT=".exe"; fi
-            for bin in whysignage-server whysignage-relay whysignage-helper whysignage-edge-cache; do
+            for bin in whysignage-server whysignage-mcp whysignage-relay whysignage-helper whysignage-edge-cache; do
               case "$bin" in
                 whysignage-server) PKG="./server/cmd/whysignage-server" ;;
+                whysignage-mcp) PKG="./server/cmd/whysignage-mcp" ;;
                 whysignage-relay) PKG="./relay/cmd/whysignage-relay" ;;
                 whysignage-helper) PKG="./supervisor/cmd/whysignage-helper" ;;
                 whysignage-edge-cache) PKG="./edgecache/cmd/whysignage-edge-cache" ;;

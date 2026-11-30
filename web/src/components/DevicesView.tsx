@@ -51,6 +51,7 @@ import type {
 } from '../types';
 import { AssignmentConfirmModal, extractCityFromLocation } from './AssignmentConfirmModal';
 import { LiveScreenModal } from './LiveScreenModal';
+import { useI18n } from '../i18n';
 
 const POWER_WEEKDAYS = [
   { val: 1, label: 'Lun' },
@@ -184,6 +185,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
   onRefresh,
   onNotify,
 }) => {
+  const { t } = useI18n();
   const [approvingDevice, setApprovingDevice] = useState<Device | null>(null);
   const [approveMethod, setApproveMethod] = useState<'code' | 'sas'>('code');
   const [confirmCode, setConfirmCode] = useState('');
@@ -386,7 +388,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
     .map((d) => d.id);
 
   const runBulkAction = async (
-    action: 'assign_template' | 'assign_group' | 'display_on' | 'display_off' | 'check_ota' | 'reboot'
+    action: 'assign_template' | 'assign_group' | 'display_on' | 'display_off' | 'check_ota' | 'reload_manifest' | 'reboot'
   ) => {
     if (selectedDeviceIds.length === 0) return;
     setBulkBusy(true);
@@ -1074,6 +1076,8 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                     Approva e Assegna
                   </button>
                   <button
+                    type="button"
+                    aria-label={`Elimina dispositivo ${d.name || d.id}`}
                     onClick={async () => {
                       await api.deleteDevice(d.id);
                       await onRefresh();
@@ -1132,7 +1136,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
             </select>
             <button
               type="button"
-              disabled={bulkBusy}
+              disabled={bulkBusy || !bulkTemplateId}
               onClick={() => void runBulkAction('assign_template')}
               className="rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 px-2.5 py-1 font-semibold text-white"
             >
@@ -1154,7 +1158,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
             </select>
             <button
               type="button"
-              disabled={bulkBusy}
+              disabled={bulkBusy || !bulkGroupId}
               onClick={() => void runBulkAction('assign_group')}
               className="rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 px-2.5 py-1 font-semibold text-white"
             >
@@ -1184,6 +1188,15 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
               className="rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 font-semibold text-cyan-300"
             >
               Bulk OTA
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => void runBulkAction('reload_manifest')}
+              className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 font-semibold text-sky-200"
+            >
+              <RotateCw className="w-3 h-3" />
+              Bulk Reload
             </button>
             <button
               type="button"
@@ -1589,7 +1602,18 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                             type="button"
                             aria-label={`Terminale e Log ${d.name || d.id}`}
                             onClick={() => {
-                              const opening = diagOpenDeviceId !== d.id;
+                              const prevId = diagOpenDeviceId;
+                              const opening = prevId !== d.id;
+                              if (prevId && prevId !== d.id) {
+                                const prevSid = ptySessionByDevice[prevId];
+                                if (prevSid && api.closeDevicePTY) {
+                                  void api.closeDevicePTY(prevId, prevSid).catch(() => {});
+                                  setPtyModeByDevice((prev) => ({ ...prev, [prevId]: false }));
+                                }
+                                if (api.getDeviceLogs) {
+                                  void api.getDeviceLogs(prevId, { subscribe: false }).catch(() => {});
+                                }
+                              }
                               setDiagOpenDeviceId(opening ? d.id : null);
                               if (api.getDeviceLogs) {
                                 void api
@@ -1751,6 +1775,19 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                             value={cfgDraft.edge_cache_url ?? ''}
                             onChange={(e) =>
                               setCfgDraft({ ...cfgDraft, edge_cache_url: e.target.value })
+                            }
+                            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white font-mono"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="text-slate-400">LAN Edge Cache Token</span>
+                          <input
+                            aria-label="LAN Edge Cache Token"
+                            type="password"
+                            placeholder="Bearer token locale (opzionale)"
+                            value={cfgDraft.edge_cache_token ?? ''}
+                            onChange={(e) =>
+                              setCfgDraft({ ...cfgDraft, edge_cache_token: e.target.value })
                             }
                             className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white font-mono"
                           />
@@ -2107,9 +2144,17 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                 rotation_degrees: cfgDraft.rotation_degrees,
                                 master_volume: cfgDraft.master_volume,
                                 bandwidth_kbps: cfgDraft.bandwidth_kbps,
-                                screenshot_interval_sec: cfgDraft.screenshot_interval_sec,
-                                ...(cfgDraft.resolution ? { resolution: cfgDraft.resolution } : {}),
+                                ...(typeof cfgDraft.screenshot_interval_sec === 'number'
+                                  ? { screenshot_interval_sec: cfgDraft.screenshot_interval_sec }
+                                  : {}),
+                                ...(cfgDraft.resolution !== undefined ? { resolution: cfgDraft.resolution } : {}),
                                 ...(cfgDraft.ntp_server ? { ntp_server: cfgDraft.ntp_server } : {}),
+                                ...(cfgDraft.edge_cache_url !== undefined
+                                  ? { edge_cache_url: cfgDraft.edge_cache_url }
+                                  : {}),
+                                ...(cfgDraft.edge_cache_token !== undefined
+                                  ? { edge_cache_token: cfgDraft.edge_cache_token }
+                                  : {}),
                                 ...(typeof cfgDraft.fullscreen === 'boolean' ? { fullscreen: cfgDraft.fullscreen } : {}),
                                 ...(typeof cfgDraft.always_on_top === 'boolean' ? { always_on_top: cfgDraft.always_on_top } : {}),
                                 ...(typeof cfgDraft.kiosk_mode === 'boolean' ? { kiosk_mode: cfgDraft.kiosk_mode } : {}),
@@ -2120,9 +2165,6 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                 ...(cfgDraft.letterbox_color ? { letterbox_color: cfgDraft.letterbox_color } : {}),
                                 ...(cfgDraft.emergency_arrow_direction !== undefined
                                   ? { emergency_arrow_direction: cfgDraft.emergency_arrow_direction }
-                                  : {}),
-                                ...(cfgDraft.edge_cache_url !== undefined
-                                  ? { edge_cache_url: cfgDraft.edge_cache_url }
                                   : {}),
                                 ...(clearDeviceKioskPassword
                                   ? { kiosk_unlock_password: '' }
@@ -2635,20 +2677,37 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                         </span>
                         <div className="flex items-center gap-2">
                           {ptyModeByDevice[d.id] && ptySessionByDevice[d.id] ? (
-                            <button
-                              type="button"
-                              disabled={ptyBusy}
-                              onClick={async () => {
-                                const sid = ptySessionByDevice[d.id];
-                                if (sid && api.closeDevicePTY) {
-                                  await api.closeDevicePTY(d.id, sid).catch(() => {});
-                                }
-                                setPtyModeByDevice((prev) => ({ ...prev, [d.id]: false }));
-                              }}
-                              className="rounded border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-[11px] font-semibold text-rose-200"
-                            >
-                              Chiudi PTY
-                            </button>
+                            <>
+                              {api.resizeDevicePTY && (
+                                <button
+                                  type="button"
+                                  disabled={ptyBusy}
+                                  onClick={async () => {
+                                    const sid = ptySessionByDevice[d.id];
+                                    if (!sid || !api.resizeDevicePTY) return;
+                                    await api.resizeDevicePTY(d.id, sid, 36, 120);
+                                    onNotify('PTY ridimensionato (120×36)');
+                                  }}
+                                  className="rounded border border-slate-700 bg-slate-900 hover:border-cyan-500 px-2 py-1 text-[11px] font-semibold text-slate-200"
+                                >
+                                  120×36
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={ptyBusy}
+                                onClick={async () => {
+                                  const sid = ptySessionByDevice[d.id];
+                                  if (sid && api.closeDevicePTY) {
+                                    await api.closeDevicePTY(d.id, sid).catch(() => {});
+                                  }
+                                  setPtyModeByDevice((prev) => ({ ...prev, [d.id]: false }));
+                                }}
+                                className="rounded border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-[11px] font-semibold text-rose-200"
+                              >
+                                {t('shell.ptyClose')}
+                              </button>
+                            </>
                           ) : (
                             <button
                               type="button"
@@ -2670,7 +2729,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                               }}
                               className="rounded border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-semibold text-cyan-200"
                             >
-                              Apri PTY Interattivo
+                              {t('shell.ptyOpen')}
                             </button>
                           )}
                         </div>
@@ -2826,7 +2885,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                             }}
                             className="self-end rounded-lg border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 px-3 py-1.5 font-semibold text-amber-200"
                           >
-                            Interrompi (Ctrl+C)
+                            {t('shell.interrupt')}
                           </button>
                         )}
                       </div>
@@ -2989,7 +3048,12 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
 
       {/* Explicit Confirmation Code Modal */}
       {approvingDevice && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center ws-backdrop p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Conferma Abbinamento Schermo"
+          className="fixed inset-0 z-50 flex items-center justify-center ws-backdrop p-4"
+        >
           <form
             onSubmit={handleApproveSubmit}
             className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-6 space-y-4 shadow-2xl"

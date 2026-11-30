@@ -1042,6 +1042,9 @@ func (s *Server) handleQuickApprovalSubmit(w http.ResponseWriter, r *http.Reques
 	}
 	if decision == "rejected" {
 		_ = s.repo.UpdateApprovalStatus(r.Context(), ar.ID, "rejected")
+		if ar.ResourceType == "agent_changeset" {
+			s.rejectApprovedAgentChangeSet(r.Context(), ar)
+		}
 	} else if approvedCount >= ar.RequiredApprovals {
 		_ = s.repo.UpdateApprovalStatus(r.Context(), ar.ID, "approved")
 		s.applyApprovedPayload(r.Context(), updated)

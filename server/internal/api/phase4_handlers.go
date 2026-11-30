@@ -113,6 +113,10 @@ func (s *Server) handleCreateTenant(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "only super_admin can create tenant workspaces")
 		return
 	}
+	if err := s.enforceEnterpriseFeature(r.Context(), claims.WorkspaceID, "multi_tenant"); err != nil {
+		writeError(w, http.StatusPaymentRequired, err.Error())
+		return
+	}
 	var req struct {
 		Name   string `json:"name"`
 		Locale string `json:"locale"`
@@ -206,6 +210,10 @@ func (s *Server) handlePublicBranding(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleUpdateBranding(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	if err := s.enforceEnterpriseFeature(r.Context(), claims.WorkspaceID, "white_label"); err != nil {
+		writeError(w, http.StatusPaymentRequired, err.Error())
+		return
+	}
 	var b db.TenantBranding
 	if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid branding json")
@@ -575,7 +583,7 @@ func (s *Server) enforceEnterpriseFeature(ctx context.Context, workspaceID, feat
 		if devs, lErr := s.repo.ListDevices(ctx, workspaceID); lErr == nil {
 			activeCount := 0
 			for _, d := range devs {
-				if d.Status == "online" || d.Status == "offline" {
+				if strings.EqualFold(d.PairingStatus, "approved") {
 					activeCount++
 				}
 			}
@@ -1057,6 +1065,7 @@ func (s *Server) evaluateEdgeAITriggers(ctx context.Context, dev *db.Device, eve
 				Name:            fmt.Sprintf("EDGE_AI: %s (%s)", rule.Name, ev.SensorKind),
 				ZoneID:          rule.ZoneID,
 				TargetDeviceIDs: rule.TargetDeviceIDs,
+				TargetTagExpr:   rule.TargetTagExpr,
 				MediaID:         rule.MediaID,
 				MediaType:       rule.MediaType,
 				URL:             rule.URL,

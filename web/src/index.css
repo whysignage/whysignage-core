@@ -111,6 +111,15 @@ html[data-theme="light"] {
   --color-purple-400: #6d28d9;
   --color-purple-300: #5b21b6;
   --color-purple-200: #4c1d95;
+  --color-purple-100: #4c1d95;
+  --color-violet-400: #6d28d9;
+  --color-violet-300: #5b21b6;
+  --color-violet-200: #4c1d95;
+  --color-violet-100: #4c1d95;
+  --color-orange-400: #c2410c;
+  --color-orange-300: #9a3412;
+  --color-orange-200: #7c2d12;
+  --color-orange-100: #7c2d12;
 }
 
 @layer base {

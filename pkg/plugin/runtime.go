@@ -16,6 +16,7 @@ import (
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
+	"github.com/whysignage/whysignage-core/pkg/mqttclient"
 	"github.com/whysignage/whysignage-core/pkg/netguard"
 )
 
@@ -33,14 +34,27 @@ type HostLog struct {
 	Message  string
 }
 
+// MQTTPublishRecord tracks an MQTT publish invoked by a sandboxed WASM plugin.
+type MQTTPublishRecord struct {
+	PluginID string
+	Broker   string
+	Topic    string
+	Payload  string
+}
+
+// MediaIngestHandler ingests a fetched media URL into workspace CAS storage.
+type MediaIngestHandler func(ctx context.Context, pluginID, rawURL, title string) error
+
 // Runtime executes WhySignage backend plugins inside an isolated Wazero WebAssembly sandbox.
 type Runtime struct {
 	mu               sync.RWMutex
 	kv               map[string]map[string]string
 	logs             []HostLog
 	events           []HostEvent
+	mqttMessages     []MQTTPublishRecord
 	allowPrivateHTTP bool
 	httpClient       *http.Client
+	mediaIngestFn    MediaIngestHandler
 }
 
 // NewRuntime creates a new Wazero plugin sandbox runtime.
@@ -56,6 +70,22 @@ func (r *Runtime) SetAllowPrivateHTTP(allow bool) {
 	r.mu.Lock()
 	r.allowPrivateHTTP = allow
 	r.mu.Unlock()
+}
+
+// SetMediaIngestHandler registers a callback executed by ws_ingest_media host imports.
+func (r *Runtime) SetMediaIngestHandler(fn MediaIngestHandler) {
+	r.mu.Lock()
+	r.mediaIngestFn = fn
+	r.mu.Unlock()
+}
+
+// MQTTMessages returns recorded MQTT publishes executed during this runtime lifecycle.
+func (r *Runtime) MQTTMessages() []MQTTPublishRecord {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]MQTTPublishRecord, len(r.mqttMessages))
+	copy(out, r.mqttMessages)
+	return out
 }
 
 // KVNamespace returns a copy of the isolated KV map (`plugin_<id>_*`) for pluginID.
@@ -360,6 +390,40 @@ func (r *Runtime) runModule(
 			return r.execWASMHTTP(ctx, pluginID, mod, mem, methodPtr, methodLen, urlPtr, urlLen, hdrPtr, hdrLen, bodyPtr, bodyLen, outPtr, outCap, true)
 		}).
 		Export("ws_http_fetch_ex").
+		NewFunctionBuilder().
+		WithFunc(func(ctx context.Context, mod api.Module, brokerPtr, brokerLen, topicPtr, topicLen, payPtr, payLen uint32) int32 {
+			mem := mod.Memory()
+			if mem == nil {
+				return -1
+			}
+			bb, okB := mem.Read(brokerPtr, brokerLen)
+			tb, okT := mem.Read(topicPtr, topicLen)
+			pb, okP := mem.Read(payPtr, payLen)
+			if !okB || !okT || !okP {
+				return -1
+			}
+			return r.execWASMMQTTPublish(ctx, pluginID, strings.TrimSpace(string(bb)), strings.TrimSpace(string(tb)), pb)
+		}).
+		Export("ws_mqtt_publish").
+		NewFunctionBuilder().
+		WithFunc(func(ctx context.Context, mod api.Module, urlPtr, urlLen, titlePtr, titleLen uint32) int32 {
+			mem := mod.Memory()
+			if mem == nil {
+				return -1
+			}
+			ub, okU := mem.Read(urlPtr, urlLen)
+			if !okU {
+				return -1
+			}
+			var title string
+			if titleLen > 0 {
+				if tb, okT := mem.Read(titlePtr, titleLen); okT {
+					title = strings.TrimSpace(string(tb))
+				}
+			}
+			return r.execWASMIngestMedia(ctx, pluginID, strings.TrimSpace(string(ub)), title)
+		}).
+		Export("ws_ingest_media").
 		Instantiate(ctx)
 	if err != nil {
 		return -1, fmt.Errorf("instantiate whysignage host module: %w", err)
@@ -499,4 +563,78 @@ func (r *Runtime) execWASMHTTP(
 		return -1
 	}
 	return int32(len(respBytes))
+}
+
+func (r *Runtime) execWASMMQTTPublish(ctx context.Context, pluginID, brokerAddr, topic string, payload []byte) int32 {
+	if brokerAddr == "" || topic == "" {
+		return -1
+	}
+	hostToCheck := brokerAddr
+	for _, prefix := range []string{"mqtts://", "tls://", "mqtt://", "tcp://"} {
+		if len(hostToCheck) > len(prefix) && strings.EqualFold(hostToCheck[:len(prefix)], prefix) {
+			hostToCheck = hostToCheck[len(prefix):]
+			break
+		}
+	}
+	r.mu.RLock()
+	allowPriv := r.allowPrivateHTTP || netguard.AllowPrivateURLs()
+	r.mu.RUnlock()
+	if !allowPriv && isPrivateOrBlockedHost(hostToCheck) {
+		r.mu.Lock()
+		r.logs = append(r.logs, HostLog{PluginID: pluginID, Level: 3, Message: "ws_mqtt_publish blocked private broker: " + brokerAddr})
+		r.mu.Unlock()
+		return -1
+	}
+	pubCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cli, err := mqttclient.Dial(pubCtx, mqttclient.Options{BrokerAddr: brokerAddr})
+	if err != nil {
+		r.mu.Lock()
+		r.logs = append(r.logs, HostLog{PluginID: pluginID, Level: 3, Message: "ws_mqtt_publish dial error: " + err.Error()})
+		r.mu.Unlock()
+		return -1
+	}
+	defer func() { _ = cli.Close() }()
+	if err := cli.Publish(pubCtx, topic, payload, true); err != nil {
+		r.mu.Lock()
+		r.logs = append(r.logs, HostLog{PluginID: pluginID, Level: 3, Message: "ws_mqtt_publish error: " + err.Error()})
+		r.mu.Unlock()
+		return -1
+	}
+	r.mu.Lock()
+	r.mqttMessages = append(r.mqttMessages, MQTTPublishRecord{
+		PluginID: pluginID,
+		Broker:   brokerAddr,
+		Topic:    topic,
+		Payload:  string(payload),
+	})
+	r.mu.Unlock()
+	return 0
+}
+
+func (r *Runtime) execWASMIngestMedia(ctx context.Context, pluginID, rawURL, title string) int32 {
+	parsed, err := url.Parse(rawURL)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return -1
+	}
+	r.mu.RLock()
+	allowPriv := r.allowPrivateHTTP || netguard.AllowPrivateURLs()
+	fn := r.mediaIngestFn
+	r.mu.RUnlock()
+	if !allowPriv && isPrivateOrBlockedHost(parsed.Host) {
+		r.mu.Lock()
+		r.logs = append(r.logs, HostLog{PluginID: pluginID, Level: 3, Message: "ws_ingest_media blocked private host: " + parsed.Host})
+		r.mu.Unlock()
+		return -1
+	}
+	if fn == nil {
+		return -1
+	}
+	if err := fn(ctx, pluginID, rawURL, title); err != nil {
+		r.mu.Lock()
+		r.logs = append(r.logs, HostLog{PluginID: pluginID, Level: 3, Message: "ws_ingest_media error: " + err.Error()})
+		r.mu.Unlock()
+		return -1
+	}
+	return 0
 }

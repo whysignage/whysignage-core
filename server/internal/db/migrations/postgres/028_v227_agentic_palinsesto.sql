@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS agent_identities (
 	token_prefix TEXT NOT NULL,
 	token_hash TEXT NOT NULL UNIQUE,
 	signing_secret_enc TEXT NOT NULL DEFAULT '',
-	require_signature BOOLEAN NOT NULL DEFAULT FALSE,
+	require_signature INTEGER NOT NULL DEFAULT 0,
 	scopes_json TEXT NOT NULL DEFAULT '["agent.read","palinsesto.simulate","palinsesto.stage"]',
 	autonomy_mode TEXT NOT NULL DEFAULT 'approval_required',
 	allowed_group_ids_json TEXT NOT NULL DEFAULT '[]',
@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS agent_action_logs (
 	created_at TEXT NOT NULL
 );
 
-ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS agents_frozen BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS agents_frozen INTEGER NOT NULL DEFAULT 0;
 
 CREATE INDEX IF NOT EXISTS idx_agent_changesets_ws_created ON agent_changesets(workspace_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_agent_changesets_idemp ON agent_changesets(workspace_id, agent_id, idempotency_key);

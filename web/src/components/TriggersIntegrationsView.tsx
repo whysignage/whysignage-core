@@ -21,6 +21,7 @@ import {
   CAPAlertRecord,
   Device,
   IntegrationRecord,
+  MediaAsset,
   ScheduleTimeMode,
   ScopedAPIKey,
   TriggerRule,
@@ -41,10 +42,12 @@ const SAMPLE_CAP_XML = `<alert xmlns="urn:oasis:names:tc:emergency:cap:1.2">
 
 interface TriggersIntegrationsViewProps {
   devices?: Device[];
+  media?: MediaAsset[];
 }
 
 export const TriggersIntegrationsView: React.FC<TriggersIntegrationsViewProps> = ({
   devices = [],
+  media = [],
 }) => {
   const { t } = useI18n();
   const [triggers, setTriggers] = useState<TriggerRule[]>([]);
@@ -74,6 +77,10 @@ export const TriggersIntegrationsView: React.FC<TriggersIntegrationsViewProps> =
   const [trgConditionExpr, setTrgConditionExpr] = useState('');
   const [trgZoneId, setTrgZoneId] = useState('main');
   const [trgMediaType, setTrgMediaType] = useState<'web' | 'image' | 'video' | 'emergency'>('web');
+  const [trgMediaId, setTrgMediaId] = useState('');
+  const [trgTargetDeviceIds, setTrgTargetDeviceIds] = useState<string[]>([]);
+  const [trgTargetTagExpr, setTrgTargetTagExpr] = useState('');
+  const [trgPriority, setTrgPriority] = useState(2);
   const [trgDurationSec, setTrgDurationSec] = useState(60);
   const [secretVisibleId, setSecretVisibleId] = useState<string | null>(null);
   const [capPayload, setCapPayload] = useState(SAMPLE_CAP_XML);
@@ -119,6 +126,10 @@ export const TriggersIntegrationsView: React.FC<TriggersIntegrationsViewProps> =
       zone_id: trgZoneId.trim() || 'main',
       media_type: trgMediaType,
       url: trgUrl,
+      ...(trgMediaId ? { media_id: trgMediaId } : {}),
+      ...(trgTargetDeviceIds.length > 0 ? { target_device_ids: trgTargetDeviceIds } : {}),
+      ...(trgTargetTagExpr.trim() ? { target_tag_expr: trgTargetTagExpr.trim() } : {}),
+      priority: Number(trgPriority) || 2,
       condition_expr: trgConditionExpr.trim() || undefined,
       duration_sec: Math.max(5, Number(trgDurationSec) || 60),
     });
@@ -373,6 +384,57 @@ export const TriggersIntegrationsView: React.FC<TriggersIntegrationsViewProps> =
               >
                 <Plus className="w-4 h-4" /> Crea Trigger
               </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
+              <select
+                aria-label="Media Libreria Trigger"
+                value={trgMediaId}
+                onChange={(e) => setTrgMediaId(e.target.value)}
+                className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white"
+              >
+                <option value="">-- Media Libreria (opzionale) --</option>
+                {media
+                  .filter((m) => !m.archived_at)
+                  .map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.filename}
+                    </option>
+                  ))}
+              </select>
+              <select
+                aria-label="Schermi Target Trigger"
+                multiple
+                value={trgTargetDeviceIds}
+                onChange={(e) =>
+                  setTrgTargetDeviceIds(Array.from(e.target.selectedOptions, (o) => o.value))
+                }
+                className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-white h-9"
+              >
+                {devices
+                  .filter((d) => d.pairing_status === 'approved')
+                  .map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+              </select>
+              <input
+                aria-label="Tag Expression Target Trigger"
+                value={trgTargetTagExpr}
+                onChange={(e) => setTrgTargetTagExpr(e.target.value)}
+                placeholder="Tag expr (es. role:totem)"
+                className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono"
+              />
+              <input
+                aria-label="Priorità Trigger"
+                type="number"
+                min={1}
+                max={10}
+                value={trgPriority}
+                onChange={(e) => setTrgPriority(Number(e.target.value) || 2)}
+                placeholder="Priorità (1-10)"
+                className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white"
+              />
             </div>
           </form>
           <div className="space-y-2 max-h-64 overflow-auto">
@@ -642,6 +704,7 @@ export const TriggersIntegrationsView: React.FC<TriggersIntegrationsViewProps> =
                   )}
                   <button
                     type="button"
+                    aria-label={`Elimina integrazione ${item.name}`}
                     onClick={() => void api.deleteIntegration(item.id).then(loadAll)}
                     className="text-slate-400 hover:text-rose-400 p-1"
                   >

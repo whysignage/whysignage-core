@@ -95,6 +95,7 @@ func TestSchedulerTriggerFeedsICalAndCAP(t *testing.T) {
 	}
 
 	now := time.Now().UTC()
+	t.Setenv("WHYSIGNAGE_ALLOW_PRIVATE_URLS", "true")
 	icsBody := fmt.Sprintf("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:room-1\r\nSUMMARY:Board Meeting\r\nDTSTART:%s\r\nDTEND:%s\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
 		now.Add(-5*time.Minute).Format("20060102T150405Z"),
 		now.Add(25*time.Minute).Format("20060102T150405Z"),

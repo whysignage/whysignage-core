@@ -158,8 +158,11 @@ type CalendarEvent struct {
 
 // FetchCalDAVEvents fetches an .ics feed or CalDAV calendar resource and parses VEVENT blocks.
 func FetchCalDAVEvents(ctx context.Context, client *http.Client, icsURL, username, password string) ([]CalendarEvent, error) {
+	if err := netguard.ValidateURL(icsURL, netguard.AllowPrivateURLs()); err != nil {
+		return nil, fmt.Errorf("blocked caldav url: %w", err)
+	}
 	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
+		client = netguard.NewHTTPClient(10*time.Second, netguard.AllowPrivateURLs())
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, icsURL, nil)
 	if err != nil {

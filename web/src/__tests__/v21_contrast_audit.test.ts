@@ -59,7 +59,7 @@ describe('v2.1 WCAG AA Contrast Audit (Light & Dark Themes)', () => {
 
     const usedTextTokens = new Set<string>();
     const tokenRe =
-      /\btext-(blue|indigo|emerald|amber|rose|sky|cyan|purple|slate)-(100|200|300|400|500|600)\b/g;
+      /\btext-(blue|indigo|emerald|amber|rose|sky|cyan|purple|violet|orange|slate)-(100|200|300|400|500|600)\b/g;
     for (const file of files) {
       const content = fs.readFileSync(file, 'utf8');
       let match: RegExpExecArray | null;

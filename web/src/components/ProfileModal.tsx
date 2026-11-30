@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { KeyRound, Save, Shield, User as UserIcon, X } from 'lucide-react';
 import { api } from '../api';
-import { SUPPORTED_LOCALES } from '../i18n';
+import { SUPPORTED_LOCALES, useI18n } from '../i18n';
 import type { User } from '../types';
 
 interface ProfileModalProps {
@@ -19,6 +19,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   onUpdated,
   onNotify,
 }) => {
+  const { t } = useI18n();
   const [name, setName] = useState(user.name || '');
   const [locale, setLocale] = useState(user.locale || 'it');
   const [uiMode, setUiMode] = useState<'' | 'easy' | 'pro'>(user.ui_mode || '');
@@ -73,13 +74,13 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               <UserIcon className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-white">Profilo Operatore</h3>
+              <h3 className="text-sm font-bold text-white">{t('profile.title')}</h3>
               <p className="text-[11px] text-slate-400">{user.email}</p>
             </div>
           </div>
           <button
             type="button"
-            aria-label="Chiudi Profilo"
+            aria-label={t('app.profile')}
             onClick={onClose}
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
           >
@@ -90,7 +91,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
         <div className="rounded-xl border border-slate-800 bg-[var(--ws-recessed)] p-3 text-xs space-y-1.5">
           <div className="flex items-center justify-between">
             <span className="text-slate-400 flex items-center gap-1.5">
-              <Shield className="w-3.5 h-3.5 text-blue-400" /> Ruolo RBAC
+              <Shield className="w-3.5 h-3.5 text-blue-400" /> {t('profile.role')}
             </span>
             <span className="rounded-full bg-blue-600/20 border border-blue-500/40 px-2 py-0.5 font-semibold text-blue-300">
               {user.role}
@@ -107,7 +108,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
         <form onSubmit={handleSave} className="space-y-3 text-xs">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <label className="block text-slate-400">
-              Nome Visualizzato
+              {t('profile.displayName')}
               <input
                 aria-label="Nome Profilo"
                 type="text"
@@ -117,7 +118,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               />
             </label>
             <label className="block text-slate-400">
-              Lingua Preferita
+              {t('profile.locale')}
               <select
                 aria-label="Lingua Profilo"
                 value={locale}
@@ -134,7 +135,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           </div>
 
           <label className="block text-slate-400">
-            Modalità Interfaccia Personale
+            {t('profile.uiMode')}
             <select
               aria-label="Modalità UI Personale"
               value={uiMode}
@@ -191,7 +192,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               onClick={onClose}
               className="rounded-lg border border-slate-700 px-3 py-1.5 font-semibold text-slate-300"
             >
-              Annulla
+              {t('profile.cancel')}
             </button>
             <button
               type="submit"
@@ -199,7 +200,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563eb] hover:bg-[#1d4ed8] disabled:opacity-50 px-4 py-1.5 font-semibold text-white"
             >
               <Save className="w-3.5 h-3.5" />
-              Salva Profilo
+              {t('profile.save')}
             </button>
           </div>
         </form>

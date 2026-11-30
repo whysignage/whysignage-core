@@ -3,7 +3,8 @@ set -euo pipefail
 
 MODE="server"
 INSTALL_DIR="/opt/whysignage"
-VERSION="v2.25.0"
+VERSION="v2.28.0"
+DOMAIN="signage.local"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -16,11 +17,15 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --version)
-      VERSION="${2:-v1.2.0}"
+      VERSION="${2:-v2.28.0}"
+      shift 2
+      ;;
+    --domain)
+      DOMAIN="${2:-signage.local}"
       shift 2
       ;;
     *)
-      echo "Usage: $0 [--mode server|helper] [--dir /opt/whysignage] [--version v1.2.0]"
+      echo "Usage: $0 [--mode server|helper] [--dir /opt/whysignage] [--version v2.28.0] [--domain signage.example.com]"
       exit 1
       ;;
   esac
@@ -38,13 +43,24 @@ if [[ "${MODE}" == "server" ]]; then
   if [[ ! -f docker-compose.yml ]]; then
     curl -fsSL "https://raw.githubusercontent.com/whysignage/whysignage-core/${VERSION}/deploy/docker-compose.prod.yml" -o docker-compose.yml
   fi
+  if [[ ! -f Caddyfile ]]; then
+    curl -fsSL "https://raw.githubusercontent.com/whysignage/whysignage-core/${VERSION}/deploy/Caddyfile" -o Caddyfile
+  fi
   if [[ ! -f .env ]]; then
     JWT_SECRET="$(openssl rand -hex 32 2>/dev/null || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+    POSTGRES_PASSWORD="$(openssl rand -hex 24 2>/dev/null || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+    S3_ACCESS_KEY="wsadmin_$(openssl rand -hex 4 2>/dev/null || echo 01)"
+    S3_SECRET_KEY="$(openssl rand -hex 24 2>/dev/null || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
     cat > .env <<EOF
+WHYSIGNAGE_VERSION=${VERSION}
+DOMAIN=${DOMAIN}
 PORT=8080
+POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+S3_ACCESS_KEY=${S3_ACCESS_KEY}
+S3_SECRET_KEY=${S3_SECRET_KEY}
 JWT_SECRET=${JWT_SECRET}
-STORAGE_DRIVER=local
-CORS_ALLOWED_ORIGINS=
+STORAGE_DRIVER=s3
+CORS_ALLOWED_ORIGINS=https://${DOMAIN}
 TRUST_PROXY_HEADERS=false
 WHYSIGNAGE_ENFORCE_LICENSE=false
 GOTENBERG_URL=
