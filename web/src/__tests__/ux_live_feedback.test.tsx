@@ -24,7 +24,7 @@ const { mapCtorSpy, markerSetLngLatSpy, markerAddToSpy, markerElements } = vi.ho
 }));
 
 vi.mock('maplibre-gl', () => ({
-  Map: vi.fn((opts) => {
+  Map: vi.fn(function (opts: { zoom?: number } | undefined) {
     mapCtorSpy(opts);
     return {
       on: vi.fn(),
@@ -38,7 +38,7 @@ vi.mock('maplibre-gl', () => ({
       addControl: vi.fn(),
     };
   }),
-  Marker: vi.fn((opts?: { element?: HTMLElement }) => {
+  Marker: vi.fn(function (opts?: { element?: HTMLElement }) {
     if (opts?.element) markerElements.push(opts.element);
     const inst = {
       setLngLat: (...args: unknown[]) => {
@@ -54,7 +54,9 @@ vi.mock('maplibre-gl', () => ({
     return inst;
   }),
   NavigationControl: vi.fn(),
-  LngLatBounds: vi.fn(() => ({ extend: vi.fn().mockReturnThis() })),
+  LngLatBounds: vi.fn(function () {
+    return { extend: vi.fn().mockReturnThis() };
+  }),
 }));
 
 vi.mock('../api', async () => {

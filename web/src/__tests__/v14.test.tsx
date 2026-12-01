@@ -10,18 +10,22 @@ import { I18nProvider } from '../i18n';
 import { api } from '../api';
 
 vi.mock('maplibre-gl', () => ({
-  Map: vi.fn(() => ({
-    on: vi.fn(),
-    remove: vi.fn(),
-    addSource: vi.fn(),
-    addLayer: vi.fn(),
-    getSource: vi.fn(),
-  })),
-  Marker: vi.fn(() => ({
-    setLngLat: vi.fn().mockReturnThis(),
-    addTo: vi.fn().mockReturnThis(),
-    remove: vi.fn(),
-  })),
+  Map: vi.fn(function () {
+    return {
+      on: vi.fn(),
+      remove: vi.fn(),
+      addSource: vi.fn(),
+      addLayer: vi.fn(),
+      getSource: vi.fn(),
+    };
+  }),
+  Marker: vi.fn(function () {
+    return {
+      setLngLat: vi.fn().mockReturnThis(),
+      addTo: vi.fn().mockReturnThis(),
+      remove: vi.fn(),
+    };
+  }),
 }));
 
 vi.mock('../api', async () => {

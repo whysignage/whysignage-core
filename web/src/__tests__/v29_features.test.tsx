@@ -8,18 +8,20 @@ import { I18nProvider, useI18n } from '../i18n';
 import { api } from '../api';
 
 vi.mock('maplibre-gl', () => ({
-  Map: vi.fn(() => ({
-    on: vi.fn(),
-    remove: vi.fn(),
-    addSource: vi.fn(),
-    addLayer: vi.fn(),
-    getSource: vi.fn(),
-    getZoom: vi.fn(() => 12),
-    flyTo: vi.fn(),
-    fitBounds: vi.fn(),
-    addControl: vi.fn(),
-  })),
-  Marker: vi.fn(() => {
+  Map: vi.fn(function () {
+    return {
+      on: vi.fn(),
+      remove: vi.fn(),
+      addSource: vi.fn(),
+      addLayer: vi.fn(),
+      getSource: vi.fn(),
+      getZoom: vi.fn(() => 12),
+      flyTo: vi.fn(),
+      fitBounds: vi.fn(),
+      addControl: vi.fn(),
+    };
+  }),
+  Marker: vi.fn(function () {
     const inst = {
       setLngLat: () => inst,
       addTo: () => inst,
@@ -28,7 +30,9 @@ vi.mock('maplibre-gl', () => ({
     return inst;
   }),
   NavigationControl: vi.fn(),
-  LngLatBounds: vi.fn(() => ({ extend: vi.fn().mockReturnThis() })),
+  LngLatBounds: vi.fn(function () {
+    return { extend: vi.fn().mockReturnThis() };
+  }),
 }));
 
 vi.mock('../api', async () => {
