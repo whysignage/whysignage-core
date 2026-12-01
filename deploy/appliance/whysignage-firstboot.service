@@ -1,0 +1,13 @@
+[Unit]
+Description=WhySignage OS Read-Only First-Boot USB/Boot Provisioner
+After=local-fs.target NetworkManager.service
+Wants=NetworkManager.service
+Before=whysignage-helper.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/whysignage-firstboot.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

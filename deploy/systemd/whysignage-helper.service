@@ -1,0 +1,23 @@
+[Unit]
+Description=WhySignage Desktop Supervisor & Integrity Cache Daemon
+After=network-online.target graphical.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=whysignage
+Group=whysignage
+EnvironmentFile=-/etc/whysignage/helper.env
+ExecStart=/usr/local/bin/whysignage-helper \
+  --data-dir=/var/lib/whysignage-helper \
+  --listen=127.0.0.1:47890 \
+  --ntp-server=pool.ntp.org:123
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/whysignage-helper
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,439 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
+	"github.com/whysignage/whysignage-core/server/internal/db"
+	"github.com/whysignage/whysignage-core/server/internal/rbac"
+)
+
+type ctxKey string
+
+const (
+	ctxUserClaims ctxKey = "user_claims"
+	ctxDevice     ctxKey = "device"
+	ctxRawBody    ctxKey = "raw_body"
+)
+
+type UserClaims struct {
+	UserID      string `json:"uid"`
+	WorkspaceID string `json:"wid"`
+	Email       string `json:"email"`
+	Role        string `json:"role"`
+	RoleID      string `json:"rid,omitempty"`
+	jwt.RegisteredClaims
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func clientIP(r *http.Request) string {
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("TRUST_PROXY_HEADERS")), "true") {
+		if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
+			parts := strings.Split(fwd, ",")
+			return strings.TrimSpace(parts[0])
+		}
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+type ipRateLimiter struct {
+	mu      sync.Mutex
+	maxHits int
+	window  time.Duration
+	hits    map[string][]time.Time
+}
+
+func newIPRateLimiter(maxHits int, window time.Duration) *ipRateLimiter {
+	return &ipRateLimiter{
+		maxHits: maxHits,
+		window:  window,
+		hits:    make(map[string][]time.Time),
+	}
+}
+
+func (l *ipRateLimiter) Allow(ip string) bool {
+	now := time.Now().UTC()
+	cutoff := now.Add(-l.window)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	prev := l.hits[ip]
+	kept := prev[:0]
+	for _, ts := range prev {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	if len(kept) >= l.maxHits {
+		l.hits[ip] = kept
+		return false
+	}
+	l.hits[ip] = append(kept, now)
+	return true
+}
+
+func (s *Server) withSecurityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		if strings.HasPrefix(r.URL.Path, "/wayfinder/pwa/") ||
+			(strings.HasPrefix(r.URL.Path, "/api/v1/plugins/") && strings.Contains(r.URL.Path, "/assets/")) ||
+			strings.HasPrefix(r.URL.Path, "/api/v1/media/html5/") {
+			w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+		} else {
+			w.Header().Set("X-Frame-Options", "DENY")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) withCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		allowedRaw := strings.TrimSpace(os.Getenv("CORS_ALLOWED_ORIGINS"))
+		reqOrigin := r.Header.Get("Origin")
+		if allowedRaw == "" {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+		} else if reqOrigin != "" {
+			for _, allowed := range strings.Split(allowedRaw, ",") {
+				if strings.TrimSpace(allowed) == reqOrigin {
+					w.Header().Set("Access-Control-Allow-Origin", reqOrigin)
+					w.Header().Set("Vary", "Origin")
+					break
+				}
+			}
+		}
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Device-ID, X-Device-Timestamp, X-Device-Signature, X-WhySignage-Timestamp, X-WhySignage-Nonce, X-WhySignage-Signature, X-WhySignage-API-Key, Mcp-Session-Id, MCP-Protocol-Version, X-Agent-Timestamp, X-Agent-Nonce, X-Agent-Signature, X-WhySignage-Agent-Token")
+		w.Header().Set("Access-Control-Expose-Headers", "Mcp-Session-Id, MCP-Protocol-Version")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) signJWT(u *db.User) (string, error) {
+	claims := UserClaims{
+		UserID:      u.ID,
+		WorkspaceID: u.WorkspaceID,
+		Email:       u.Email,
+		Role:        u.Role,
+		RoleID:      u.RoleID,
+		RegisteredClaims: jwt.RegisteredClaims{
+			Subject:   u.ID,
+			IssuedAt:  jwt.NewNumericDate(time.Now()),
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(24 * time.Hour)),
+		},
+	}
+	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	return tok.SignedString(s.jwtSecret)
+}
+
+func (s *Server) parseJWT(tokenStr string) (*UserClaims, error) {
+	tok, err := jwt.ParseWithClaims(tokenStr, &UserClaims{}, func(t *jwt.Token) (any, error) {
+		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
+			return nil, jwt.ErrTokenSignatureInvalid
+		}
+		return s.jwtSecret, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	claims, ok := tok.Claims.(*UserClaims)
+	if !ok || !tok.Valid {
+		return nil, jwt.ErrTokenInvalidClaims
+	}
+	return claims, nil
+}
+
+func (s *Server) authenticateUserRequest(r *http.Request) (*UserClaims, int, string) {
+	tokenStr := ""
+	if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
+		tokenStr = strings.TrimPrefix(auth, "Bearer ")
+	} else if q := r.URL.Query().Get("token"); q != "" {
+		tokenStr = q
+	}
+	if tokenStr == "" {
+		return nil, http.StatusUnauthorized, "missing bearer token"
+	}
+	claims, err := s.parseJWT(tokenStr)
+	if err != nil {
+		return nil, http.StatusUnauthorized, "invalid or expired token"
+	}
+	if dbUser, uErr := s.repo.GetUserByID(r.Context(), claims.UserID); uErr != nil {
+		return nil, http.StatusUnauthorized, "user session revoked"
+	} else if dbUser != nil {
+		if claims.WorkspaceID == dbUser.WorkspaceID {
+			claims.Role = dbUser.Role
+			claims.RoleID = dbUser.RoleID
+		} else if dbUser.Role != "super_admin" {
+			return nil, http.StatusForbidden, "workspace role mismatch"
+		}
+	}
+	return claims, http.StatusOK, ""
+}
+
+func (s *Server) requireUser(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		claims, code, msg := s.authenticateUserRequest(r)
+		if claims == nil {
+			writeError(w, code, msg)
+			return
+		}
+		ctx := context.WithValue(r.Context(), ctxUserClaims, claims)
+		next(w, r.WithContext(ctx))
+	}
+}
+
+func (s *Server) signScopedCookieToken(scope, subjectID string, ttl time.Duration) string {
+	exp := time.Now().UTC().Add(ttl).Unix()
+	payload := scope + "|" + subjectID + "|" + strconv.FormatInt(exp, 10)
+	mac := hmac.New(sha256.New, s.jwtSecret)
+	_, _ = mac.Write([]byte("ws-subresource-cookie-v1:" + payload))
+	return payload + "." + hex.EncodeToString(mac.Sum(nil))
+}
+
+func (s *Server) verifyScopedCookieToken(tok, expectedScope, expectedSubject string) (string, bool) {
+	parts := strings.Split(strings.TrimSpace(tok), ".")
+	if len(parts) != 2 {
+		return "", false
+	}
+	fields := strings.Split(parts[0], "|")
+	if len(fields) != 3 || fields[0] != expectedScope || (expectedSubject != "" && fields[1] != expectedSubject) {
+		return "", false
+	}
+	expUnix, err := strconv.ParseInt(fields[2], 10, 64)
+	if err != nil || time.Now().UTC().Unix() > expUnix {
+		return "", false
+	}
+	mac := hmac.New(sha256.New, s.jwtSecret)
+	_, _ = mac.Write([]byte("ws-subresource-cookie-v1:" + parts[0]))
+	expectedSig := hex.EncodeToString(mac.Sum(nil))
+	if !hmac.Equal([]byte(strings.ToLower(parts[1])), []byte(strings.ToLower(expectedSig))) {
+		return "", false
+	}
+	return fields[1], true
+}
+
+func (s *Server) authenticateUserSubresource(w http.ResponseWriter, r *http.Request, scope, targetID, cookiePath string) (string, bool) {
+	if claims, _, _ := s.authenticateUserRequest(r); claims != nil {
+		http.SetCookie(w, &http.Cookie{
+			Name:     "ws_subres_u_" + targetID,
+			Value:    s.signScopedCookieToken(scope+":"+targetID, claims.WorkspaceID, 15*time.Minute),
+			Path:     cookiePath,
+			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+			MaxAge:   900,
+		})
+		return claims.WorkspaceID, true
+	}
+	if c, err := r.Cookie("ws_subres_u_" + targetID); err == nil {
+		if wsID, ok := s.verifyScopedCookieToken(c.Value, scope+":"+targetID, ""); ok {
+			return wsID, true
+		}
+	}
+	writeError(w, http.StatusUnauthorized, "missing bearer token")
+	return "", false
+}
+
+func (s *Server) authenticateDeviceSubresource(w http.ResponseWriter, r *http.Request, scope, targetID, cookiePath string) (string, bool) {
+	if dev, _, _, _ := s.authenticateDevice(r, false); dev != nil {
+		http.SetCookie(w, &http.Cookie{
+			Name:     "ws_subres_d_" + targetID,
+			Value:    s.signScopedCookieToken(scope+":"+targetID, dev.WorkspaceID, 15*time.Minute),
+			Path:     cookiePath,
+			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+			MaxAge:   900,
+		})
+		return dev.WorkspaceID, true
+	}
+	if c, err := r.Cookie("ws_subres_d_" + targetID); err == nil {
+		if wsID, ok := s.verifyScopedCookieToken(c.Value, scope+":"+targetID, ""); ok {
+			return wsID, true
+		}
+	}
+	writeError(w, http.StatusUnauthorized, "device authentication required")
+	return "", false
+}
+
+func (s *Server) resolveUserRoleID(ctx context.Context, claims *UserClaims) string {
+	if claims == nil {
+		return ""
+	}
+	if strings.TrimSpace(claims.RoleID) != "" {
+		return claims.RoleID
+	}
+	if strings.TrimSpace(claims.Role) != "" {
+		if roleObj, err := s.repo.GetRoleBySlug(ctx, claims.WorkspaceID, claims.Role); err == nil {
+			return roleObj.ID
+		}
+	}
+	return ""
+}
+
+func (s *Server) isAdminUser(r *http.Request, claims *UserClaims) bool {
+	if claims.Role == "super_admin" || claims.Role == "admin" {
+		return true
+	}
+	if claims.RoleID != "" {
+		if roleObj, err := s.repo.GetRole(r.Context(), claims.RoleID); err == nil {
+			return rbac.HasPermission(roleObj.Permissions, rbac.PermAll) || rbac.HasPermission(roleObj.Permissions, rbac.PermUsersManage)
+		}
+	}
+	return false
+}
+
+func (s *Server) resolveUserAllowedGroups(ctx context.Context, r *http.Request, claims *UserClaims) []string {
+	if claims == nil || s.isAdminUser(r, claims) {
+		return nil
+	}
+	if strings.TrimSpace(claims.RoleID) != "" {
+		if roleObj, err := s.repo.GetRole(ctx, claims.RoleID); err == nil {
+			return roleObj.AllowedGroupIDs
+		}
+	}
+	if strings.TrimSpace(claims.Role) != "" {
+		if roleObj, err := s.repo.GetRoleBySlug(ctx, claims.WorkspaceID, claims.Role); err == nil {
+			return roleObj.AllowedGroupIDs
+		}
+	}
+	return nil
+}
+
+func canAccessDeviceGroup(allowedGroups []string, groupID string) bool {
+	if len(allowedGroups) == 0 {
+		return true
+	}
+	groupID = strings.TrimSpace(groupID)
+	return groupID != "" && slices.Contains(allowedGroups, groupID)
+}
+
+func (s *Server) resolveUserPermissions(ctx context.Context, claims *UserClaims) []string {
+	if claims == nil {
+		return nil
+	}
+	if claims.Role == "super_admin" {
+		return []string{rbac.PermAll}
+	}
+	if claims.RoleID != "" {
+		if roleObj, err := s.repo.GetRole(ctx, claims.RoleID); err == nil {
+			return roleObj.Permissions
+		}
+	}
+	if claims.Role != "" {
+		if roleObj, err := s.repo.GetRoleBySlug(ctx, claims.WorkspaceID, claims.Role); err == nil {
+			return roleObj.Permissions
+		}
+	}
+	return nil
+}
+
+func (s *Server) requirePermission(perm string, next http.HandlerFunc) http.HandlerFunc {
+	return s.requireUser(func(w http.ResponseWriter, r *http.Request) {
+		claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+		perms := s.resolveUserPermissions(r.Context(), claims)
+		if !rbac.HasPermission(perms, perm) {
+			writeError(w, http.StatusForbidden, "missing required permission: "+perm)
+			return
+		}
+		next(w, r)
+	})
+}
+
+func (s *Server) authenticateDevice(r *http.Request, allowPending bool) (*db.Device, []byte, int, string) {
+	devID := strings.TrimSpace(r.Header.Get("X-Device-ID"))
+	if devID == "" {
+		devID = strings.TrimSpace(r.URL.Query().Get("device_id"))
+	}
+	tsRaw := strings.TrimSpace(r.Header.Get("X-Device-Timestamp"))
+	if tsRaw == "" {
+		tsRaw = strings.TrimSpace(r.URL.Query().Get("ts"))
+	}
+	sigB64 := strings.TrimSpace(r.Header.Get("X-Device-Signature"))
+	if sigB64 == "" {
+		sigB64 = strings.TrimSpace(r.URL.Query().Get("sig"))
+	}
+
+	if devID == "" || tsRaw == "" || sigB64 == "" {
+		return nil, nil, http.StatusUnauthorized, "missing device authentication headers"
+	}
+	ts, err := wscrypto.ParseTimestampHeader(tsRaw)
+	if err != nil {
+		return nil, nil, http.StatusUnauthorized, "invalid device timestamp"
+	}
+
+	dev, err := s.repo.GetDevice(r.Context(), devID)
+	if err != nil {
+		return nil, nil, http.StatusUnauthorized, "unknown device"
+	}
+	if dev.PairingStatus == "revoked" {
+		return nil, nil, http.StatusForbidden, "device revoked"
+	}
+	if !allowPending && dev.PairingStatus != "approved" {
+		return nil, nil, http.StatusForbidden, "device not approved"
+	}
+
+	pubBytes, err := wscrypto.DecodeBase64(dev.PubEd25519)
+	if err != nil || len(pubBytes) != ed25519.PublicKeySize {
+		return nil, nil, http.StatusUnauthorized, "invalid device key"
+	}
+
+	var body []byte
+	if r.Body != nil {
+		body, err = io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		if err != nil {
+			return nil, nil, http.StatusBadRequest, "failed to read request body"
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+	}
+
+	if err := wscrypto.VerifyDeviceRequest(ed25519.PublicKey(pubBytes), r.Method, r.URL.Path, ts, body, sigB64, 5*time.Minute); err != nil {
+		return nil, nil, http.StatusUnauthorized, err.Error()
+	}
+	return dev, body, http.StatusOK, ""
+}
+
+// requireDevice authenticates paired or pending devices using Ed25519 request signatures.
+func (s *Server) requireDevice(allowPending bool, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		dev, body, code, errMsg := s.authenticateDevice(r, allowPending)
+		if dev == nil {
+			writeError(w, code, errMsg)
+			return
+		}
+		ctx := context.WithValue(r.Context(), ctxDevice, dev)
+		ctx = context.WithValue(ctx, ctxRawBody, body)
+		next(w, r.WithContext(ctx))
+	}
+}

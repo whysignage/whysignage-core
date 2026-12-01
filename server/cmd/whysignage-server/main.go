@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/whysignage/whysignage-core/pkg/discovery"
+	"github.com/whysignage/whysignage-core/pkg/ntp"
+	"github.com/whysignage/whysignage-core/pkg/storage"
+	"github.com/whysignage/whysignage-core/pkg/tunnel"
+	"github.com/whysignage/whysignage-core/server/internal/api"
+	"github.com/whysignage/whysignage-core/server/internal/db"
+	"github.com/whysignage/whysignage-core/server/internal/workers"
+)
+
+func envOr(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func main() {
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	port := envOr("PORT", "8080")
+	dbURL := envOr("DATABASE_URL", "sqlite://./data/whysignage.db")
+	storageDir := envOr("STORAGE_DIR", "./data/cas")
+	relayURL := os.Getenv("RELAY_URL")
+
+	jwtSecret := os.Getenv("JWT_SECRET")
+	if jwtSecret == "" {
+		secretPath := filepath.Join(storageDir, ".server_secret")
+		if raw, err := os.ReadFile(secretPath); err == nil {
+			if persisted := strings.TrimSpace(string(raw)); len(persisted) >= 32 {
+				jwtSecret = persisted
+			}
+		}
+		if jwtSecret == "" {
+			b := make([]byte, 32)
+			_, _ = rand.Read(b)
+			jwtSecret = hex.EncodeToString(b)
+			_ = os.MkdirAll(storageDir, 0o755)
+			if wErr := os.WriteFile(secretPath, []byte(jwtSecret+"\n"), 0o600); wErr != nil {
+				logger.Warn("JWT_SECRET not set and failed to persist .server_secret; using ephemeral key", "err", wErr)
+			} else {
+				logger.Info("JWT_SECRET not set; persisted generated secret for encrypted vault stability", "path", secretPath)
+			}
+		}
+	}
+
+	database, err := db.Open(ctx, dbURL)
+	if err != nil {
+		logger.Error("failed to open database", "err", err)
+		os.Exit(1)
+	}
+	defer database.Close()
+
+	repo := db.NewRepository(database)
+	wsModel, err := repo.EnsureDefaultWorkspace(ctx)
+	if err != nil {
+		logger.Error("failed to initialize workspace", "err", err)
+		os.Exit(1)
+	}
+
+	cas, err := storage.NewStore(storage.Config{
+		Driver:      envOr("STORAGE_DRIVER", "local"),
+		LocalRoot:   storageDir,
+		S3Bucket:    os.Getenv("S3_BUCKET"),
+		S3Region:    envOr("S3_REGION", "us-east-1"),
+		S3Endpoint:  os.Getenv("S3_ENDPOINT"),
+		S3AccessKey: os.Getenv("S3_ACCESS_KEY"),
+		S3SecretKey: os.Getenv("S3_SECRET_KEY"),
+	})
+	if err != nil {
+		logger.Error("failed to initialize CAS storage", "err", err)
+		os.Exit(1)
+	}
+
+	srv := api.NewServer(repo, cas, []byte(jwtSecret), logger)
+	sched := workers.NewScheduler(repo, srv.Hub(), logger)
+	sched.SetStorage(cas)
+	sched.SetNotifier(srv.Notifier())
+	sched.SetTenantResolver(srv.TenantResolver())
+	sched.Start(ctx)
+	handler := srv.Handler()
+
+	if sntpAddr := strings.TrimSpace(os.Getenv("SNTP_LISTEN_ADDR")); sntpAddr != "" {
+		sntpSrv := ntp.NewServer(sntpAddr)
+		if boundAddr, err := sntpSrv.Start(ctx); err != nil {
+			logger.Error("failed to start built-in SNTP server", "addr", sntpAddr, "err", err)
+		} else {
+			logger.Info("built-in SNTP v4 server listening", "addr", boundAddr.String())
+		}
+	}
+
+	discPort := strings.TrimSpace(envOr("LAN_DISCOVERY_PORT", strconv.Itoa(discovery.DefaultPort)))
+	if httpPort, portErr := strconv.Atoi(strings.TrimSpace(port)); portErr == nil &&
+		httpPort > 0 &&
+		discPort != "0" &&
+		!strings.EqualFold(discPort, "disabled") &&
+		!strings.EqualFold(discPort, "off") {
+		responder := discovery.NewLANResponder(
+			":"+discPort,
+			httpPort,
+			envOr("PUBLIC_SCHEME", "http"),
+			func(matchCtx context.Context, serverID string) bool {
+				matched, matchErr := repo.HasWorkspaceServerID(matchCtx, serverID)
+				return matchErr == nil && matched
+			},
+			logger,
+		)
+		if boundAddr, err := responder.Start(ctx); err != nil {
+			logger.Warn("failed to start LAN discovery responder", "addr", ":"+discPort, "err", err)
+		} else {
+			logger.Info("LAN auto-discovery responder listening", "addr", boundAddr.String(), "http_port", httpPort)
+		}
+	}
+
+	if relayURL != "" {
+		tunnelMgr := tunnel.NewManager(relayURL, handler, logger)
+		tunnelMgr.SetVirtualWSOpener(srv.OpenTunnelDeviceWS)
+		registerTenantTunnel := func(w *db.Workspace) {
+			if w == nil || strings.TrimSpace(w.ServerID) == "" {
+				return
+			}
+			idPayload := tunnel.Identity{
+				ServerID:       w.ServerID,
+				PubEd25519B64:  w.ServerPubEd25519,
+				PrivEd25519B64: w.ServerPrivEd25519,
+				PubX25519B64:   w.ServerPubX25519,
+				PrivX25519B64:  w.ServerPrivX25519,
+			}
+			if regErr := tunnelMgr.EnsureIdentity(ctx, idPayload); regErr != nil {
+				logger.Error("failed to initialize relay connector", "server_id", w.ServerID, "err", regErr)
+			}
+		}
+		registerTenantTunnel(wsModel)
+		if extraIDs, listErr := srv.TenantResolver().ListActiveWorkspaceIDs(ctx); listErr == nil {
+			for _, id := range extraIDs {
+				if id == wsModel.ID {
+					continue
+				}
+				if tenantWS, getErr := repo.GetWorkspaceByID(ctx, id); getErr == nil {
+					registerTenantTunnel(tenantWS)
+				}
+			}
+		}
+	}
+
+	httpSrv := &http.Server{
+		Addr:              ":" + port,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	go func() {
+		logger.Info("whysignage-server listening", "port", port, "server_id", wsModel.ServerID, "db_dialect", database.Dialect)
+		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("http server failed", "err", err)
+			stop()
+		}
+	}()
+
+	<-ctx.Done()
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = httpSrv.Shutdown(shutdownCtx)
+	logger.Info("whysignage-server stopped")
+}

@@ -1,0 +1,1034 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  BarChart3,
+  Bot,
+  Clock,
+  Compass,
+  Database,
+  Film,
+  Grid,
+  LayoutDashboard,
+  LayoutTemplate,
+  ListVideo,
+  LogOut,
+  MapPin,
+  Monitor,
+  Package,
+  Shield,
+  Sparkles,
+  User as UserIcon,
+  Wrench,
+  Zap,
+} from 'lucide-react';
+import { api, getStoredToken, setStoredToken } from './api';
+import { AgentsView } from './components/AgentsView';
+import { AnalyticsOtaView } from './components/AnalyticsOtaView';
+import { AuthView } from './components/AuthView';
+import { DataBoundView } from './components/DataBoundView';
+import { DevicesView } from './components/DevicesView';
+import { EasyModeView } from './components/EasyModeView';
+import { FleetMapView } from './components/FleetMapView';
+import { GovernanceView } from './components/GovernanceView';
+import { MediaView } from './components/MediaView';
+import { OverridesView } from './components/OverridesView';
+import { OverviewView } from './components/OverviewView';
+import { PlaylistsView } from './components/PlaylistsView';
+import { PluginStoreView } from './components/PluginStoreView';
+import { ProfileModal } from './components/ProfileModal';
+import { TemplateEditorView } from './components/TemplateEditorView';
+import { TriggersIntegrationsView } from './components/TriggersIntegrationsView';
+import { VideowallView } from './components/VideowallView';
+import { WayfinderEditorView } from './components/WayfinderEditorView';
+import { WhySignageLogo } from './components/WhySignageLogo';
+import { I18nProvider, LocaleCode, normalizeLocaleCode, SUPPORTED_LOCALES, useI18n } from './i18n';
+import { ThemeProvider, ThemeSwitcher } from './theme';
+import type {
+  ApprovalRequest,
+  AuditLog,
+  CatalogPlugin,
+  DataBoundSourceRecord,
+  Device,
+  DeviceGroup,
+  DeviceLogEntry,
+  EnrollmentTokenInfo,
+  FleetMapFeature,
+  InstalledPlugin,
+  InteractionAnalytics,
+  LiveFrameEvent,
+  MediaAsset,
+  NotificationWebhook,
+  OTARelease,
+  Playlist,
+  ProofOfPlayRecord,
+  Role,
+  ScreenshotUpdateEvent,
+  Template,
+  TemplateSchedule,
+  TenantBranding,
+  User,
+  WayfinderBuildingRecord,
+  Workspace,
+  ZoneOverride,
+} from './types';
+
+type Tab =
+  | 'easy'
+  | 'overview'
+  | 'devices'
+  | 'map'
+  | 'templates'
+  | 'playlists'
+  | 'overrides'
+  | 'media'
+  | 'governance'
+  | 'plugins'
+  | 'analytics'
+  | 'wayfinder'
+  | 'triggers'
+  | 'videowall'
+  | 'databound'
+  | 'agents';
+
+const AppInner: React.FC = () => {
+  const { locale, setLocale, t } = useI18n();
+  const [loading, setLoading] = useState(true);
+  const [needsSetup, setNeedsSetup] = useState(false);
+  const [authenticated, setAuthenticated] = useState(Boolean(getStoredToken()));
+
+  const [workspace, setWorkspace] = useState<Workspace | null>(null);
+  const [devices, setDevices] = useState<Device[]>([]);
+  const [groups, setGroups] = useState<DeviceGroup[]>([]);
+  const [media, setMedia] = useState<MediaAsset[]>([]);
+  const [templates, setTemplates] = useState<Template[]>([]);
+  const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  const [tokens, setTokens] = useState<EnrollmentTokenInfo[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+
+  // Phase 2 state
+  const [roles, setRoles] = useState<Role[]>([]);
+  const [users, setUsers] = useState<User[]>([]);
+  const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
+  const [webhooks, setWebhooks] = useState<NotificationWebhook[]>([]);
+  const [overrides, setOverrides] = useState<ZoneOverride[]>([]);
+  const [templateSchedules, setTemplateSchedules] = useState<TemplateSchedule[]>([]);
+  const [mapFeatures, setMapFeatures] = useState<FleetMapFeature[]>([]);
+  const [mapTileUrl, setMapTileUrl] = useState<string>('');
+  const [storeCatalog, setStoreCatalog] = useState<CatalogPlugin[]>([]);
+  const [installedPlugins, setInstalledPlugins] = useState<InstalledPlugin[]>([]);
+  const [branding, setBranding] = useState<TenantBranding | null>(null);
+  const [popRecords, setPopRecords] = useState<ProofOfPlayRecord[]>([]);
+  const [interactions, setInteractions] = useState<InteractionAnalytics | null>(null);
+  const [otaReleases, setOtaReleases] = useState<OTARelease[]>([]);
+  const [dataSources, setDataSources] = useState<DataBoundSourceRecord[]>([]);
+  const [wayfinderBuildings, setWayfinderBuildings] = useState<WayfinderBuildingRecord[]>([]);
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [currentPermissions, setCurrentPermissions] = useState<string[]>(['*']);
+  const [allPermissions, setAllPermissions] = useState<string[]>([]);
+  const [liveScreenshots, setLiveScreenshots] = useState<Record<string, ScreenshotUpdateEvent>>({});
+  const [liveFrames, setLiveFrames] = useState<Record<string, LiveFrameEvent>>({});
+  const [liveDeviceLogs, setLiveDeviceLogs] = useState<Record<string, DeviceLogEntry[]>>({});
+  const [transcodeRevision, setTranscodeRevision] = useState(0);
+  const [agentsRevision, setAgentsRevision] = useState(0);
+
+  const [tab, setTab] = useState<Tab>('easy');
+  const initializedTabRef = useRef(false);
+  const syncedUserLocaleRef = useRef<string | null>(null);
+  const [toast, setToast] = useState<string>('');
+  const [wsLive, setWsLive] = useState(false);
+
+  const notify = useCallback((msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast((cur) => (cur === msg ? '' : cur)), 4000);
+  }, []);
+
+  const refreshAll = useCallback(async () => {
+    const [ws, devs, grps, med, tpls, pls, etks, logs] = await Promise.all([
+      api.getWorkspace(),
+      api.listDevices(),
+      api.listGroups(),
+      api.listMedia(),
+      api.listTemplates(),
+      api.listPlaylists(),
+      api.listEnrollmentTokens(),
+      api.listAuditLogs().catch(() => []),
+    ]);
+    setWorkspace(ws);
+    setDevices(devs);
+    setGroups(grps);
+    setMedia(med);
+    setTemplates(tpls);
+    setPlaylists(pls);
+    setTokens(etks);
+    setAuditLogs(logs);
+    if (!initializedTabRef.current) {
+      initializedTabRef.current = true;
+      const hasPaired = devs.some((d) => d.pairing_status === 'approved');
+      setTab(hasPaired ? ((currentUser?.ui_mode || ws.ui_mode) === 'easy' ? 'easy' : 'overview') : 'devices');
+    } else {
+      setTab((prev) => ((currentUser?.ui_mode || ws.ui_mode) === 'easy' && prev === 'overview' ? 'easy' : prev));
+    }
+
+    // Fetch Phase 2 endpoints resiliently according to user RBAC permissions
+    const [
+      rMe,
+      rAllPerms,
+      rRoles,
+      rUsers,
+      rApr,
+      rHooks,
+      rOv,
+      rMap,
+      rStore,
+      rInst,
+      rPop,
+      rInt,
+      rOta,
+      rBrand,
+      rDataSources,
+      rWayfinder,
+    ] = await Promise.all([
+      api.authMe().catch(() => null),
+      api.listAllPermissions().catch(() => []),
+      api.listRoles().catch(() => []),
+      api.listUsers().catch(() => []),
+      api.listApprovals().catch(() => []),
+      api.listWebhooks().catch(() => []),
+      api.listOverrides().catch(() => []),
+      api.getFleetMap().catch(() => ({ type: 'FeatureCollection', features: [] })),
+      api.searchPluginStore().catch(() => []),
+      api.listInstalledPlugins().catch(() => []),
+      api.listProofOfPlay().catch(() => []),
+      api.getInteractionAnalytics().catch(() => null),
+      api.listOTAReleases().catch(() => []),
+      api.getPublicBranding({ workspaceId: ws.id }).catch(() => null),
+      api.listDataBoundSources().catch(() => []),
+      api.listWayfinderBuildings().catch(() => []),
+      api.listTemplateSchedules().catch(() => []).then(setTemplateSchedules),
+    ]);
+    if (rMe?.user) {
+      setCurrentUser(rMe.user);
+      const normLoc = normalizeLocaleCode(rMe.user.locale);
+      if (normLoc && syncedUserLocaleRef.current !== rMe.user.id) {
+        syncedUserLocaleRef.current = rMe.user.id;
+        setLocale(normLoc);
+      }
+    }
+    if (rMe?.permissions) setCurrentPermissions(rMe.permissions);
+    if (rAllPerms.length > 0) setAllPermissions(rAllPerms);
+    setBranding(rBrand);
+    setDataSources(rDataSources);
+    setWayfinderBuildings(rWayfinder);
+    setRoles(rRoles);
+    setUsers(rUsers);
+    setApprovals(rApr);
+    setWebhooks(rHooks);
+    setOverrides(rOv);
+    setMapFeatures(rMap.features);
+    setMapTileUrl(ws.map_tile_url || ('map_tile_url' in rMap ? rMap.map_tile_url : '') || '');
+    setStoreCatalog(rStore);
+    setInstalledPlugins(rInst);
+    setPopRecords(rPop);
+    setInteractions(rInt);
+    setOtaReleases(rOta);
+  }, [setLocale]);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const status = await api.authStatus();
+        setNeedsSetup(status.needs_setup);
+        if (getStoredToken() && !status.needs_setup) {
+          await refreshAll();
+          setAuthenticated(true);
+        } else {
+          setAuthenticated(false);
+        }
+      } catch {
+        setAuthenticated(false);
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, [refreshAll]);
+
+  useEffect(() => {
+    if (!authenticated) return;
+    const token = getStoredToken();
+    if (!token) return;
+    let disposed = false;
+    let ws: WebSocket | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    let attempt = 0;
+    const pendingSlices = new Set<'devices' | 'media' | 'approvals' | 'overrides' | 'all'>();
+
+    const flushTargetedRefresh = () => {
+      const slices = new Set(pendingSlices);
+      pendingSlices.clear();
+      if (slices.has('all')) {
+        refreshAll().catch(() => {});
+        return;
+      }
+      if (slices.has('devices')) {
+        api.listDevices().then(setDevices).catch(() => {});
+        api
+          .getFleetMap()
+          .then((m) => setMapFeatures(m.features || []))
+          .catch(() => {});
+      }
+      if (slices.has('media')) {
+        api.listMedia().then(setMedia).catch(() => {});
+      }
+      if (slices.has('approvals')) {
+        api.listApprovals().then(setApprovals).catch(() => {});
+      }
+      if (slices.has('overrides')) {
+        api.listOverrides().then(setOverrides).catch(() => {});
+        api.listTemplateSchedules().then(setTemplateSchedules).catch(() => {});
+      }
+    };
+
+    const scheduleSliceRefresh = (
+      slice: 'devices' | 'media' | 'approvals' | 'overrides' | 'all'
+    ) => {
+      pendingSlices.add(slice);
+      if (refreshTimer) return;
+      refreshTimer = setTimeout(() => {
+        refreshTimer = null;
+        if (!disposed) flushTargetedRefresh();
+      }, 250);
+    };
+
+    const connect = () => {
+      if (disposed) return;
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(
+        `${proto}//${window.location.host}/api/v1/ws/dashboard?token=${encodeURIComponent(token)}`
+      );
+      ws.onopen = () => {
+        attempt = 0;
+        setWsLive(true);
+      };
+      ws.onclose = () => {
+        setWsLive(false);
+        if (disposed) return;
+        const delayMs = Math.min(30000, 1000 * Math.pow(2, attempt)) + Math.floor(Math.random() * 400);
+        attempt = Math.min(attempt + 1, 5);
+        reconnectTimer = setTimeout(connect, delayMs);
+      };
+      ws.onerror = () => {
+        // Closed handler handles reconnect backoff cleanly.
+      };
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.type === 'live_frame' && msg.payload?.device_id) {
+            setLiveFrames((prev) => ({
+              ...prev,
+              [String(msg.payload.device_id)]: msg.payload as LiveFrameEvent,
+            }));
+            return;
+          }
+          if (msg.type === 'live_stream_stopped') {
+            notify('Sessione streaming live terminata');
+            return;
+          }
+          if (msg.type === 'screenshot_updated' && msg.payload?.device_id) {
+            setLiveScreenshots((prev) => ({
+              ...prev,
+              [String(msg.payload.device_id)]: {
+                device_id: String(msg.payload.device_id),
+                image_b64: String(msg.payload.image_b64 || ''),
+                captured_at: String(msg.payload.captured_at || new Date().toISOString()),
+              },
+            }));
+            return;
+          }
+          if (msg.type === 'device_log' && msg.payload?.device_id) {
+            const devId = String(msg.payload.device_id);
+            const entry: DeviceLogEntry = {
+              device_id: devId,
+              timestamp: String(msg.payload.timestamp || new Date().toISOString()),
+              level: String(msg.payload.level || 'info'),
+              source: String(msg.payload.source || 'player'),
+              message: String(msg.payload.message || ''),
+            };
+            const sig = `${entry.timestamp}|${entry.level}|${entry.source}|${entry.message}`;
+            setLiveDeviceLogs((prev) => {
+              const existing = prev[devId] || [];
+              if (
+                existing.some(
+                  (e) => `${e.timestamp}|${e.level}|${e.source}|${e.message}` === sig
+                )
+              ) {
+                return prev;
+              }
+              return {
+                ...prev,
+                [devId]: [...existing.slice(-199), entry],
+              };
+            });
+            return;
+          }
+          if (msg.type === 'transcode_updated') {
+            setTranscodeRevision((r) => r + 1);
+            scheduleSliceRefresh('media');
+            return;
+          }
+          if (msg.type === 'device_location_result') {
+            notify(String(msg.payload?.message || 'Rilevamento posizione non aggiornato'));
+            return;
+          }
+          if (msg.type === 'device_location_updated') {
+            notify(String(msg.payload?.message || 'Posizione display aggiornata automaticamente'));
+            scheduleSliceRefresh('devices');
+            return;
+          }
+          if (msg.type === 'emergency_alert') {
+            notify(`EMERGENZA CAP: ${String(msg.payload?.headline || msg.payload?.title || 'Allerta attiva')}`);
+            scheduleSliceRefresh('overrides');
+            return;
+          }
+          if (msg.type === 'emergency_cleared') {
+            notify('Allerta di emergenza terminata');
+            scheduleSliceRefresh('overrides');
+            return;
+          }
+          if (msg.type === 'device_offline' || msg.type === 'device_online' || msg.type === 'device_pending') {
+            if (msg.type === 'device_offline') {
+              notify(`Dispositivo offline: ${String(msg.payload?.name || msg.payload?.device_id || 'Display')}`);
+            } else if (msg.type === 'device_pending') {
+              notify('Nuovo dispositivo in attesa di approvazione');
+            }
+            scheduleSliceRefresh('devices');
+            return;
+          }
+          if (msg.type === 'plugin_event') {
+            const pluginId = String(msg.payload?.plugin_id || '').trim();
+            const evtName = String(
+              msg.payload?.name || msg.payload?.event || msg.payload?.type || 'aggiornamento'
+            );
+            notify(`Evento plugin${pluginId ? ` ${pluginId}` : ''}: ${evtName}`);
+            return;
+          }
+          if (msg.type === 'trigger_fired') {
+            notify(`Trigger attivato: ${String(msg.payload?.name || msg.payload?.rule_id || 'regola')}`);
+            scheduleSliceRefresh('overrides');
+            return;
+          }
+          if (msg.type === 'tamper_alert') {
+            notify('ALLARME INTEGRITÀ: Rilevata manomissione file su un dispositivo!');
+            scheduleSliceRefresh('devices');
+            return;
+          }
+          if (msg.type === 'approval_created') {
+            notify('Nuova richiesta in attesa di approvazione');
+            scheduleSliceRefresh('approvals');
+            return;
+          }
+          if (msg.type === 'agents_updated' || msg.type === 'agent_changeset_updated') {
+            setAgentsRevision((prev) => prev + 1);
+            if (msg.type === 'agent_changeset_updated') {
+              scheduleSliceRefresh('all');
+            }
+            return;
+          }
+          scheduleSliceRefresh('all');
+        } catch {
+          // Ignore malformed frame
+        }
+      };
+    };
+
+    connect();
+    return () => {
+      disposed = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (refreshTimer) clearTimeout(refreshTimer);
+      ws?.close();
+    };
+  }, [authenticated, workspace?.id, notify, refreshAll]);
+
+  const effectiveUIMode = currentUser?.ui_mode || workspace?.ui_mode || 'pro';
+
+  const toggleUIMode = async () => {
+    const nextMode = effectiveUIMode === 'easy' ? 'pro' : 'easy';
+    try {
+      const res = await api.updateAuthMe({ ui_mode: nextMode });
+      setCurrentUser(res.user);
+    } catch {
+      if (workspace) {
+        const updated = await api.updateWorkspace({ ui_mode: nextMode });
+        setWorkspace(updated);
+      }
+    }
+    setTab(nextMode === 'easy' ? 'easy' : 'overview');
+  };
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-3 bg-slate-950 text-slate-300 text-sm">
+        <WhySignageLogo
+          variant="full"
+          className="h-24 w-auto rounded-xl border border-slate-800/80 shadow-sm"
+        />
+        <span>{t('app.loading')}</span>
+      </div>
+    );
+  }
+
+  if (!authenticated) {
+    return (
+      <AuthView
+        needsSetup={needsSetup}
+        onAuthenticated={async () => {
+          setNeedsSetup(false);
+          setAuthenticated(true);
+          await refreshAll();
+        }}
+      />
+    );
+  }
+
+  const can = (perm: string) =>
+    currentPermissions.includes('*') || currentPermissions.includes(perm);
+  const canPreview = can('devices.preview');
+  const canStream = can('devices.stream');
+  const canShell = can('devices.shell');
+
+  const isEasy = effectiveUIMode === 'easy';
+
+  type NavItem = { id: Tab; label: string; icon: React.ReactNode; visible?: boolean };
+  const rawNavGroups: Array<{ group: string; items: NavItem[] }> = isEasy
+    ? [
+        {
+          group: t('nav.group.easy'),
+          items: [
+            {
+              id: 'easy',
+              label: t('nav.easy'),
+              icon: <Sparkles className="w-4 h-4" />,
+              visible: can('devices.read') || can('media.read') || can('playlists.read'),
+            },
+            {
+              id: 'devices',
+              label: t('nav.devices'),
+              icon: <Monitor className="w-4 h-4" />,
+              visible: can('devices.read'),
+            },
+            {
+              id: 'playlists',
+              label: t('nav.playlists'),
+              icon: <ListVideo className="w-4 h-4" />,
+              visible: can('playlists.read'),
+            },
+            {
+              id: 'media',
+              label: t('nav.media'),
+              icon: <Film className="w-4 h-4" />,
+              visible: can('media.read'),
+            },
+          ],
+        },
+      ]
+    : [
+        {
+          group: t('nav.group.operations'),
+          items: [
+            {
+              id: 'overview',
+              label: t('nav.overview'),
+              icon: <LayoutDashboard className="w-4 h-4" />,
+              visible: can('devices.read'),
+            },
+            {
+              id: 'devices',
+              label: t('nav.devices'),
+              icon: <Monitor className="w-4 h-4" />,
+              visible: can('devices.read'),
+            },
+            {
+              id: 'map',
+              label: t('nav.map'),
+              icon: <MapPin className="w-4 h-4" />,
+              visible: can('devices.read'),
+            },
+          ],
+        },
+        {
+          group: t('nav.group.content'),
+          items: [
+            {
+              id: 'media',
+              label: t('nav.media'),
+              icon: <Film className="w-4 h-4" />,
+              visible: can('media.read'),
+            },
+            {
+              id: 'playlists',
+              label: t('nav.playlists'),
+              icon: <ListVideo className="w-4 h-4" />,
+              visible: can('playlists.read'),
+            },
+            {
+              id: 'templates',
+              label: t('nav.templates'),
+              icon: <LayoutTemplate className="w-4 h-4" />,
+              visible: can('templates.read'),
+            },
+            {
+              id: 'overrides',
+              label: t('nav.overrides'),
+              icon: <Clock className="w-4 h-4" />,
+              visible: can('templates.read'),
+            },
+          ],
+        },
+        {
+          group: t('nav.group.modules'),
+          items: [
+            {
+              id: 'wayfinder',
+              label: t('nav.wayfinder'),
+              icon: <Compass className="w-4 h-4" />,
+              visible: can('templates.read'),
+            },
+            {
+              id: 'videowall',
+              label: t('nav.videowall'),
+              icon: <Grid className="w-4 h-4" />,
+              visible: can('templates.read'),
+            },
+            {
+              id: 'databound',
+              label: t('nav.databound'),
+              icon: <Database className="w-4 h-4" />,
+              visible: can('playlists.read'),
+            },
+            {
+              id: 'triggers',
+              label: t('nav.triggers'),
+              icon: <Zap className="w-4 h-4" />,
+              visible: can('templates.read') || can('workspace.manage'),
+            },
+            {
+              id: 'plugins',
+              label: t('nav.plugins'),
+              icon: <Package className="w-4 h-4" />,
+              visible: can('plugins.manage'),
+            },
+          ],
+        },
+        {
+          group: t('nav.group.system'),
+          items: [
+            {
+              id: 'analytics',
+              label: t('nav.analytics'),
+              icon: <BarChart3 className="w-4 h-4" />,
+              visible: can('analytics.read'),
+            },
+            {
+              id: 'governance',
+              label: t('nav.governance'),
+              icon: <Shield className="w-4 h-4" />,
+              visible:
+                can('approvals.review') || can('users.manage') || can('workspace.manage'),
+            },
+            {
+              id: 'agents',
+              label: t('nav.agents'),
+              icon: <Bot className="w-4 h-4" />,
+              visible: can('agents.manage') || can('workspace.manage'),
+            },
+          ],
+        },
+      ];
+
+  const navGroups = rawNavGroups
+    .map((grp) => ({ ...grp, items: grp.items.filter((item) => item.visible !== false) }))
+    .filter((grp) => grp.items.length > 0);
+
+  const navItems = navGroups.flatMap((g) => g.items);
+  const effectiveTab: Tab =
+    navItems.length === 0 || navItems.some((item) => item.id === tab) ? tab : navItems[0].id;
+  const activeNavItem = navItems.find((item) => item.id === effectiveTab);
+  const approvedDevicesCount = devices.filter((d) => d.pairing_status === 'approved').length;
+  const onlineDevicesCount = devices.filter(
+    (d) => d.pairing_status === 'approved' && d.status === 'online'
+  ).length;
+  const pendingDevicesCount = devices.filter((d) => d.pairing_status === 'pending').length;
+
+  const customPrimaryColor =
+    branding?.primary_color && branding.primary_color.toLowerCase() !== '#6366f1'
+      ? branding.primary_color
+      : undefined;
+
+  return (
+    <div
+      className="min-h-screen bg-slate-950 text-slate-100 flex flex-col"
+      style={
+        customPrimaryColor
+          ? ({
+              '--ws-accent': customPrimaryColor,
+              '--ws-accent-hover': customPrimaryColor,
+            } as React.CSSProperties)
+          : undefined
+      }
+    >
+      <header className="sticky top-0 z-30 border-b ws-chrome backdrop-blur-md px-4 lg:px-6 py-2.5">
+        <div className="w-full flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <WhySignageLogo
+              variant="icon"
+              customLogoUrl={branding?.logo_url}
+              alt={branding?.brand_name || 'WhySignage'}
+              className="h-9 w-9 rounded-lg border border-slate-700/80 shrink-0"
+              style={customPrimaryColor ? { borderColor: customPrimaryColor } : undefined}
+            />
+            <div className="min-w-0">
+              <div className="font-semibold text-sm sm:text-base text-white leading-tight truncate">
+                {branding?.brand_name && branding.brand_name !== 'WhySignage' ? branding.brand_name : workspace?.name || 'WhySignage'}
+              </div>
+              <div className="flex items-center gap-2 text-[11px] text-slate-400 mt-0.5">
+                <span className="inline-flex items-center gap-1.5 font-medium">
+                  <span className={`h-2 w-2 rounded-full ${wsLive ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                  <span className={wsLive ? 'text-emerald-300' : 'text-amber-300'}>
+                    {wsLive ? t('ws.live') : t('ws.reconnecting')}
+                  </span>
+                </span>
+                {workspace?.server_id && (
+                  <>
+                    <span className="text-slate-400">•</span>
+                    <span className="font-mono text-slate-400 truncate">{workspace.server_id}</span>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <ThemeSwitcher />
+
+            <select
+              aria-label={t('app.language')}
+              value={locale}
+              onChange={(e) => setLocale(e.target.value as LocaleCode)}
+              className="rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-600 transition-colors"
+            >
+              {SUPPORTED_LOCALES.map((loc) => (
+                <option key={loc.code} value={loc.code}>
+                  {loc.shortLabel}
+                </option>
+              ))}
+            </select>
+
+            <button
+              onClick={toggleUIMode}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[var(--ws-panel)] hover:border-blue-500/60 hover:bg-[var(--ws-elevated)] px-3 py-1.5 text-xs font-semibold text-slate-100 transition-colors"
+            >
+              {isEasy ? <Wrench className="w-3.5 h-3.5 text-blue-400" /> : <Sparkles className="w-3.5 h-3.5 text-emerald-400" />}
+              {isEasy ? t('mode.toPro') : t('mode.toEasy')}
+            </button>
+
+            {currentUser && (
+              <button
+                type="button"
+                aria-label={t('app.profile')}
+                onClick={() => setProfileOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[var(--ws-recessed)] hover:border-blue-500/60 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors"
+                title={currentUser.email}
+              >
+                <UserIcon className="w-3.5 h-3.5 text-blue-400" />
+                <span className="hidden sm:inline max-w-[9rem] truncate">
+                  {currentUser.name || currentUser.email}
+                </span>
+              </button>
+            )}
+
+            <button
+              onClick={() => {
+                initializedTabRef.current = false;
+                syncedUserLocaleRef.current = null;
+                setStoredToken(null);
+                setAuthenticated(false);
+              }}
+              className="rounded-lg border border-slate-800 bg-[var(--ws-recessed)] hover:border-slate-700 hover:text-white p-2 text-slate-400 transition-colors"
+              title={t('auth.signOut')}
+              aria-label={t('auth.signOut')}
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <div className="flex-1 w-full flex flex-col md:flex-row gap-6 px-4 lg:px-6 py-5 pb-24 md:pb-8">
+        <aside className="hidden md:flex flex-col w-56 shrink-0 gap-4">
+          {navGroups.map((grp) => (
+            <div key={grp.group} className="space-y-1">
+              {!isEasy && (
+                <div className="px-3 pb-1 text-[11px] font-semibold text-slate-500">
+                  {grp.group}
+                </div>
+              )}
+              {grp.items.map((item) => {
+                const active = effectiveTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => setTab(item.id)}
+                    aria-current={active ? 'page' : undefined}
+                    className={`w-full flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                      active
+                        ? 'bg-blue-600/15 text-white border border-blue-500/40'
+                        : 'text-slate-400 border border-transparent hover:bg-[var(--ws-panel)] hover:text-slate-100'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0 truncate">
+                      <span className={active ? 'text-blue-400' : 'text-slate-400'}>
+                        {item.icon}
+                      </span>
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {item.id === 'devices' && pendingDevicesCount > 0 && (
+                      <span className="rounded-full bg-amber-500/20 border border-amber-500/40 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 ws-kpi-num">
+                        {pendingDevicesCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </aside>
+
+        <main className="flex-1 min-w-0 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-3 border-b border-slate-800/80">
+            <h1 className="text-lg sm:text-xl font-semibold text-white tracking-tight">
+              {activeNavItem?.label || 'WhySignage'}
+            </h1>
+            <div className="flex items-center gap-2 text-xs text-slate-400 ws-kpi-num">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-800 bg-[var(--ws-panel)] px-2.5 py-1">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                <span>
+                  {onlineDevicesCount}/{approvedDevicesCount} {t('app.screensOnline')}
+                </span>
+              </span>
+              {pendingDevicesCount > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-amber-300 font-medium">
+                  {pendingDevicesCount} {t('app.pending')}
+                </span>
+              )}
+            </div>
+          </div>
+          {effectiveTab === 'easy' && (
+            <EasyModeView devices={devices} media={media} onRefresh={refreshAll} onNotify={notify} />
+          )}
+          {effectiveTab === 'overview' && (
+            <OverviewView
+              workspace={workspace}
+              devices={devices}
+              auditLogs={auditLogs}
+              overrides={overrides}
+              onGoDevices={() => setTab('devices')}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
+          )}
+          {effectiveTab === 'devices' && (
+            <DevicesView
+              workspace={workspace}
+              devices={devices}
+              groups={groups}
+              templates={templates}
+              playlists={playlists}
+              tokens={tokens}
+              canPreview={canPreview}
+              canStream={canStream}
+              canShell={canShell}
+              liveScreenshots={liveScreenshots}
+              liveFrames={liveFrames}
+              liveLogsByDevice={liveDeviceLogs}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
+          )}
+          {effectiveTab === 'map' && (
+            <FleetMapView
+              features={mapFeatures}
+              mapTileUrl={mapTileUrl}
+              canPreview={canPreview}
+              canStream={canStream}
+              liveScreenshots={liveScreenshots}
+              liveFrames={liveFrames}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
+          )}
+          {effectiveTab === 'templates' && (
+            <TemplateEditorView
+              templates={templates}
+              playlists={playlists}
+              devices={devices}
+              groups={groups}
+              roles={roles}
+              currentUser={currentUser}
+              media={media}
+              dataSources={dataSources}
+              wayfinderBuildings={wayfinderBuildings}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
+          )}
+          {effectiveTab === 'playlists' && (
+            <PlaylistsView
+              playlists={playlists}
+              media={media}
+              dataSources={dataSources}
+              wayfinderBuildings={wayfinderBuildings}
+              installedPlugins={installedPlugins}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
+          )}
+          {effectiveTab === 'overrides' && (
+            <OverridesView
+              overrides={overrides}
+              media={media}
+              templates={templates}
+              devices={devices}
+              templateSchedules={templateSchedules}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
+          )}
+          {effectiveTab === 'media' && (
+            <MediaView
+              media={media}
+              playlists={playlists}
+              templates={templates}
+              transcodeRevision={transcodeRevision}
+              canApproveMedia={can('approvals.review')}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
+          )}
+          {effectiveTab === 'governance' && (
+            <GovernanceView
+              workspace={workspace}
+              roles={roles}
+              allPermissions={allPermissions}
+              groups={groups}
+              users={users}
+              approvals={approvals}
+              webhooks={webhooks}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
+          )}
+          {effectiveTab === 'plugins' && (
+            <PluginStoreView
+              catalog={storeCatalog}
+              installed={installedPlugins}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
+          )}
+          {effectiveTab === 'analytics' && (
+            <AnalyticsOtaView
+              popRecords={popRecords}
+              interactions={interactions}
+              otaReleases={otaReleases}
+              devices={devices}
+              media={media}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
+          )}
+          {effectiveTab === 'wayfinder' && <WayfinderEditorView />}
+          {effectiveTab === 'triggers' && (
+            <TriggersIntegrationsView devices={devices} media={media} />
+          )}
+          {effectiveTab === 'videowall' && (
+            <VideowallView
+              devices={devices}
+              playlists={playlists}
+              media={media}
+              templates={templates}
+              dataSources={dataSources}
+              onNotify={notify}
+              onRefresh={refreshAll}
+            />
+          )}
+          {effectiveTab === 'databound' && <DataBoundView onNotify={notify} onRefresh={refreshAll} />}
+          {effectiveTab === 'agents' && (
+            <AgentsView
+              groups={groups}
+              refreshSignal={agentsRevision}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
+          )}
+          {branding?.brand_name && branding.brand_name !== 'WhySignage' && !branding.hide_powered_by && (
+            <footer className="pt-4 border-t border-slate-800/60 text-right text-[11px] text-slate-400">
+              Powered by WhySignage
+            </footer>
+          )}
+        </main>
+      </div>
+
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-slate-800 bg-slate-950/95 backdrop-blur flex overflow-x-auto gap-2 px-2 py-2">
+        {navItems.map((item) => (
+          <button
+            key={item.id}
+            onClick={() => setTab(item.id)}
+            className={`flex flex-col items-center shrink-0 gap-1 px-2.5 py-1 text-[11px] ${
+              effectiveTab === item.id ? 'text-indigo-400 font-semibold' : 'text-slate-400'
+            }`}
+          >
+            {item.icon}
+            <span>{item.label}</span>
+          </button>
+        ))}
+      </nav>
+
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-16 md:bottom-6 right-4 z-50 rounded-xl border border-blue-500/40 bg-[var(--ws-panel)] px-4 py-2.5 text-xs font-semibold text-white shadow-2xl"
+        >
+          {toast}
+        </div>
+      )}
+
+      {profileOpen && currentUser && (
+        <ProfileModal
+          user={currentUser}
+          permissions={currentPermissions}
+          onClose={() => setProfileOpen(false)}
+          onUpdated={(u) => {
+            setCurrentUser(u);
+            const normLoc = normalizeLocaleCode(u.locale);
+            if (normLoc) {
+              setLocale(normLoc);
+            }
+          }}
+          onNotify={notify}
+        />
+      )}
+    </div>
+  );
+};
+
+export const App: React.FC = () => (
+  <ThemeProvider>
+    <I18nProvider>
+      <AppInner />
+    </I18nProvider>
+  </ThemeProvider>
+);
+
+export default App;

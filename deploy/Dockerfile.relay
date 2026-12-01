@@ -1,0 +1,18 @@
+# Stage 1: Build static Go relay binary
+FROM golang:1.26-alpine AS go-builder
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY pkg/ ./pkg/
+COPY relay/ ./relay/
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/whysignage-relay ./relay/cmd/whysignage-relay
+
+# Stage 2: Minimal non-root runtime
+FROM alpine:3.21
+RUN addgroup -S whysignage && adduser -S -G whysignage whysignage
+COPY --from=go-builder /out/whysignage-relay /usr/local/bin/whysignage-relay
+USER whysignage
+EXPOSE 8443
+ENV RELAY_PORT=8443
+ENV RELAY_BANDWIDTH_CAP_MBPS=0
+ENTRYPOINT ["/usr/local/bin/whysignage-relay"]

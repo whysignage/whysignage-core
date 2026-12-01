@@ -1,0 +1,975 @@
+export interface Workspace {
+  id: string;
+  name: string;
+  server_id: string;
+  ui_mode: 'easy' | 'pro';
+  default_locale: string;
+  server_pub_ed25519: string;
+  server_pub_x25519: string;
+  pairing_window_until?: string;
+  max_pending_devices: number;
+  kiosk_password_set?: boolean;
+  map_tile_url?: string;
+  retention_days?: number;
+  agents_frozen?: boolean;
+  created_at: string;
+}
+
+export interface User {
+  id: string;
+  workspace_id: string;
+  email: string;
+  name: string;
+  role: string;
+  role_id?: string;
+  locale: string;
+  ui_mode?: '' | 'easy' | 'pro';
+}
+
+export interface Role {
+  id: string;
+  workspace_id: string;
+  name: string;
+  slug: string;
+  is_system: boolean;
+  permissions: string[];
+  allowed_group_ids?: string[];
+  created_at: string;
+}
+
+export interface DeviceGroup {
+  id: string;
+  workspace_id: string;
+  name: string;
+  description: string;
+  kiosk_password_set?: boolean;
+  approval_policy?: 'none' | 'single' | 'quorum' | 'unanimous';
+  required_approvals?: number;
+  created_at: string;
+}
+
+export interface Device {
+  id: string;
+  workspace_id: string;
+  name: string;
+  hostname: string;
+  os_type: string;
+  resolution: string;
+  app_version: string;
+  pairing_status: 'pending' | 'approved' | 'revoked';
+  pub_ed25519: string;
+  sas?: string;
+  group_id?: string;
+  template_id?: string;
+  status: string;
+  last_heartbeat?: string;
+  telemetry_json: string;
+  lat?: number;
+  lng?: number;
+  location_label?: string;
+  ota_channel?: string;
+  last_screenshot_at?: string;
+  created_at: string;
+  assignment_locked?: boolean;
+  tags?: string[];
+}
+
+export type TransitionType =
+  | 'none'
+  | 'fade'
+  | 'fade_black'
+  | 'slide'
+  | 'cover'
+  | 'wipe'
+  | 'zoom'
+  | 'flip'
+  | 'cube'
+  | 'iris'
+  | 'blur';
+
+export type TransitionDirection = 'left' | 'right' | 'up' | 'down';
+
+export interface ChromaKeySpec {
+  enabled: boolean;
+  color: string;
+  tolerance: number;
+  softness: number;
+}
+
+export interface MediaVariant {
+  profile: string;
+  mime_type: string;
+  sha256_hash: string;
+  size_bytes: number;
+  width?: number;
+  height?: number;
+  codec?: string;
+}
+
+export interface MediaAsset {
+  id: string;
+  workspace_id: string;
+  filename: string;
+  mime_type: string;
+  size_bytes: number;
+  duration_ms: number;
+  sha256_hash: string;
+  tags?: string[];
+  has_audio?: boolean;
+  chroma_key?: ChromaKeySpec;
+  valid_from?: string;
+  expires_at?: string;
+  auto_archive?: boolean;
+  archived_at?: string;
+  expiry_notified_at?: string;
+  source_asset_id?: string;
+  approval_status?: string;
+  variants?: MediaVariant[];
+  created_at: string;
+}
+
+export interface ZoneSpec {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  z_index: number;
+  rotation?: number;
+  audio_enabled: boolean;
+  volume: number;
+  interactive: boolean;
+  playlist_id: string;
+  background?: string;
+  fit?: 'cover' | 'contain' | 'fill';
+  opacity?: number;
+  border_color?: string;
+  border_width?: number;
+  border_radius?: number;
+  allowed_actions?: string[];
+  owner_role_id?: string;
+  approval_policy?: 'none' | 'single' | 'quorum' | 'unanimous';
+  approval_quorum?: number;
+  approver_role_ids?: string[];
+  inactivity_timeout_sec?: number;
+  return_template_id?: string;
+  fixed_item?: PlaylistItemSpec;
+}
+
+export type ScheduleTimeMode = 'utc' | 'local';
+
+export interface ZoneOverride {
+  id: string;
+  workspace_id: string;
+  name: string;
+  zone_id: string;
+  template_id?: string;
+  target_device_ids: string[];
+  media_id?: string;
+  media_type: string;
+  url?: string;
+  start_time_utc: string;
+  end_time_utc: string;
+  recurrence_rule: string;
+  daily_start_hhmm: string;
+  daily_end_hhmm: string;
+  time_mode?: ScheduleTimeMode;
+  priority: number;
+  target_tag_expr?: string;
+  enabled: boolean;
+  created_at: string;
+}
+
+export interface ApprovalReview {
+  id: string;
+  request_id: string;
+  reviewer_id: string;
+  decision: 'approved' | 'rejected';
+  comment: string;
+  created_at: string;
+}
+
+export interface ApprovalRequest {
+  id: string;
+  resource_type: string;
+  resource_id: string;
+  zone_id: string;
+  submitted_by: string;
+  status: string;
+  policy: string;
+  required_approvals: number;
+  payload_json: string;
+  reviews: ApprovalReview[];
+  created_at: string;
+}
+
+export interface FleetMapFeature {
+  type: 'Feature';
+  geometry: { type: 'Point'; coordinates: [number, number] };
+  properties: {
+    device_id: string;
+    name: string;
+    os_type: string;
+    status: string;
+    health_color: 'green' | 'yellow' | 'red';
+    warnings: string[];
+    location_label: string;
+    has_gps: boolean;
+    ota_channel: string;
+    template_id: string;
+    last_heartbeat: string;
+    last_screenshot_at: string;
+    telemetry: {
+      cpu_percent?: number;
+      memory_free_mb?: number;
+      disk_free_mb?: number;
+      ntp_offset_ms?: number;
+      soc_temp_c?: number;
+      net_latency_ms?: number;
+      timezone_name?: string;
+      utc_offset_min?: number;
+      app_version?: string;
+      cached_assets?: number;
+      total_assets?: number;
+      cache_status?: string;
+      decode_errors?: number;
+      last_decode_error?: string;
+      uptime_sec?: number;
+    };
+  };
+}
+
+export interface CatalogPlugin {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  author: string;
+  license: string;
+  categories: string[];
+  verified_official: boolean;
+  changelog: string;
+  download_url?: string;
+  zip_sha256?: string;
+  manifest: Record<string, unknown>;
+}
+
+export interface InstalledPlugin {
+  id: string;
+  name: string;
+  version: string;
+  author: string;
+  license: string;
+  verified_official: boolean;
+  enabled: boolean;
+  manifest_json?: string;
+  config_json: string;
+  wasm_sha256?: string;
+  installed_at: string;
+}
+
+export interface ProofOfPlayRecord {
+  id: string;
+  device_id: string;
+  zone_id: string;
+  media_id: string;
+  filename: string;
+  started_at_utc: string;
+  ended_at_utc: string;
+  played_ms: number;
+}
+
+export interface InteractionAnalytics {
+  total_events: number;
+  avg_session_ms: number;
+  by_zone: Record<string, number>;
+  by_deeplink: Record<string, number>;
+  by_event_type?: Record<string, number>;
+  top_wayfinder_routes?: Record<string, number>;
+  heatmap_grid?: {
+    cols: number;
+    rows: number;
+    max: number;
+    spatial_points: number;
+    cells: number[][];
+  };
+}
+
+export interface WorkspaceSMTPConfig {
+  workspace_id: string;
+  host: string;
+  port: string;
+  username: string;
+  password_set: boolean;
+  from_addr: string;
+  to_addrs: string;
+  enabled: boolean;
+  updated_at?: string;
+}
+
+export interface OTARelease {
+  id: string;
+  channel: string;
+  version: string;
+  os_type: string;
+  arch: string;
+  binary_sha256: string;
+  size_bytes: number;
+  release_notes: string;
+  signature_b64: string;
+  created_at: string;
+}
+
+export interface NotificationWebhook {
+  id: string;
+  name: string;
+  url: string;
+  events: string[];
+  enabled: boolean;
+}
+
+export interface Template {
+  id: string;
+  workspace_id: string;
+  name: string;
+  width: number;
+  height: number;
+  zones: ZoneSpec[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ItemScheduleRule {
+  start_date?: string;
+  end_date?: string;
+  days_of_week?: number[];
+  start_hhmm?: string;
+  end_hhmm?: string;
+  time_mode?: ScheduleTimeMode;
+}
+
+export type WidgetLayout = 'table' | 'menu' | 'cards' | 'ticker';
+
+export interface ClockConfigSpec {
+  mode?: 'analog' | 'digital' | 'hybrid';
+  style?: 'minimal' | 'classic' | 'modern' | 'neon';
+  format_24h?: boolean;
+  show_seconds?: boolean;
+  show_date?: boolean;
+  date_format?: 'short' | 'long' | 'weekday_date';
+  timezone?: string;
+  bg_color?: string;
+  text_color?: string;
+  accent_color?: string;
+  title?: string;
+}
+
+export interface PlaylistItemSpec {
+  id: string;
+  media_id?: string;
+  type: 'video' | 'image' | 'pdf' | 'web' | 'audio' | 'stream' | 'databound' | 'wayfinder' | 'clock';
+  duration_ms: number;
+  infinite?: boolean;
+  order: number;
+  transition?: TransitionType;
+  transition_direction?: TransitionDirection;
+  transition_override?: boolean;
+  audio_enabled?: boolean;
+  interactive_override?: boolean;
+  url?: string;
+  data_source_id?: string;
+  widget_layout?: WidgetLayout;
+  widget_title?: string;
+  wayfinder_building_id?: string;
+  schedule_rule?: ItemScheduleRule;
+  clock_config?: ClockConfigSpec;
+}
+
+export interface Playlist {
+  id: string;
+  workspace_id: string;
+  name: string;
+  sync_enabled: boolean;
+  epoch_anchor_ms: number;
+  default_transition?: TransitionType;
+  default_transition_direction?: TransitionDirection;
+  items: PlaylistItemSpec[];
+  smart_rule?: string;
+  smart_sort?: 'newest' | 'oldest' | 'name' | '';
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BezelConfig {
+  top_mm?: number;
+  right_mm?: number;
+  bottom_mm?: number;
+  left_mm?: number;
+  total_canvas_width_px?: number;
+  total_canvas_height_px?: number;
+}
+
+export interface DisplayOutput {
+  id: string;
+  workspace_id: string;
+  device_id: string;
+  output_port: string;
+  name: string;
+  template_id: string;
+  playlist_id?: string;
+  resolution: string;
+  orientation: 'landscape' | 'portrait' | 'landscape_inverted' | 'portrait_inverted';
+  x_offset: number;
+  y_offset: number;
+  mode?: 'independent' | 'extended_videowall';
+  bezel_config?: BezelConfig;
+  enabled: boolean;
+  connected?: boolean;
+  detected_resolution?: string;
+  refresh_hz?: number;
+  last_seen_at?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TagPreviewResponse {
+  valid: boolean;
+  entity: 'devices' | 'media';
+  matched_count: number;
+  matched_ids: string[];
+  error?: string;
+}
+
+export interface EnrollmentTokenInfo {
+  id: string;
+  target_group_id?: string;
+  max_uses: number;
+  used_count: number;
+  expires_at: string;
+  require_manual_approval: boolean;
+  created_at: string;
+}
+
+export interface AuditLog {
+  id: string;
+  actor_id: string;
+  action: string;
+  target_type: string;
+  target_id: string;
+  severity: 'info' | 'warning' | 'critical';
+  details_json: string;
+  created_at: string;
+}
+
+export interface WayfinderFloor {
+  id: string;
+  level: number;
+  label: string;
+  svg_asset_sha256?: string;
+  svg_data?: string;
+  width_m: number;
+  height_m: number;
+}
+
+export interface WayfinderNode {
+  id: string;
+  floor_id: string;
+  x: number;
+  y: number;
+  kind: 'corridor' | 'kiosk' | 'poi' | 'stairs' | 'elevator' | 'ramp' | 'entrance';
+  accessible: boolean;
+  label?: string;
+}
+
+export interface WayfinderEdge {
+  id: string;
+  from_node_id: string;
+  to_node_id: string;
+  distance_m: number;
+  accessible: boolean;
+  bidirectional: boolean;
+  kind?: string;
+}
+
+export interface WayfinderPOI {
+  id: string;
+  node_id: string;
+  floor_id: string;
+  name: string;
+  category: string;
+  description?: string;
+  i18n_names?: Record<string, string>;
+}
+
+export interface GeocodeResult {
+  lat: number;
+  lng: number;
+  display_name: string;
+}
+
+export interface WayfinderBuildingGraph {
+  id: string;
+  name: string;
+  default_locale?: string;
+  floors: WayfinderFloor[];
+  nodes: WayfinderNode[];
+  edges: WayfinderEdge[];
+  pois: WayfinderPOI[];
+}
+
+export interface WayfinderBuildingRecord {
+  id: string;
+  workspace_id: string;
+  name: string;
+  default_locale: string;
+  graph: WayfinderBuildingGraph;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WayfinderRouteStep {
+  from_node_id: string;
+  to_node_id: string;
+  floor_id: string;
+  to_floor_id: string;
+  kind: string;
+  distance_m: number;
+  instruction: string;
+}
+
+export interface WayfinderRouteResult {
+  building_id: string;
+  from_node_id: string;
+  to_node_id: string;
+  accessible_only: boolean;
+  locale: string;
+  node_ids: string[];
+  steps: WayfinderRouteStep[];
+  floors_traversed: string[];
+  total_distance_m: number;
+  estimated_walk_sec: number;
+}
+
+export interface TriggerRule {
+  id: string;
+  name: string;
+  source_type: string;
+  hmac_secret: string;
+  zone_id: string;
+  target_device_ids?: string[];
+  media_id?: string;
+  media_type: string;
+  url: string;
+  condition_expr?: string;
+  duration_sec: number;
+  priority: number;
+  target_tag_expr?: string;
+  enabled: boolean;
+  created_at: string;
+}
+
+export interface CAPAlertRecord {
+  id: string;
+  identifier: string;
+  status: string;
+  msg_type: string;
+  severity: string;
+  urgency: string;
+  headline: string;
+  description: string;
+  instruction: string;
+  active: boolean;
+  created_at: string;
+}
+
+export interface IntegrationRecord {
+  id: string;
+  kind: 'wordpress' | 'nextcloud' | 'caldav' | 'grafana' | 'home_assistant' | 'n8n';
+  name: string;
+  base_url: string;
+  config: Record<string, unknown>;
+  enabled: boolean;
+  last_sync_at: string;
+  last_status: string;
+  last_error: string;
+}
+
+export interface BandwidthPolicy {
+  window_start_hhmm: string;
+  window_end_hhmm: string;
+  time_mode?: ScheduleTimeMode;
+  max_bytes_per_sec: number;
+  bypass_for_emergency: boolean;
+  pause_outside_window: boolean;
+}
+
+export interface Capabilities {
+  edition: string;
+  features: string[];
+}
+
+export interface TenantBranding {
+  workspace_id: string;
+  domain: string;
+  brand_name: string;
+  subtitle: string;
+  logo_url: string;
+  primary_color: string;
+  hide_powered_by: boolean;
+  updated_at?: string;
+}
+
+export interface EdgeAIEvent {
+  id: string;
+  device_id: string;
+  zone_id: string;
+  sensor_kind: string;
+  occupancy_count: number;
+  dwell_ms_avg: number;
+  intent?: string;
+  occurred_at_utc: string;
+}
+
+export interface EdgeAISummary {
+  total_events: number;
+  avg_occupancy: number;
+  avg_dwell_ms: number;
+  total_voice_intents: number;
+  recent_events: EdgeAIEvent[];
+}
+
+export interface DataBoundSourceRecord {
+  id: string;
+  name: string;
+  kind: 'json_rest' | 'csv' | 'rss' | 'manual' | 'google_sheets';
+  url: string;
+  root_path: string;
+  headers?: Record<string, string>;
+  cached_rows_json: string;
+  last_sync_at: string;
+  last_error: string;
+}
+
+export interface WallTilePlacement {
+  id: string;
+  device_id?: string;
+  row: number;
+  col: number;
+  orientation?: 'landscape' | 'portrait' | 'square';
+  x_mm: number;
+  y_mm: number;
+  width_mm: number;
+  height_mm: number;
+  width_px?: number;
+  height_px?: number;
+  rotation?: number;
+}
+
+export interface WallLayout {
+  id: string;
+  name: string;
+  rows: number;
+  cols: number;
+  screen_width_px: number;
+  screen_height_px: number;
+  screen_width_mm: number;
+  screen_height_mm: number;
+  bezel_top_mm: number;
+  bezel_bottom_mm: number;
+  bezel_left_mm: number;
+  bezel_right_mm: number;
+  playlist_id?: string;
+  assignments?: Record<string, string>;
+  tiles?: WallTilePlacement[];
+}
+
+export interface TileViewport {
+  row: number;
+  col: number;
+  device_id?: string;
+  orientation?: 'landscape' | 'portrait' | 'square';
+  rotation?: number;
+  width_px?: number;
+  height_px?: number;
+  crop_x: number;
+  crop_y: number;
+  crop_w: number;
+  crop_h: number;
+  total_canvas_width_mm: number;
+  total_canvas_height_mm: number;
+  tile_width_mm?: number;
+  tile_height_mm?: number;
+  pixel_density_x?: number;
+  pixel_density_y?: number;
+}
+
+export type EmergencyArrowDirection =
+  | ''
+  | 'up'
+  | 'up_right'
+  | 'right'
+  | 'down_right'
+  | 'down'
+  | 'down_left'
+  | 'left'
+  | 'up_left';
+
+export interface DeviceConfig {
+  device_id: string;
+  rotation_degrees: 0 | 90 | 180 | 270;
+  master_volume: number;
+  bandwidth_kbps: number;
+  screenshot_interval_sec: number;
+  resolution?: string;
+  ntp_server?: string;
+  fullscreen?: boolean;
+  always_on_top?: boolean;
+  kiosk_mode?: boolean;
+  force_template_resolution?: boolean;
+  display_fit?: 'contain' | 'cover' | 'fill';
+  letterbox_color?: string;
+  kiosk_password_set?: boolean;
+  emergency_arrow_direction?: EmergencyArrowDirection;
+  edge_cache_url?: string;
+  edge_cache_token?: string;
+  updated_at?: string;
+}
+
+export interface PowerSchedule {
+  device_id?: string;
+  on_hhmm: string;
+  off_hhmm: string;
+  days?: number[];
+  time_mode?: ScheduleTimeMode;
+  default_input?: string;
+  enabled: boolean;
+}
+
+export interface LiveStreamSession {
+  stream_id: string;
+  device_id: string;
+  workspace_id: string;
+  started_by_user_id: string;
+  fps: number;
+  quality: 'low' | 'medium' | 'high';
+  started_at: string;
+  expires_at: string;
+  frames_relayed: number;
+}
+
+export interface LiveFrameEvent {
+  device_id: string;
+  stream_id: string;
+  seq?: number;
+  captured_at?: string;
+  mime_type?: string;
+  frame_b64: string;
+}
+
+export interface ScreenshotUpdateEvent {
+  device_id: string;
+  image_b64: string;
+  captured_at: string;
+}
+
+export interface CurrentUserSession {
+  user: User;
+  permissions: string[];
+}
+
+export interface TemplateSchedule {
+  id: string;
+  workspace_id?: string;
+  name: string;
+  template_id: string;
+  target_device_ids: string[];
+  start_date?: string;
+  end_date?: string;
+  days_of_week?: number[];
+  start_hhmm: string;
+  end_hhmm: string;
+  time_mode?: ScheduleTimeMode;
+  priority: number;
+  enabled: boolean;
+  created_at?: string;
+}
+
+export interface HTML5ZipUploadResponse {
+  asset: MediaAsset;
+  entrypoint_url: string;
+  device_entrypoint_url: string;
+  files_count: number;
+}
+
+export interface ScopedAPIKey {
+  id: string;
+  workspace_id: string;
+  name: string;
+  key_prefix: string;
+  allowed_device_ids: string[];
+  allowed_zone_ids: string[];
+  expires_at?: string;
+  last_used_at?: string;
+  revoked: boolean;
+  created_at: string;
+}
+
+export interface TranscodeJob {
+  id: string;
+  workspace_id: string;
+  media_id: string;
+  target_profile: '1080p_h264' | '4k_h265' | 'office_pdf' | string;
+  status: string;
+  progress_pct: number;
+  error_log?: string;
+  output_sha256?: string;
+  output_mime?: string;
+  output_size_bytes?: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DeviceLogEntry {
+  device_id?: string;
+  timestamp: string;
+  level: string;
+  source: string;
+  message: string;
+}
+
+export interface ShellExecResult {
+  request_id: string;
+  device_id?: string;
+  session_id?: string;
+  cwd?: string;
+  exit_code: number;
+  stdout: string;
+  stderr: string;
+  duration_ms: number;
+  truncated?: boolean;
+  error?: string;
+}
+
+export interface ApplianceInitResponse {
+  filename: string;
+  enrollment_token: string;
+  envelope: {
+    payload_json: string;
+    signature_b64: string;
+    server_pub_ed25519_b64: string;
+  };
+}
+
+export type AgentAutonomyMode = 'read_only' | 'approval_required' | 'autonomous_guarded';
+
+export interface AgentIdentity {
+  id: string;
+  workspace_id: string;
+  name: string;
+  description?: string;
+  token_prefix: string;
+  require_signature: boolean;
+  has_signing_secret: boolean;
+  scopes: string[];
+  autonomy_mode: AgentAutonomyMode | string;
+  allowed_group_ids: string[];
+  allowed_tag_expr?: string;
+  max_affected_devices: number;
+  rate_limit_rpm: number;
+  daily_mutation_quota: number;
+  expires_at?: string;
+  revoked_at?: string;
+  last_used_at?: string;
+  created_by?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentOperation {
+  type: string;
+  params: Record<string, unknown>;
+}
+
+export interface AgentOperationDiff {
+  index: number;
+  type: string;
+  resource_type: string;
+  resource_id?: string;
+  action: 'create' | 'update' | 'delete' | string;
+  summary: string;
+}
+
+export interface AgentSimulation {
+  valid: boolean;
+  plan_hash: string;
+  errors?: string[];
+  warnings?: string[];
+  conflicts?: string[];
+  affected_device_ids: string[];
+  affected_devices: number;
+  affected_group_ids: string[];
+  estimated_manifest_pushes: number;
+  blast_radius_ok: boolean;
+  blast_radius_reason?: string;
+  policy_requires_approval: boolean;
+  requires_publish_scope: boolean;
+  diffs: AgentOperationDiff[];
+  simulated_at: string;
+}
+
+export interface AgentChangeSet {
+  id: string;
+  workspace_id: string;
+  agent_id: string;
+  agent_name: string;
+  protocol: string;
+  idempotency_key?: string;
+  title: string;
+  rationale?: string;
+  operations: AgentOperation[];
+  plan_hash: string;
+  simulation_json?: string;
+  simulation?: AgentSimulation;
+  status: 'staged' | 'pending_approval' | 'committed' | 'rejected' | 'rolled_back' | 'failed' | string;
+  approval_request_id?: string;
+  affected_devices: number;
+  committed_at?: string;
+  rolled_back_at?: string;
+  error_message?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentActionLog {
+  id: string;
+  workspace_id: string;
+  agent_id?: string;
+  agent_name?: string;
+  session_id?: string;
+  protocol: string;
+  method: string;
+  changeset_id?: string;
+  decision: string;
+  reason?: string;
+  affected_devices: number;
+  duration_ms: number;
+  created_at: string;
+}
+
+export interface AgentsOverviewResponse {
+  agents: AgentIdentity[];
+  agents_frozen: boolean;
+  endpoints: {
+    mcp_url: string;
+    a2a_url: string;
+    agent_card_url: string;
+    oauth_metadata_url: string;
+  };
+}
+
+export interface CreateAgentResponse {
+  agent: AgentIdentity;
+  token: string;
+  signing_secret?: string;
+}

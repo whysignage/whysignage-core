@@ -1,0 +1,48 @@
+# Go binaries & build/test artifacts
+bin/
+dist/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.*
+
+# Local runtime data & databases
+data/
+.data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.log
+
+# Secrets, environment files & keys (keep examples)
+.env
+.env.*
+!.env.example
+!deploy/.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+*.crt
+.server_secret
+
+# Node / Web Dashboard
+web/node_modules/
+web/dist/
+.vite/
+server/webui/dist/*
+!server/webui/dist/.keep
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo

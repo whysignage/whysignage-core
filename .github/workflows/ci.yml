@@ -1,0 +1,123 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - working-directory: web
+        run: |
+          npm ci || npm install
+          npm run typecheck
+          npm test
+          npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: webui-dist
+          path: server/webui/dist
+          include-hidden-files: true
+
+  go:
+    needs: web
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: whysignage
+          POSTGRES_USER: whysignage
+          POSTGRES_PASSWORD: whysignage_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U whysignage"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: webui-dist
+          path: server/webui/dist
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+      - run: |
+          go test -race -v ./pkg/... ./server/... ./relay/... ./supervisor/... ./edgecache/...
+          DATABASE_URL="postgres://whysignage:whysignage_ci_password@127.0.0.1:5432/whysignage?sslmode=disable" go test -v ./server/internal/db/...
+          CGO_ENABLED=0 go build ./server/cmd/whysignage-server
+          CGO_ENABLED=0 go build ./server/cmd/whysignage-mcp
+          CGO_ENABLED=0 go build ./relay/cmd/whysignage-relay
+          CGO_ENABLED=0 go build ./supervisor/cmd/whysignage-helper
+          CGO_ENABLED=0 go build ./edgecache/cmd/whysignage-edge-cache
+
+  docker:
+    needs: go
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile.server
+          push: false
+          tags: ghcr.io/whysignage/server:ci
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile.relay
+          push: false
+          tags: ghcr.io/whysignage/relay:ci
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile.edge-cache
+          push: false
+          tags: ghcr.io/whysignage/edge-cache:ci
+
+  docker-compose-smoke:
+    needs: go
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Boot clean stack with docker compose
+        run: |
+          docker compose up -d --build
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/healthz >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+          HEALTH=$(curl -fsS http://127.0.0.1:8080/healthz)
+          echo "healthz=$HEALTH"
+          echo "$HEALTH" | grep -q '"status":"ok"'
+          curl -fsS http://127.0.0.1:8080/ | grep -qi '<html'
+          CAPS=$(curl -fsS http://127.0.0.1:8080/api/v1/capabilities)
+          echo "capabilities=$CAPS"
+          echo "$CAPS" | grep -q '"edition":"community"'
+          BRAND=$(curl -fsS http://127.0.0.1:8080/api/v1/branding)
+          echo "branding=$BRAND"
+          echo "$BRAND" | grep -q '"brand_name":"WhySignage"'
+          STATUS=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/v1/enterprise/tenants)
+          echo "removed_route_status=$STATUS"
+          [ "$STATUS" -eq 404 ]
+      - name: Dump compose logs on failure
+        if: failure()
+        run: docker compose logs --no-color || true
+      - name: Tear down compose stack
+        if: always()
+        run: docker compose down -v --remove-orphans || true

@@ -1,0 +1,795 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+
+	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
+	"github.com/whysignage/whysignage-core/pkg/netguard"
+	"github.com/whysignage/whysignage-core/pkg/plugin"
+	"github.com/whysignage/whysignage-core/pkg/protocol"
+	"github.com/whysignage/whysignage-core/server/internal/db"
+	"github.com/whysignage/whysignage-core/server/internal/rbac"
+)
+
+func (s *Server) registerV12Routes(mux *http.ServeMux) {
+	// Remote device configuration & live hardware telemetry
+	mux.HandleFunc("GET /api/v1/devices/{id}/config", s.requirePermission(rbac.PermDevicesRead, s.handleGetDeviceConfig))
+	mux.HandleFunc("PATCH /api/v1/devices/{id}/config", s.requirePermission(rbac.PermDevicesWrite, s.handleUpdateDeviceConfig))
+	mux.HandleFunc("POST /api/v1/device/telemetry", s.requireDevice(false, s.handleDeviceTelemetry))
+
+	// Plugin asset serving (sandboxed iframe dashboard + client HTML5 widget), signed registry & WASM sandbox execution
+	mux.HandleFunc("GET /api/v1/plugins/{id}/assets/{path...}", s.handleGetPluginAsset)
+	mux.HandleFunc("GET /api/v1/device/plugins/{id}/assets/{path...}", s.handleDevicePluginAsset)
+	mux.HandleFunc("POST /api/v1/plugins/registry/verify", s.requirePermission(rbac.PermPluginsManage, s.handleVerifyPluginRegistry))
+	mux.HandleFunc("POST /api/v1/plugins/registry/install", s.requirePermission(rbac.PermPluginsManage, s.handleInstallRegistryPlugin))
+	mux.HandleFunc("POST /api/v1/plugins/{id}/invoke", s.requirePermission(rbac.PermPluginsManage, s.handleInvokePluginWASM))
+	mux.HandleFunc("GET /api/v1/plugins/{id}/kv", s.requirePermission(rbac.PermPluginsManage, s.handleGetPluginKV))
+	mux.HandleFunc("PUT /api/v1/plugins/{id}/kv", s.requirePermission(rbac.PermPluginsManage, s.handleUpdatePluginKV))
+	mux.HandleFunc("DELETE /api/v1/plugins/{id}/kv/{key}", s.requirePermission(rbac.PermPluginsManage, s.handleDeletePluginKV))
+}
+
+func (s *Server) handleGetDeviceConfig(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	dev, err := s.repo.GetDevice(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "device not found")
+		return
+	}
+	if dev.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	if !canAccessDeviceGroup(s.resolveUserAllowedGroups(r.Context(), r, claims), dev.GroupID) {
+		writeError(w, http.StatusForbidden, "forbidden device group")
+		return
+	}
+	cfg, err := s.repo.GetDeviceConfig(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, cfg)
+}
+
+func isValidResolutionString(res string) bool {
+	parts := strings.Split(strings.ToLower(strings.TrimSpace(res)), "x")
+	if len(parts) != 2 {
+		return false
+	}
+	w, errW := strconv.Atoi(strings.TrimSpace(parts[0]))
+	h, errH := strconv.Atoi(strings.TrimSpace(parts[1]))
+	if errW != nil || errH != nil {
+		return false
+	}
+	return w >= 100 && w <= 15360 && h >= 100 && h <= 15360
+}
+
+func isValidLetterboxColor(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if strings.EqualFold(trimmed, "transparent") {
+		return "transparent", true
+	}
+	if !strings.HasPrefix(trimmed, "#") {
+		return "", false
+	}
+	hex := trimmed[1:]
+	if len(hex) != 3 && len(hex) != 6 && len(hex) != 8 {
+		return "", false
+	}
+	for i := 0; i < len(hex); i++ {
+		c := hex[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return "", false
+		}
+	}
+	return "#" + strings.ToLower(hex), true
+}
+
+func (s *Server) handleUpdateDeviceConfig(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	dev, err := s.repo.GetDevice(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "device not found")
+		return
+	}
+	if dev.WorkspaceID != claims.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	if !canAccessDeviceGroup(s.resolveUserAllowedGroups(r.Context(), r, claims), dev.GroupID) {
+		writeError(w, http.StatusForbidden, "forbidden device group")
+		return
+	}
+	var req struct {
+		RotationDegrees         *int    `json:"rotation_degrees"`
+		MasterVolume            *int    `json:"master_volume"`
+		BandwidthKbps           *int    `json:"bandwidth_kbps"`
+		ScreenshotIntervalSec   *int    `json:"screenshot_interval_sec"`
+		Resolution              *string `json:"resolution"`
+		NTPServer               *string `json:"ntp_server"`
+		Fullscreen              *bool   `json:"fullscreen"`
+		AlwaysOnTop             *bool   `json:"always_on_top"`
+		KioskMode               *bool   `json:"kiosk_mode"`
+		ForceTemplateResolution *bool   `json:"force_template_resolution"`
+		DisplayFit              *string `json:"display_fit"`
+		LetterboxColor          *string `json:"letterbox_color"`
+		KioskUnlockPassword     *string `json:"kiosk_unlock_password"`
+		EmergencyArrowDirection *string `json:"emergency_arrow_direction"`
+		EdgeCacheURL            *string `json:"edge_cache_url"`
+		EdgeCacheToken          *string `json:"edge_cache_token"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	rotationDegrees := 0
+	masterVolume := 100
+	bandwidthKbps := 0
+	intervalSec := 300
+	resolution := ""
+	ntpServer := "pool.ntp.org"
+	fullscreen := false
+	alwaysOnTop := false
+	kioskMode := false
+	forceTplRes := false
+	displayFit := "contain"
+	letterboxColor := "#000000"
+	kioskPasswordHash := ""
+	emergencyArrowDir := ""
+	edgeCacheURL := ""
+	edgeCacheToken := ""
+	if existing, err := s.repo.GetDeviceConfig(r.Context(), id); err == nil {
+		rotationDegrees = existing.RotationDegrees
+		masterVolume = existing.MasterVolume
+		bandwidthKbps = existing.BandwidthKbps
+		intervalSec = existing.ScreenshotIntervalSec
+		resolution = existing.Resolution
+		if existing.NTPServer != "" {
+			ntpServer = existing.NTPServer
+		}
+		fullscreen = existing.Fullscreen
+		alwaysOnTop = existing.AlwaysOnTop
+		kioskMode = existing.KioskMode
+		forceTplRes = existing.ForceTemplateResolution
+		if existing.DisplayFit != "" {
+			displayFit = existing.DisplayFit
+		}
+		if existing.LetterboxColor != "" {
+			letterboxColor = existing.LetterboxColor
+		}
+		kioskPasswordHash = existing.KioskUnlockPasswordHash
+		emergencyArrowDir = existing.EmergencyArrowDirection
+		edgeCacheURL = existing.EdgeCacheURL
+		edgeCacheToken = existing.EdgeCacheToken
+	}
+	if req.RotationDegrees != nil {
+		switch *req.RotationDegrees {
+		case 0, 90, 180, 270:
+			rotationDegrees = *req.RotationDegrees
+		default:
+			writeError(w, http.StatusBadRequest, "rotation_degrees must be 0, 90, 180, or 270")
+			return
+		}
+	}
+	if req.MasterVolume != nil {
+		if *req.MasterVolume < 0 || *req.MasterVolume > 100 {
+			writeError(w, http.StatusBadRequest, "master_volume must be between 0 and 100")
+			return
+		}
+		masterVolume = *req.MasterVolume
+	}
+	if req.BandwidthKbps != nil {
+		if *req.BandwidthKbps < 0 {
+			writeError(w, http.StatusBadRequest, "bandwidth_kbps must be >= 0")
+			return
+		}
+		bandwidthKbps = *req.BandwidthKbps
+	}
+	if req.ScreenshotIntervalSec != nil {
+		iv := *req.ScreenshotIntervalSec
+		if iv != 0 && (iv < 30 || iv > 86400) {
+			writeError(w, http.StatusBadRequest, "screenshot_interval_sec must be 0 or between 30 and 86400")
+			return
+		}
+		intervalSec = iv
+	}
+	if req.Resolution != nil {
+		resolution = strings.TrimSpace(*req.Resolution)
+	}
+	if req.NTPServer != nil && strings.TrimSpace(*req.NTPServer) != "" {
+		ntpServer = strings.TrimSpace(*req.NTPServer)
+	}
+	if req.Fullscreen != nil {
+		fullscreen = *req.Fullscreen
+	}
+	if req.AlwaysOnTop != nil {
+		alwaysOnTop = *req.AlwaysOnTop
+	}
+	if req.KioskMode != nil {
+		kioskMode = *req.KioskMode
+	}
+	if kioskMode {
+		fullscreen = true
+		alwaysOnTop = true
+	}
+	if req.ForceTemplateResolution != nil {
+		forceTplRes = *req.ForceTemplateResolution
+	}
+	if req.DisplayFit != nil {
+		fit := strings.ToLower(strings.TrimSpace(*req.DisplayFit))
+		switch fit {
+		case "contain", "cover", "fill":
+			displayFit = fit
+		default:
+			writeError(w, http.StatusBadRequest, "display_fit must be contain, cover, or fill")
+			return
+		}
+	}
+	if req.LetterboxColor != nil {
+		normColor, ok := isValidLetterboxColor(*req.LetterboxColor)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "letterbox_color must be 'transparent' or a hex color (#RRGGBB)")
+			return
+		}
+		letterboxColor = normColor
+	}
+	if req.KioskUnlockPassword != nil {
+		rawPw := *req.KioskUnlockPassword
+		if strings.TrimSpace(rawPw) == "" {
+			kioskPasswordHash = ""
+		} else if len(rawPw) < 4 {
+			writeError(w, http.StatusBadRequest, "kiosk_unlock_password must be at least 4 characters")
+			return
+		} else {
+			hashed, hashErr := wscrypto.HashKioskPassword(rawPw)
+			if hashErr != nil {
+				writeError(w, http.StatusInternalServerError, hashErr.Error())
+				return
+			}
+			kioskPasswordHash = hashed
+		}
+	}
+	if req.EmergencyArrowDirection != nil {
+		dir := strings.ToLower(strings.TrimSpace(*req.EmergencyArrowDirection))
+		switch dir {
+		case "", "up", "up_right", "right", "down_right", "down", "down_left", "left", "up_left":
+			emergencyArrowDir = dir
+		default:
+			writeError(w, http.StatusBadRequest, "emergency_arrow_direction must be empty or one of up, up_right, right, down_right, down, down_left, left, up_left")
+			return
+		}
+	}
+	if req.EdgeCacheURL != nil {
+		trimmedCache := strings.TrimRight(strings.TrimSpace(*req.EdgeCacheURL), "/")
+		if trimmedCache != "" && !strings.HasPrefix(trimmedCache, "http://") && !strings.HasPrefix(trimmedCache, "https://") {
+			writeError(w, http.StatusBadRequest, "edge_cache_url must start with http:// or https://")
+			return
+		}
+		edgeCacheURL = trimmedCache
+	}
+	if req.EdgeCacheToken != nil {
+		edgeCacheToken = strings.TrimSpace(*req.EdgeCacheToken)
+	}
+	cfg := &db.DeviceConfig{
+		DeviceID:                id,
+		RotationDegrees:         rotationDegrees,
+		MasterVolume:            masterVolume,
+		BandwidthKbps:           bandwidthKbps,
+		ScreenshotIntervalSec:   intervalSec,
+		Resolution:              resolution,
+		NTPServer:               ntpServer,
+		Fullscreen:              fullscreen,
+		AlwaysOnTop:             alwaysOnTop,
+		KioskMode:               kioskMode,
+		ForceTemplateResolution: forceTplRes,
+		DisplayFit:              displayFit,
+		LetterboxColor:          letterboxColor,
+		KioskUnlockPasswordHash: kioskPasswordHash,
+		EmergencyArrowDirection: emergencyArrowDir,
+		EdgeCacheURL:            edgeCacheURL,
+		EdgeCacheToken:          edgeCacheToken,
+	}
+	if err := s.repo.UpsertDeviceConfig(r.Context(), cfg); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.hub.SendToDevice(id, "manifest_update", map[string]any{"reason": "device_config_updated"})
+	writeJSON(w, http.StatusOK, cfg)
+}
+
+func (s *Server) handleDeviceTelemetry(w http.ResponseWriter, r *http.Request) {
+	dev := r.Context().Value(ctxDevice).(*db.Device)
+	rawBody, _ := r.Context().Value(ctxRawBody).([]byte)
+	var tel protocol.TelemetryPayload
+	if err := json.Unmarshal(rawBody, &tel); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid telemetry json")
+		return
+	}
+	status := "online"
+	if dev.Status == "tamper_alert" {
+		status = "tamper_alert"
+	}
+	if err := s.repo.UpdateDeviceStatus(r.Context(), dev.ID, status, string(rawBody)); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	cleanRes := strings.TrimSpace(tel.ScreenResolution)
+	if cleanRes != "" && cleanRes != dev.Resolution && isValidResolutionString(cleanRes) {
+		_ = s.repo.UpdateDeviceResolution(r.Context(), dev.ID, cleanRes)
+	}
+	if cleanVer := strings.TrimSpace(tel.AppVersion); cleanVer != "" && cleanVer != dev.AppVersion {
+		_ = s.repo.UpdateDeviceAppVersion(r.Context(), dev.ID, cleanVer)
+	}
+	if len(tel.Outputs) > 0 {
+		_ = s.repo.UpdateDisplayOutputTelemetry(r.Context(), dev.ID, tel.Outputs)
+	}
+	s.hub.BroadcastWorkspace(dev.WorkspaceID, "device_telemetry", map[string]any{
+		"device_id": dev.ID,
+		"telemetry": tel,
+	})
+	writeJSON(w, http.StatusAccepted, map[string]string{"status": "recorded"})
+}
+
+func (s *Server) servePluginAsset(w http.ResponseWriter, r *http.Request, workspaceID, pluginID, relPath string, sandboxFrame bool) {
+	cleanPath := strings.TrimPrefix(path.Clean("/"+relPath), "/")
+	if cleanPath == "" || strings.HasPrefix(cleanPath, "..") {
+		writeError(w, http.StatusBadRequest, "invalid plugin asset path")
+		return
+	}
+	asset, err := s.repo.GetPluginAsset(r.Context(), workspaceID, pluginID, cleanPath)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "plugin asset not found")
+		return
+	}
+	rc, _, err := s.cas.Open(r.Context(), asset.SHA256)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "plugin asset blob missing")
+		return
+	}
+	defer rc.Close()
+
+	if sandboxFrame {
+		w.Header().Set("Content-Security-Policy", "sandbox allow-scripts; default-src 'self' 'unsafe-inline'")
+	}
+	if asset.MimeType != "" {
+		w.Header().Set("Content-Type", asset.MimeType)
+	}
+	w.Header().Set("Cache-Control", "private, max-age=300")
+	http.ServeContent(w, r, path.Base(cleanPath), time.Time{}, rc)
+}
+
+func (s *Server) handleGetPluginAsset(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	wsID, ok := s.authenticateUserSubresource(w, r, "plugin", id, "/api/v1/plugins/"+id+"/assets/")
+	if !ok {
+		return
+	}
+	s.servePluginAsset(w, r, wsID, id, r.PathValue("path"), true)
+}
+
+func (s *Server) handleDevicePluginAsset(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	wsID, ok := s.authenticateDeviceSubresource(w, r, "devplugin", id, "/api/v1/device/plugins/"+id+"/assets/")
+	if !ok {
+		return
+	}
+	s.servePluginAsset(w, r, wsID, id, r.PathValue("path"), false)
+}
+
+func (s *Server) handleVerifyPluginRegistry(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Envelope            plugin.SignedRegistryEnvelope `json:"envelope"`
+		TrustedPublicKeyB64 string                        `json:"trusted_public_key_b64"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	pubB64 := strings.TrimSpace(req.TrustedPublicKeyB64)
+	if pubB64 == "" {
+		pubB64 = strings.TrimSpace(os.Getenv("WHYSIGNAGE_OFFICIAL_PLUGIN_PUBKEY_B64"))
+	}
+	if pubB64 == "" {
+		writeError(w, http.StatusBadRequest, "trusted_public_key_b64 or WHYSIGNAGE_OFFICIAL_PLUGIN_PUBKEY_B64 is required")
+		return
+	}
+	pub, err := wscrypto.DecodeBase64(pubB64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid publisher public key")
+		return
+	}
+	doc, err := plugin.VerifySignedRegistry(req.Envelope, pub)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, doc)
+}
+
+func (s *Server) handleInvokePluginWASM(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	pluginID := r.PathValue("id")
+	installed, err := s.repo.ListInstalledPlugins(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var target *db.InstalledPlugin
+	for i := range installed {
+		if installed[i].ID == pluginID {
+			target = &installed[i]
+			break
+		}
+	}
+	if target == nil {
+		writeError(w, http.StatusNotFound, "plugin not installed")
+		return
+	}
+	if !target.Enabled {
+		writeError(w, http.StatusConflict, "plugin is disabled")
+		return
+	}
+	if strings.TrimSpace(target.WASMSHA256) == "" {
+		writeError(w, http.StatusBadRequest, "plugin does not declare an uploaded backend_wasm binary")
+		return
+	}
+
+	rc, _, err := s.cas.Open(r.Context(), target.WASMSHA256)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "plugin wasm blob not found in CAS")
+		return
+	}
+	defer rc.Close()
+
+	wasmBytes, err := io.ReadAll(io.LimitReader(rc, 16<<20))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	memLimitMB := 16
+	if target.ManifestJSON != "" {
+		var man plugin.Manifest
+		if json.Unmarshal([]byte(target.ManifestJSON), &man) == nil && man.Layers.BackendWASM != nil && man.Layers.BackendWASM.MemoryLimitMB > 0 {
+			memLimitMB = man.Layers.BackendWASM.MemoryLimitMB
+		}
+	}
+	if memLimitMB > 128 {
+		memLimitMB = 128
+	}
+
+	var req struct {
+		KV           map[string]string `json:"kv"`
+		EventName    string            `json:"event_name"`
+		EventPayload map[string]any    `json:"event_payload"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(io.LimitReader(r.Body, 256<<10)).Decode(&req)
+	}
+
+	exitCode, logs, events, finalKV, err := s.runPluginWASM(
+		r.Context(),
+		claims.WorkspaceID,
+		claims.UserID,
+		target,
+		wasmBytes,
+		memLimitMB,
+		req.KV,
+		req.EventName,
+		req.EventPayload,
+	)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, "wasm execution failed: "+err.Error())
+		return
+	}
+
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: claims.WorkspaceID,
+		ActorID:     claims.UserID,
+		Action:      "PLUGIN_WASM_INVOKED",
+		TargetType:  "plugin",
+		TargetID:    target.ID,
+	})
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"plugin_id": target.ID,
+		"exit_code": exitCode,
+		"logs":      logs,
+		"events":    events,
+		"kv":        finalKV,
+	})
+}
+
+func (s *Server) runPluginWASM(
+	ctx context.Context,
+	workspaceID string,
+	actorID string,
+	target *db.InstalledPlugin,
+	wasmBytes []byte,
+	memLimitMB int,
+	extraKV map[string]string,
+	eventName string,
+	eventPayload map[string]any,
+) (int32, []plugin.HostLog, []plugin.HostEvent, map[string]string, error) {
+	persistedKV, _ := s.repo.ListPluginKV(ctx, workspaceID, target.ID)
+	cfgSeed := make(map[string]string)
+	if strings.TrimSpace(target.ConfigJSON) != "" {
+		var cfgMap map[string]any
+		if json.Unmarshal([]byte(target.ConfigJSON), &cfgMap) == nil {
+			for k, v := range cfgMap {
+				switch val := v.(type) {
+				case string:
+					cfgSeed[k] = val
+				case float64, bool:
+					cfgSeed[k] = stringifyScalar(val)
+				}
+			}
+		}
+	}
+	kvSeed := make(map[string]string)
+	for k, v := range persistedKV {
+		kvSeed[k] = v
+	}
+	// Overlay live config_json values on top of persisted KV so config updates are never shadowed.
+	for k, v := range cfgSeed {
+		kvSeed[k] = v
+	}
+	for k, v := range extraKV {
+		kvSeed[k] = v
+	}
+
+	rt := plugin.NewRuntime()
+	rt.SeedKV(target.ID, kvSeed)
+	rt.SetMediaIngestHandler(func(inCtx context.Context, _ string, rawURL, title string) error {
+		if s.cas == nil {
+			return fmt.Errorf("cas store unavailable")
+		}
+		allowPriv := netguard.AllowPrivateURLs()
+		if err := netguard.ValidateURL(rawURL, allowPriv); err != nil {
+			return err
+		}
+		httpCli := netguard.NewHTTPClient(15*time.Second, allowPriv)
+		req, err := http.NewRequestWithContext(inCtx, http.MethodGet, rawURL, nil)
+		if err != nil {
+			return err
+		}
+		resp, err := httpCli.Do(req)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return fmt.Errorf("media ingest HTTP %d", resp.StatusCode)
+		}
+		const maxBytes = 64 << 20
+		meta, err := s.cas.Put(inCtx, io.LimitReader(resp.Body, maxBytes))
+		if err != nil {
+			return err
+		}
+		mimeType := strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0])
+		if mimeType == "" {
+			mimeType = "application/octet-stream"
+		}
+		name := strings.TrimSpace(title)
+		if name == "" {
+			name = path.Base(rawURL)
+		}
+		asset := &db.MediaAsset{
+			WorkspaceID: workspaceID,
+			Filename:    name,
+			MimeType:    mimeType,
+			SHA256Hash:  meta.SHA256,
+			SizeBytes:   meta.SizeBytes,
+			DurationMs:  10000,
+			Tags:        []string{"plugin-ingest", target.ID},
+		}
+		return s.repo.CreateMediaAsset(inCtx, asset)
+	})
+	execCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	var exitCode int32
+	var err error
+	if cleanEv := strings.TrimSpace(eventName); cleanEv != "" {
+		payloadMap := make(map[string]any, len(eventPayload)+1)
+		for k, v := range eventPayload {
+			payloadMap[k] = v
+		}
+		payloadMap["name"] = cleanEv
+		evJSON, _ := json.Marshal(payloadMap)
+		exitCode, err = rt.InvokeEvent(execCtx, target.ID, wasmBytes, memLimitMB, string(evJSON))
+	} else {
+		exitCode, err = rt.LoadAndInit(execCtx, target.ID, wasmBytes, memLimitMB)
+	}
+	if err != nil {
+		return -1, nil, nil, nil, err
+	}
+
+	finalKV := rt.KVNamespace(target.ID)
+	for k, v := range finalKV {
+		if strings.TrimSpace(k) == "" {
+			continue
+		}
+		// Avoid copying unchanged config_json scalars into plugin_kv where they could confuse later config audits.
+		if cfgVal, inCfg := cfgSeed[k]; inCfg && cfgVal == v {
+			if _, wasPersisted := persistedKV[k]; !wasPersisted {
+				continue
+			}
+		}
+		_ = s.repo.UpsertPluginKV(ctx, workspaceID, target.ID, k, v)
+	}
+	for k := range persistedKV {
+		if _, kept := finalKV[k]; !kept {
+			_ = s.repo.DeletePluginKV(ctx, workspaceID, target.ID, k)
+		}
+	}
+
+	events := rt.Events()
+	for _, ev := range events {
+		detBytes, _ := json.Marshal(map[string]string{
+			"plugin_id":  target.ID,
+			"event_name": ev.Name,
+			"payload":    ev.Payload,
+		})
+		_ = s.repo.AddAuditLog(ctx, &db.AuditLog{
+			WorkspaceID: workspaceID,
+			ActorID:     actorID,
+			Action:      "PLUGIN_EVENT_EMITTED",
+			TargetType:  "plugin",
+			TargetID:    target.ID,
+			DetailsJSON: string(detBytes),
+		})
+		s.hub.BroadcastWorkspace(workspaceID, "plugin_event", map[string]any{
+			"plugin_id": target.ID,
+			"name":      ev.Name,
+			"payload":   ev.Payload,
+		})
+	}
+	return exitCode, rt.Logs(), events, finalKV, nil
+}
+
+// dispatchWASMPluginEvent runs all enabled workspace plugins with backend_wasm asynchronously for server events.
+func (s *Server) dispatchWASMPluginEvent(ctx context.Context, workspaceID, eventName string, payload map[string]any) {
+	if s == nil || s.repo == nil || s.cas == nil || strings.TrimSpace(workspaceID) == "" {
+		return
+	}
+	installed, err := s.repo.ListInstalledPlugins(ctx, workspaceID)
+	if err != nil || len(installed) == 0 {
+		return
+	}
+	for i := range installed {
+		pl := installed[i]
+		if !pl.Enabled || strings.TrimSpace(pl.WASMSHA256) == "" {
+			continue
+		}
+		go func(p db.InstalledPlugin) {
+			runCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			rc, _, oErr := s.cas.Open(runCtx, p.WASMSHA256)
+			if oErr != nil {
+				return
+			}
+			defer rc.Close()
+			wasmBytes, rErr := io.ReadAll(io.LimitReader(rc, 16<<20))
+			if rErr != nil {
+				return
+			}
+			memLimitMB := 32
+			if p.ManifestJSON != "" {
+				var man plugin.Manifest
+				if json.Unmarshal([]byte(p.ManifestJSON), &man) == nil && man.Layers.BackendWASM != nil && man.Layers.BackendWASM.MemoryLimitMB > 0 {
+					memLimitMB = man.Layers.BackendWASM.MemoryLimitMB
+				}
+			}
+			if memLimitMB > 256 {
+				memLimitMB = 256
+			}
+			_, _, _, _, _ = s.runPluginWASM(runCtx, workspaceID, "system", &p, wasmBytes, memLimitMB, nil, eventName, payload)
+		}(pl)
+	}
+}
+
+func (s *Server) handleGetPluginKV(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	if _, err := s.repo.GetInstalledPlugin(r.Context(), claims.WorkspaceID, id); err != nil {
+		writeError(w, http.StatusNotFound, "plugin not installed")
+		return
+	}
+	kv, err := s.repo.ListPluginKV(r.Context(), claims.WorkspaceID, id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"plugin_id": id,
+		"kv":        kv,
+	})
+}
+
+func (s *Server) handleUpdatePluginKV(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	if _, err := s.repo.GetInstalledPlugin(r.Context(), claims.WorkspaceID, id); err != nil {
+		writeError(w, http.StatusNotFound, "plugin not installed")
+		return
+	}
+	var req struct {
+		KV         map[string]string `json:"kv"`
+		DeleteKeys []string          `json:"delete_keys"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	for _, dk := range req.DeleteKeys {
+		cleanKey := strings.TrimSpace(dk)
+		if cleanKey != "" {
+			if err := s.repo.DeletePluginKV(r.Context(), claims.WorkspaceID, id, cleanKey); err != nil {
+				writeError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+		}
+	}
+	for k, v := range req.KV {
+		cleanKey := strings.TrimSpace(k)
+		if cleanKey == "" {
+			continue
+		}
+		if err := s.repo.UpsertPluginKV(r.Context(), claims.WorkspaceID, id, cleanKey, v); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	updated, err := s.repo.ListPluginKV(r.Context(), claims.WorkspaceID, id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"plugin_id": id,
+		"kv":        updated,
+	})
+}
+
+func (s *Server) handleDeletePluginKV(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	id := r.PathValue("id")
+	key := strings.TrimSpace(r.PathValue("key"))
+	if _, err := s.repo.GetInstalledPlugin(r.Context(), claims.WorkspaceID, id); err != nil {
+		writeError(w, http.StatusNotFound, "plugin not installed")
+		return
+	}
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "kv key required")
+		return
+	}
+	if err := s.repo.DeletePluginKV(r.Context(), claims.WorkspaceID, id, key); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func stringifyScalar(v any) string {
+	switch x := v.(type) {
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64)
+	case bool:
+		return strconv.FormatBool(x)
+	default:
+		return ""
+	}
+}
+

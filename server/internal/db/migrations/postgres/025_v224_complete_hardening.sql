@@ -1,0 +1,8 @@
+-- v2.24: Core Spec v1.4 & Addendum Hardening (PostgreSQL)
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS ui_mode TEXT NOT NULL DEFAULT '';
+ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS retention_days INTEGER NOT NULL DEFAULT 30;
+ALTER TABLE media_assets ADD COLUMN IF NOT EXISTS approval_status TEXT NOT NULL DEFAULT 'approved';
+ALTER TABLE media_assets ADD COLUMN IF NOT EXISTS impression_urls_json TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE media_assets ADD COLUMN IF NOT EXISTS nurl TEXT NOT NULL DEFAULT '';
+ALTER TABLE display_outputs ADD COLUMN IF NOT EXISTS playlist_id TEXT NOT NULL DEFAULT '';

@@ -1,0 +1,51 @@
+name: Bug Report
+description: Report a reproducible bug in WhySignage Core
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! For security vulnerabilities, **do not** open an issue — follow `SECURITY.md` instead.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - server (whysignage-server / whysignage-mcp)
+        - web (Web Console)
+        - relay (whysignage-relay)
+        - supervisor (whysignage-helper)
+        - edge-cache (whysignage-edge-cache)
+        - deploy / docker / helm
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: WhySignage Version / Commit
+      placeholder: "v2.28.0"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the bug
+      description: A clear and concise description of what happened.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run `docker compose up -d`
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or environment details
+      description: Make sure to redact any tokens, secrets, or private hostnames.
+      render: shell

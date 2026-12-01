@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#0a0c10" />
+    <link rel="shortcut icon" href="/favicon.ico?v=ws3" type="image/x-icon" />
+    <link rel="icon" href="/favicon.ico?v=ws3" type="image/x-icon" />
+    <link rel="icon" type="image/png" sizes="32x32" data-ws-favicon-png="true" href="/favicon-dark-32x32.png?v=ws3" />
+    <link rel="icon" type="image/png" sizes="16x16" data-ws-favicon-png-16="true" href="/favicon-dark-16x16.png?v=ws3" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=ws3" />
+    <link rel="mask-icon" href="/brand/safari-pinned-tab.svg?v=ws3" color="#111827" />
+    <title>WhySignage — Open-Source Multi-Zone Digital Signage</title>
+    <script>
+      (function () {
+        try {
+          var pref = localStorage.getItem('whysignage_theme') || 'system';
+          var sysDark =
+            window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var resolved = pref === 'light' || pref === 'dark' ? pref : sysDark ? 'dark' : 'light';
+          var root = document.documentElement;
+          root.dataset.theme = resolved;
+          root.classList.remove('dark', 'light');
+          root.classList.add(resolved);
+          root.style.colorScheme = resolved;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', resolved === 'light' ? '#f1f5f9' : '#0a0c10');
+          var favPng = document.querySelector('link[data-ws-favicon-png="true"]');
+          if (favPng) {
+            favPng.setAttribute(
+              'href',
+              resolved === 'light' ? '/favicon-light-32x32.png?v=ws3' : '/favicon-dark-32x32.png?v=ws3'
+            );
+          }
+          var favPng16 = document.querySelector('link[data-ws-favicon-png-16="true"]');
+          if (favPng16) {
+            favPng16.setAttribute(
+              'href',
+              resolved === 'light' ? '/favicon-light-16x16.png?v=ws3' : '/favicon-dark-16x16.png?v=ws3'
+            );
+          }
+          var mask = document.querySelector('link[rel="mask-icon"]');
+          if (mask) {
+            mask.setAttribute('color', resolved === 'light' ? '#00205B' : '#111827');
+          }
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body class="bg-slate-950 text-slate-100 antialiased">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

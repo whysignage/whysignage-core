@@ -1,0 +1,21 @@
+{$DOMAIN:localhost} {
+	encode gzip zstd
+
+	@blocked_metrics {
+		path /metrics
+		not remote_ip 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 127.0.0.1/32
+	}
+	respond @blocked_metrics 403
+
+	reverse_proxy server:8080 {
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Real-IP {remote_host}
+	}
+}
+
+relay.{$DOMAIN:localhost} {
+	reverse_proxy relay:8443 {
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Real-IP {remote_host}
+	}
+}

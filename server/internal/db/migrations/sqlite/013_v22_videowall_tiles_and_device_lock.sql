@@ -1,0 +1,2 @@
+ALTER TABLE videowalls ADD COLUMN tiles_json TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE devices ADD COLUMN assignment_locked INTEGER NOT NULL DEFAULT 0;

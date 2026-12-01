@@ -1,0 +1,25 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-server
+spec:
+  type: {{ .Values.service.type }}
+  ports:
+    - port: {{ .Values.service.serverPort }}
+      targetPort: 8080
+      name: http
+  selector:
+    app.kubernetes.io/name: whysignage-server
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-relay
+spec:
+  type: {{ .Values.service.type }}
+  ports:
+    - port: {{ .Values.service.relayPort }}
+      targetPort: 8443
+      name: http
+  selector:
+    app.kubernetes.io/name: whysignage-relay

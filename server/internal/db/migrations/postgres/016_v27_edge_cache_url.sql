@@ -1,0 +1,1 @@
+ALTER TABLE device_configs ADD COLUMN IF NOT EXISTS edge_cache_url TEXT NOT NULL DEFAULT '';

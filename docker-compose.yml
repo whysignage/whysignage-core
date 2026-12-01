@@ -1,0 +1,85 @@
+services:
+  server:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.server
+    image: ghcr.io/whysignage/server:latest
+    container_name: whysignage-server
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8080}:8080"
+    environment:
+      PORT: "8080"
+      DATABASE_URL: "${DATABASE_URL:-sqlite:///data/whysignage.db}"
+      STORAGE_DIR: "${STORAGE_DIR:-/data/cas}"
+      JWT_SECRET: "${JWT_SECRET:-CHANGE_ME_dev_only_replace_with_64_char_random_hex_secret}"
+      CORS_ALLOWED_ORIGINS: "${CORS_ALLOWED_ORIGINS:-*}"
+      TRUST_PROXY_HEADERS: "${TRUST_PROXY_HEADERS:-false}"
+      RELAY_URL: "${RELAY_URL:-}"
+      GOTENBERG_URL: "${GOTENBERG_URL:-}"
+    volumes:
+      - whysignage_data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["postgres"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: whysignage
+      POSTGRES_USER: whysignage
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-CHANGE_ME_postgres_password}"
+    volumes:
+      - whysignage_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U whysignage"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  relay:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.relay
+    image: ghcr.io/whysignage/relay:latest
+    profiles: ["relay"]
+    restart: unless-stopped
+    ports:
+      - "8443:8443"
+    environment:
+      RELAY_PORT: "8443"
+      RELAY_BANDWIDTH_CAP_MBPS: "${RELAY_BANDWIDTH_CAP_MBPS:-0}"
+
+  edge-cache:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.edge-cache
+    image: ghcr.io/whysignage/edge-cache:latest
+    profiles: ["edge"]
+    restart: unless-stopped
+    ports:
+      - "8090:8090"
+    environment:
+      EDGECACHE_PORT: "8090"
+      UPSTREAM_URL: "${UPSTREAM_URL:-http://server:8080}"
+      CACHE_DIR: "/data/edgecache"
+      EDGECACHE_AUTH_TOKEN: "${EDGECACHE_AUTH_TOKEN:-}"
+    volumes:
+      - whysignage_edgecache:/data/edgecache
+
+  # Optional sidecar for office document transcoding (set GOTENBERG_URL=http://gotenberg:3000)
+  gotenberg:
+    image: gotenberg/gotenberg:8
+    profiles: ["office"]
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+
+volumes:
+  whysignage_data:
+  whysignage_pg:
+  whysignage_edgecache:
