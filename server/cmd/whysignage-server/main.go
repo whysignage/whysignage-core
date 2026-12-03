@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/whysignage/whysignage-core/pkg/discovery"
+	"github.com/whysignage/whysignage-core/pkg/hooks"
 	"github.com/whysignage/whysignage-core/pkg/ntp"
 	"github.com/whysignage/whysignage-core/pkg/storage"
 	"github.com/whysignage/whysignage-core/pkg/tunnel"
@@ -93,6 +94,15 @@ func main() {
 	}
 
 	srv := api.NewServer(repo, cas, []byte(jwtSecret), logger)
+	if endpoint := os.Getenv("WORKSPACE_POLICY_URL"); endpoint != "" {
+		policy, err := hooks.NewRemoteWorkspacePolicy(endpoint, os.Getenv("WORKSPACE_POLICY_SECRET"))
+		if err != nil {
+			logger.Error("invalid workspace policy configuration", "err", err)
+			os.Exit(1)
+		}
+		srv.SetBrandingProvider(policy)
+		srv.SetTenantResolver(policy)
+	}
 	sched := workers.NewScheduler(repo, srv.Hub(), logger)
 	sched.SetStorage(cas)
 	sched.SetNotifier(srv.Notifier())

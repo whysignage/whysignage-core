@@ -122,6 +122,21 @@ const AppInner: React.FC = () => {
   const [dataSources, setDataSources] = useState<DataBoundSourceRecord[]>([]);
   const [wayfinderBuildings, setWayfinderBuildings] = useState<WayfinderBuildingRecord[]>([]);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [managedBranding, setManagedBranding] = useState(false);
+
+  useEffect(() => {
+    if (!authenticated) {
+      setManagedBranding(false);
+      return;
+    }
+    let active = true;
+    api.getCapabilities().then((capabilities) => {
+      if (active) setManagedBranding(capabilities.features.includes('managed_branding'));
+    }).catch(() => {
+      if (active) setManagedBranding(false);
+    });
+    return () => { active = false; };
+  }, [authenticated]);
   const [profileOpen, setProfileOpen] = useState(false);
   const [currentPermissions, setCurrentPermissions] = useState<string[]>(['*']);
   const [allPermissions, setAllPermissions] = useState<string[]>([]);
@@ -710,6 +725,12 @@ const AppInner: React.FC = () => {
 
           <div className="flex items-center gap-2 shrink-0">
             <ThemeSwitcher />
+
+            {managedBranding && (currentUser?.role === 'admin' || currentUser?.role === 'super_admin') && (
+              <a href="/cloud/branding" className="rounded-lg border border-slate-700 bg-[var(--ws-panel)] px-3 py-1.5 text-xs font-semibold text-slate-100 hover:border-blue-500/60">
+                White-label
+              </a>
+            )}
 
             <select
               aria-label={t('app.language')}

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
@@ -37,6 +38,7 @@ type Service struct {
 	repo           *db.Repository
 	limiter        *RateLimiter
 	tenantResolver hooks.TenantResolver
+	activationMu   sync.Mutex
 }
 
 // NewService creates a pairing service backed by repo.
@@ -54,6 +56,12 @@ func (s *Service) SetTenantResolver(r hooks.TenantResolver) {
 		r = hooks.CommunityTenantResolver{}
 	}
 	s.tenantResolver = r
+}
+
+// LockActivation keeps capacity checks and device activation serialized in this Core process.
+func (s *Service) LockActivation() func() {
+	s.activationMu.Lock()
+	return s.activationMu.Unlock
 }
 
 func decoyDeviceID(pubKey string) string {
@@ -121,10 +129,14 @@ func (s *Service) HandlePairRequest(ctx context.Context, clientIP string, req pr
 
 	// Enforce billing status & device quota when auto-approving via enrollment token.
 	if tokenAutoApprove && s.tenantResolver != nil {
+		defer s.LockActivation()()
 		if err := s.tenantResolver.CheckBillingActive(ctx, ws.ID); err != nil {
 			return decoy, nil, nil
 		}
-		approvedCount, _ := s.repo.CountApprovedDevices(ctx, ws.ID)
+		approvedCount, err := s.repo.CountApprovedDevices(ctx, ws.ID)
+		if err != nil {
+			return decoy, nil, nil
+		}
 		if err := s.tenantResolver.CheckQuota(ctx, ws.ID, "devices", int64(approvedCount)); err != nil {
 			return decoy, nil, nil
 		}

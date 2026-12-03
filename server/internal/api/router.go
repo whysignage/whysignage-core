@@ -364,7 +364,10 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, _ *http.Request) {
 	var features []string
 	if _, ok := tenantR.(hooks.CommunityTenantResolver); !ok && tenantR != nil {
 		edition = "enterprise"
-		features = append(features, "multi_tenant", "quotas", "billing")
+		features = append(features, "quotas", "billing")
+		if _, remote := tenantR.(*hooks.RemoteWorkspacePolicy); !remote {
+			features = append(features, "multi_tenant")
+		}
 	}
 	if _, ok := authP.(hooks.CommunityAuthProvider); !ok && authP != nil {
 		edition = "enterprise"
@@ -373,6 +376,9 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, _ *http.Request) {
 	if _, ok := brandingP.(hooks.CommunityBrandingProvider); !ok && brandingP != nil {
 		edition = "enterprise"
 		features = append(features, "white_label")
+		if _, remote := brandingP.(*hooks.RemoteWorkspacePolicy); remote {
+			features = append(features, "managed_branding")
+		}
 	}
 	if _, ok := pluginL.(hooks.CommunityPluginLoader); !ok && pluginL != nil {
 		features = append(features, "commercial_plugins")
@@ -862,7 +868,12 @@ func (s *Server) handleApproveDevice(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	approvedCount, _ := s.repo.CountApprovedDevices(r.Context(), claims.WorkspaceID)
+	defer s.pairing.LockActivation()()
+	approvedCount, err := s.repo.CountApprovedDevices(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not count approved screens")
+		return
+	}
 	if err := s.checkWorkspaceQuota(r.Context(), claims.WorkspaceID, "devices", int64(approvedCount)); err != nil {
 		writeError(w, http.StatusPaymentRequired, err.Error())
 		return
