@@ -13,7 +13,7 @@ You may download, deploy, run, and modify `whysignage-core` **free of charge and
 
 - All copyright, license, and attribution notices remain intact.
 - If you modify `whysignage-core` and make the modified software accessible to users over a network (including SaaS, hosted signage, or managed client portals), you **must** make the complete corresponding source code of your modified version publicly available under **AGPLv3**.
-- You comply with the [`TRADEMARK.md`](./TRADEMARK.md) policy (the "WhySignage" name and "WS" logo are not licensed under AGPLv3).
+- You comply with the [`TRADEMARK.md`](./TRADEMARK.md) policy (the "WhySignage" name and WhySignage logo (current or former) are not licensed under AGPLv3).
 
 ---
 

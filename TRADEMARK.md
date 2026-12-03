@@ -7,7 +7,7 @@ While the source code of WhySignage is made available under open-source licenses
 The following marks, logos, domains, and brand assets ("**WhySignage Marks**") are the exclusive property of the WhySignage founder and project owner:
 
 - The word mark **"WhySignage"** (in any capitalization or styling)
-- The **"WS"** monogram, icon, and full wordmark logos (including all SVG/PNG/ICO files in `/brand/` and `web/public/brand/`)
+- The **WhySignage symbol** (the bow-tie-shaped wall of screens), icon, and full wordmark logos, in light and dark versions, and the former **"WS"** monogram and logos (including all SVG/PNG/ICO files in `/brand/` and `web/public/brand/`)
 - The domain **`whysignage.com`** and all subdomains (including `cloud.whysignage.com`, `docs.whysignage.com`)
 - Official package and store identifiers (`com.whysignage.player`, `com.whysignage.Player`)
 
@@ -33,7 +33,7 @@ In all permitted references, you must make clear that your product, plugin, or s
 Without an explicit written trademark license or Commercial Agreement from WhySignage, you **may not**:
 
 1. **Offer Hosted / Commercial Services Under the Name:** Market, sell, or brand any hosted, SaaS, managed, or agency service using names such as *"WhySignage Cloud"*, *"WhySignage Hosting"*, *"WhySignage Managed"*, *"WhySignage Pro"*, or confusingly similar variations.
-2. **Use the Logos or Icons:** Display the WhySignage logo or "WS" icon in your own product UI, website, app store listing, marketing materials, or forked distribution.
+2. **Use the Logos or Icons:** Display the WhySignage logo, symbol, or icon (current or former) in your own product UI, website, app store listing, marketing materials, or forked distribution.
 3. **Register Domains or Store IDs:** Register domain names, social handles, or app store identifiers containing `whysignage` or confusingly similar strings.
 4. **Distribute Modified Forks Under the WhySignage Name:** If you fork or modify the source code and redistribute binaries or hosted instances, you **must remove all WhySignage logos/icons and rebrand the software** under your own distinct name and marks.
 

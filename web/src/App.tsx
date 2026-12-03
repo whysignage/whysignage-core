@@ -471,7 +471,7 @@ const AppInner: React.FC = () => {
       <div className="min-h-screen flex flex-col items-center justify-center gap-3 bg-slate-950 text-slate-300 text-sm">
         <WhySignageLogo
           variant="full"
-          className="h-24 w-auto rounded-xl border border-slate-800/80 shadow-sm"
+          className="h-16 w-auto max-w-full"
         />
         <span>{t('app.loading')}</span>
       </div>

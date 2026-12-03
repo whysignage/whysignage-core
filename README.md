@@ -127,4 +127,4 @@ make build-go
 - **Contributing & CLA:** See [`CONTRIBUTING.md`](./CONTRIBUTING.md) and [`CLA.md`](./CLA.md). All PRs require signing the CLA via CLA Assistant.
 - **Security:** Report vulnerabilities privately per [`SECURITY.md`](./SECURITY.md) (`security@whysignage.com`).
 - **Licensing:** Core source code is licensed under **GNU AGPLv3** ([`LICENSE`](./LICENSE)). Commercial / white-label options are described in [`COMMERCIAL-LICENSE.md`](./COMMERCIAL-LICENSE.md). Third-party attributions are listed in [`THIRD_PARTY_LICENSES.md`](./THIRD_PARTY_LICENSES.md).
-- **Trademark:** The **WhySignage** name, **WS** logo, and `/brand/` assets are excluded from open-source licenses — see [`TRADEMARK.md`](./TRADEMARK.md).
+- **Trademark:** The **WhySignage** name, WhySignage logo, and `/brand/` assets are excluded from open-source licenses — see [`TRADEMARK.md`](./TRADEMARK.md).

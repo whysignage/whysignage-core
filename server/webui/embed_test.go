@@ -21,7 +21,7 @@ func TestHandlerBrandAndFaviconHeaders(t *testing.T) {
 			path:        "/",
 			wantType:    "text/html",
 			wantCache:   "no-cache, must-revalidate",
-			mustContain: []string{`rel="shortcut icon"`, `rel="mask-icon"`, `?v=ws3`},
+			mustContain: []string{`rel="shortcut icon"`, `rel="mask-icon"`, `?v=ws4`},
 		},
 		{
 			path:      "/favicon.ico",
@@ -43,8 +43,8 @@ func TestHandlerBrandAndFaviconHeaders(t *testing.T) {
 			path:         "/brand/whysignage-icon-dark.svg",
 			wantType:     "image/svg+xml",
 			wantCache:    "no-cache, must-revalidate",
-			mustContain:  []string{`#F2F4F7`, `#9CA3AF`},
-			mustNotMatch: []string{`#2563EB`, `#FF0000`},
+			mustContain:  []string{`#FFFFFF`, `#FF0000`},
+			mustNotMatch: []string{`#2563EB`, `#041F57`},
 		},
 	}
 
