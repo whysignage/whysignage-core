@@ -13,7 +13,7 @@ services:
       DATABASE_URL: "${DATABASE_URL:-sqlite:///data/whysignage.db}"
       STORAGE_DIR: "/data/cas"
       JWT_SECRET: "${JWT_SECRET:-change-me-in-production-32chars-min}"
-      RELAY_URL: "${RELAY_URL:-}"
+      RELAY_URL: "${RELAY_URL-wss://relay.whysignage.com}"
     volumes:
       - whysignage_data:/data
     healthcheck:
