@@ -29,7 +29,7 @@
 
 ## Quick Start (2 Minutes)
 
-Run the full server and embedded Web Console locally with zero external dependencies using SQLite:
+Run the server and embedded Web Console locally with SQLite.
 
 ```bash
 git clone https://github.com/whysignage/whysignage-core.git
@@ -40,9 +40,11 @@ docker compose up -d
 
 Open **`http://localhost:8080`** in your browser to access the WhySignage Web Console.
 
+For pairing outside your LAN, enter the **Server ID** from the Web Console in the Player. The Quick Start registers that ID with the WhySignage Community Relay by default. Pairing still requires approval in the Web Console. Set `RELAY_URL=` in `.env` for LAN or direct connections only, or set `RELAY_URL` to your own relay URL. Keep the Player's relay URL in sync when using a private node.
+
 > **Optional Docker Compose profiles:**
 > - PostgreSQL 16 backend: `docker compose --profile postgres up -d`
-> - E2E Relay node: `docker compose --profile relay up -d`
+> - Private E2E Relay node: `docker compose --profile relay up -d`
 > - LAN Edge Cache proxy: `docker compose --profile edge up -d`
 > - Gotenberg office document transcoder: `docker compose --profile office up -d`
 >

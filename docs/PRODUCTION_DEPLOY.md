@@ -12,6 +12,8 @@
    - Dashboard & API: `https://<DOMAIN>/healthz`
    - Prometheus `/metrics`: protetto da `METRICS_TOKEN` Bearer o allowlist LAN privata in `Caddyfile`.
 
+Il nuovo `.env` creato dall'installer Linux e l'esempio in `deploy/.env.example` impostano `RELAY_URL=wss://relay.whysignage.com` per il pairing tramite Server ID anche fuori LAN. Per usare il relay incluso nello stack, impostare `RELAY_URL=wss://relay.<DOMAIN>` e configurare lo stesso endpoint nel Player. Lo stack di produzione usa quell'endpoint privato se `RELAY_URL` è assente. Un `RELAY_URL=` esplicito mantiene solo le connessioni LAN o dirette.
+
 ## 2. Variabili d'Ambiente Principali (`server`, `relay`, `edge-cache`, `whysignage-mcp`)
 - **Database & Storage:** `DATABASE_URL` (`sqlite://...` o `postgres://...`), `STORAGE_DRIVER` (`local`|`s3`), `STORAGE_DIR`, `S3_*`.
 - **Sicurezza & Proxy:** `JWT_SECRET`, `CORS_ALLOWED_ORIGINS`, `TRUST_PROXY_HEADERS`, `WHYSIGNAGE_ALLOW_PRIVATE_URLS`, `METRICS_TOKEN`.
@@ -30,3 +32,5 @@ Installare i binari statici compilati con `make build-go` in `/usr/local/bin/` e
 - `whysignage-server.service`
 - `whysignage-edge-cache.service` (opzionale per sedi LAN con >10 schermi)
 - `whysignage-helper.service` (sul nodo client Linux desktop)
+
+Per usare il Community Relay con il server installato come servizio `systemd`, impostare `RELAY_URL=wss://relay.whysignage.com` in `/etc/whysignage/server.env`.
