@@ -5,12 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#0a0c10" />
-    <link rel="shortcut icon" href="/favicon.ico?v=ws3" type="image/x-icon" />
-    <link rel="icon" href="/favicon.ico?v=ws3" type="image/x-icon" />
-    <link rel="icon" type="image/png" sizes="32x32" data-ws-favicon-png="true" href="/favicon-dark-32x32.png?v=ws3" />
-    <link rel="icon" type="image/png" sizes="16x16" data-ws-favicon-png-16="true" href="/favicon-dark-16x16.png?v=ws3" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=ws3" />
-    <link rel="mask-icon" href="/brand/safari-pinned-tab.svg?v=ws3" color="#111827" />
+    <link rel="shortcut icon" href="/favicon.ico?v=ws4" type="image/x-icon" />
+    <link rel="icon" href="/favicon.ico?v=ws4" type="image/x-icon" />
+    <link rel="icon" type="image/png" sizes="32x32" data-ws-favicon-png="true" href="/favicon-dark-32x32.png?v=ws4" />
+    <link rel="icon" type="image/png" sizes="16x16" data-ws-favicon-png-16="true" href="/favicon-dark-16x16.png?v=ws4" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=ws4" />
+    <link rel="mask-icon" href="/brand/safari-pinned-tab.svg?v=ws4" color="#111827" />
     <title>WhySignage — Open-Source Multi-Zone Digital Signage</title>
     <script>
       (function () {
@@ -30,19 +30,19 @@
           if (favPng) {
             favPng.setAttribute(
               'href',
-              resolved === 'light' ? '/favicon-light-32x32.png?v=ws3' : '/favicon-dark-32x32.png?v=ws3'
+              resolved === 'light' ? '/favicon-light-32x32.png?v=ws4' : '/favicon-dark-32x32.png?v=ws4'
             );
           }
           var favPng16 = document.querySelector('link[data-ws-favicon-png-16="true"]');
           if (favPng16) {
             favPng16.setAttribute(
               'href',
-              resolved === 'light' ? '/favicon-light-16x16.png?v=ws3' : '/favicon-dark-16x16.png?v=ws3'
+              resolved === 'light' ? '/favicon-light-16x16.png?v=ws4' : '/favicon-dark-16x16.png?v=ws4'
             );
           }
           var mask = document.querySelector('link[rel="mask-icon"]');
           if (mask) {
-            mask.setAttribute('color', resolved === 'light' ? '#00205B' : '#111827');
+            mask.setAttribute('color', resolved === 'light' ? '#041F57' : '#111827');
           }
         } catch (e) {}
       })();

@@ -54,21 +54,21 @@ describe('v2.3 Official WhySignage Brand Logos', () => {
     }
   });
 
-  it('uses high-contrast grayscale shades in dark SVGs while keeping light SVGs unchanged', () => {
+  it('uses the official white and red in dark SVGs and the brand colours in light SVGs', () => {
     const brandDir = path.resolve(__dirname, '../../public/brand');
     for (const darkFile of ['whysignage-icon-dark.svg', 'whysignage-logo-dark.svg']) {
       const svg = fs.readFileSync(path.join(brandDir, darkFile), 'utf8') as string;
-      expect(svg).toContain('#F2F4F7');
-      expect(svg).toContain('#9CA3AF');
-      expect(svg).toContain('#0A0B0D');
+      expect(svg).toContain('#FFFFFF');
+      expect(svg).toContain('#FF0000');
+      if (darkFile.includes('icon')) expect(svg).toContain('#0B1220');
+      expect(svg).not.toContain('#041F57');
       expect(svg).not.toContain('#2563EB');
-      expect(svg).not.toContain('#FF0000');
     }
     const lightSvg = fs.readFileSync(
       path.join(brandDir, 'whysignage-icon-light.svg'),
       'utf8'
     ) as string;
-    expect(lightSvg).toContain('#00205B');
+    expect(lightSvg).toContain('#041F57');
     expect(lightSvg).toContain('#FF0000');
   });
 
@@ -102,7 +102,7 @@ describe('v2.3 Official WhySignage Brand Logos', () => {
     expect(indexHtml).toContain('rel="shortcut icon"');
     expect(indexHtml).toContain('rel="mask-icon"');
     expect(indexHtml).toContain('rel="apple-touch-icon"');
-    expect(indexHtml).toContain('?v=ws3');
+    expect(indexHtml).toContain('?v=ws4');
     expect(indexHtml).not.toContain('type="image/svg+xml"');
     expect(indexHtml).not.toContain('sizes="any"');
   });
@@ -110,9 +110,9 @@ describe('v2.3 Official WhySignage Brand Logos', () => {
   it('replaces both 32x32 and 16x16 favicon links when switching theme', () => {
     document.head.innerHTML = `
       <meta name="theme-color" content="#0a0c10" />
-      <link rel="icon" type="image/png" sizes="32x32" data-ws-favicon-png="true" href="/favicon-dark-32x32.png?v=ws3" />
-      <link rel="icon" type="image/png" sizes="16x16" data-ws-favicon-png-16="true" href="/favicon-dark-16x16.png?v=ws3" />
-      <link rel="mask-icon" href="/brand/safari-pinned-tab.svg?v=ws3" color="#111827" />
+      <link rel="icon" type="image/png" sizes="32x32" data-ws-favicon-png="true" href="/favicon-dark-32x32.png?v=ws4" />
+      <link rel="icon" type="image/png" sizes="16x16" data-ws-favicon-png-16="true" href="/favicon-dark-16x16.png?v=ws4" />
+      <link rel="mask-icon" href="/brand/safari-pinned-tab.svg?v=ws4" color="#111827" />
     `;
     const initial32 = document.querySelector('link[data-ws-favicon-png="true"]');
     const initial16 = document.querySelector('link[data-ws-favicon-png-16="true"]');
@@ -122,17 +122,17 @@ describe('v2.3 Official WhySignage Brand Logos', () => {
     const light16 = document.querySelector('link[data-ws-favicon-png-16="true"]');
     expect(light32).not.toBe(initial32);
     expect(light16).not.toBe(initial16);
-    expect(light32?.getAttribute('href')).toBe('/favicon-light-32x32.png?v=ws3');
-    expect(light16?.getAttribute('href')).toBe('/favicon-light-16x16.png?v=ws3');
-    expect(document.querySelector('link[rel="mask-icon"]')?.getAttribute('color')).toBe('#00205B');
+    expect(light32?.getAttribute('href')).toBe('/favicon-light-32x32.png?v=ws4');
+    expect(light16?.getAttribute('href')).toBe('/favicon-light-16x16.png?v=ws4');
+    expect(document.querySelector('link[rel="mask-icon"]')?.getAttribute('color')).toBe('#041F57');
 
     applyResolvedThemeToDom('dark');
     expect(document.querySelector('link[data-ws-favicon-png="true"]')?.getAttribute('href')).toBe(
-      '/favicon-dark-32x32.png?v=ws3'
+      '/favicon-dark-32x32.png?v=ws4'
     );
     expect(
       document.querySelector('link[data-ws-favicon-png-16="true"]')?.getAttribute('href')
-    ).toBe('/favicon-dark-16x16.png?v=ws3');
+    ).toBe('/favicon-dark-16x16.png?v=ws4');
     expect(document.querySelector('link[rel="mask-icon"]')?.getAttribute('color')).toBe('#111827');
   });
 

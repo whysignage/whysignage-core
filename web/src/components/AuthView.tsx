@@ -90,7 +90,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
               variant="full"
               customLogoUrl={branding?.logo_url}
               alt={branding?.brand_name || 'WhySignage'}
-              className="h-24 w-auto rounded-xl border border-slate-800/80 shadow-sm"
+              className="h-16 w-auto max-w-full"
               style={customPrimaryColor ? { borderColor: customPrimaryColor } : undefined}
             />
             <h1 className="sr-only">{branding?.brand_name || 'WhySignage'}</h1>

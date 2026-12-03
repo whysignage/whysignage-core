@@ -59,15 +59,15 @@ export function applyResolvedThemeToDom(resolved: ResolvedTheme): void {
   }
   replaceFaviconLink(
     'link[data-ws-favicon-png="true"]',
-    resolved === 'light' ? '/favicon-light-32x32.png?v=ws3' : '/favicon-dark-32x32.png?v=ws3'
+    resolved === 'light' ? '/favicon-light-32x32.png?v=ws4' : '/favicon-dark-32x32.png?v=ws4'
   );
   replaceFaviconLink(
     'link[data-ws-favicon-png-16="true"]',
-    resolved === 'light' ? '/favicon-light-16x16.png?v=ws3' : '/favicon-dark-16x16.png?v=ws3'
+    resolved === 'light' ? '/favicon-light-16x16.png?v=ws4' : '/favicon-dark-16x16.png?v=ws4'
   );
   const mask = document.querySelector('link[rel="mask-icon"]');
   if (mask) {
-    mask.setAttribute('color', resolved === 'light' ? '#00205B' : '#111827');
+    mask.setAttribute('color', resolved === 'light' ? '#041F57' : '#111827');
   }
 }
 
