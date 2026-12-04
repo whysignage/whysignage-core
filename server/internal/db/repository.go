@@ -237,6 +237,12 @@ func (r *Repository) CreateWorkspace(ctx context.Context, name, locale string) (
 	return r.insertWorkspaceWithKeys(ctx, "ws-"+uuid.NewString()[:8], strings.TrimSpace(name), strings.TrimSpace(locale))
 }
 
+// DeleteWorkspace removes a workspace by ID (used to roll back failed provisioning).
+func (r *Repository) DeleteWorkspace(ctx context.Context, id string) error {
+	_, err := r.db.Exec(ctx, `DELETE FROM workspaces WHERE id = ?`, id)
+	return err
+}
+
 func (r *Repository) insertWorkspaceWithKeys(ctx context.Context, id, name, locale string) (*Workspace, error) {
 	serverID, err := wscrypto.GenerateServerID()
 	if err != nil {

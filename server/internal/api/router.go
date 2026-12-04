@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/gorilla/websocket"
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
@@ -56,6 +58,7 @@ type Server struct {
 	brandingProvider  hooks.BrandingProvider
 	pluginLoader      hooks.PluginLoader
 	commercialModules []hooks.CommercialModule
+	onWorkspaceProv   func(*db.Workspace)
 	logger            *slog.Logger
 	upgrader          websocket.Upgrader
 	agentRuntime      *agenticRuntime
@@ -174,6 +177,44 @@ func (s *Server) RegisterCommercialModule(m hooks.CommercialModule) {
 	s.hooksMu.Unlock()
 }
 
+// SetOnWorkspaceProvisioned registers a callback invoked when a managed workspace is provisioned.
+func (s *Server) SetOnWorkspaceProvisioned(fn func(*db.Workspace)) {
+	s.hooksMu.Lock()
+	s.onWorkspaceProv = fn
+	s.hooksMu.Unlock()
+}
+
+func (s *Server) remoteWorkspacePolicy() *hooks.RemoteWorkspacePolicy {
+	s.hooksMu.RLock()
+	tr := s.tenantResolver
+	s.hooksMu.RUnlock()
+	p, _ := tr.(*hooks.RemoteWorkspacePolicy)
+	return p
+}
+
+func (s *Server) checkWorkspaceBillingActive(ctx context.Context, workspaceID string) error {
+	s.hooksMu.RLock()
+	tr := s.tenantResolver
+	s.hooksMu.RUnlock()
+	if tr == nil {
+		return nil
+	}
+	return tr.CheckBillingActive(ctx, workspaceID)
+}
+
+func (s *Server) verifiedDomainWorkspace(r *http.Request) (wsID string, bound bool, invalid bool) {
+	domainWS := strings.TrimSpace(r.Header.Get("X-WhySignage-Domain-Workspace"))
+	domainSig := strings.TrimSpace(r.Header.Get("X-WhySignage-Domain-Signature"))
+	if domainWS == "" && domainSig == "" {
+		return "", false, false
+	}
+	policy := s.remoteWorkspacePolicy()
+	if policy == nil || domainWS == "" || domainSig == "" || !policy.VerifyDomainHeader(r.Host, domainWS, domainSig) {
+		return "", false, true
+	}
+	return domainWS, true, false
+}
+
 func (s *Server) checkWorkspaceQuota(ctx context.Context, workspaceID, resource string, currentUsage int64) error {
 	s.hooksMu.RLock()
 	tr := s.tenantResolver
@@ -241,6 +282,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/auth/setup", s.handleAuthSetup)
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleAuthLogin)
 	mux.HandleFunc("GET /api/v1/auth/me", s.requireUser(s.handleAuthMe))
+	mux.HandleFunc("POST /internal/workspace-provision", s.handleInternalWorkspaceProvision)
 
 	// Zero-Trust Pairing endpoints
 	mux.HandleFunc("POST /api/v1/pair/request", s.handlePairRequest)
@@ -364,7 +406,12 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, _ *http.Request) {
 	var features []string
 	if _, ok := tenantR.(hooks.CommunityTenantResolver); !ok && tenantR != nil {
 		edition = "enterprise"
-		features = append(features, "multi_tenant", "quotas", "billing")
+		features = append(features, "quotas", "billing")
+		if _, remote := tenantR.(*hooks.RemoteWorkspacePolicy); !remote {
+			features = append(features, "multi_tenant")
+		} else {
+			features = append(features, "managed_billing")
+		}
 	}
 	if _, ok := authP.(hooks.CommunityAuthProvider); !ok && authP != nil {
 		edition = "enterprise"
@@ -373,6 +420,9 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, _ *http.Request) {
 	if _, ok := brandingP.(hooks.CommunityBrandingProvider); !ok && brandingP != nil {
 		edition = "enterprise"
 		features = append(features, "white_label")
+		if _, remote := brandingP.(*hooks.RemoteWorkspacePolicy); remote {
+			features = append(features, "managed_branding")
+		}
 	}
 	if _, ok := pluginL.(hooks.CommunityPluginLoader); !ok && pluginL != nil {
 		features = append(features, "commercial_plugins")
@@ -392,7 +442,15 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handlePublicBranding(w http.ResponseWriter, r *http.Request) {
+	domainWS, bound, invalid := s.verifiedDomainWorkspace(r)
+	if invalid {
+		writeError(w, http.StatusForbidden, "invalid domain workspace signature")
+		return
+	}
 	wsID := strings.TrimSpace(r.URL.Query().Get("workspace_id"))
+	if bound {
+		wsID = domainWS
+	}
 	if wsID == "" {
 		wsID = "ws-default"
 	}
@@ -538,6 +596,11 @@ func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
+	domainWS, bound, invalid := s.verifiedDomainWorkspace(r)
+	if invalid {
+		writeError(w, http.StatusForbidden, "invalid domain workspace signature")
+		return
+	}
 	if s.loginLimiter != nil && !s.loginLimiter.Allow(clientIP(r)) {
 		writeError(w, http.StatusTooManyRequests, "too many login attempts, retry later")
 		return
@@ -551,7 +614,7 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := s.repo.GetUserByEmail(r.Context(), strings.ToLower(strings.TrimSpace(req.Email)))
-	if err != nil || !wscrypto.VerifyPassword(req.Password, u.PasswordHash) {
+	if err != nil || !wscrypto.VerifyPassword(req.Password, u.PasswordHash) || (bound && u.WorkspaceID != domainWS) {
 		wsID := "ws-default"
 		targetID := strings.ToLower(strings.TrimSpace(req.Email))
 		if u != nil && u.WorkspaceID != "" {
@@ -583,6 +646,123 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		TargetID:    u.ID,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"token": token, "user": u})
+}
+
+func validProvisionEmail(email string) bool {
+	if len(email) < 3 || len(email) > 254 || strings.ContainsFunc(email, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}) {
+		return false
+	}
+	at := strings.IndexByte(email, '@')
+	if at <= 0 || at >= len(email)-3 || strings.IndexByte(email[at+1:], '@') >= 0 {
+		return false
+	}
+	domain := email[at+1:]
+	return strings.Contains(domain, ".") && !strings.HasPrefix(domain, ".") && !strings.HasSuffix(domain, ".")
+}
+
+func validProvisionText(value string, minRunes, maxRunes int) bool {
+	count := utf8.RuneCountInString(value)
+	return count >= minRunes && count <= maxRunes && !strings.ContainsFunc(value, unicode.IsControl)
+}
+
+func (s *Server) handleInternalWorkspaceProvision(w http.ResponseWriter, r *http.Request) {
+	policy := s.remoteWorkspacePolicy()
+	authHdr := r.Header.Get("Authorization")
+	if policy == nil || !strings.HasPrefix(authHdr, "Bearer ") || !policy.VerifyServiceSecret(strings.TrimPrefix(authHdr, "Bearer ")) {
+		http.NotFound(w, r)
+		return
+	}
+	var req struct {
+		Email         string `json:"email"`
+		Name          string `json:"name"`
+		WorkspaceName string `json:"workspace_name"`
+		Password      string `json:"password"`
+		Locale        string `json:"locale"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF {
+		writeError(w, http.StatusBadRequest, "invalid provisioning payload")
+		return
+	}
+	email := strings.ToLower(strings.TrimSpace(req.Email))
+	name := strings.TrimSpace(req.Name)
+	wsName := strings.TrimSpace(req.WorkspaceName)
+	if !validProvisionEmail(email) || !validProvisionText(name, 1, 80) || !validProvisionText(wsName, 1, 80) || len(req.Password) < 8 || len(req.Password) > 1024 {
+		writeError(w, http.StatusBadRequest, "valid email, name, workspace_name and password (>=8 chars) required")
+		return
+	}
+	locale := "it"
+	if strings.TrimSpace(req.Locale) != "" {
+		normLoc, ok := normalizeSupportedLocale(req.Locale)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "locale must be one of: "+supportedLocalesList)
+			return
+		}
+		locale = normLoc
+	}
+	if existing, err := s.repo.GetUserByEmail(r.Context(), email); err == nil && existing != nil {
+		writeError(w, http.StatusConflict, "email already registered")
+		return
+	}
+	ws, err := s.repo.CreateWorkspace(r.Context(), wsName, locale)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	roleObj, err := s.repo.GetRoleBySlug(r.Context(), ws.ID, "admin")
+	if err != nil || roleObj == nil {
+		_ = s.repo.DeleteWorkspace(r.Context(), ws.ID)
+		writeError(w, http.StatusInternalServerError, "admin role unavailable")
+		return
+	}
+	hash, err := wscrypto.HashPassword(req.Password)
+	if err != nil {
+		_ = s.repo.DeleteWorkspace(r.Context(), ws.ID)
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	u := &db.User{
+		WorkspaceID:  ws.ID,
+		Email:        email,
+		Name:         name,
+		PasswordHash: hash,
+		Role:         "admin",
+		RoleID:       roleObj.ID,
+		Locale:       locale,
+	}
+	if err := s.repo.CreateUser(r.Context(), u); err != nil {
+		_ = s.repo.DeleteWorkspace(r.Context(), ws.ID)
+		writeError(w, http.StatusConflict, "email already registered")
+		return
+	}
+	token, err := s.signJWT(u)
+	if err != nil {
+		_ = s.repo.DeleteWorkspace(r.Context(), ws.ID)
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
+		WorkspaceID: ws.ID,
+		ActorID:     u.ID,
+		Action:      "WORKSPACE_PROVISIONED",
+		TargetType:  "workspace",
+		TargetID:    ws.ID,
+	})
+	s.hooksMu.RLock()
+	provCB := s.onWorkspaceProv
+	s.hooksMu.RUnlock()
+	if provCB != nil {
+		provCB(ws)
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"workspace_id": ws.ID,
+		"server_id":    ws.ServerID,
+		"token":        token,
+		"user":         u,
+	})
 }
 
 func (s *Server) handlePairRequest(w http.ResponseWriter, r *http.Request) {
@@ -862,7 +1042,12 @@ func (s *Server) handleApproveDevice(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	approvedCount, _ := s.repo.CountApprovedDevices(r.Context(), claims.WorkspaceID)
+	defer s.pairing.LockActivation()()
+	approvedCount, err := s.repo.CountApprovedDevices(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not count approved screens")
+		return
+	}
 	if err := s.checkWorkspaceQuota(r.Context(), claims.WorkspaceID, "devices", int64(approvedCount)); err != nil {
 		writeError(w, http.StatusPaymentRequired, err.Error())
 		return
