@@ -1,5 +1,12 @@
 # Changelog — WhySignage Core
 
+## v2.29.0 (2026-12-04)
+### Managed Workspace Policy Hook, Agency White-Label Binding, Brand Identity & Multi-Arch Container Builds
+- **Managed Workspace Policy & Agency White-Label Hook (`pkg/hooks/remote_workspace.go`, `server/internal/api/`, `server/internal/db/repository.go`, `server/cmd/whysignage-server/main.go`):** Integrazione opzionale via `WORKSPACE_POLICY_URL` / `WORKSPACE_POLICY_SECRET`, endpoint interno di provisioning workspace admin-only (`POST /internal/workspace-provision`) con registrazione automatica sul relay tunnel e rollback su errore, blocco scritture HTTP `402` quando `billing_active=false` (mantenendo operativi endpoint di lettura e distribuzione manifest/blob firmati Ed25519 ai player) e binding workspace HMAC-SHA256 per domini personalizzati su `/api/v1/branding`, `/api/v1/auth/login` e richieste autenticate.
+- **Web Console (`web/src/App.tsx`, `web/src/components/AuthView.tsx`):** Collegamenti opzionali `/cloud/billing` e `/cloud/signup` quando la policy managed workspace è attiva (con `/cloud/signup` nascosto sui domini personalizzati white-label).
+- **Brand Identity & Community Relay (`brand/`, `web/public/`, `deploy/`):** Nuovi loghi e icone WhySignage per tema chiaro/scuro (PR #24) e configurazione predefinita Community Relay per l’avvio rapido self-hosted.
+- **Multi-Arch Container Builds (`deploy/Dockerfile.*`, `.github/workflows/release.yml`):** Stage di build cross-compilati nativamente (`--platform=$BUILDPLATFORM`) per immagini GHCR `linux/amd64` + `linux/arm64` più veloci e affidabili e generazione automatica delle note di rilascio GitHub.
+
 ## v2.28.0 (2026-11-29)
 ### Spec v1.4 & Addendum Final Closure, Grayscale Dark Identity, PostgreSQL 028 Fix, Relay Non-Blocking QoS, Multi-OS Packaging & Full 14-Locale UI
 - **Database & Blob Security (`server/internal/db`, `server/internal/api`):** Allineata migrazione PostgreSQL `028_v227_agentic_palinsesto.sql` a `INTEGER` (`require_signature`, `agents_frozen`), corretto `WorkspaceReferencesSHA256` per `ota_releases.binary_sha256`, `wayfinder_buildings.graph_json`, `installed_plugins.wasm_sha256` e `plugin_assets.sha256`; backfill idempotente dei nuovi permessi RBAC sui ruoli di sistema aggiornati.

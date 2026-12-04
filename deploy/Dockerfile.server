@@ -1,5 +1,5 @@
 # Stage 1: Build embedded React Web Dashboard
-FROM node:24-alpine AS web-builder
+FROM --platform=$BUILDPLATFORM node:24-alpine AS web-builder
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json* ./
 RUN npm ci || npm install
@@ -7,14 +7,16 @@ COPY web/ ./
 RUN mkdir -p /src/server/webui/dist && npm run build
 
 # Stage 2: Build static Go binary
-FROM golang:1.26-alpine AS go-builder
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS go-builder
+ARG TARGETOS
+ARG TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY pkg/ ./pkg/
 COPY server/ ./server/
 COPY --from=web-builder /src/server/webui/dist ./server/webui/dist
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/whysignage-server ./server/cmd/whysignage-server
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -ldflags="-s -w" -o /out/whysignage-server ./server/cmd/whysignage-server
 
 # Stage 3: Minimal non-root runtime with FFmpeg, LibreOffice & Poppler
 FROM alpine:3.21
