@@ -20,11 +20,33 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [branding, setBranding] = useState<TenantBranding | null>(null);
+  const [managedBilling, setManagedBilling] = useState(false);
 
   useEffect(() => {
     const host = typeof window !== 'undefined' ? window.location.hostname : '';
     api.getPublicBranding(host).then(setBranding).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (needsSetup || typeof api.getCapabilities !== 'function') {
+      setManagedBilling(false);
+      return;
+    }
+    let active = true;
+    api
+      .getCapabilities()
+      .then((caps) => {
+        if (active) {
+          setManagedBilling(Array.isArray(caps?.features) && caps.features.includes('managed_billing'));
+        }
+      })
+      .catch(() => {
+        if (active) setManagedBilling(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [needsSetup]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -203,6 +225,15 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
             {busy ? t('auth.wait') : needsSetup ? t('auth.setupSubmit') : t('auth.loginSubmit')}
           </button>
         </form>
+
+        {!needsSetup && managedBilling && (!branding?.brand_name || branding.brand_name === 'WhySignage') && (
+          <p className="mt-5 pt-4 border-t border-slate-800/80 text-center text-xs text-slate-400">
+            Nuovo su WhySignage Cloud?{' '}
+            <a href="/cloud/signup" className="font-semibold text-blue-400 hover:text-blue-300 underline-offset-2 hover:underline">
+              Crea un workspace
+            </a>
+          </p>
+        )}
       </div>
     </div>
   );

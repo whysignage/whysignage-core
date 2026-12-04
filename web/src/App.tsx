@@ -123,17 +123,24 @@ const AppInner: React.FC = () => {
   const [wayfinderBuildings, setWayfinderBuildings] = useState<WayfinderBuildingRecord[]>([]);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [managedBranding, setManagedBranding] = useState(false);
+  const [managedBilling, setManagedBilling] = useState(false);
 
   useEffect(() => {
     if (!authenticated) {
       setManagedBranding(false);
+      setManagedBilling(false);
       return;
     }
     let active = true;
     api.getCapabilities().then((capabilities) => {
-      if (active) setManagedBranding(capabilities.features.includes('managed_branding'));
+      if (!active) return;
+      const features = Array.isArray(capabilities?.features) ? capabilities.features : [];
+      setManagedBranding(features.includes('managed_branding'));
+      setManagedBilling(features.includes('managed_billing'));
     }).catch(() => {
-      if (active) setManagedBranding(false);
+      if (!active) return;
+      setManagedBranding(false);
+      setManagedBilling(false);
     });
     return () => { active = false; };
   }, [authenticated]);
@@ -725,6 +732,12 @@ const AppInner: React.FC = () => {
 
           <div className="flex items-center gap-2 shrink-0">
             <ThemeSwitcher />
+
+            {managedBilling && (currentUser?.role === 'admin' || currentUser?.role === 'super_admin') && (
+              <a href="/cloud/billing" className="rounded-lg border border-slate-700 bg-[var(--ws-panel)] px-3 py-1.5 text-xs font-semibold text-slate-100 hover:border-blue-500/60">
+                Abbonamento
+              </a>
+            )}
 
             {managedBranding && (currentUser?.role === 'admin' || currentUser?.role === 'super_admin') && (
               <a href="/cloud/branding" className="rounded-lg border border-slate-700 bg-[var(--ws-panel)] px-3 py-1.5 text-xs font-semibold text-slate-100 hover:border-blue-500/60">

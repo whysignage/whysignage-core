@@ -161,7 +161,18 @@ func main() {
 			}
 		}
 		registerTenantTunnel(wsModel)
-		if extraIDs, listErr := srv.TenantResolver().ListActiveWorkspaceIDs(ctx); listErr == nil {
+		srv.SetOnWorkspaceProvisioned(registerTenantTunnel)
+		if os.Getenv("WORKSPACE_POLICY_URL") != "" {
+			if allWS, listErr := repo.ListWorkspaces(ctx); listErr == nil {
+				for i := range allWS {
+					if allWS[i].ID == wsModel.ID {
+						continue
+					}
+					w := allWS[i]
+					registerTenantTunnel(&w)
+				}
+			}
+		} else if extraIDs, listErr := srv.TenantResolver().ListActiveWorkspaceIDs(ctx); listErr == nil {
 			for _, id := range extraIDs {
 				if id == wsModel.ID {
 					continue

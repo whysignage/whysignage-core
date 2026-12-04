@@ -1229,6 +1229,9 @@ type changeSetRollbackSnapshot struct {
 }
 
 func (s *Server) stageAgentChangeSet(ctx context.Context, agent *db.AgentIdentity, protocolName, idempotencyKey, title, rationale string, ops []db.AgentOperation) (*db.AgentChangeSet, *palinsestoSimulation, error) {
+	if err := s.checkWorkspaceBillingActive(ctx, agent.WorkspaceID); err != nil {
+		return nil, nil, err
+	}
 	if agent.AutonomyMode == "read_only" {
 		return nil, nil, errors.New("agent autonomy_mode is read_only; staging mutations is denied")
 	}
@@ -1281,6 +1284,9 @@ func (s *Server) stageAgentChangeSet(ctx context.Context, agent *db.AgentIdentit
 }
 
 func (s *Server) commitAgentChangeSet(ctx context.Context, agent *db.AgentIdentity, csID string) (*db.AgentChangeSet, *palinsestoSimulation, *db.ApprovalRequest, error) {
+	if err := s.checkWorkspaceBillingActive(ctx, agent.WorkspaceID); err != nil {
+		return nil, nil, nil, err
+	}
 	if agent.AutonomyMode == "read_only" {
 		return nil, nil, nil, errors.New("agent autonomy_mode is read_only; commits are denied")
 	}
@@ -1777,6 +1783,9 @@ func (s *Server) restoreZoneOverrideRow(ctx context.Context, ov *db.ZoneOverride
 }
 
 func (s *Server) rollbackAgentChangeSet(ctx context.Context, workspaceID, csID, actorID string) (*db.AgentChangeSet, error) {
+	if err := s.checkWorkspaceBillingActive(ctx, workspaceID); err != nil {
+		return nil, err
+	}
 	cs, err := s.repo.GetAgentChangeSet(ctx, csID)
 	if err != nil || cs.WorkspaceID != workspaceID {
 		return nil, errors.New("changeset not found")

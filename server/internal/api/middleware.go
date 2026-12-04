@@ -177,6 +177,10 @@ func (s *Server) parseJWT(tokenStr string) (*UserClaims, error) {
 }
 
 func (s *Server) authenticateUserRequest(r *http.Request) (*UserClaims, int, string) {
+	domainWS, bound, invalid := s.verifiedDomainWorkspace(r)
+	if invalid {
+		return nil, http.StatusForbidden, "invalid domain workspace signature"
+	}
 	tokenStr := ""
 	if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
 		tokenStr = strings.TrimPrefix(auth, "Bearer ")
@@ -199,6 +203,9 @@ func (s *Server) authenticateUserRequest(r *http.Request) (*UserClaims, int, str
 		} else if dbUser.Role != "super_admin" {
 			return nil, http.StatusForbidden, "workspace role mismatch"
 		}
+	}
+	if bound && claims.WorkspaceID != domainWS {
+		return nil, http.StatusForbidden, "workspace does not match custom domain"
 	}
 	return claims, http.StatusOK, ""
 }
@@ -366,6 +373,12 @@ func (s *Server) requirePermission(perm string, next http.HandlerFunc) http.Hand
 		if !rbac.HasPermission(perms, perm) {
 			writeError(w, http.StatusForbidden, "missing required permission: "+perm)
 			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
+			if err := s.checkWorkspaceBillingActive(r.Context(), claims.WorkspaceID); err != nil {
+				writeError(w, http.StatusPaymentRequired, err.Error())
+				return
+			}
 		}
 		next(w, r)
 	})

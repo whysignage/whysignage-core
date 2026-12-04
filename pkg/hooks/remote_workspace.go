@@ -4,9 +4,14 @@ package hooks
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -36,8 +41,44 @@ func NewRemoteWorkspacePolicy(endpoint, secret string) (*RemoteWorkspacePolicy, 
 }
 
 type remoteWorkspace struct {
-	Branding BrandingInfo `json:"branding"`
-	Screens  int64        `json:"screens"`
+	Branding      BrandingInfo `json:"branding"`
+	Screens       int64        `json:"screens"`
+	BillingActive *bool        `json:"billing_active,omitempty"`
+}
+
+func normalizeRequestHost(host string) string {
+	host = strings.TrimSpace(host)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return strings.TrimSuffix(strings.ToLower(host), ".")
+}
+
+// VerifyServiceSecret verifies an internal bearer token in constant time.
+func (p *RemoteWorkspacePolicy) VerifyServiceSecret(token string) bool {
+	if p == nil || p.secret == "" || len(token) != len(p.secret) {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(token), []byte(p.secret)) == 1
+}
+
+// VerifyDomainHeader verifies the HMAC-SHA256 signature binding an incoming custom
+// host header to a specific workspace ID.
+func (p *RemoteWorkspacePolicy) VerifyDomainHeader(host, workspaceID, signature string) bool {
+	if p == nil || p.secret == "" || strings.TrimSpace(workspaceID) == "" {
+		return false
+	}
+	normalizedHost := normalizeRequestHost(host)
+	if normalizedHost == "" {
+		return false
+	}
+	sigBytes, err := hex.DecodeString(strings.ToLower(strings.TrimSpace(signature)))
+	if err != nil || len(sigBytes) != sha256.Size {
+		return false
+	}
+	mac := hmac.New(sha256.New, []byte(p.secret))
+	_, _ = mac.Write([]byte(normalizedHost + "|" + workspaceID))
+	return hmac.Equal(sigBytes, mac.Sum(nil))
 }
 
 func (p *RemoteWorkspacePolicy) read(ctx context.Context, workspace string) (remoteWorkspace, error) {
@@ -67,6 +108,21 @@ func (p *RemoteWorkspacePolicy) ResolveBranding(ctx context.Context, workspace, 
 		return CommunityBrandingProvider{}.ResolveBranding(ctx, workspace, "")
 	}
 	return policy.Branding, nil
+}
+
+func (p *RemoteWorkspacePolicy) CheckBillingActive(ctx context.Context, workspace string) error {
+	policy, err := p.read(ctx, workspace)
+	if err != nil {
+		return errors.New("workspace billing status unavailable")
+	}
+	active := policy.Screens > 0
+	if policy.BillingActive != nil {
+		active = *policy.BillingActive
+	}
+	if !active {
+		return errors.New("an active subscription is required to modify this workspace")
+	}
+	return nil
 }
 
 func (p *RemoteWorkspacePolicy) CheckQuota(ctx context.Context, workspace, resource string, active int64) error {
