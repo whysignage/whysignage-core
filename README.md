@@ -12,7 +12,7 @@
   <a href="https://github.com/whysignage/whysignage-core/actions/workflows/ci.yml"><img src="https://github.com/whysignage/whysignage-core/actions/workflows/ci.yml/badge.svg" alt="CI Status"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-AGPLv3%20%2B%20Commercial-blue.svg" alt="License: AGPLv3 + Commercial"></a>
   <a href="https://go.dev/"><img src="https://img.shields.io/badge/Go-1.26%2B-00ADD8.svg" alt="Go 1.26+"></a>
-  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/Release-v2.28.0-emerald.svg" alt="Release v2.28.0"></a>
+  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/Release-v2.29.0-emerald.svg" alt="Release v2.29.0"></a>
 </p>
 
 ---

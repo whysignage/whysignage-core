@@ -24,7 +24,7 @@ body:
     id: version
     attributes:
       label: WhySignage Version / Commit
-      placeholder: "v2.28.0"
+      placeholder: "v2.29.0"
     validations:
       required: true
   - type: textarea

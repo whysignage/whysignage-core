@@ -55,7 +55,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.server
-    image: "ghcr.io/whysignage/server:${WHYSIGNAGE_VERSION:-v2.28.0}"
+    image: "ghcr.io/whysignage/server:${WHYSIGNAGE_VERSION:-v2.29.0}"
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
@@ -103,7 +103,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.relay
-    image: "ghcr.io/whysignage/relay:${WHYSIGNAGE_VERSION:-v2.28.0}"
+    image: "ghcr.io/whysignage/relay:${WHYSIGNAGE_VERSION:-v2.29.0}"
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
@@ -115,7 +115,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.edge-cache
-    image: "ghcr.io/whysignage/edge-cache:${WHYSIGNAGE_VERSION:-v2.28.0}"
+    image: "ghcr.io/whysignage/edge-cache:${WHYSIGNAGE_VERSION:-v2.29.0}"
     profiles: ["edge"]
     restart: unless-stopped
     security_opt:

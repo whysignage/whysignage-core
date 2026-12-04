@@ -1,11 +1,13 @@
 # Stage 1: Build static Go LAN Edge Cache binary
-FROM golang:1.26-alpine AS go-builder
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS go-builder
+ARG TARGETOS
+ARG TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY pkg/ ./pkg/
 COPY edgecache/ ./edgecache/
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/whysignage-edge-cache ./edgecache/cmd/whysignage-edge-cache
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -ldflags="-s -w" -o /out/whysignage-edge-cache ./edgecache/cmd/whysignage-edge-cache
 
 # Stage 2: Minimal non-root runtime
 FROM alpine:3.21
