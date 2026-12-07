@@ -1,0 +1,55 @@
+CREATE TABLE IF NOT EXISTS airport_boards (
+	id TEXT PRIMARY KEY,
+	workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+	slug TEXT NOT NULL UNIQUE,
+	name TEXT NOT NULL,
+	airport_iata TEXT NOT NULL,
+	airport_icao TEXT NOT NULL DEFAULT '',
+	airport_name TEXT NOT NULL DEFAULT '',
+	timezone TEXT NOT NULL DEFAULT 'Europe/Rome',
+	direction TEXT NOT NULL DEFAULT 'both',
+	provider TEXT NOT NULL DEFAULT 'demo',
+	api_key TEXT NOT NULL DEFAULT '',
+	custom_feed_url TEXT NOT NULL DEFAULT '',
+	display_style TEXT NOT NULL DEFAULT 'splitflap',
+	theme TEXT NOT NULL DEFAULT 'solari-classic',
+	accent_color TEXT NOT NULL DEFAULT '#f59e0b',
+	background_color TEXT NOT NULL DEFAULT '#090b0f',
+	hotel_name TEXT NOT NULL DEFAULT '',
+	hotel_transfer_note TEXT NOT NULL DEFAULT '',
+	default_locale TEXT NOT NULL DEFAULT 'it',
+	max_rows INTEGER NOT NULL DEFAULT 12,
+	rotation_sec INTEGER NOT NULL DEFAULT 15,
+	enable_flap_sound INTEGER NOT NULL DEFAULT 0,
+	columns_json TEXT NOT NULL DEFAULT '["time","flight","airline","city","gate","status"]',
+	cache_ttl_sec INTEGER NOT NULL DEFAULT 300,
+	cached_snapshot_json TEXT NOT NULL DEFAULT '{}',
+	last_fetched_at TEXT NOT NULL DEFAULT '',
+	last_error TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS airport_manual_flights (
+	id TEXT PRIMARY KEY,
+	board_id TEXT NOT NULL REFERENCES airport_boards(id) ON DELETE CASCADE,
+	workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+	direction TEXT NOT NULL DEFAULT 'departures',
+	flight_number TEXT NOT NULL,
+	airline TEXT NOT NULL DEFAULT '',
+	city TEXT NOT NULL,
+	airport_code TEXT NOT NULL DEFAULT '',
+	scheduled_time TEXT NOT NULL,
+	estimated_time TEXT NOT NULL DEFAULT '',
+	terminal TEXT NOT NULL DEFAULT '',
+	gate TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'ON TIME',
+	delay_minutes INTEGER NOT NULL DEFAULT 0,
+	notes TEXT NOT NULL DEFAULT '',
+	active INTEGER NOT NULL DEFAULT 1,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_airport_boards_ws ON airport_boards(workspace_id, slug);
+CREATE INDEX IF NOT EXISTS idx_airport_manual_board ON airport_manual_flights(board_id, scheduled_time);

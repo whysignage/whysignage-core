@@ -14,9 +14,12 @@ import {
   MapPin,
   Monitor,
   Package,
+  Plane,
+  QrCode,
   Radio,
   Shield,
   Sparkles,
+  CloudSun,
   Ticket,
   User as UserIcon,
   UtensilsCrossed,
@@ -25,6 +28,7 @@ import {
 } from 'lucide-react';
 import { api, getStoredToken, setStoredToken } from './api';
 import { AgentsView } from './components/AgentsView';
+import { AirportFidsView } from './components/AirportFidsView';
 import { AnalyticsOtaView } from './components/AnalyticsOtaView';
 import { AuthView } from './components/AuthView';
 import { AudioRadioView } from './components/AudioRadioView';
@@ -40,11 +44,13 @@ import { OverviewView } from './components/OverviewView';
 import { PlaylistsView } from './components/PlaylistsView';
 import { PluginStoreView } from './components/PluginStoreView';
 import { ProfileModal } from './components/ProfileModal';
+import { QRHubView } from './components/QRHubView';
 import { QueueView } from './components/QueueView';
 import { TemplateEditorView } from './components/TemplateEditorView';
 import { TriggersIntegrationsView } from './components/TriggersIntegrationsView';
 import { VideowallView } from './components/VideowallView';
 import { WayfinderEditorView } from './components/WayfinderEditorView';
+import { WeatherView } from './components/WeatherView';
 import { WhySignageLogo } from './components/WhySignageLogo';
 import { I18nProvider, LocaleCode, normalizeLocaleCode, SUPPORTED_LOCALES, useI18n } from './i18n';
 import { ThemeProvider, ThemeSwitcher } from './theme';
@@ -96,6 +102,9 @@ type Tab =
   | 'radio'
   | 'queue'
   | 'menu'
+  | 'qrhub'
+  | 'weather'
+  | 'airport'
   | 'agents';
 
 const AppInner: React.FC = () => {
@@ -163,6 +172,9 @@ const AppInner: React.FC = () => {
   const [agentsRevision, setAgentsRevision] = useState(0);
   const [queueRevision, setQueueRevision] = useState(0);
   const [menuRevision, setMenuRevision] = useState(0);
+  const [qrRevision, setQrRevision] = useState(0);
+  const [weatherRevision, setWeatherRevision] = useState(0);
+  const [airportRevision, setAirportRevision] = useState(0);
 
   const [tab, setTab] = useState<Tab>('easy');
   const initializedTabRef = useRef(false);
@@ -475,6 +487,18 @@ const AppInner: React.FC = () => {
             setMenuRevision((prev) => prev + 1);
             return;
           }
+          if (msg.type === 'qr_updated') {
+            setQrRevision((prev) => prev + 1);
+            return;
+          }
+          if (msg.type === 'weather_updated') {
+            setWeatherRevision((prev) => prev + 1);
+            return;
+          }
+          if (msg.type === 'airport_updated') {
+            setAirportRevision((prev) => prev + 1);
+            return;
+          }
           scheduleSliceRefresh('all');
         } catch {
           // Ignore malformed frame
@@ -588,6 +612,24 @@ const AppInner: React.FC = () => {
               icon: <UtensilsCrossed className="w-4 h-4" />,
               visible: can('menu.read') || can('devices.read'),
             },
+            {
+              id: 'qrhub',
+              label: t('nav.qrhub'),
+              icon: <QrCode className="w-4 h-4" />,
+              visible: can('qr.read') || can('devices.read'),
+            },
+            {
+              id: 'weather',
+              label: t('nav.weather'),
+              icon: <CloudSun className="w-4 h-4" />,
+              visible: can('weather.read') || can('devices.read'),
+            },
+            {
+              id: 'airport',
+              label: t('nav.airport'),
+              icon: <Plane className="w-4 h-4" />,
+              visible: can('airport.read') || can('devices.read'),
+            },
           ],
         },
       ]
@@ -688,6 +730,24 @@ const AppInner: React.FC = () => {
               label: t('nav.menu'),
               icon: <UtensilsCrossed className="w-4 h-4" />,
               visible: can('menu.read') || can('devices.read'),
+            },
+            {
+              id: 'qrhub',
+              label: t('nav.qrhub'),
+              icon: <QrCode className="w-4 h-4" />,
+              visible: can('qr.read') || can('devices.read'),
+            },
+            {
+              id: 'weather',
+              label: t('nav.weather'),
+              icon: <CloudSun className="w-4 h-4" />,
+              visible: can('weather.read') || can('devices.read'),
+            },
+            {
+              id: 'airport',
+              label: t('nav.airport'),
+              icon: <Plane className="w-4 h-4" />,
+              visible: can('airport.read') || can('devices.read'),
             },
             {
               id: 'plugins',
@@ -1071,6 +1131,29 @@ const AppInner: React.FC = () => {
             <MenuView
               media={media}
               refreshSignal={menuRevision}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
+          )}
+          {effectiveTab === 'qrhub' && (
+            <QRHubView
+              uiMode={effectiveUIMode}
+              playlists={playlists}
+              refreshSignal={qrRevision}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
+          )}
+          {effectiveTab === 'weather' && (
+            <WeatherView
+              refreshSignal={weatherRevision}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
+          )}
+          {effectiveTab === 'airport' && (
+            <AirportFidsView
+              refreshSignal={airportRevision}
               onRefresh={refreshAll}
               onNotify={notify}
             />

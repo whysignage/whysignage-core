@@ -1347,4 +1347,126 @@ export const api = {
     const qs = params.toString();
     return `/api/v1/public/menu/${encodeURIComponent(slug)}/qr.svg${qs ? `?${qs}` : ''}`;
   },
+
+  // Dynamic QR Hub (v2.34)
+  listQRCampaigns: () =>
+    request<import('./types').QRCampaign[]>('/api/v1/qr/campaigns'),
+  createQRCampaign: (payload: Partial<import('./types').QRCampaign>) =>
+    request<import('./types').QRCampaign>('/api/v1/qr/campaigns', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateQRCampaign: (id: string, payload: Partial<import('./types').QRCampaign>) =>
+    request<import('./types').QRCampaign>(`/api/v1/qr/campaigns/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteQRCampaign: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/qr/campaigns/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  getQRAnalytics: (id: string, opts?: { date_from?: string; date_to?: string }) => {
+    const params = new URLSearchParams();
+    if (opts?.date_from) params.set('date_from', opts.date_from);
+    if (opts?.date_to) params.set('date_to', opts.date_to);
+    const qs = params.toString();
+    return request<import('./types').QRAnalytics>(
+      `/api/v1/qr/campaigns/${encodeURIComponent(id)}/analytics${qs ? `?${qs}` : ''}`
+    );
+  },
+  listQRSubmissions: (id: string, limit = 100) =>
+    request<import('./types').QRFormSubmission[]>(
+      `/api/v1/qr/campaigns/${encodeURIComponent(id)}/submissions?limit=${limit}`
+    ),
+  downloadQRSubmissionsCsv: async (id: string): Promise<Blob> => {
+    const token = getStoredToken();
+    const res = await fetch(
+      `/api/v1/qr/campaigns/${encodeURIComponent(id)}/submissions.csv`,
+      { headers: token ? { Authorization: `Bearer ${token}` } : undefined }
+    );
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.blob();
+  },
+  createQRQuickPlaylist: (id: string, payload?: { locale?: string }) =>
+    request<import('./types').Playlist>(`/api/v1/qr/campaigns/${encodeURIComponent(id)}/quick-playlist`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+  getQRSvgUrl: (shortCode: string, opts?: { kind?: 'wifi'; download?: boolean }): string => {
+    const params = new URLSearchParams();
+    if (opts?.kind) params.set('kind', opts.kind);
+    if (opts?.download) params.set('download', '1');
+    const qs = params.toString();
+    return `/api/v1/public/qr/${encodeURIComponent(shortCode)}/qr.svg${qs ? `?${qs}` : ''}`;
+  },
+
+  // Weather Pro (v2.35)
+  listWeatherConfigs: () =>
+    request<import('./types').WeatherConfig[]>('/api/v1/weather/configs'),
+  createWeatherConfig: (payload: Partial<import('./types').WeatherConfig>) =>
+    request<import('./types').WeatherConfig>('/api/v1/weather/configs', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateWeatherConfig: (id: string, payload: Partial<import('./types').WeatherConfig>) =>
+    request<import('./types').WeatherConfig>(`/api/v1/weather/configs/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteWeatherConfig: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/weather/configs/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  refreshWeatherConfig: (id: string) =>
+    request<import('./types').WeatherConfig>(`/api/v1/weather/configs/${encodeURIComponent(id)}/refresh`, {
+      method: 'POST',
+    }),
+  createWeatherQuickPlaylist: (id: string, payload?: { locale?: string; layout?: string }) =>
+    request<import('./types').Playlist>(`/api/v1/weather/configs/${encodeURIComponent(id)}/quick-playlist`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+
+  // Airport FIDS & Solari Split-Flap (v2.36)
+  searchAirportDirectory: (q = '') =>
+    request<import('./types').AirportDirectoryEntry[]>(
+      `/api/v1/airport/directory${q ? `?q=${encodeURIComponent(q)}` : ''}`
+    ),
+  listAirportBoards: () =>
+    request<import('./types').AirportBoard[]>('/api/v1/airport/boards'),
+  createAirportBoard: (payload: Partial<import('./types').AirportBoard>) =>
+    request<import('./types').AirportBoard>('/api/v1/airport/boards', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateAirportBoard: (id: string, payload: Partial<import('./types').AirportBoard>) =>
+    request<import('./types').AirportBoard>(`/api/v1/airport/boards/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteAirportBoard: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/airport/boards/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  refreshAirportBoard: (id: string) =>
+    request<import('./types').AirportBoard>(`/api/v1/airport/boards/${encodeURIComponent(id)}/refresh`, {
+      method: 'POST',
+    }),
+  listAirportManualFlights: (boardId: string) =>
+    request<import('./types').AirportFlight[]>(`/api/v1/airport/boards/${encodeURIComponent(boardId)}/flights`),
+  createAirportManualFlight: (boardId: string, payload: Partial<import('./types').AirportFlight>) =>
+    request<import('./types').AirportFlight>(`/api/v1/airport/boards/${encodeURIComponent(boardId)}/flights`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteAirportManualFlight: (flightId: string, boardId?: string) =>
+    request<{ deleted: boolean }>(
+      `/api/v1/airport/flights/${encodeURIComponent(flightId)}${boardId ? `?board_id=${encodeURIComponent(boardId)}` : ''}`,
+      { method: 'DELETE' }
+    ),
+  createAirportQuickPlaylist: (id: string, payload?: { locale?: string; display_style?: string }) =>
+    request<import('./types').Playlist>(`/api/v1/airport/boards/${encodeURIComponent(id)}/quick-playlist`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
 };

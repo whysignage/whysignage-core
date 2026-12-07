@@ -1545,3 +1545,254 @@ export interface MenuAnalytics {
   }>;
   orders: MenuOrder[];
 }
+
+export type QRTargetType = 'url' | 'content' | 'form' | 'wifi' | 'vcard';
+
+export interface QRVCard {
+  full_name: string;
+  org: string;
+  title: string;
+  phone: string;
+  email: string;
+  website: string;
+  address: string;
+}
+
+export interface QRFormSchema {
+  heading: string;
+  subheading: string;
+  ask_name: boolean;
+  ask_email: boolean;
+  ask_phone: boolean;
+  ask_company: boolean;
+  ask_notes: boolean;
+  consent_label: string;
+  submit_label: string;
+  success_copy: string;
+  redirect_after: string;
+}
+
+export interface QRCampaign {
+  id: string;
+  workspace_id: string;
+  short_code: string;
+  name: string;
+  description: string;
+  target_type: QRTargetType;
+  target_url: string;
+  content_kind: string;
+  content_ref: string;
+  wifi_ssid: string;
+  wifi_password: string;
+  wifi_encryption: 'WPA' | 'WEP' | 'nopass';
+  wifi_hidden: boolean;
+  vcard: QRVCard;
+  form_schema: QRFormSchema;
+  utm_source: string;
+  utm_medium: string;
+  utm_campaign: string;
+  active: boolean;
+  expires_at: string;
+  foreground_color: string;
+  background_color: string;
+  display_title: string;
+  display_subtitle: string;
+  default_locale: string;
+  public_base_url: string;
+  total_scans: number;
+  last_scanned_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QRFormSubmission {
+  id: string;
+  campaign_id: string;
+  workspace_id: string;
+  name: string;
+  email: string;
+  phone: string;
+  company: string;
+  notes: string;
+  consent: boolean;
+  extra: Record<string, string>;
+  locale: string;
+  created_at: string;
+}
+
+export interface QRAnalytics {
+  campaign_id: string;
+  short_code: string;
+  date_from: string;
+  date_to: string;
+  total_scans: number;
+  unique_scans: number;
+  submissions_count: number;
+  conversion_rate_pct: number;
+  by_os: Record<string, number>;
+  by_day: Array<{ date: string; scans: number }>;
+  by_hour: Array<{ hour: string; scans: number }>;
+}
+
+export type WeatherProvider =
+  | 'met_norway'
+  | 'bright_sky'
+  | 'noaa'
+  | 'openweathermap'
+  | 'weatherapi'
+  | 'tomorrow_io'
+  | 'open_meteo_commercial'
+  | 'accuweather'
+  | 'visual_crossing';
+
+export type WeatherLayout = 'fullscreen' | 'card' | 'sidebar' | 'ticker' | 'forecast-wall';
+export type WeatherTheme = 'glass-dark' | 'broadcast-navy' | 'daylight' | 'minimal-mono';
+
+export interface WeatherHourlyPoint {
+  time: string;
+  temp_c: number;
+  condition: string;
+  precip_prob: number;
+  wind_kmh: number;
+}
+
+export interface WeatherDailyPoint {
+  date: string;
+  temp_min_c: number;
+  temp_max_c: number;
+  condition: string;
+  precip_mm: number;
+  wind_max_kmh: number;
+}
+
+export interface WeatherSnapshot {
+  provider: string;
+  attribution: string;
+  fetched_at: string;
+  condition: string;
+  temp_c: number;
+  feels_like_c: number;
+  humidity_pct: number;
+  wind_kmh: number;
+  wind_deg: number;
+  pressure_hpa: number;
+  uv_index: number;
+  hourly: WeatherHourlyPoint[];
+  daily: WeatherDailyPoint[];
+}
+
+export interface WeatherConfig {
+  id: string;
+  workspace_id: string;
+  slug: string;
+  name: string;
+  city: string;
+  country: string;
+  latitude: number;
+  longitude: number;
+  timezone: string;
+  provider: WeatherProvider;
+  api_key?: string;
+  custom_endpoint: string;
+  units: 'metric' | 'imperial';
+  clock_format: '24h' | '12h';
+  default_locale: string;
+  layout: WeatherLayout;
+  theme: WeatherTheme;
+  accent_color: string;
+  background_color: string;
+  show_hourly: boolean;
+  show_daily: boolean;
+  show_wind: boolean;
+  show_humidity: boolean;
+  show_pressure: boolean;
+  show_uv: boolean;
+  show_feels_like: boolean;
+  cache_ttl_sec: number;
+  cached_snapshot?: WeatherSnapshot | null;
+  last_fetched_at: string;
+  last_error: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AirportDirectoryEntry {
+  iata: string;
+  icao: string;
+  name: string;
+  city: string;
+  country: string;
+  timezone: string;
+  avinor_free?: boolean;
+}
+
+export type AirportProvider =
+  | 'demo'
+  | 'avinor'
+  | 'custom_feed'
+  | 'aerodatabox'
+  | 'aviationstack'
+  | 'flightaware'
+  | 'airlabs'
+  | 'schiphol';
+
+export type AirportDisplayStyle = 'splitflap' | 'modern-fids' | 'hotel-concierge' | 'compact';
+export type AirportTheme = 'solari-classic' | 'solari-amber' | 'midnight-terminal' | 'daylight-concierge';
+
+export interface AirportFlight {
+  id: string;
+  board_id?: string;
+  direction: 'departures' | 'arrivals';
+  flight_number: string;
+  airline: string;
+  city: string;
+  airport_code: string;
+  scheduled_time: string;
+  estimated_time: string;
+  terminal: string;
+  gate: string;
+  status: string;
+  delay_minutes: number;
+  notes: string;
+  manual: boolean;
+  active: boolean;
+}
+
+export interface AirportSnapshot {
+  provider: string;
+  attribution: string;
+  fetched_at: string;
+  flights: AirportFlight[];
+}
+
+export interface AirportBoard {
+  id: string;
+  workspace_id: string;
+  slug: string;
+  name: string;
+  airport_iata: string;
+  airport_icao: string;
+  airport_name: string;
+  timezone: string;
+  direction: 'both' | 'departures' | 'arrivals';
+  provider: AirportProvider;
+  api_key?: string;
+  custom_feed_url: string;
+  display_style: AirportDisplayStyle;
+  theme: AirportTheme;
+  accent_color: string;
+  background_color: string;
+  hotel_name: string;
+  hotel_transfer_note: string;
+  default_locale: string;
+  max_rows: number;
+  rotation_sec: number;
+  enable_flap_sound: boolean;
+  columns: string[];
+  cache_ttl_sec: number;
+  cached_snapshot?: AirportSnapshot | null;
+  last_fetched_at: string;
+  last_error: string;
+  created_at: string;
+  updated_at: string;
+}

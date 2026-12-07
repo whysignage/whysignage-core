@@ -110,6 +110,10 @@ func (s *Server) withSecurityHeaders(next http.Handler) http.Handler {
 		} else if strings.HasPrefix(r.URL.Path, "/wayfinder/pwa/") ||
 			strings.HasPrefix(r.URL.Path, "/queue/") ||
 			strings.HasPrefix(r.URL.Path, "/menu/") ||
+			strings.HasPrefix(r.URL.Path, "/q/") ||
+			strings.HasPrefix(r.URL.Path, "/qr/") ||
+			strings.HasPrefix(r.URL.Path, "/weather/") ||
+			strings.HasPrefix(r.URL.Path, "/airport/") ||
 			(strings.HasPrefix(r.URL.Path, "/api/v1/plugins/") && strings.Contains(r.URL.Path, "/assets/")) ||
 			strings.HasPrefix(r.URL.Path, "/api/v1/media/html5/") {
 			w.Header().Set("X-Frame-Options", "SAMEORIGIN")
