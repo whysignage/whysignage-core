@@ -58,6 +58,8 @@ type Server struct {
 	airportSSE        *menuSSEBroker
 	weatherHTTP       *http.Client
 	airportHTTP       *http.Client
+	aiLimiter         *ipRateLimiter
+	aiHTTP            *http.Client
 	geocodeBaseURL    string
 	pendingLocMu      sync.Mutex
 	pendingLocReq     map[string]time.Time
@@ -105,6 +107,8 @@ func NewServer(repo *db.Repository, cas storage.CASStore, jwtSecret []byte, logg
 		airportSSE:     newMenuSSEBroker(),
 		weatherHTTP:    &http.Client{Timeout: 8 * time.Second},
 		airportHTTP:    &http.Client{Timeout: 8 * time.Second},
+		aiLimiter:      newIPRateLimiter(30, time.Minute),
+		aiHTTP:         &http.Client{Timeout: 60 * time.Second},
 		geocodeBaseURL: strings.TrimRight(geoBase, "/"),
 		pendingLocReq:    make(map[string]time.Time),
 		authProvider:     hooks.CommunityAuthProvider{},
@@ -379,6 +383,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerV234QRRoutes(mux)
 	s.registerV235WeatherRoutes(mux)
 	s.registerV236AirportRoutes(mux)
+	s.registerV237AIRoutes(mux)
 
 	// Authenticated Device endpoints
 	mux.HandleFunc("GET /api/v1/device/manifest", s.requireDevice(false, s.handleDeviceManifest))

@@ -41,6 +41,8 @@ const (
 	PermWeatherManage   = "weather.manage"
 	PermAirportRead     = "airport.read"
 	PermAirportManage   = "airport.manage"
+	PermAIUse           = "ai.use"
+	PermAIManage        = "ai.manage"
 )
 
 // AllPermissions returns all assignable granular permissions in stable order.
@@ -78,6 +80,8 @@ func AllPermissions() []string {
 		PermWeatherManage,
 		PermAirportRead,
 		PermAirportManage,
+		PermAIUse,
+		PermAIManage,
 	}
 }
 
@@ -115,6 +119,7 @@ func DefaultRoles() []RoleSeed {
 				PermQRRead, PermQROperate, PermQRManage,
 				PermWeatherRead, PermWeatherManage,
 				PermAirportRead, PermAirportManage,
+				PermAIUse, PermAIManage,
 			},
 		},
 		{
@@ -130,6 +135,7 @@ func DefaultRoles() []RoleSeed {
 				PermQRRead, PermQROperate, PermQRManage,
 				PermWeatherRead, PermWeatherManage,
 				PermAirportRead, PermAirportManage,
+				PermAIUse,
 			},
 		},
 		{

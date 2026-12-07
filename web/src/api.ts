@@ -1469,4 +1469,73 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload || {}),
     }),
+
+  // AI Creative Studio (v2.37)
+  getAICatalog: () =>
+    request<import('./types').AICatalog>('/api/v1/ai/catalog'),
+  listAIProviders: () =>
+    request<import('./types').AIProviderConnection[]>('/api/v1/ai/providers'),
+  createAIProvider: (payload: Record<string, unknown>) =>
+    request<import('./types').AIProviderConnection>('/api/v1/ai/providers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateAIProvider: (id: string, payload: Record<string, unknown>) =>
+    request<import('./types').AIProviderConnection>(`/api/v1/ai/providers/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteAIProvider: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/ai/providers/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  testAIProvider: (id: string) =>
+    request<{ ok: boolean; provider_type: string; auth_mode: string }>(
+      `/api/v1/ai/providers/${encodeURIComponent(id)}/test`,
+      { method: 'POST' }
+    ),
+  startAIOAuth: (id: string) =>
+    request<{ authorize_url: string; redirect_uri: string; state: string }>(
+      `/api/v1/ai/providers/${encodeURIComponent(id)}/oauth/start`,
+      { method: 'POST' }
+    ),
+  generateAIImage: (payload: {
+    connection_id?: string;
+    model?: string;
+    prompt: string;
+    negative_prompt?: string;
+    style_preset?: string;
+    aspect_ratio?: import('./types').AIAspectRatio;
+    target_width?: number;
+    target_height?: number;
+    fit_exact_canvas?: boolean;
+    strength?: number;
+    source_media_id?: string;
+    source_image_base64?: string;
+    save_to_media?: boolean;
+  }) =>
+    request<{ generation: import('./types').AIGeneration; media_asset?: import('./types').MediaAsset | null }>(
+      '/api/v1/ai/generate',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  listAIGenerations: (limit = 60) =>
+    request<import('./types').AIGeneration[]>(`/api/v1/ai/generations?limit=${limit}`),
+  saveAIGenerationToMedia: (id: string) =>
+    request<import('./types').MediaAsset>(`/api/v1/ai/generations/${encodeURIComponent(id)}/save-media`, {
+      method: 'POST',
+    }),
+  addAIGenerationToPlaylist: (
+    id: string,
+    payload: { playlist_id?: string; create_playlist_name?: string; duration_ms?: number }
+  ) =>
+    request<{ playlist: import('./types').Playlist; media_asset: import('./types').MediaAsset }>(
+      `/api/v1/ai/generations/${encodeURIComponent(id)}/add-to-playlist`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  deleteAIGeneration: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/ai/generations/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  getAIGenerationImageUrl: (id: string): string =>
+    `/api/v1/ai/generations/${encodeURIComponent(id)}/image`,
 };

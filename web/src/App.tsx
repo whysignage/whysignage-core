@@ -23,11 +23,13 @@ import {
   Ticket,
   User as UserIcon,
   UtensilsCrossed,
+  Wand2,
   Wrench,
   Zap,
 } from 'lucide-react';
 import { api, getStoredToken, setStoredToken } from './api';
 import { AgentsView } from './components/AgentsView';
+import { AIStudioView } from './components/AIStudioView';
 import { AirportFidsView } from './components/AirportFidsView';
 import { AnalyticsOtaView } from './components/AnalyticsOtaView';
 import { AuthView } from './components/AuthView';
@@ -105,6 +107,7 @@ type Tab =
   | 'qrhub'
   | 'weather'
   | 'airport'
+  | 'aistudio'
   | 'agents';
 
 const AppInner: React.FC = () => {
@@ -175,6 +178,7 @@ const AppInner: React.FC = () => {
   const [qrRevision, setQrRevision] = useState(0);
   const [weatherRevision, setWeatherRevision] = useState(0);
   const [airportRevision, setAirportRevision] = useState(0);
+  const [aiRevision, setAiRevision] = useState(0);
 
   const [tab, setTab] = useState<Tab>('easy');
   const initializedTabRef = useRef(false);
@@ -499,6 +503,10 @@ const AppInner: React.FC = () => {
             setAirportRevision((prev) => prev + 1);
             return;
           }
+          if (msg.type === 'ai_updated') {
+            setAiRevision((prev) => prev + 1);
+            return;
+          }
           scheduleSliceRefresh('all');
         } catch {
           // Ignore malformed frame
@@ -630,6 +638,12 @@ const AppInner: React.FC = () => {
               icon: <Plane className="w-4 h-4" />,
               visible: can('airport.read') || can('devices.read'),
             },
+            {
+              id: 'aistudio',
+              label: t('nav.aistudio'),
+              icon: <Wand2 className="w-4 h-4" />,
+              visible: can('ai.use') || can('media.write') || can('devices.read'),
+            },
           ],
         },
       ]
@@ -748,6 +762,12 @@ const AppInner: React.FC = () => {
               label: t('nav.airport'),
               icon: <Plane className="w-4 h-4" />,
               visible: can('airport.read') || can('devices.read'),
+            },
+            {
+              id: 'aistudio',
+              label: t('nav.aistudio'),
+              icon: <Wand2 className="w-4 h-4" />,
+              visible: can('ai.use') || can('media.write') || can('devices.read'),
             },
             {
               id: 'plugins',
@@ -1154,6 +1174,17 @@ const AppInner: React.FC = () => {
           {effectiveTab === 'airport' && (
             <AirportFidsView
               refreshSignal={airportRevision}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
+          )}
+          {effectiveTab === 'aistudio' && (
+            <AIStudioView
+              media={media}
+              playlists={playlists}
+              uiMode={effectiveUIMode}
+              canManage={can('ai.manage') || can('workspace.manage')}
+              refreshSignal={aiRevision}
               onRefresh={refreshAll}
               onNotify={notify}
             />

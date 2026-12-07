@@ -1796,3 +1796,110 @@ export interface AirportBoard {
   created_at: string;
   updated_at: string;
 }
+
+export type AIProviderType =
+  | 'openai'
+  | 'google_gemini'
+  | 'google_vertex'
+  | 'azure_openai'
+  | 'bfl_flux'
+  | 'stability'
+  | 'ideogram'
+  | 'recraft'
+  | 'openrouter'
+  | 'local_openai';
+
+export type AIAuthMode = 'api_key' | 'oauth2' | 'service_account' | 'entra_oauth' | 'local';
+
+export type AIAspectRatio = '16:9' | '9:16' | '1:1' | '4:3' | '3:4' | '21:9' | '32:9';
+
+export interface AICatalogProvider {
+  id: AIProviderType;
+  name: string;
+  auth_modes: AIAuthMode[];
+  supports_img2img: boolean;
+  supports_oauth: boolean;
+  default_model: string;
+  models: string[];
+  legal_badge: string;
+  legal_note: string;
+  docs_url: string;
+}
+
+export interface AICatalogAspect {
+  id: AIAspectRatio;
+  label: string;
+  width: number;
+  height: number;
+  orientation: string;
+}
+
+export interface AICatalogStyle {
+  id: string;
+  name: string;
+  prompt_suffix: string;
+}
+
+export interface AICatalog {
+  providers: AICatalogProvider[];
+  aspects: AICatalogAspect[];
+  styles: AICatalogStyle[];
+}
+
+export interface AIProviderConnection {
+  id: string;
+  workspace_id: string;
+  name: string;
+  provider_type: AIProviderType;
+  auth_mode: AIAuthMode;
+  oauth_client_id: string;
+  oauth_token_expires_at: string;
+  oauth_auth_url: string;
+  oauth_token_url: string;
+  oauth_scope: string;
+  project_id: string;
+  region: string;
+  endpoint_url: string;
+  default_model: string;
+  org_id: string;
+  daily_limit: number;
+  monthly_limit: number;
+  enabled: boolean;
+  is_default: boolean;
+  last_tested_at: string;
+  last_error: string;
+  created_at: string;
+  updated_at: string;
+  has_api_key: boolean;
+  has_oauth_secret: boolean;
+  has_oauth_token: boolean;
+  has_service_account: boolean;
+  used_today: number;
+  used_month: number;
+}
+
+export interface AIGeneration {
+  id: string;
+  workspace_id: string;
+  connection_id: string;
+  provider_type: AIProviderType;
+  model: string;
+  mode: 'text2img' | 'img2img';
+  prompt: string;
+  negative_prompt: string;
+  style_preset: string;
+  aspect_ratio: AIAspectRatio;
+  target_width: number;
+  target_height: number;
+  fit_exact_canvas: boolean;
+  strength: number;
+  source_media_id: string;
+  output_media_id: string;
+  output_sha256: string;
+  output_mime_type: string;
+  output_bytes: number;
+  status: 'completed' | 'failed';
+  error_message: string;
+  created_by: string;
+  created_at: string;
+}

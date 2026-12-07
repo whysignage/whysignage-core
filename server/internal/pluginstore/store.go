@@ -635,6 +635,39 @@ func OfficialCatalog() []CatalogEntry {
 				},
 			},
 		},
+		{
+			ID:               "com.whysignage.ai-studio",
+			Name:             "AI Creative Studio (BYO Account / OAuth / API)",
+			Version:          "2.37.0",
+			Description:      "Genera immagini Text-to-Image & Image-to-Image (16:9, 9:16, 1:1, 4:3, 3:4, 21:9, 32:9) usando gli account/API AI aziendali già pagati (OpenAI OAuth/API, Google Vertex AI OAuth/SA, Gemini API, Azure OpenAI, FLUX, Ideogram v3, Recraft v3, Stability, OpenRouter o GPU Locale) con ingest diretto in Media Library e Palinsesti.",
+			Author:           "WhySignage Team",
+			License:          "MIT",
+			Categories:       []string{"widgets", "utilities", "ai"},
+			VerifiedOfficial: true,
+			Changelog:        "v2.37.0: BYO Google/OpenAI/Azure/FLUX/Ideogram/Recraft/Stability/Local-GPU con OAuth 2.0 PKCE, ritaglio Pure-Go sui formati monitor, Img2Img da media esistenti, quote Admin->Editor e 14 lingue.",
+			Manifest: plugin.Manifest{
+				ID:             "com.whysignage.ai-studio",
+				Name:           "AI Creative Studio (BYO API & OAuth)",
+				Version:        "2.37.0",
+				Description:    "BYO subscription/API AI image studio for digital signage formats with direct Media & Playlist publishing.",
+				Author:         "WhySignage Team",
+				License:        "MIT",
+				MinCoreVersion: "0.4.0",
+				Categories:     []string{"widgets", "utilities", "ai"},
+				Permissions:    []string{"events.emit", "storage.kv", "network.http", "locale.set"},
+				Layers: plugin.Layers{
+					DashboardUI: &plugin.DashboardUILayer{
+						Entrypoint: "dashboard/index.html",
+						HeightPX:   560,
+					},
+					ClientWidget: &plugin.ClientWidgetLayer{
+						Entrypoint:    "widget/index.html",
+						OfflineBundle: true,
+						SDKVersion:    "2.28.0",
+					},
+				},
+			},
+		},
 	}
 }
 
