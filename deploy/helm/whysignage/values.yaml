@@ -5,11 +5,11 @@ replicaCount:
 image:
   server:
     repository: ghcr.io/whysignage/server
-    tag: "v2.29.0"
+    tag: "v2.30.0"
     pullPolicy: IfNotPresent
   relay:
     repository: ghcr.io/whysignage/relay
-    tag: "v2.29.0"
+    tag: "v2.30.0"
     pullPolicy: IfNotPresent
 
 service:

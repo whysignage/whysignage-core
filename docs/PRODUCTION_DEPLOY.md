@@ -1,4 +1,4 @@
-# WhySignage v2.28.0 — Guida al Deploy in Produzione
+# WhySignage v2.30.0 — Guida al Deploy in Produzione
 
 ## 1. Stack Docker Compose + TLS Automatico (Caddy + PostgreSQL + MinIO S3 + Relay + EdgeCache)
 1. Copiare `deploy/.env.example` in `deploy/.env` e generare segreti robusti (`openssl rand -hex 32` per `JWT_SECRET`, password forti per `POSTGRES_PASSWORD`, `S3_SECRET_KEY`).
@@ -19,6 +19,7 @@ Il nuovo `.env` creato dall'installer Linux e l'esempio in `deploy/.env.example`
 - **Sicurezza & Proxy:** `JWT_SECRET`, `CORS_ALLOWED_ORIGINS`, `TRUST_PROXY_HEADERS`, `WHYSIGNAGE_ALLOW_PRIVATE_URLS`, `METRICS_TOKEN`.
 - **Servizi Opzionali:** `SNTP_LISTEN_ADDR` (es. `:123`), `GOTENBERG_URL`, `EDGECACHE_AUTH_TOKEN`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS` (`true`|`implicit`), `SMTP_INSECURE_SKIP_VERIFY`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`.
 - **MCP CLI Bridge:** `whysignage-mcp` usa `WHYSIGNAGE_SERVER_URL` (default `http://127.0.0.1:8080`), `WHYSIGNAGE_AGENT_TOKEN` e `WHYSIGNAGE_AGENT_SECRET`.
+- **Post-Quantum Hybrid Cryptography (PQC v2 — FIPS 203/204):** `REQUIRE_PQC_HYBRID` (`false`|`true` per bloccare dispositivi `ed25519-v1` legacy), `WHYSIGNAGE_KEY_ENCRYPTION_KEY`, `TLS_CERT_FILE`, `TLS_KEY_FILE`, `ALLOW_LEGACY_TLS12_DASHBOARD`. Vedi [`deploy/nginx-pqc.conf`](../deploy/nginx-pqc.conf) per TLS 1.3 `X25519MLKEM768` su Nginx e [`docs/PQC_V2_BENCHMARKS.md`](./PQC_V2_BENCHMARKS.md) per i benchmark.
 
 ## 3. Hardening Sicurezza Integrato
 - **JWT Algorithm Pinning:** accetta solo firme `HMAC-SHA256` valide (`alg=none` e downgrade asimmetrici bloccati).
@@ -27,7 +28,7 @@ Il nuovo `.env` creato dall'installer Linux e l'esempio in `deploy/.env.example`
 - **CORS Allowlist:** configurabile tramite `CORS_ALLOWED_ORIGINS`.
 - **Open-Core Extension Contracts:** moduli commerciali opzionali (`whysignage-enterprise`, `whysignage-plugins-pro`) si innestano tramite `pkg/hooks` e vengono rilevati su `/api/v1/capabilities`.
 
-## 3. Deploy Bare-Metal / Linux `systemd`
+## 4. Deploy Bare-Metal / Linux `systemd`
 Installare i binari statici compilati con `make build-go` in `/usr/local/bin/` e abilitare le unit in `deploy/systemd/`:
 - `whysignage-server.service`
 - `whysignage-edge-cache.service` (opzionale per sedi LAN con >10 schermi)
