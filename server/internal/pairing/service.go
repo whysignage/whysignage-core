@@ -3,9 +3,11 @@ package pairing
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -14,6 +16,7 @@ import (
 
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
 	"github.com/whysignage/whysignage-core/pkg/hooks"
+	"github.com/whysignage/whysignage-core/pkg/pqc"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
 	"github.com/whysignage/whysignage-core/server/internal/db"
 )
@@ -38,6 +41,7 @@ type Service struct {
 	repo           *db.Repository
 	limiter        *RateLimiter
 	tenantResolver hooks.TenantResolver
+	kek            [32]byte
 	activationMu   sync.Mutex
 }
 
@@ -47,7 +51,13 @@ func NewService(repo *db.Repository) *Service {
 		repo:           repo,
 		limiter:        NewRateLimiter(20, time.Minute),
 		tenantResolver: hooks.CommunityTenantResolver{},
+		kek:            pqc.DeriveKEK(nil),
 	}
+}
+
+// SetKEK configures the workspace Key Encryption Key used to unwrap PQC private seeds.
+func (s *Service) SetKEK(kek [32]byte) {
+	s.kek = kek
 }
 
 // SetTenantResolver configures optional commercial billing and device-quota enforcement.
@@ -151,7 +161,60 @@ func (s *Service) HandlePairRequest(ctx context.Context, clientIP string, req pr
 		_ = s.repo.IncrementEnrollmentTokenUse(ctx, matchedTokenID)
 	}
 
+	isPQC := strings.TrimSpace(req.DevicePubMLDSA65) != "" || req.CryptoProfile == pqc.ProfileHybridV2
+	if capPQC, ok := req.Capabilities["pqc_hybrid_v2"].(bool); ok && capPQC && strings.TrimSpace(req.DevicePubMLDSA65) != "" {
+		isPQC = true
+	}
+	if db.RequirePQCHybridEnabled() && !isPQC {
+		return protocol.PairResponse{}, nil, errors.New("REQUIRE_PQC_HYBRID=true rejects legacy ed25519-v1 pairing")
+	}
+
+	var devEdB64u, pairingNonce string
+	if isPQC {
+		devBundle := pqc.PublicBundle{
+			KeyID:          "player-pop",
+			Ed25519PubB64u: pqc.EncodeBase64URL(pubBytes),
+			MLDSA65PubB64u: strings.TrimSpace(req.DevicePubMLDSA65),
+		}
+		if _, _, kErr := devBundle.DecodePublicKeys(); kErr != nil {
+			return protocol.PairResponse{}, nil, errors.New("invalid device_pub_mldsa65 public key")
+		}
+		devEdB64u = devBundle.Ed25519PubB64u
+		if req.PopEnvelopeV2 != nil {
+			if _, pErr := pqc.VerifyEnvelopeV2(req.PopEnvelopeV2, devBundle, pqc.VerifyOptions{
+				ExpectedDomainCtx: pqc.DomainPairingV2,
+				MinCryptoProfile:  pqc.ProfileHybridV2,
+				SkipReplayCheck:   true,
+			}); pErr != nil {
+				return protocol.PairResponse{}, nil, fmt.Errorf("invalid pairing v2 proof-of-possession: %w", pErr)
+			}
+		}
+		pairingNonce = strings.TrimSpace(req.PairingNonce)
+		if pairingNonce == "" {
+			var nb [16]byte
+			_, _ = rand.Read(nb[:])
+			pairingNonce = pqc.EncodeBase64URL(nb[:])
+		}
+	}
+
 	sas := wscrypto.ComputeSAS(ws.ServerPubEd25519, req.DevicePubEd25519)
+	cryptoProf := pqc.ProfileEd25519V1
+	minProf := pqc.ProfileEd25519V1
+	if isPQC {
+		cryptoProf = pqc.ProfileHybridV2
+		minProf = pqc.ProfileHybridV2
+		if kp, _, kErr := s.repo.EnsureWorkspaceHybridKeys(ctx, ws, s.kek); kErr == nil {
+			nonceBytes, nErr := pqc.DecodeStrictBase64URL(pairingNonce)
+			if nErr != nil || len(nonceBytes) == 0 {
+				nonceBytes = []byte(pairingNonce)
+			}
+			mlRaw, _ := pqc.DecodeStrictBase64URL(req.DevicePubMLDSA65)
+			if sasV2, sErr := pqc.ComputeSASv2(kp.EdPub, kp.MLDSAPub.Bytes(), pubBytes, mlRaw, nonceBytes); sErr == nil {
+				sas = sasV2
+			}
+		}
+		_ = devEdB64u
+	}
 	status := "pending"
 	if tokenAutoApprove {
 		status = "approved"
@@ -162,27 +225,53 @@ func (s *Service) HandlePairRequest(ctx context.Context, clientIP string, req pr
 		name = "WhySignage Display"
 	}
 
+	mode := db.NormalizeDeviceMode(req.DeviceMode)
+	billingProf := db.DeriveBillingProfile(mode, "")
+
 	dev := &db.Device{
-		WorkspaceID:    ws.ID,
-		Name:           name,
-		Hostname:       req.Hostname,
-		OSType:         req.OSType,
-		Resolution:     req.Resolution,
-		AppVersion:     req.AppVersion,
-		PairingStatus:  status,
-		PubEd25519:     req.DevicePubEd25519,
-		PubX25519:      req.DevicePubX25519,
-		CodeCommitment: strings.ToLower(strings.TrimSpace(req.CodeCommitment)),
-		CodeExpiresAt:  now.Add(10 * time.Minute).Format(time.RFC3339),
-		SAS:            sas,
-		GroupID:        targetGroupID,
-		Status:         "offline",
+		WorkspaceID:      ws.ID,
+		Name:             name,
+		Hostname:         req.Hostname,
+		OSType:           req.OSType,
+		Resolution:       req.Resolution,
+		AppVersion:       req.AppVersion,
+		PairingStatus:    status,
+		PubEd25519:       req.DevicePubEd25519,
+		PubX25519:        req.DevicePubX25519,
+		PubMLDSA65:       strings.TrimSpace(req.DevicePubMLDSA65),
+		CryptoProfile:    cryptoProf,
+		MinCryptoProfile: minProf,
+		PairingNonce:     pairingNonce,
+		CodeCommitment:   strings.ToLower(strings.TrimSpace(req.CodeCommitment)),
+		CodeExpiresAt:    now.Add(10 * time.Minute).Format(time.RFC3339),
+		SAS:              sas,
+		GroupID:          targetGroupID,
+		DeviceMode:       mode,
+		BillingProfile:   billingProf,
+		Status:           "offline",
+	}
+	if req.DeviceCapabilities != nil {
+		dev.Platform = strings.TrimSpace(req.DeviceCapabilities.Platform)
+		dev.RuntimeEngine = strings.TrimSpace(req.DeviceCapabilities.RuntimeEngine)
+		if specBytes, mErr := json.Marshal(req.DeviceCapabilities.Capabilities); mErr == nil {
+			dev.CapabilitiesJSON = string(specBytes)
+		}
+	} else {
+		defCaps := protocol.DefaultCapabilitiesForPlatform(req.OSType)
+		dev.Platform = defCaps.Platform
+		dev.RuntimeEngine = defCaps.RuntimeEngine
+		if specBytes, mErr := json.Marshal(defCaps.Capabilities); mErr == nil {
+			dev.CapabilitiesJSON = string(specBytes)
+		}
 	}
 
 	if err := s.repo.UpsertPendingDevice(ctx, dev); err != nil {
 		return decoy, nil, err
 	}
-	if tokenAutoApprove {
+	if tokenAutoApprove && dev.CryptoProfile == pqc.ProfileHybridV2 {
+		s.issuePairingCertV2(ctx, ws, dev)
+	}
+	if tokenAutoApprove && mode != "audio_only" {
 		if outs, oErr := s.repo.ListDisplayOutputs(ctx, dev.ID); oErr == nil && len(outs) == 0 {
 			_ = s.repo.SaveDisplayOutput(ctx, &db.DisplayOutput{
 				WorkspaceID: dev.WorkspaceID,
@@ -250,19 +339,31 @@ func (s *Service) ApproveDevice(ctx context.Context, actorID, deviceID string, r
 	if err := s.repo.ApproveDevice(ctx, dev.ID, name, req.GroupID, req.TemplateID); err != nil {
 		return nil, err
 	}
-	if outs, oErr := s.repo.ListDisplayOutputs(ctx, dev.ID); oErr == nil && len(outs) == 0 {
-		_ = s.repo.SaveDisplayOutput(ctx, &db.DisplayOutput{
-			WorkspaceID: dev.WorkspaceID,
-			DeviceID:    dev.ID,
-			OutputPort:  "HDMI-1",
-			Name:        "Primary HDMI-1",
-			TemplateID:  req.TemplateID,
-			Resolution:  dev.Resolution,
-			Orientation: "landscape",
-			Mode:        "independent",
-			Enabled:     true,
-			Connected:   true,
-		})
+	if dev.CryptoProfile == pqc.ProfileHybridV2 {
+		if ws, wErr := s.repo.GetWorkspaceByID(ctx, dev.WorkspaceID); wErr == nil {
+			s.issuePairingCertV2(ctx, ws, dev)
+		}
+	}
+	effectiveMode := db.NormalizeDeviceMode(dev.DeviceMode)
+	if strings.TrimSpace(req.DeviceMode) != "" {
+		effectiveMode = db.NormalizeDeviceMode(req.DeviceMode)
+		_ = s.repo.UpdateDeviceAudioFields(ctx, dev.ID, effectiveMode, db.DeriveBillingProfile(effectiveMode, ""), dev.AudioProfileID)
+	}
+	if effectiveMode != "audio_only" {
+		if outs, oErr := s.repo.ListDisplayOutputs(ctx, dev.ID); oErr == nil && len(outs) == 0 {
+			_ = s.repo.SaveDisplayOutput(ctx, &db.DisplayOutput{
+				WorkspaceID: dev.WorkspaceID,
+				DeviceID:    dev.ID,
+				OutputPort:  "HDMI-1",
+				Name:        "Primary HDMI-1",
+				TemplateID:  req.TemplateID,
+				Resolution:  dev.Resolution,
+				Orientation: "landscape",
+				Mode:        "independent",
+				Enabled:     true,
+				Connected:   true,
+			})
+		}
 	}
 	_ = s.repo.AddAuditLog(ctx, &db.AuditLog{
 		WorkspaceID: dev.WorkspaceID,
@@ -298,4 +399,40 @@ func (s *Service) RevokeDevice(ctx context.Context, actorID, deviceID string) er
 		DetailsJSON: fmt.Sprintf(`{"name":%q}`, dev.Name),
 	})
 	return nil
+}
+
+func (s *Service) issuePairingCertV2(ctx context.Context, ws *db.Workspace, dev *db.Device) {
+	if ws == nil || dev == nil {
+		return
+	}
+	kp, keyID, err := s.repo.EnsureWorkspaceHybridKeys(ctx, ws, s.kek)
+	if err != nil {
+		return
+	}
+	seq, err := s.repo.NextWorkspaceEnvelopeSeq(ctx, ws.ID)
+	if err != nil {
+		return
+	}
+	certPayload := map[string]any{
+		"device_id":         dev.ID,
+		"workspace_id":      ws.ID,
+		"server_key_id":     keyID,
+		"player_ed25519":    dev.PubEd25519,
+		"player_mldsa65":    dev.PubMLDSA65,
+		"crypto_profile":    pqc.ProfileHybridV2,
+		"sas":               dev.SAS,
+		"issued_at_utc":     time.Now().UTC().Format(time.RFC3339),
+	}
+	raw, err := json.Marshal(certPayload)
+	if err != nil {
+		return
+	}
+	now := time.Now().UTC()
+	env, err := pqc.SignEnvelopeV2(kp, keyID, pqc.DomainPairingV2, seq, raw, now, now.Add(3650*24*time.Hour))
+	if err != nil {
+		return
+	}
+	if b, err := json.Marshal(env); err == nil {
+		_ = s.repo.SetDevicePairingCertV2(ctx, dev.ID, string(b))
+	}
 }

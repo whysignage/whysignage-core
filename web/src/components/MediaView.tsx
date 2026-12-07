@@ -646,6 +646,14 @@ export const MediaView: React.FC<MediaViewProps> = ({
                         <Volume2 className="w-3 h-3" /> Audio
                       </span>
                     )}
+                    {isAudio && typeof m.loudness_lufs === 'number' && (
+                      <span
+                        title="Loudness integrato EBU R128"
+                        className="rounded bg-indigo-700 border border-indigo-500/50 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-white"
+                      >
+                        {m.loudness_lufs.toFixed(1)} LUFS
+                      </span>
+                    )}
                     {m.chroma_key?.enabled && (
                       <span className="rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-semibold text-white flex items-center gap-1">
                         <Sparkles className="w-3 h-3" /> Greenscreen
@@ -750,6 +758,16 @@ export const MediaView: React.FC<MediaViewProps> = ({
                         );
                       })()}
                     </div>
+
+                    {isAudio && (
+                      <audio
+                        controls
+                        preload="metadata"
+                        src={contentUrl}
+                        aria-label={`Ascolta ${m.filename}`}
+                        className="w-full h-8 mt-1"
+                      />
+                    )}
 
                     {/* Transcoded Variants Badges */}
                     {(m.variants || []).length > 0 && (

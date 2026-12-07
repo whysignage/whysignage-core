@@ -18,6 +18,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
+	"github.com/whysignage/whysignage-core/pkg/pqc"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
 )
 
@@ -131,7 +132,9 @@ func (c *Connector) connectOnce(ctx context.Context) error {
 	}
 	wsURL += "/ws/server"
 
-	conn, _, err := websocket.DefaultDialer.DialContext(ctx, wsURL, nil)
+	dialer := *websocket.DefaultDialer
+	dialer.TLSClientConfig = pqc.M2MClientTLSConfig(nil)
+	conn, _, err := dialer.DialContext(ctx, wsURL, nil)
 	if err != nil {
 		return err
 	}

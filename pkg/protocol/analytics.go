@@ -10,6 +10,8 @@ type ProofOfPlayRecord struct {
 	StartedAtUTC string `json:"started_at_utc"`
 	EndedAtUTC   string `json:"ended_at_utc"`
 	PlayedMs     int64  `json:"played_ms"`
+	JingleID     string `json:"jingle_id,omitempty"`
+	StrategyUsed string `json:"strategy_used,omitempty"`
 }
 
 // TouchInteractionRecord captures anonymized interactive touch/deeplink events from a player.

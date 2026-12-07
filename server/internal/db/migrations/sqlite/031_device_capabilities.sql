@@ -1,0 +1,3 @@
+ALTER TABLE devices ADD COLUMN platform TEXT NOT NULL DEFAULT '';
+ALTER TABLE devices ADD COLUMN runtime_engine TEXT NOT NULL DEFAULT '';
+ALTER TABLE devices ADD COLUMN capabilities_json TEXT NOT NULL DEFAULT '{}';

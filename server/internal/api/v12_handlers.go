@@ -14,6 +14,7 @@ import (
 
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
 	"github.com/whysignage/whysignage-core/pkg/netguard"
+	"github.com/whysignage/whysignage-core/pkg/pqc"
 	"github.com/whysignage/whysignage-core/pkg/plugin"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
 	"github.com/whysignage/whysignage-core/server/internal/db"
@@ -334,6 +335,9 @@ func (s *Server) handleDeviceTelemetry(w http.ResponseWriter, r *http.Request) {
 	if len(tel.Outputs) > 0 {
 		_ = s.repo.UpdateDisplayOutputTelemetry(r.Context(), dev.ID, tel.Outputs)
 	}
+	if tel.DeviceCapabilities != nil {
+		_ = s.repo.UpdateDeviceCapabilities(r.Context(), dev.ID, *tel.DeviceCapabilities)
+	}
 	s.hub.BroadcastWorkspace(dev.WorkspaceID, "device_telemetry", map[string]any{
 		"device_id": dev.ID,
 		"telemetry": tel,
@@ -389,8 +393,9 @@ func (s *Server) handleDevicePluginAsset(w http.ResponseWriter, r *http.Request)
 
 func (s *Server) handleVerifyPluginRegistry(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Envelope            plugin.SignedRegistryEnvelope `json:"envelope"`
-		TrustedPublicKeyB64 string                        `json:"trusted_public_key_b64"`
+		Envelope                 plugin.SignedRegistryEnvelope `json:"envelope"`
+		TrustedPublicKeyB64      string                        `json:"trusted_public_key_b64"`
+		TrustedMLDSA65PubKeyB64u string                        `json:"trusted_mldsa65_pub_b64u"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -400,6 +405,10 @@ func (s *Server) handleVerifyPluginRegistry(w http.ResponseWriter, r *http.Reque
 	if pubB64 == "" {
 		pubB64 = strings.TrimSpace(os.Getenv("WHYSIGNAGE_OFFICIAL_PLUGIN_PUBKEY_B64"))
 	}
+	mlPubB64u := strings.TrimSpace(req.TrustedMLDSA65PubKeyB64u)
+	if mlPubB64u == "" {
+		mlPubB64u = strings.TrimSpace(os.Getenv("WHYSIGNAGE_OFFICIAL_PLUGIN_MLDSA65_PUBKEY_B64U"))
+	}
 	if pubB64 == "" {
 		writeError(w, http.StatusBadRequest, "trusted_public_key_b64 or WHYSIGNAGE_OFFICIAL_PLUGIN_PUBKEY_B64 is required")
 		return
@@ -407,6 +416,27 @@ func (s *Server) handleVerifyPluginRegistry(w http.ResponseWriter, r *http.Reque
 	pub, err := wscrypto.DecodeBase64(pubB64)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid publisher public key")
+		return
+	}
+	if req.Envelope.EnvelopeV2 != nil && mlPubB64u != "" {
+		bundle := pqc.PublicBundle{
+			KeyID:          req.Envelope.EnvelopeV2.KeyID,
+			Ed25519PubB64u: pqc.EncodeBase64URL(pub),
+			MLDSA65PubB64u: mlPubB64u,
+		}
+		doc, hErr := plugin.VerifySignedRegistryHybrid(req.Envelope, bundle, pqc.VerifyOptions{
+			MinCryptoProfile: pqc.ProfileHybridV2,
+			SkipReplayCheck:  true,
+		})
+		if hErr != nil {
+			writeError(w, http.StatusUnauthorized, hErr.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, doc)
+		return
+	}
+	if db.RequirePQCHybridEnabled() {
+		writeError(w, http.StatusUnauthorized, "REQUIRE_PQC_HYBRID=true requires signed hybrid v2 plugin registry envelope")
 		return
 	}
 	doc, err := plugin.VerifySignedRegistry(req.Envelope, pub)

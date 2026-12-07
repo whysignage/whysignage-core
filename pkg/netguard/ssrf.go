@@ -10,6 +10,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/whysignage/whysignage-core/pkg/pqc"
 )
 
 // AllowPrivateURLs reports whether explicit opt-in allows private/loopback outbound HTTP targets (for local testing/LAN labs).
@@ -80,6 +82,7 @@ func NewHTTPClient(timeout time.Duration, allowPrivate bool) *http.Client {
 	}
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
 	tr := &http.Transport{
+		TLSClientConfig: pqc.M2MClientTLSConfig(nil),
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			host, port, err := net.SplitHostPort(addr)
 			if err != nil {

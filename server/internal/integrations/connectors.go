@@ -268,7 +268,7 @@ func IsSupportedSignageMedia(filename, contentType string) bool {
 	switch ext {
 	case ".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif", ".avif",
 		".mp4", ".webm", ".mkv", ".mov",
-		".mp3", ".aac", ".ogg", ".flac", ".m4a",
+		".mp3", ".aac", ".ogg", ".flac", ".m4a", ".wav", ".opus",
 		".pdf":
 		return true
 	default:
@@ -312,6 +312,10 @@ func GuessMimeFromFilename(name string) string {
 		return "audio/flac"
 	case strings.HasSuffix(lower, ".m4a"):
 		return "audio/mp4"
+	case strings.HasSuffix(lower, ".wav"):
+		return "audio/wav"
+	case strings.HasSuffix(lower, ".opus"):
+		return "audio/opus"
 	case strings.HasSuffix(lower, ".pptx"):
 		return "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 	case strings.HasSuffix(lower, ".ppt"):

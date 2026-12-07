@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
 	"github.com/whysignage/whysignage-core/pkg/netguard"
+	"github.com/whysignage/whysignage-core/pkg/pqc"
 	"github.com/whysignage/whysignage-core/pkg/plugin"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
 	"github.com/whysignage/whysignage-core/pkg/tagexpr"
@@ -1559,7 +1560,10 @@ func (s *Server) handleDeviceCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Action string `json:"action"`
+		Action        string `json:"action"`
+		VolumePercent *int   `json:"volume_percent"`
+		Muted         *bool  `json:"muted"`
+		JingleID      string `json:"jingle_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Action == "" {
 		writeError(w, http.StatusBadRequest, "action required")
@@ -1568,11 +1572,64 @@ func (s *Server) handleDeviceCommand(w http.ResponseWriter, r *http.Request) {
 	if req.Action == "locate_device" {
 		s.markLocationRequest(id)
 	}
-	sent := s.hub.SendToDevice(id, "command", map[string]string{"action": req.Action})
+	if (req.Action == "display_on" || req.Action == "display_off") && existingDev.DeviceCapabilities != nil && !existingDev.DeviceCapabilities.Capabilities.HDMICEC {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"device_id":     id,
+			"action":        req.Action,
+			"dispatched_ws": false,
+			"status":        "NOT_SUPPORTED",
+			"reason":        "HDMI_CEC_UNAVAILABLE",
+			"message":       "Dispositivo privo di controllo hardware HDMI-CEC; usare standby software o telecomando TV",
+		})
+		return
+	}
+	cmdPayload := map[string]any{"action": req.Action}
+	switch req.Action {
+	case "audio_set_volume":
+		if req.VolumePercent != nil {
+			vol := *req.VolumePercent
+			if vol < 0 {
+				vol = 0
+			} else if vol > 100 {
+				vol = 100
+			}
+			cmdPayload["volume_percent"] = vol
+			if cfg, cfgErr := s.repo.GetDeviceConfig(r.Context(), id); cfgErr == nil && cfg != nil {
+				cfg.MasterVolume = vol
+				_ = s.repo.UpsertDeviceConfig(r.Context(), cfg)
+			}
+		}
+	case "audio_mute":
+		muted := true
+		if req.Muted != nil {
+			muted = *req.Muted
+		}
+		cmdPayload["muted"] = muted
+	case "audio_unmute":
+		muted := false
+		if req.Muted != nil {
+			muted = *req.Muted
+		}
+		cmdPayload["muted"] = muted
+	case "audio_trigger_jingle":
+		if jid := strings.TrimSpace(req.JingleID); jid != "" {
+			cmdPayload["jingle_id"] = jid
+		}
+	}
+	sent := s.hub.SendToDevice(id, "command", cmdPayload)
 	resp := map[string]any{
 		"device_id":     id,
 		"action":        req.Action,
 		"dispatched_ws": sent,
+	}
+	if v, ok := cmdPayload["volume_percent"]; ok {
+		resp["volume_percent"] = v
+	}
+	if m, ok := cmdPayload["muted"]; ok {
+		resp["muted"] = m
+	}
+	if j, ok := cmdPayload["jingle_id"]; ok {
+		resp["jingle_id"] = j
 	}
 
 	switch req.Action {
@@ -1875,6 +1932,7 @@ func (s *Server) handleListProofOfPlay(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	deviceID := strings.TrimSpace(r.URL.Query().Get("device_id"))
 	mediaID := strings.TrimSpace(r.URL.Query().Get("media_id"))
+	zonePrefix := strings.TrimSpace(r.URL.Query().Get("zone_prefix"))
 	fromDate := strings.TrimSpace(r.URL.Query().Get("from"))
 	toDate := strings.TrimSpace(r.URL.Query().Get("to"))
 	if len(fromDate) == 10 {
@@ -1884,7 +1942,7 @@ func (s *Server) handleListProofOfPlay(w http.ResponseWriter, r *http.Request) {
 		toDate += "T23:59:59Z"
 	}
 	format := strings.TrimSpace(r.URL.Query().Get("format"))
-	items, err := s.repo.ListProofOfPlayFiltered(r.Context(), claims.WorkspaceID, deviceID, mediaID, fromDate, toDate, 50000)
+	items, err := s.repo.ListProofOfPlayWithZoneFilter(r.Context(), claims.WorkspaceID, deviceID, mediaID, zonePrefix, fromDate, toDate, 50000)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1906,11 +1964,12 @@ func (s *Server) handleListProofOfPlay(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 		w.Header().Set("Content-Disposition", `attachment; filename="whysignage-proof-of-play.csv"`)
 		cw := csv.NewWriter(w)
-		_ = cw.Write([]string{"id", "device_id", "zone_id", "media_id", "filename", "started_at_utc", "ended_at_utc", "played_ms"})
+		_ = cw.Write([]string{"id", "device_id", "zone_id", "media_id", "filename", "started_at_utc", "ended_at_utc", "played_ms", "jingle_id", "strategy_used"})
 		for _, rec := range items {
 			_ = cw.Write([]string{
 				rec.ID, rec.DeviceID, rec.ZoneID, rec.MediaID, rec.Filename,
 				rec.StartedAtUTC, rec.EndedAtUTC, fmt.Sprintf("%d", rec.PlayedMs),
+				rec.JingleID, rec.StrategyUsed,
 			})
 		}
 		cw.Flush()
@@ -1927,10 +1986,11 @@ func (s *Server) handleListProofOfPlay(w http.ResponseWriter, r *http.Request) {
 			"workspace_id":     claims.WorkspaceID,
 			"generated_at_utc": time.Now().UTC().Format(time.RFC3339),
 			"filters": map[string]string{
-				"device_id": deviceID,
-				"media_id":  mediaID,
-				"from":      fromDate,
-				"to":        toDate,
+				"device_id":   deviceID,
+				"media_id":    mediaID,
+				"zone_prefix": zonePrefix,
+				"from":        fromDate,
+				"to":          toDate,
 			},
 			"total_plays":     len(items),
 			"total_played_ms": totalPlayedMs,
@@ -2289,9 +2349,8 @@ func (s *Server) handleUploadOTARelease(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	privBytes, _ := wscrypto.DecodeBase64(wsModel.ServerPrivEd25519)
 	relID := "ota-" + blobMeta.SHA256[:8] + "-" + uuid.NewString()[:4]
-	env, err := protocol.SignOTAManifest(protocol.OTAReleaseManifest{
+	otaMan := protocol.OTAReleaseManifest{
 		ReleaseID:    relID,
 		Channel:      channel,
 		Version:      version,
@@ -2301,7 +2360,15 @@ func (s *Server) handleUploadOTARelease(w http.ResponseWriter, r *http.Request) 
 		SizeBytes:    blobMeta.SizeBytes,
 		DownloadPath: "/api/v1/device/blobs/" + blobMeta.SHA256,
 		ReleaseNotes: r.FormValue("release_notes"),
-	}, ed25519.PrivateKey(privBytes))
+	}
+	var env protocol.SignedOTAEnvelope
+	if kp, keyID, kErr := s.repo.EnsureWorkspaceHybridKeys(r.Context(), wsModel, pqc.DeriveKEK(s.jwtSecret)); kErr == nil {
+		seq, _ := s.repo.NextWorkspaceEnvelopeSeq(r.Context(), wsModel.ID)
+		env, err = protocol.SignOTAManifestHybrid(otaMan, kp, keyID, seq, parseKeyRotationCert(wsModel.KeyRotationCertJSON))
+	} else {
+		privBytes, _ := wscrypto.DecodeBase64(wsModel.ServerPrivEd25519)
+		env, err = protocol.SignOTAManifest(otaMan, ed25519.PrivateKey(privBytes))
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -2486,8 +2553,7 @@ func (s *Server) handleDeviceLatestOTA(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no ota release available")
 		return
 	}
-	privBytes, _ := wscrypto.DecodeBase64(wsModel.ServerPrivEd25519)
-	env, err := protocol.SignOTAManifest(protocol.OTAReleaseManifest{
+	otaMan := protocol.OTAReleaseManifest{
 		ReleaseID:    rel.ID,
 		Channel:      rel.Channel,
 		Version:      rel.Version,
@@ -2498,7 +2564,15 @@ func (s *Server) handleDeviceLatestOTA(w http.ResponseWriter, r *http.Request) {
 		DownloadPath: "/api/v1/device/blobs/" + rel.BinarySHA256,
 		ReleaseNotes: rel.ReleaseNotes,
 		IssuedAtUTC:  rel.CreatedAt,
-	}, ed25519.PrivateKey(privBytes))
+	}
+	var env protocol.SignedOTAEnvelope
+	if kp, keyID, kErr := s.repo.EnsureWorkspaceHybridKeys(r.Context(), wsModel, pqc.DeriveKEK(s.jwtSecret)); kErr == nil {
+		seq, _ := s.repo.NextWorkspaceEnvelopeSeq(r.Context(), wsModel.ID)
+		env, err = protocol.SignOTAManifestHybrid(otaMan, kp, keyID, seq, parseKeyRotationCert(wsModel.KeyRotationCertJSON))
+	} else {
+		privBytes, _ := wscrypto.DecodeBase64(wsModel.ServerPrivEd25519)
+		env, err = protocol.SignOTAManifest(otaMan, ed25519.PrivateKey(privBytes))
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

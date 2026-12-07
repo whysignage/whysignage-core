@@ -7,6 +7,7 @@ import (
 	"time"
 
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
+	"github.com/whysignage/whysignage-core/pkg/pqc"
 )
 
 // OTAReleaseManifest describes a signed software release for a channel/OS/arch.
@@ -23,11 +24,71 @@ type OTAReleaseManifest struct {
 	IssuedAtUTC  string `json:"issued_at_utc"`
 }
 
-// SignedOTAEnvelope wraps canonical OTAReleaseManifest JSON bytes with an Ed25519 signature.
+// SignedOTAEnvelope wraps canonical OTAReleaseManifest JSON bytes with an Ed25519 signature
+// and optionally attaches a PQC v2 hybrid envelope (Ed25519 + ML-DSA-65).
 type SignedOTAEnvelope struct {
-	ManifestBytesB64   string `json:"manifest_bytes_b64"`
-	SignatureB64       string `json:"signature_b64"`
-	ServerPublicKeyB64 string `json:"server_public_key_b64"`
+	ManifestBytesB64   string                `json:"manifest_bytes_b64"`
+	SignatureB64       string                `json:"signature_b64"`
+	ServerPublicKeyB64 string                `json:"server_public_key_b64"`
+	EnvelopeV2         *pqc.SignedEnvelopeV2 `json:"envelope_v2,omitempty"`
+	KeyRotationCert    *pqc.SignedEnvelopeV2 `json:"key_rotation_cert,omitempty"`
+}
+
+// SignOTAManifestHybrid dual-signs an OTA release manifest with legacy Ed25519 and PQC v2 (Ed25519 + ML-DSA-65).
+func SignOTAManifestHybrid(
+	m OTAReleaseManifest,
+	kp *pqc.HybridKeyPair,
+	keyID string,
+	seq uint64,
+	rotCert *pqc.SignedEnvelopeV2,
+) (SignedOTAEnvelope, error) {
+	if kp == nil {
+		return SignedOTAEnvelope{}, errors.New("missing hybrid keypair")
+	}
+	now := time.Now().UTC()
+	if m.IssuedAtUTC == "" {
+		m.IssuedAtUTC = now.Format(time.RFC3339)
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return SignedOTAEnvelope{}, err
+	}
+	sigV1 := wscrypto.SignEd25519(kp.EdPriv, raw)
+	envV2, err := pqc.SignEnvelopeV2(kp, keyID, pqc.DomainOTAV2, seq, raw, now, now.Add(30*24*time.Hour))
+	if err != nil {
+		return SignedOTAEnvelope{}, err
+	}
+	return SignedOTAEnvelope{
+		ManifestBytesB64:   wscrypto.EncodeBase64(raw),
+		SignatureB64:       wscrypto.EncodeBase64(sigV1),
+		ServerPublicKeyB64: wscrypto.EncodeBase64(kp.EdPub),
+		EnvelopeV2:         envV2,
+		KeyRotationCert:    rotCert,
+	}, nil
+}
+
+// VerifyOTAManifestHybrid verifies an OTA envelope under PQC v2 (anti-downgrade + replay + AND).
+func VerifyOTAManifestHybrid(env SignedOTAEnvelope, pub pqc.PublicBundle, opts pqc.VerifyOptions) (*OTAReleaseManifest, error) {
+	if env.EnvelopeV2 == nil {
+		if opts.MinCryptoProfile == pqc.ProfileHybridV2 {
+			return nil, pqc.ErrDowngradeRejected
+		}
+		edPub, _, err := pub.DecodePublicKeys()
+		if err != nil {
+			return nil, err
+		}
+		return VerifyOTAManifest(env, edPub)
+	}
+	opts.ExpectedDomainCtx = pqc.DomainOTAV2
+	raw, err := pqc.VerifyEnvelopeV2(env.EnvelopeV2, pub, opts)
+	if err != nil {
+		return nil, err
+	}
+	var m OTAReleaseManifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, err
+	}
+	return &m, nil
 }
 
 // SignOTAManifest signs an OTA release manifest with the server's Ed25519 private key.

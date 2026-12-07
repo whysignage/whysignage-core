@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -143,17 +144,115 @@ func probeMediaReader(ctx context.Context, r io.Reader, mimeType string) (durati
 		}
 	}
 
-	// Pure-Go MP4/QuickTime moov -> mvhd fallback so tests & minimal containers still extract durationMs.
+	// Pure-Go MP4/QuickTime moov -> mvhd fallback and WAV RIFF fallback so minimal containers still extract durationMs.
 	if f, err := os.Open(tmpPath); err == nil {
 		defer f.Close()
 		if fi, statErr := f.Stat(); statErr == nil {
 			if dur, found := parseMP4DurationMs(f, fi.Size()); found {
 				return dur, strings.HasPrefix(mimeType, "audio/"), true
 			}
+			_, _ = f.Seek(0, io.SeekStart)
+			if dur, found := parseWAVDurationMs(f); found {
+				return dur, true, true
+			}
 		}
 	}
 
 	return 0, false, false
+}
+
+// parseWAVDurationMs reads RIFF/WAVE header fmt + data chunks to compute duration in milliseconds.
+func parseWAVDurationMs(rs io.ReadSeeker) (int64, bool) {
+	var hdr [12]byte
+	if _, err := io.ReadFull(rs, hdr[:]); err != nil {
+		return 0, false
+	}
+	if string(hdr[0:4]) != "RIFF" || string(hdr[8:12]) != "WAVE" {
+		return 0, false
+	}
+	var byteRate uint32
+	var dataSize uint32
+	for {
+		var ch [8]byte
+		if _, err := io.ReadFull(rs, ch[:]); err != nil {
+			break
+		}
+		id := string(ch[0:4])
+		size := binary.LittleEndian.Uint32(ch[4:8])
+		if id == "fmt " && size >= 16 {
+			buf := make([]byte, 16)
+			if _, err := io.ReadFull(rs, buf); err != nil {
+				return 0, false
+			}
+			byteRate = binary.LittleEndian.Uint32(buf[8:12])
+			if size > 16 {
+				if _, err := rs.Seek(int64(size-16), io.SeekCurrent); err != nil {
+					return 0, false
+				}
+			}
+		} else if id == "data" {
+			dataSize = size
+			break
+		} else {
+			skip := int64(size)
+			if size%2 == 1 {
+				skip++
+			}
+			if _, err := rs.Seek(skip, io.SeekCurrent); err != nil {
+				break
+			}
+		}
+	}
+	if byteRate == 0 || dataSize == 0 {
+		return 0, false
+	}
+	return int64(float64(dataSize) * 1000.0 / float64(byteRate)), true
+}
+
+var ebuR128IntegratedRe = regexp.MustCompile(`I:\s*(-?\d+(?:\.\d+)?)\s*LUFS`)
+
+// probeAudioLoudnessCAS measures integrated EBU R128 loudness (LUFS) when ffmpeg is available.
+func probeAudioLoudnessCAS(ctx context.Context, cas storage.CASStore, sha256Hex, mimeType string) *float64 {
+	if !strings.HasPrefix(mimeType, "audio/") || cas == nil || sha256Hex == "" {
+		return nil
+	}
+	ffmpegBin, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		return nil
+	}
+	rc, _, err := cas.Open(ctx, sha256Hex)
+	if err != nil {
+		return nil
+	}
+	defer rc.Close()
+	tmp, err := os.CreateTemp("", "ws-lufs-*")
+	if err != nil {
+		return nil
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+	if _, err := io.Copy(tmp, rc); err != nil {
+		_ = tmp.Close()
+		return nil
+	}
+	_ = tmp.Close()
+
+	lufsCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(lufsCtx, ffmpegBin, "-nostats", "-i", tmpPath, "-filter_complex", "ebur128=framelog=quiet", "-f", "null", "-")
+	out, err := cmd.CombinedOutput()
+	if err != nil && len(out) == 0 {
+		return nil
+	}
+	matches := ebuR128IntegratedRe.FindAllSubmatch(out, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	val, pErr := strconv.ParseFloat(string(matches[len(matches)-1][1]), 64)
+	if pErr != nil {
+		return nil
+	}
+	return &val
 }
 
 // parseMP4DurationMs scans top-level ISO BMFF / MP4 boxes for `moov` and reads `mvhd` duration.

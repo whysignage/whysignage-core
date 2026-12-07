@@ -45,8 +45,12 @@ export interface DeviceGroup {
   kiosk_password_set?: boolean;
   approval_policy?: 'none' | 'single' | 'quorum' | 'unanimous';
   required_approvals?: number;
+  audio_profile_id?: string;
   created_at: string;
 }
+
+export type DeviceMode = 'signage' | 'hybrid' | 'audio_only';
+export type BillingProfile = 'screen' | 'audio_only';
 
 export interface Device {
   id: string;
@@ -72,6 +76,48 @@ export interface Device {
   created_at: string;
   assignment_locked?: boolean;
   tags?: string[];
+  device_mode?: DeviceMode;
+  billing_profile?: BillingProfile;
+  audio_profile_id?: string;
+  crypto_profile?: 'ed25519-v1' | 'hybrid-ed25519-mldsa65-v2' | string;
+  min_crypto_profile?: 'ed25519-v1' | 'hybrid-ed25519-mldsa65-v2' | string;
+  platform?: string;
+  runtime_engine?: string;
+  device_capabilities?: DeviceCapabilitiesEnvelope;
+}
+
+export interface DeviceCapabilitiesSpec {
+  max_concurrent_videos: number;
+  video_codecs: string[];
+  hls_supported: boolean;
+  rtsp_native: boolean;
+  hdmi_cec: boolean;
+  auto_boot_supported: boolean;
+  watchdog_os_level: boolean;
+  offline_cache_persistent: boolean;
+  storage_quota_mb: number;
+  pqc_hybrid_v2: boolean;
+  audio_layer_supported: boolean;
+  audio_icy_timeshift: boolean;
+  audio_autoplay_requires_gesture: boolean;
+  touch_interactive: boolean;
+  remote_dpad: boolean;
+}
+
+export interface DeviceCapabilitiesEnvelope {
+  platform: string;
+  runtime_engine: string;
+  capabilities: DeviceCapabilitiesSpec;
+}
+
+export interface CompatibilityWarning {
+  code: string;
+  severity: 'warning' | 'info' | string;
+  message: string;
+  fallback_behavior: string;
+  device_id: string;
+  device_name: string;
+  platform: string;
 }
 
 export type TransitionType =
@@ -116,6 +162,7 @@ export interface MediaAsset {
   sha256_hash: string;
   tags?: string[];
   has_audio?: boolean;
+  loudness_lufs?: number;
   chroma_key?: ChromaKeySpec;
   valid_from?: string;
   expires_at?: string;
@@ -278,6 +325,8 @@ export interface ProofOfPlayRecord {
   started_at_utc: string;
   ended_at_utc: string;
   played_ms: number;
+  jingle_id?: string;
+  strategy_used?: string;
 }
 
 export interface InteractionAnalytics {
@@ -972,4 +1021,150 @@ export interface CreateAgentResponse {
   agent: AgentIdentity;
   token: string;
   signing_secret?: string;
+}
+
+export interface AudioTelemetry {
+  status?: 'playing_live' | 'offline_fallback' | 'smart_feed' | 'paused' | 'idle' | string;
+  source_id?: string;
+  current_track_title?: string;
+  volume_percent?: number;
+  muted?: boolean;
+  timeshift_lag_sec?: number;
+  offline_fallback_active?: boolean;
+  stream_reconnect_count_24h?: number;
+  jingle_state?: string;
+}
+
+export interface AudioSourceConfig {
+  type: 'plugin_stream' | 'stream' | 'smart_feed' | 'offline_playlist';
+  plugin_id?: string;
+  channel_id?: string;
+  stream_url?: string;
+  smart_feed_url?: string;
+  api_token?: string;
+  mode?: 'icy_live' | 'track_by_track' | 'offline_fallback';
+}
+
+export interface AudioDaypartingSchedule {
+  id: string;
+  days_of_week: number[];
+  start_time: string;
+  end_time: string;
+  volume_percent?: number;
+  source: AudioSourceConfig;
+}
+
+export interface JingleRule {
+  id: string;
+  asset_id: string;
+  sha256?: string;
+  url?: string;
+  duration_ms?: number;
+  loudness_lufs?: number;
+  trigger: {
+    type: 'interval' | 'fixed_time';
+    every_minutes?: number;
+    active_window?: string[];
+    times?: string[];
+  };
+  transition: {
+    strategy: 'ducking' | 'crossfade' | 'icy_boundary_timeshift';
+    max_wait_timeout_sec?: number;
+    fallback_strategy?: 'ducking' | 'crossfade';
+    fade_out_ms?: number;
+    fade_in_ms?: number;
+    duck_level_percent?: number;
+  };
+}
+
+export interface OfflineFallbackTrack {
+  asset_id: string;
+  sha256?: string;
+  url?: string;
+  duration_ms?: number;
+  loudness_lufs?: number;
+}
+
+export interface OfflineFallbackConfig {
+  trigger_after_offline_sec: number;
+  recovery_stable_sec: number;
+  shuffle: boolean;
+  tracks: OfflineFallbackTrack[];
+}
+
+export interface AudioLayerConfig {
+  enabled: boolean;
+  master_volume: number;
+  target_lufs?: number;
+  video_zone_ducking?: {
+    enabled: boolean;
+    duck_level_percent: number;
+    fade_ms: number;
+  };
+  dayparting_schedules?: AudioDaypartingSchedule[];
+  jingle_rules?: JingleRule[];
+  offline_fallback?: OfflineFallbackConfig;
+}
+
+export interface AudioProfile {
+  id: string;
+  workspace_id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  config_json: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DiscoveredAudioChannel {
+  id: string;
+  name: string;
+  mode: string;
+  stream_url?: string;
+  smart_feed_url?: string;
+  pro?: boolean;
+}
+
+export interface DiscoveredAudioSource {
+  plugin_id: string;
+  name: string;
+  version: string;
+  enabled: boolean;
+  category: string;
+  type: 'plugin_stream';
+  default_mode: string;
+  stream_url?: string;
+  smart_feed_url?: string;
+  has_api_token?: boolean;
+  channels?: DiscoveredAudioChannel[];
+  disclaimer?: string;
+}
+
+export interface AudioSourcesResponse {
+  sources: DiscoveredAudioSource[];
+  catalog_available?: Array<{ id: string; name: string; version: string }>;
+}
+
+export interface PQCStatusResponse {
+  workspace_id: string;
+  server_key_id: string;
+  server_pub_ed25519: string;
+  server_pub_mldsa65: string;
+  require_pqc_hybrid: boolean;
+  approved_profiles: string[];
+  preferred_tls_kem: string;
+  signature_algorithms: string;
+  hybrid_v2_devices: number;
+  legacy_v1_devices: number;
+  envelope_seq: number;
+  tls_stats?: {
+    total_connections: number;
+    pqc_connections: number;
+    pqc_ratio_percent: number;
+    preferred_group: string;
+    by_curve: Record<string, number>;
+    last_negotiated_curve?: string;
+  };
+  key_rotation_cert_live?: boolean;
 }

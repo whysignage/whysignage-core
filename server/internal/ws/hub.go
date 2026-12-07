@@ -249,15 +249,36 @@ func (h *Hub) RegisterDevice(ctx context.Context, dev *db.Device, conn *websocke
 func (h *Hub) HandleDeviceMessage(ctx context.Context, dev *db.Device, msg protocol.WSMessage) {
 	switch msg.Type {
 	case "heartbeat":
-		_ = h.repo.UpdateDeviceStatus(ctx, dev.ID, "online", "")
 		var hb struct {
-			AppVersion string `json:"app_version"`
+			AppVersion     string                          `json:"app_version"`
+			AudioTelemetry *protocol.AudioTelemetryPayload `json:"audio_telemetry,omitempty"`
 		}
+		telemetryToStore := ""
 		if len(msg.Payload) > 0 && json.Unmarshal(msg.Payload, &hb) == nil {
 			if cleanVer := hb.AppVersion; cleanVer != "" && cleanVer != dev.AppVersion {
 				_ = h.repo.UpdateDeviceAppVersion(ctx, dev.ID, cleanVer)
 				dev.AppVersion = cleanVer
 			}
+			if hb.AudioTelemetry != nil {
+				merged := make(map[string]any)
+				if freshDev, dErr := h.repo.GetDevice(ctx, dev.ID); dErr == nil && freshDev.TelemetryJSON != "" {
+					_ = json.Unmarshal([]byte(freshDev.TelemetryJSON), &merged)
+				} else if dev.TelemetryJSON != "" {
+					_ = json.Unmarshal([]byte(dev.TelemetryJSON), &merged)
+				}
+				merged["audio_telemetry"] = hb.AudioTelemetry
+				if rawMerged, mErr := json.Marshal(merged); mErr == nil {
+					telemetryToStore = string(rawMerged)
+					dev.TelemetryJSON = telemetryToStore
+				}
+			}
+		}
+		_ = h.repo.UpdateDeviceStatus(ctx, dev.ID, "online", telemetryToStore)
+		if telemetryToStore != "" {
+			h.BroadcastWorkspace(dev.WorkspaceID, "device_telemetry", map[string]any{
+				"device_id": dev.ID,
+				"telemetry": json.RawMessage(telemetryToStore),
+			})
 		}
 	case "telemetry":
 		_ = h.repo.UpdateDeviceStatus(ctx, dev.ID, "online", string(msg.Payload))

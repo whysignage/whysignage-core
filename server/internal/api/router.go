@@ -24,6 +24,7 @@ import (
 	"github.com/gorilla/websocket"
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
 	"github.com/whysignage/whysignage-core/pkg/hooks"
+	"github.com/whysignage/whysignage-core/pkg/pqc"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
 	"github.com/whysignage/whysignage-core/pkg/storage"
 	"github.com/whysignage/whysignage-core/pkg/tagexpr"
@@ -62,6 +63,12 @@ type Server struct {
 	logger            *slog.Logger
 	upgrader          websocket.Upgrader
 	agentRuntime      *agenticRuntime
+	tlsStats          *pqc.TLSStats
+}
+
+// TLSStats returns live TLS KEM telemetry counters for instrumentation middleware.
+func (s *Server) TLSStats() *pqc.TLSStats {
+	return s.tlsStats
 }
 
 // NewServer constructs an API Server instance.
@@ -93,7 +100,9 @@ func NewServer(repo *db.Repository, cas storage.CASStore, jwtSecret []byte, logg
 			CheckOrigin: func(r *http.Request) bool { return true },
 		},
 		agentRuntime: newAgenticRuntime(),
+		tlsStats:     pqc.NewTLSStats(),
 	}
+	s.pairing.SetKEK(pqc.DeriveKEK(jwtSecret))
 	s.hub.SetOnTamperAlert(func(workspaceID, deviceID, deviceName string, alert protocol.TamperAlertPayload) {
 		s.dispatchNotifications(workspaceID, "tamper", map[string]any{
 			"device_id":       deviceID,
@@ -346,6 +355,9 @@ func (s *Server) Handler() http.Handler {
 	s.registerV222Routes(mux)
 	s.registerV223Routes(mux)
 	s.registerV227AgenticRoutes(mux)
+	s.registerV229AudioRoutes(mux)
+	s.registerV230PQCRoutes(mux)
+	s.registerV231CapabilitiesRoutes(mux)
 
 	// Authenticated Device endpoints
 	mux.HandleFunc("GET /api/v1/device/manifest", s.requireDevice(false, s.handleDeviceManifest))
@@ -835,6 +847,22 @@ func (s *Server) handlePairStatus(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			out.ServerPublicKey = wsModel.ServerPubEd25519
 			out.ServerX25519Key = wsModel.ServerPubX25519
+			out.CryptoProfile = dev.CryptoProfile
+			out.PairingNonce = dev.PairingNonce
+			if dev.CryptoProfile == pqc.ProfileHybridV2 {
+				_, keyID, kErr := s.repo.EnsureWorkspaceHybridKeys(r.Context(), wsModel, pqc.DeriveKEK(s.jwtSecret))
+				if kErr == nil {
+					out.ServerPubMLDSA65 = wsModel.ServerPubMLDSA65
+					out.ServerKeyID = keyID
+				}
+				if dev.PairingCertV2JSON != "" {
+					var certEnv pqc.SignedEnvelopeV2
+					if json.Unmarshal([]byte(dev.PairingCertV2JSON), &certEnv) == nil {
+						out.PairingCertV2 = &certEnv
+					}
+				}
+				out.KeyRotationCert = parseKeyRotationCert(wsModel.KeyRotationCertJSON)
+			}
 			out.SAS = dev.SAS
 			out.WorkspaceID = wsModel.ID
 			out.TemplateID = dev.TemplateID
@@ -1124,6 +1152,9 @@ func (s *Server) handlePatchDevice(w http.ResponseWriter, r *http.Request) {
 		TemplateID       *string   `json:"template_id"`
 		AssignmentLocked *bool     `json:"assignment_locked"`
 		Tags             *[]string `json:"tags"`
+		DeviceMode       *string   `json:"device_mode"`
+		BillingProfile   *string   `json:"billing_profile"`
+		AudioProfileID   *string   `json:"audio_profile_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -1169,6 +1200,26 @@ func (s *Server) handlePatchDevice(w http.ResponseWriter, r *http.Request) {
 	if req.Tags != nil {
 		if _, tErr := s.repo.UpdateDeviceTags(r.Context(), id, *req.Tags); tErr != nil {
 			writeError(w, http.StatusInternalServerError, tErr.Error())
+			return
+		}
+	}
+	if req.DeviceMode != nil || req.BillingProfile != nil || req.AudioProfileID != nil {
+		nextMode := existing.DeviceMode
+		if req.DeviceMode != nil {
+			nextMode = *req.DeviceMode
+		}
+		nextBilling := existing.BillingProfile
+		if req.BillingProfile != nil {
+			nextBilling = *req.BillingProfile
+		} else if req.DeviceMode != nil {
+			nextBilling = ""
+		}
+		nextAudioProfileID := existing.AudioProfileID
+		if req.AudioProfileID != nil {
+			nextAudioProfileID = *req.AudioProfileID
+		}
+		if aErr := s.repo.UpdateDeviceAudioFields(r.Context(), id, nextMode, nextBilling, nextAudioProfileID); aErr != nil {
+			writeError(w, http.StatusInternalServerError, aErr.Error())
 			return
 		}
 	}
@@ -1442,6 +1493,7 @@ func (s *Server) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
 		KioskUnlockPassword *string `json:"kiosk_unlock_password"`
 		ApprovalPolicy      *string `json:"approval_policy"`
 		RequiredApprovals   *int    `json:"required_approvals"`
+		AudioProfileID      *string `json:"audio_profile_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -1499,11 +1551,17 @@ func (s *Server) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if req.KioskUnlockPassword != nil {
+	if req.AudioProfileID != nil {
+		if err := s.repo.UpdateGroupAudioProfile(r.Context(), id, *req.AudioProfileID); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if req.KioskUnlockPassword != nil || req.AudioProfileID != nil {
 		if devs, listErr := s.repo.ListDevices(r.Context(), claims.WorkspaceID); listErr == nil {
 			for _, d := range devs {
 				if d.PairingStatus == "approved" && d.GroupID == id {
-					s.hub.SendToDevice(d.ID, "manifest_update", map[string]any{"reason": "kiosk_password_updated"})
+					s.hub.SendToDevice(d.ID, "manifest_update", map[string]any{"reason": "group_config_updated"})
 				}
 			}
 		}
@@ -1734,19 +1792,25 @@ func (s *Server) handleUploadMedia(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	var audioLoudnessLUFS *float64
+	if strings.HasPrefix(mimeType, "audio/") {
+		audioLoudnessLUFS = probeAudioLoudnessCAS(r.Context(), s.cas, blobMeta.SHA256, mimeType)
+	}
+
 	asset := &db.MediaAsset{
-		WorkspaceID: claims.WorkspaceID,
-		Filename:    header.Filename,
-		MimeType:    mimeType,
-		SizeBytes:   blobMeta.SizeBytes,
-		DurationMs:  durationMs,
-		SHA256Hash:  blobMeta.SHA256,
-		Tags:        tags,
-		ChromaKey:   chromaKey,
-		HasAudio:    hasAudio,
-		ValidFrom:   normValidFrom,
-		ExpiresAt:   normExpiresAt,
-		AutoArchive: autoArchive,
+		WorkspaceID:  claims.WorkspaceID,
+		Filename:     header.Filename,
+		MimeType:     mimeType,
+		SizeBytes:    blobMeta.SizeBytes,
+		DurationMs:   durationMs,
+		SHA256Hash:   blobMeta.SHA256,
+		Tags:         tags,
+		ChromaKey:    chromaKey,
+		HasAudio:     hasAudio,
+		LoudnessLUFS: audioLoudnessLUFS,
+		ValidFrom:    normValidFrom,
+		ExpiresAt:    normExpiresAt,
+		AutoArchive:  autoArchive,
 	}
 	if err := s.repo.CreateMediaAsset(r.Context(), asset); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -3425,6 +3489,8 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	audioLayer := s.buildAudioLayerForDevice(r.Context(), wsModel.ID, dev, assetMap)
+
 	assets := make([]protocol.AssetSpec, 0, len(assetMap))
 	for _, a := range assetMap {
 		assets = append(assets, a)
@@ -3577,17 +3643,14 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		WayfinderBuildings: wayfinderBuildings,
 		PurgedAssetHashes:  purgedAssetHashes,
 		HasLocation:        dev.Lat != nil && dev.Lng != nil,
+		DeviceMode:         db.NormalizeDeviceMode(dev.DeviceMode),
+		AudioLayer:         audioLayer,
 		DisplayOutputs:     displayOutputSpecs,
 	}
 
-	privBytes, err := wscrypto.DecodeBase64(wsModel.ServerPrivEd25519)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "invalid server signing key")
-		return
-	}
-	env, err := protocol.SignManifest(manifest, ed25519.PrivateKey(privBytes))
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	env, status, errMsg := s.dualSignManifestForDevice(r.Context(), wsModel, dev, manifest)
+	if errMsg != "" {
+		writeError(w, status, errMsg)
 		return
 	}
 	writeJSON(w, http.StatusOK, env)
