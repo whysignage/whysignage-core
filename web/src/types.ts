@@ -2166,3 +2166,182 @@ export interface OpsWeatherTriggerLog {
   details: string;
   created_at: string;
 }
+
+// ---------- Train Station FIDS (v2.39) ----------
+
+export type TrainProvider =
+  | 'demo'
+  | 'swiss_opendata'
+  | 'digitraffic_fi'
+  | 'irail_be'
+  | 'entur_no'
+  | 'sncf_byo'
+  | 'db_byo'
+  | 'ns_byo'
+  | 'custom_feed';
+
+export type TrainDisplayStyle = 'splitflap' | 'modern-rail' | 'hotel-concierge' | 'compact';
+export type TrainTheme = 'solari-classic' | 'solari-blue' | 'dark-modern' | 'light-minimal' | 'high-contrast';
+
+export interface TrainStationDirectoryEntry {
+  code: string;
+  name: string;
+  city: string;
+  country: string;
+  operator: string;
+  timezone: string;
+  recommended_provider: TrainProvider | string;
+  license_badge: string;
+}
+
+export interface TrainDepartureRow {
+  id: string;
+  board_id?: string;
+  direction: 'departures' | 'arrivals' | string;
+  train_number: string;
+  train_category: string;
+  operator: string;
+  destination: string;
+  station_code: string;
+  scheduled_time: string;
+  estimated_time: string;
+  platform: string;
+  status: string;
+  delay_minutes: number;
+  notes: string;
+  manual: boolean;
+  active: boolean;
+}
+
+export interface TrainSnapshot {
+  provider: string;
+  attribution: string;
+  fetched_at: string;
+  payload_sha256: string;
+  departures: TrainDepartureRow[];
+}
+
+export interface TrainBoard {
+  id: string;
+  workspace_id: string;
+  slug: string;
+  name: string;
+  station_code: string;
+  station_name: string;
+  country: string;
+  operator_name: string;
+  timezone: string;
+  direction: 'departures' | 'arrivals' | 'both' | string;
+  provider: TrainProvider | string;
+  api_key_masked?: string;
+  api_client_id?: string;
+  custom_feed_url: string;
+  display_style: TrainDisplayStyle | string;
+  theme: TrainTheme | string;
+  accent_color: string;
+  background_color: string;
+  hotel_name: string;
+  hotel_transfer_note: string;
+  default_locale: string;
+  max_rows: number;
+  rotation_sec: number;
+  enable_flap_sound: boolean;
+  columns: string[];
+  cache_ttl_sec: number;
+  cached_snapshot?: TrainSnapshot;
+  payload_sha256: string;
+  last_fetched_at: string;
+  last_error: string;
+  created_at: string;
+  updated_at: string;
+}
+
+// ---------- Smart Queue Web & App Advance Booking (v2.40) ----------
+
+export interface BookingTimeRange {
+  start: string;
+  end: string;
+}
+
+export interface WeeklyDaySchedule {
+  day_of_week: number;
+  open: boolean;
+  ranges: BookingTimeRange[];
+}
+
+export interface QueueBookingConfig {
+  location_id: string;
+  workspace_id: string;
+  enabled: boolean;
+  booking_mode: 'time_window' | 'exact_time' | string;
+  slot_duration_min: number;
+  buffer_min: number;
+  max_bookings_per_slot: number;
+  min_notice_min: number;
+  max_advance_days: number;
+  checkin_window_before_min: number;
+  checkin_window_after_min: number;
+  weekly_schedule: WeeklyDaySchedule[];
+  allowed_embed_origins: string;
+  require_app_signature: boolean;
+  has_embed_secret: boolean;
+  auto_confirm: boolean;
+  require_email: boolean;
+  require_phone: boolean;
+  privacy_notice_url: string;
+  welcome_note: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QueueCalendarException {
+  id: string;
+  location_id: string;
+  workspace_id: string;
+  exception_date: string;
+  is_closed: boolean;
+  custom_ranges: BookingTimeRange[];
+  note: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QueueAppointment {
+  id: string;
+  location_id: string;
+  service_id: string;
+  service_code?: string;
+  service_name?: string;
+  service_color?: string;
+  workspace_id: string;
+  reference_code: string;
+  manage_token?: string;
+  appointment_date: string;
+  slot_start: string;
+  slot_end: string;
+  booking_mode: string;
+  status: 'confirmed' | 'pending' | 'checked_in' | 'cancelled' | 'no_show' | string;
+  customer_name: string;
+  customer_email: string;
+  customer_phone: string;
+  customer_note: string;
+  locale: string;
+  source: string;
+  external_ref: string;
+  ticket_id: string;
+  ticket_code?: string;
+  ticket_token?: string;
+  checked_in_at: string;
+  cancelled_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QueueEmbedTokenResponse {
+  embed_token: string;
+  expires_at: string;
+  direct_url: string;
+  embed_url: string;
+  iframe_snippet: string;
+  app_headers: Record<string, string>;
+}

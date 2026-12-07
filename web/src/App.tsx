@@ -22,6 +22,7 @@ import {
   Sparkles,
   CloudSun,
   Ticket,
+  TrainFront,
   User as UserIcon,
   UtensilsCrossed,
   Wand2,
@@ -51,6 +52,7 @@ import { ProfileModal } from './components/ProfileModal';
 import { QRHubView } from './components/QRHubView';
 import { QueueView } from './components/QueueView';
 import { TemplateEditorView } from './components/TemplateEditorView';
+import { TrainFidsView } from './components/TrainFidsView';
 import { TriggersIntegrationsView } from './components/TriggersIntegrationsView';
 import { VideowallView } from './components/VideowallView';
 import { WayfinderEditorView } from './components/WayfinderEditorView';
@@ -109,6 +111,7 @@ type Tab =
   | 'qrhub'
   | 'weather'
   | 'airport'
+  | 'train'
   | 'aistudio'
   | 'opssuite'
   | 'agents';
@@ -181,6 +184,7 @@ const AppInner: React.FC = () => {
   const [qrRevision, setQrRevision] = useState(0);
   const [weatherRevision, setWeatherRevision] = useState(0);
   const [airportRevision, setAirportRevision] = useState(0);
+  const [trainRevision, setTrainRevision] = useState(0);
   const [aiRevision, setAiRevision] = useState(0);
   const [opsRevision, setOpsRevision] = useState(0);
 
@@ -507,6 +511,10 @@ const AppInner: React.FC = () => {
             setAirportRevision((prev) => prev + 1);
             return;
           }
+          if (msg.type === 'train_updated') {
+            setTrainRevision((prev) => prev + 1);
+            return;
+          }
           if (msg.type === 'ai_updated') {
             setAiRevision((prev) => prev + 1);
             return;
@@ -653,6 +661,12 @@ const AppInner: React.FC = () => {
               visible: can('airport.read') || can('devices.read'),
             },
             {
+              id: 'train',
+              label: t('nav.train'),
+              icon: <TrainFront className="w-4 h-4" />,
+              visible: can('train.read') || can('devices.read'),
+            },
+            {
               id: 'aistudio',
               label: t('nav.aistudio'),
               icon: <Wand2 className="w-4 h-4" />,
@@ -782,6 +796,12 @@ const AppInner: React.FC = () => {
               label: t('nav.airport'),
               icon: <Plane className="w-4 h-4" />,
               visible: can('airport.read') || can('devices.read'),
+            },
+            {
+              id: 'train',
+              label: t('nav.train'),
+              icon: <TrainFront className="w-4 h-4" />,
+              visible: can('train.read') || can('devices.read'),
             },
             {
               id: 'aistudio',
@@ -1200,6 +1220,14 @@ const AppInner: React.FC = () => {
           {effectiveTab === 'airport' && (
             <AirportFidsView
               refreshSignal={airportRevision}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
+          )}
+          {effectiveTab === 'train' && (
+            <TrainFidsView
+              uiMode={effectiveUIMode}
+              refreshSignal={trainRevision}
               onRefresh={refreshAll}
               onNotify={notify}
             />

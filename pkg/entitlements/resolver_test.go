@@ -8,8 +8,8 @@ func TestEntitlementsSelfHostedUnlocksAll16Features(t *testing.T) {
 		t.Fatalf("NewDefaultResolver failed: %v", err)
 	}
 	rules := r.ListRules()
-	if len(rules) != 16 {
-		t.Fatalf("expected 16 declared feature rules across 8 plugins, got %d", len(rules))
+	if len(rules) != 20 {
+		t.Fatalf("expected 20 declared feature rules across 10 plugins, got %d", len(rules))
 	}
 
 	ctx := EntitlementContext{

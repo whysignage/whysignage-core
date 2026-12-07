@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowRightLeft,
   BarChart3,
+  Calendar,
   CheckCircle2,
   Copy,
   Download,
@@ -23,6 +24,7 @@ import {
 import { QRCodeSVG } from 'qrcode.react';
 import { api } from '../api';
 import { SUPPORTED_LOCALES, useI18n } from '../i18n';
+import { QueueBookingPanel } from './QueueBookingPanel';
 import type {
   QueueAnalytics,
   QueueCounter,
@@ -39,7 +41,7 @@ interface QueueViewProps {
   onNotify: (msg: string) => void;
 }
 
-type QueueTab = 'desk' | 'display' | 'config' | 'analytics';
+type QueueTab = 'desk' | 'bookings' | 'display' | 'config' | 'analytics';
 
 function fmtDuration(sec: number): string {
   if (!sec || sec <= 0) return '0s';
@@ -527,6 +529,7 @@ export const QueueView: React.FC<QueueViewProps> = ({
             {(
               [
                 ['desk', t('queue.tabDesk'), <Users className="w-3.5 h-3.5" key="d" />],
+                ['bookings', t('queue.tabBookings'), <Calendar className="w-3.5 h-3.5" key="b" />],
                 ['display', t('queue.tabDisplay'), <QrCode className="w-3.5 h-3.5" key="q" />],
                 ['config', t('queue.tabConfig'), <Settings className="w-3.5 h-3.5" key="c" />],
                 ['analytics', t('queue.tabAnalytics'), <BarChart3 className="w-3.5 h-3.5" key="a" />],
@@ -547,6 +550,19 @@ export const QueueView: React.FC<QueueViewProps> = ({
               </button>
             ))}
           </div>
+
+          {/* TAB 1B: WEB & APP ADVANCE BOOKING */}
+          {subTab === 'bookings' && (
+            <QueueBookingPanel
+              location={detail.location}
+              refreshSignal={refreshSignal}
+              onRefreshQueue={async () => {
+                await loadDetail();
+                await onRefresh();
+              }}
+              onNotify={onNotify}
+            />
+          )}
 
           {/* TAB 1: OPERATOR DESK */}
           {subTab === 'desk' && (
