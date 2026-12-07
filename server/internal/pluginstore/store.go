@@ -532,6 +532,39 @@ func OfficialCatalog() []CatalogEntry {
 				},
 			},
 		},
+		{
+			ID:               "com.whysignage.menu",
+			Name:             "Smart Digital Menu, Featured Board & Table Ordering",
+			Version:          "2.33.0",
+			Description:      "Menu digitale professionale con vetrina prodotti in evidenza sui monitor, QR scaricabili (generale + per tavolo), link/embed per sito web, ordini al tavolo con consegna per singolo piatto, sconti/offerte e supporto 14 lingue.",
+			Author:           "WhySignage Team",
+			License:          "MIT",
+			Categories:       []string{"widgets", "utilities", "hospitality"},
+			VerifiedOfficial: true,
+			Changelog:        "Menu digitale multilingua (14 lingue + RTL), board monitor Featured/Split, QR SVG/PNG scaricabili, embed sito web, ordini tavolo, tracciamento consegne per piatto e motore promozioni.",
+			Manifest: plugin.Manifest{
+				ID:             "com.whysignage.menu",
+				Name:           "Smart Digital Menu & Table Ordering",
+				Version:        "2.33.0",
+				Description:    "Professional QR Digital Menu, Featured Monitor Board, Website Embed & Table Ordering widget.",
+				Author:         "WhySignage Team",
+				License:        "MIT",
+				MinCoreVersion: "0.4.0",
+				Categories:     []string{"widgets", "utilities", "hospitality"},
+				Permissions:    []string{"events.emit", "storage.kv", "network.http", "locale.set"},
+				Layers: plugin.Layers{
+					DashboardUI: &plugin.DashboardUILayer{
+						Entrypoint: "dashboard/index.html",
+						HeightPX:   560,
+					},
+					ClientWidget: &plugin.ClientWidgetLayer{
+						Entrypoint:    "widget/index.html",
+						OfflineBundle: true,
+						SDKVersion:    "2.28.0",
+					},
+				},
+			},
+		},
 	}
 }
 

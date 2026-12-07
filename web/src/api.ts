@@ -1198,4 +1198,153 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload || {}),
     }),
+
+  // Smart Digital Menu, Featured Monitor Board & Table Ordering (v2.33)
+  listMenuVenues: () => request<import('./types').MenuVenue[]>('/api/v1/menu/venues'),
+  createMenuVenue: (payload: Partial<import('./types').MenuVenue> & { name: string; seed_defaults?: boolean }) =>
+    request<import('./types').MenuVenueDetail>('/api/v1/menu/venues', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getMenuVenue: (id: string) =>
+    request<import('./types').MenuVenueDetail>(`/api/v1/menu/venues/${encodeURIComponent(id)}`),
+  updateMenuVenue: (id: string, payload: Partial<import('./types').MenuVenue>) =>
+    request<import('./types').MenuVenue>(`/api/v1/menu/venues/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteMenuVenue: (id: string) =>
+    request<{ deleted: string }>(`/api/v1/menu/venues/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  createMenuCategory: (venueId: string, payload: Partial<import('./types').MenuCategory> & { name: string }) =>
+    request<import('./types').MenuCategory>(`/api/v1/menu/venues/${encodeURIComponent(venueId)}/categories`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateMenuCategory: (id: string, payload: Partial<import('./types').MenuCategory>) =>
+    request<import('./types').MenuCategory>(`/api/v1/menu/categories/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteMenuCategory: (id: string) =>
+    request<{ deleted: string }>(`/api/v1/menu/categories/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  createMenuItem: (venueId: string, payload: Partial<import('./types').MenuItem> & { category_id: string; name: string }) =>
+    request<import('./types').MenuItem>(`/api/v1/menu/venues/${encodeURIComponent(venueId)}/items`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateMenuItem: (id: string, payload: Partial<import('./types').MenuItem>) =>
+    request<import('./types').MenuItem>(`/api/v1/menu/items/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteMenuItem: (id: string) =>
+    request<{ deleted: string }>(`/api/v1/menu/items/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  createMenuTable: (venueId: string, payload: Partial<import('./types').MenuTable> & { code: string }) =>
+    request<import('./types').MenuTable>(`/api/v1/menu/venues/${encodeURIComponent(venueId)}/tables`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateMenuTable: (id: string, payload: Partial<import('./types').MenuTable>) =>
+    request<import('./types').MenuTable>(`/api/v1/menu/tables/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteMenuTable: (id: string) =>
+    request<{ deleted: string }>(`/api/v1/menu/tables/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  createMenuPromotion: (venueId: string, payload: Partial<import('./types').MenuPromotion> & { name: string }) =>
+    request<import('./types').MenuPromotion>(`/api/v1/menu/venues/${encodeURIComponent(venueId)}/promotions`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateMenuPromotion: (id: string, payload: Partial<import('./types').MenuPromotion>) =>
+    request<import('./types').MenuPromotion>(`/api/v1/menu/promotions/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteMenuPromotion: (id: string) =>
+    request<{ deleted: string }>(`/api/v1/menu/promotions/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  createMenuOrder: (
+    venueId: string,
+    payload: {
+      table_code?: string;
+      customer_name?: string;
+      customer_notes?: string;
+      promo_code?: string;
+      locale?: string;
+      items: Array<{ item_id: string; quantity: number; notes?: string }>;
+    }
+  ) =>
+    request<import('./types').MenuOrder>(`/api/v1/menu/venues/${encodeURIComponent(venueId)}/orders`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateMenuOrderStatus: (orderId: string, status: import('./types').MenuOrderStatus) =>
+    request<import('./types').MenuOrder>(`/api/v1/menu/orders/${encodeURIComponent(orderId)}/status`, {
+      method: 'POST',
+      body: JSON.stringify({ status }),
+    }),
+  applyMenuOrderDiscount: (orderId: string, discountCents: number, label = '') =>
+    request<import('./types').MenuOrder>(`/api/v1/menu/orders/${encodeURIComponent(orderId)}/discount`, {
+      method: 'POST',
+      body: JSON.stringify({ discount_cents: discountCents, label }),
+    }),
+  updateMenuOrderItemDelivery: (
+    orderItemId: string,
+    payload: { delta?: number; delivered_qty?: number; deliver_all?: boolean }
+  ) =>
+    request<import('./types').MenuOrder>(`/api/v1/menu/order-items/${encodeURIComponent(orderItemId)}/deliver`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getMenuAnalytics: (venueId: string, opts?: { date_from?: string; date_to?: string }) => {
+    const params = new URLSearchParams();
+    if (opts?.date_from) params.set('date_from', opts.date_from);
+    if (opts?.date_to) params.set('date_to', opts.date_to);
+    const qs = params.toString();
+    return request<import('./types').MenuAnalytics>(
+      `/api/v1/menu/venues/${encodeURIComponent(venueId)}/analytics${qs ? `?${qs}` : ''}`
+    );
+  },
+  downloadMenuCsv: async (venueId: string, opts?: { date_from?: string; date_to?: string }): Promise<Blob> => {
+    const token = getStoredToken();
+    const params = new URLSearchParams();
+    if (opts?.date_from) params.set('date_from', opts.date_from);
+    if (opts?.date_to) params.set('date_to', opts.date_to);
+    const qs = params.toString();
+    const res = await fetch(
+      `/api/v1/menu/venues/${encodeURIComponent(venueId)}/export.csv${qs ? `?${qs}` : ''}`,
+      { headers: token ? { Authorization: `Bearer ${token}` } : undefined }
+    );
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.blob();
+  },
+  createMenuQuickPlaylist: (
+    venueId: string,
+    payload?: { mode?: import('./types').MenuBoardMode; layout?: 'fullscreen' | 'compact'; locale?: string }
+  ) =>
+    request<import('./types').Playlist>(`/api/v1/menu/venues/${encodeURIComponent(venueId)}/quick-playlist`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+  getMenuQrSvgUrl: (
+    slug: string,
+    opts?: { table?: string; locale?: string; download?: boolean }
+  ): string => {
+    const params = new URLSearchParams();
+    if (opts?.table) params.set('table', opts.table);
+    if (opts?.locale) params.set('locale', opts.locale);
+    if (opts?.download) params.set('download', '1');
+    const qs = params.toString();
+    return `/api/v1/public/menu/${encodeURIComponent(slug)}/qr.svg${qs ? `?${qs}` : ''}`;
+  },
 };

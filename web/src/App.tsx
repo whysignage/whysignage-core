@@ -19,6 +19,7 @@ import {
   Sparkles,
   Ticket,
   User as UserIcon,
+  UtensilsCrossed,
   Wrench,
   Zap,
 } from 'lucide-react';
@@ -33,6 +34,7 @@ import { EasyModeView } from './components/EasyModeView';
 import { FleetMapView } from './components/FleetMapView';
 import { GovernanceView } from './components/GovernanceView';
 import { MediaView } from './components/MediaView';
+import { MenuView } from './components/MenuView';
 import { OverridesView } from './components/OverridesView';
 import { OverviewView } from './components/OverviewView';
 import { PlaylistsView } from './components/PlaylistsView';
@@ -93,6 +95,7 @@ type Tab =
   | 'databound'
   | 'radio'
   | 'queue'
+  | 'menu'
   | 'agents';
 
 const AppInner: React.FC = () => {
@@ -159,6 +162,7 @@ const AppInner: React.FC = () => {
   const [transcodeRevision, setTranscodeRevision] = useState(0);
   const [agentsRevision, setAgentsRevision] = useState(0);
   const [queueRevision, setQueueRevision] = useState(0);
+  const [menuRevision, setMenuRevision] = useState(0);
 
   const [tab, setTab] = useState<Tab>('easy');
   const initializedTabRef = useRef(false);
@@ -467,6 +471,10 @@ const AppInner: React.FC = () => {
             setQueueRevision((prev) => prev + 1);
             return;
           }
+          if (msg.type === 'menu_updated') {
+            setMenuRevision((prev) => prev + 1);
+            return;
+          }
           scheduleSliceRefresh('all');
         } catch {
           // Ignore malformed frame
@@ -574,6 +582,12 @@ const AppInner: React.FC = () => {
               icon: <Ticket className="w-4 h-4" />,
               visible: can('queue.read') || can('devices.read'),
             },
+            {
+              id: 'menu',
+              label: t('nav.menu'),
+              icon: <UtensilsCrossed className="w-4 h-4" />,
+              visible: can('menu.read') || can('devices.read'),
+            },
           ],
         },
       ]
@@ -668,6 +682,12 @@ const AppInner: React.FC = () => {
               label: t('nav.queue'),
               icon: <Ticket className="w-4 h-4" />,
               visible: can('queue.read') || can('devices.read'),
+            },
+            {
+              id: 'menu',
+              label: t('nav.menu'),
+              icon: <UtensilsCrossed className="w-4 h-4" />,
+              visible: can('menu.read') || can('devices.read'),
             },
             {
               id: 'plugins',
@@ -1043,6 +1063,14 @@ const AppInner: React.FC = () => {
           {effectiveTab === 'queue' && (
             <QueueView
               refreshSignal={queueRevision}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
+          )}
+          {effectiveTab === 'menu' && (
+            <MenuView
+              media={media}
+              refreshSignal={menuRevision}
               onRefresh={refreshAll}
               onNotify={notify}
             />

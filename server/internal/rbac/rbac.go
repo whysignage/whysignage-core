@@ -31,6 +31,9 @@ const (
 	PermQueueRead       = "queue.read"
 	PermQueueOperate    = "queue.operate"
 	PermQueueManage     = "queue.manage"
+	PermMenuRead        = "menu.read"
+	PermMenuOperate     = "menu.operate"
+	PermMenuManage      = "menu.manage"
 )
 
 // AllPermissions returns all assignable granular permissions in stable order.
@@ -58,6 +61,9 @@ func AllPermissions() []string {
 		PermQueueRead,
 		PermQueueOperate,
 		PermQueueManage,
+		PermMenuRead,
+		PermMenuOperate,
+		PermMenuManage,
 	}
 }
 
@@ -91,6 +97,7 @@ func DefaultRoles() []RoleSeed {
 				PermApprovalsReview, PermPluginsManage, PermOTAManage,
 				PermAnalyticsRead, PermUsersManage, PermWorkspaceManage, PermAgentsManage,
 				PermQueueRead, PermQueueOperate, PermQueueManage,
+				PermMenuRead, PermMenuOperate, PermMenuManage,
 			},
 		},
 		{
@@ -102,6 +109,7 @@ func DefaultRoles() []RoleSeed {
 				PermTemplatesRead, PermTemplatesWrite,
 				PermPlaylistsRead, PermPlaylistsWrite,
 				PermAnalyticsRead, PermQueueRead, PermQueueOperate,
+				PermMenuRead, PermMenuOperate, PermMenuManage,
 			},
 		},
 		{
@@ -111,6 +119,7 @@ func DefaultRoles() []RoleSeed {
 			Permissions: []string{
 				PermDevicesRead, PermDevicesPreview, PermMediaRead, PermTemplatesRead,
 				PermPlaylistsRead, PermApprovalsReview, PermAnalyticsRead, PermQueueRead,
+				PermMenuRead,
 			},
 		},
 		{
@@ -121,6 +130,7 @@ func DefaultRoles() []RoleSeed {
 				PermDevicesRead, PermDevicesWrite, PermDevicesApprove,
 				PermDevicesPreview, PermDevicesStream, PermDevicesShell,
 				PermOTAManage, PermAnalyticsRead, PermQueueRead, PermQueueOperate,
+				PermMenuRead, PermMenuOperate,
 			},
 		},
 		{
@@ -130,6 +140,7 @@ func DefaultRoles() []RoleSeed {
 			Permissions: []string{
 				PermDevicesRead, PermMediaRead, PermTemplatesRead,
 				PermPlaylistsRead, PermAnalyticsRead, PermQueueRead,
+				PermMenuRead,
 			},
 		},
 	}

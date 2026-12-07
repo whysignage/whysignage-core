@@ -105,8 +105,11 @@ func (s *Server) withSecurityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-		if strings.HasPrefix(r.URL.Path, "/wayfinder/pwa/") ||
+		if strings.HasPrefix(r.URL.Path, "/menu/") && r.URL.Query().Get("embed") == "1" {
+			w.Header().Set("Content-Security-Policy", "frame-ancestors *")
+		} else if strings.HasPrefix(r.URL.Path, "/wayfinder/pwa/") ||
 			strings.HasPrefix(r.URL.Path, "/queue/") ||
+			strings.HasPrefix(r.URL.Path, "/menu/") ||
 			(strings.HasPrefix(r.URL.Path, "/api/v1/plugins/") && strings.Contains(r.URL.Path, "/assets/")) ||
 			strings.HasPrefix(r.URL.Path, "/api/v1/media/html5/") {
 			w.Header().Set("X-Frame-Options", "SAMEORIGIN")

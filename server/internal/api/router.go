@@ -52,6 +52,8 @@ type Server struct {
 	pairLimiter       *ipRateLimiter
 	queueLimiter      *ipRateLimiter
 	queueSSE          *queueSSEBroker
+	menuLimiter       *ipRateLimiter
+	menuSSE           *menuSSEBroker
 	geocodeBaseURL    string
 	pendingLocMu      sync.Mutex
 	pendingLocReq     map[string]time.Time
@@ -93,6 +95,8 @@ func NewServer(repo *db.Repository, cas storage.CASStore, jwtSecret []byte, logg
 		pairLimiter:    newIPRateLimiter(20, time.Minute),
 		queueLimiter:   newIPRateLimiter(25, time.Minute),
 		queueSSE:       newQueueSSEBroker(),
+		menuLimiter:    newIPRateLimiter(30, time.Minute),
+		menuSSE:        newMenuSSEBroker(),
 		geocodeBaseURL: strings.TrimRight(geoBase, "/"),
 		pendingLocReq:    make(map[string]time.Time),
 		authProvider:     hooks.CommunityAuthProvider{},
@@ -363,6 +367,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerV230PQCRoutes(mux)
 	s.registerV231CapabilitiesRoutes(mux)
 	s.registerV232QueueRoutes(mux)
+	s.registerV233MenuRoutes(mux)
 
 	// Authenticated Device endpoints
 	mux.HandleFunc("GET /api/v1/device/manifest", s.requireDevice(false, s.handleDeviceManifest))

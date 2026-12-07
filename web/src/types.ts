@@ -1336,3 +1336,212 @@ export interface QueueAnalytics {
   }>;
   tickets: QueueTicket[];
 }
+
+export type MenuVenueStatus = 'open' | 'paused' | 'closed';
+export type MenuTheme = 'dark' | 'light';
+export type MenuOrderStatus =
+  | 'pending'
+  | 'confirmed'
+  | 'preparing'
+  | 'ready'
+  | 'served'
+  | 'paid'
+  | 'cancelled';
+export type MenuBoardMode = 'featured' | 'board' | 'split';
+
+export interface MenuLocalizedText {
+  name?: string;
+  description?: string;
+}
+
+export interface MenuVenue {
+  id: string;
+  workspace_id: string;
+  slug: string;
+  name: string;
+  tagline: string;
+  description: string;
+  timezone: string;
+  currency: string;
+  default_locale: string;
+  status: MenuVenueStatus;
+  ordering_enabled: boolean;
+  require_table_code: boolean;
+  public_base_url: string;
+  website_url: string;
+  theme: MenuTheme;
+  accent_color: string;
+  logo_media_id: string;
+  cover_media_id: string;
+  service_charge_cents: number;
+  tax_included: boolean;
+  welcome_message: string;
+  board_footer: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MenuCategory {
+  id: string;
+  venue_id: string;
+  workspace_id: string;
+  name: string;
+  description: string;
+  icon: string;
+  sort_order: number;
+  visible: boolean;
+  translations: Record<string, MenuLocalizedText>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MenuItem {
+  id: string;
+  venue_id: string;
+  category_id: string;
+  workspace_id: string;
+  sku: string;
+  name: string;
+  description: string;
+  price_cents: number;
+  promo_price_cents: number;
+  promo_label: string;
+  image_media_id: string;
+  image_url: string;
+  featured: boolean;
+  available: boolean;
+  calories: number;
+  prep_minutes: number;
+  allergens: string[];
+  dietary_tags: string[];
+  translations: Record<string, MenuLocalizedText>;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MenuTable {
+  id: string;
+  venue_id: string;
+  workspace_id: string;
+  code: string;
+  name: string;
+  area: string;
+  seats: number;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MenuPromotion {
+  id: string;
+  venue_id: string;
+  workspace_id: string;
+  name: string;
+  description: string;
+  badge_text: string;
+  promo_code: string;
+  discount_type: 'percent' | 'fixed';
+  discount_value: number;
+  applies_to: 'all' | 'category' | 'item';
+  target_ids: string[];
+  min_order_cents: number;
+  highlight_on_board: boolean;
+  active: boolean;
+  starts_at: string;
+  ends_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MenuOrderItem {
+  id: string;
+  order_id: string;
+  venue_id: string;
+  workspace_id: string;
+  item_id: string;
+  item_name: string;
+  unit_price_cents: number;
+  original_price_cents: number;
+  quantity: number;
+  delivered_qty: number;
+  notes: string;
+  delivered_at?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MenuOrder {
+  id: string;
+  venue_id: string;
+  workspace_id: string;
+  order_date: string;
+  seq_number: number;
+  order_code: string;
+  public_token: string;
+  table_id: string;
+  table_code: string;
+  customer_name: string;
+  customer_notes: string;
+  locale: string;
+  status: MenuOrderStatus;
+  promo_code_used: string;
+  discount_id: string;
+  discount_label: string;
+  subtotal_cents: number;
+  discount_cents: number;
+  service_charge_cents: number;
+  total_cents: number;
+  payment_status: 'unpaid' | 'paid';
+  items: MenuOrderItem[];
+  created_at: string;
+  updated_at: string;
+  served_at?: string;
+  paid_at?: string;
+}
+
+export interface MenuVenueStats {
+  order_date: string;
+  pending_count: number;
+  preparing_count: number;
+  ready_count: number;
+  served_count: number;
+  paid_count: number;
+  total_orders: number;
+  net_revenue_cents: number;
+  featured_count: number;
+  active_promos: number;
+}
+
+export interface MenuVenueDetail {
+  venue: MenuVenue;
+  categories: MenuCategory[];
+  items: MenuItem[];
+  tables: MenuTable[];
+  promotions: MenuPromotion[];
+  orders: MenuOrder[];
+  stats: MenuVenueStats;
+}
+
+export interface MenuAnalytics {
+  venue_id: string;
+  currency: string;
+  date_from: string;
+  date_to: string;
+  total_orders: number;
+  cancelled_count: number;
+  gross_cents: number;
+  discount_cents: number;
+  net_cents: number;
+  avg_ticket_cents: number;
+  items_ordered: number;
+  items_delivered: number;
+  top_items: Array<{
+    item_id: string;
+    item_name: string;
+    qty_ordered: number;
+    qty_delivered: number;
+    revenue_cents: number;
+  }>;
+  orders: MenuOrder[];
+}
