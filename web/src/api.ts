@@ -1538,4 +1538,86 @@ export const api = {
     }),
   getAIGenerationImageUrl: (id: string): string =>
     `/api/v1/ai/generations/${encodeURIComponent(id)}/image`,
+
+  // Operational 8-Plugin Suite & Central Entitlements (v2.38)
+  getEntitlements: () =>
+    request<import('./types').EntitlementsResponse>('/api/v1/entitlements'),
+  updateEntitlements: (payload: Partial<import('./types').EntitlementContext>) =>
+    request<import('./types').EntitlementsResponse>('/api/v1/entitlements', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  listOpsSheets: () => request<import('./types').OpsSheetsFeed[]>('/api/v1/ops/sheets'),
+  createOpsSheet: (payload: Record<string, unknown>) =>
+    request<import('./types').OpsSheetsFeed>('/api/v1/ops/sheets', { method: 'POST', body: JSON.stringify(payload) }),
+  syncOpsSheet: (id: string) =>
+    request<{ feed: import('./types').OpsSheetsFeed; changed: boolean; row_count: number }>(`/api/v1/ops/sheets/${encodeURIComponent(id)}/sync`, { method: 'POST' }),
+  deleteOpsSheet: (id: string) =>
+    request<void>(`/api/v1/ops/sheets/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  listOpsAuthProxies: () => request<import('./types').OpsAuthProxy[]>('/api/v1/ops/auth-proxies'),
+  createOpsAuthProxy: (payload: Record<string, unknown>) =>
+    request<import('./types').OpsAuthProxy>('/api/v1/ops/auth-proxies', { method: 'POST', body: JSON.stringify(payload) }),
+  issueOpsProxyToken: (id: string) =>
+    request<{ token: string; expires_at: string; proxy_path: string }>(`/api/v1/ops/auth-proxies/${encodeURIComponent(id)}/token`, { method: 'POST' }),
+  deleteOpsAuthProxy: (id: string) =>
+    request<void>(`/api/v1/ops/auth-proxies/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  listOpsRooms: () => request<import('./types').OpsMeetingRoom[]>('/api/v1/ops/rooms'),
+  createOpsRoom: (payload: Record<string, unknown>) =>
+    request<import('./types').OpsMeetingRoom>('/api/v1/ops/rooms', { method: 'POST', body: JSON.stringify(payload) }),
+  syncOpsRoom: (id: string) =>
+    request<{ room: import('./types').OpsMeetingRoom; events_count: number }>(`/api/v1/ops/rooms/${encodeURIComponent(id)}/sync`, { method: 'POST' }),
+  deleteOpsRoom: (id: string) =>
+    request<void>(`/api/v1/ops/rooms/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  listEmergencyPresets: () => request<import('./types').OpsEmergencyPreset[]>('/api/v1/ops/emergency/presets'),
+  createEmergencyPreset: (payload: Record<string, unknown>) =>
+    request<import('./types').OpsEmergencyPreset>('/api/v1/ops/emergency/presets', { method: 'POST', body: JSON.stringify(payload) }),
+  triggerEmergency: (payload: Record<string, unknown>) =>
+    request<{ effective_priority: number; log: import('./types').OpsEmergencyLog }>('/api/v1/ops/emergency/trigger', { method: 'POST', body: JSON.stringify(payload) }),
+  clearEmergency: () =>
+    request<{ status: string }>('/api/v1/ops/emergency/clear', { method: 'POST', body: '{}' }),
+  listEmergencyLogs: () => request<import('./types').OpsEmergencyLog[]>('/api/v1/ops/emergency/logs'),
+
+  listStoreRemotes: () => request<import('./types').OpsStoreRemote[]>('/api/v1/ops/remotes'),
+  createStoreRemote: (payload: Record<string, unknown>) =>
+    request<{ remote: import('./types').OpsStoreRemote; mobile_url: string }>('/api/v1/ops/remotes', { method: 'POST', body: JSON.stringify(payload) }),
+  addStoreRemotePin: (id: string, payload: { label: string; pin: string; role_tag?: string }) =>
+    request<import('./types').OpsRemotePin>(`/api/v1/ops/remotes/${encodeURIComponent(id)}/pins`, { method: 'POST', body: JSON.stringify(payload) }),
+  deleteStoreRemote: (id: string) =>
+    request<void>(`/api/v1/ops/remotes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  listReviewSources: () => request<import('./types').OpsReviewSource[]>('/api/v1/ops/reviews/sources'),
+  createReviewSource: (payload: Record<string, unknown>) =>
+    request<import('./types').OpsReviewSource>('/api/v1/ops/reviews/sources', { method: 'POST', body: JSON.stringify(payload) }),
+  syncReviewSource: (id: string) =>
+    request<{ imported: number; source: import('./types').OpsReviewSource }>(`/api/v1/ops/reviews/sources/${encodeURIComponent(id)}/sync`, { method: 'POST' }),
+  listSourceReviews: (id: string) =>
+    request<import('./types').OpsReview[]>(`/api/v1/ops/reviews/sources/${encodeURIComponent(id)}/items`),
+  addManualReview: (id: string, payload: { author_name: string; rating: number; comment: string }) =>
+    request<import('./types').OpsReview>(`/api/v1/ops/reviews/sources/${encodeURIComponent(id)}/items`, { method: 'POST', body: JSON.stringify(payload) }),
+  moderateReview: (itemId: string, status: 'approved' | 'hidden') =>
+    request<{ status: string }>(`/api/v1/ops/reviews/items/${encodeURIComponent(itemId)}`, { method: 'PATCH', body: JSON.stringify({ status }) }),
+  deleteReviewSource: (id: string) =>
+    request<void>(`/api/v1/ops/reviews/sources/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  listSponsorCampaigns: () => request<import('./types').OpsSponsorCampaign[]>('/api/v1/ops/sponsors/campaigns'),
+  createSponsorCampaign: (payload: Record<string, unknown>) =>
+    request<{ campaign: import('./types').OpsSponsorCampaign; report_url: string }>('/api/v1/ops/sponsors/campaigns', { method: 'POST', body: JSON.stringify(payload) }),
+  getSponsorStats: (id: string) =>
+    request<import('./types').OpsSponsorStats>(`/api/v1/ops/sponsors/campaigns/${encodeURIComponent(id)}/stats`),
+  deleteSponsorCampaign: (id: string) =>
+    request<void>(`/api/v1/ops/sponsors/campaigns/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  listWeatherTriggers: () => request<import('./types').OpsWeatherTrigger[]>('/api/v1/ops/weather-triggers'),
+  createWeatherTrigger: (payload: Record<string, unknown>) =>
+    request<import('./types').OpsWeatherTrigger>('/api/v1/ops/weather-triggers', { method: 'POST', body: JSON.stringify(payload) }),
+  evaluateWeatherTriggers: (payload?: Record<string, unknown>) =>
+    request<{ evaluated: number; results: Array<Record<string, unknown>> }>('/api/v1/ops/weather-triggers/evaluate', { method: 'POST', body: JSON.stringify(payload || {}) }),
+  listWeatherTriggerLogs: (id: string) =>
+    request<import('./types').OpsWeatherTriggerLog[]>(`/api/v1/ops/weather-triggers/${encodeURIComponent(id)}/logs`),
+  deleteWeatherTrigger: (id: string) =>
+    request<void>(`/api/v1/ops/weather-triggers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };

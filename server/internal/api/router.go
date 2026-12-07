@@ -23,6 +23,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
+	"github.com/whysignage/whysignage-core/pkg/entitlements"
 	"github.com/whysignage/whysignage-core/pkg/hooks"
 	"github.com/whysignage/whysignage-core/pkg/pqc"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
@@ -60,6 +61,10 @@ type Server struct {
 	airportHTTP       *http.Client
 	aiLimiter         *ipRateLimiter
 	aiHTTP            *http.Client
+	entitlements      *entitlements.EntitlementResolver
+	opsHTTP           *http.Client
+	remotePinFailures map[string]pinFailureBucket
+	remotePinMu       sync.Mutex
 	geocodeBaseURL    string
 	pendingLocMu      sync.Mutex
 	pendingLocReq     map[string]time.Time
@@ -90,26 +95,30 @@ func NewServer(repo *db.Repository, cas storage.CASStore, jwtSecret []byte, logg
 	if geoBase == "" {
 		geoBase = "https://nominatim.openstreetmap.org"
 	}
+	entResolver, _ := entitlements.NewDefaultResolver()
 	s := &Server{
-		repo:           repo,
-		cas:            cas,
-		pairing:        pairing.NewService(repo),
-		hub:            ws.NewHub(repo, logger),
-		notifier:       notify.NewDispatcher(logger),
-		jwtSecret:      jwtSecret,
-		loginLimiter:   newIPRateLimiter(15, time.Minute),
-		pairLimiter:    newIPRateLimiter(20, time.Minute),
-		queueLimiter:   newIPRateLimiter(25, time.Minute),
-		queueSSE:       newQueueSSEBroker(),
-		menuLimiter:    newIPRateLimiter(30, time.Minute),
-		menuSSE:        newMenuSSEBroker(),
-		qrLimiter:      newIPRateLimiter(60, time.Minute),
-		airportSSE:     newMenuSSEBroker(),
-		weatherHTTP:    &http.Client{Timeout: 8 * time.Second},
-		airportHTTP:    &http.Client{Timeout: 8 * time.Second},
-		aiLimiter:      newIPRateLimiter(30, time.Minute),
-		aiHTTP:         &http.Client{Timeout: 60 * time.Second},
-		geocodeBaseURL: strings.TrimRight(geoBase, "/"),
+		repo:             repo,
+		cas:              cas,
+		pairing:          pairing.NewService(repo),
+		hub:              ws.NewHub(repo, logger),
+		notifier:         notify.NewDispatcher(logger),
+		jwtSecret:        jwtSecret,
+		loginLimiter:     newIPRateLimiter(15, time.Minute),
+		pairLimiter:      newIPRateLimiter(20, time.Minute),
+		queueLimiter:     newIPRateLimiter(25, time.Minute),
+		queueSSE:         newQueueSSEBroker(),
+		menuLimiter:      newIPRateLimiter(30, time.Minute),
+		menuSSE:          newMenuSSEBroker(),
+		qrLimiter:        newIPRateLimiter(60, time.Minute),
+		airportSSE:       newMenuSSEBroker(),
+		weatherHTTP:      &http.Client{Timeout: 8 * time.Second},
+		airportHTTP:      &http.Client{Timeout: 8 * time.Second},
+		aiLimiter:        newIPRateLimiter(30, time.Minute),
+		aiHTTP:           &http.Client{Timeout: 60 * time.Second},
+		entitlements:      entResolver,
+		opsHTTP:           &http.Client{Timeout: 10 * time.Second},
+		remotePinFailures: make(map[string]pinFailureBucket),
+		geocodeBaseURL:    strings.TrimRight(geoBase, "/"),
 		pendingLocReq:    make(map[string]time.Time),
 		authProvider:     hooks.CommunityAuthProvider{},
 		tenantResolver:   hooks.CommunityTenantResolver{},
@@ -384,6 +393,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerV235WeatherRoutes(mux)
 	s.registerV236AirportRoutes(mux)
 	s.registerV237AIRoutes(mux)
+	s.registerV238OpsRoutes(mux)
 
 	// Authenticated Device endpoints
 	mux.HandleFunc("GET /api/v1/device/manifest", s.requireDevice(false, s.handleDeviceManifest))
@@ -3646,6 +3656,8 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		fallbackSpec.PrimaryColor = brand.PrimaryColor
 		fallbackSpec.HidePoweredBy = brand.HidePoweredBy
 	}
+
+	s.appendOpsDataSources(r.Context(), wsModel.ID, &dataSources)
 
 	manifest := protocol.Manifest{
 		Version:           1,

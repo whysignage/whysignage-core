@@ -41,8 +41,11 @@ const (
 	PermWeatherManage   = "weather.manage"
 	PermAirportRead     = "airport.read"
 	PermAirportManage   = "airport.manage"
-	PermAIUse           = "ai.use"
-	PermAIManage        = "ai.manage"
+	PermAIUse            = "ai.use"
+	PermAIManage         = "ai.manage"
+	PermOpsRead          = "ops.read"
+	PermOpsManage        = "ops.manage"
+	PermEmergencyTrigger = "emergency.trigger"
 )
 
 // AllPermissions returns all assignable granular permissions in stable order.
@@ -82,6 +85,9 @@ func AllPermissions() []string {
 		PermAirportManage,
 		PermAIUse,
 		PermAIManage,
+		PermOpsRead,
+		PermOpsManage,
+		PermEmergencyTrigger,
 	}
 }
 
@@ -120,6 +126,7 @@ func DefaultRoles() []RoleSeed {
 				PermWeatherRead, PermWeatherManage,
 				PermAirportRead, PermAirportManage,
 				PermAIUse, PermAIManage,
+				PermOpsRead, PermOpsManage, PermEmergencyTrigger,
 			},
 		},
 		{
@@ -136,6 +143,7 @@ func DefaultRoles() []RoleSeed {
 				PermWeatherRead, PermWeatherManage,
 				PermAirportRead, PermAirportManage,
 				PermAIUse,
+				PermOpsRead, PermOpsManage,
 			},
 		},
 		{
@@ -146,7 +154,7 @@ func DefaultRoles() []RoleSeed {
 				PermDevicesRead, PermDevicesPreview, PermMediaRead, PermTemplatesRead,
 				PermPlaylistsRead, PermApprovalsReview, PermAnalyticsRead, PermQueueRead,
 				PermMenuRead,
-				PermQRRead, PermWeatherRead, PermAirportRead,
+				PermQRRead, PermWeatherRead, PermAirportRead, PermOpsRead,
 			},
 		},
 		{
@@ -159,6 +167,7 @@ func DefaultRoles() []RoleSeed {
 				PermOTAManage, PermAnalyticsRead, PermQueueRead, PermQueueOperate,
 				PermMenuRead, PermMenuOperate,
 				PermQRRead, PermQROperate, PermWeatherRead, PermAirportRead,
+				PermOpsRead, PermOpsManage, PermEmergencyTrigger,
 			},
 		},
 		{
@@ -169,7 +178,7 @@ func DefaultRoles() []RoleSeed {
 				PermDevicesRead, PermMediaRead, PermTemplatesRead,
 				PermPlaylistsRead, PermAnalyticsRead, PermQueueRead,
 				PermMenuRead,
-				PermQRRead, PermWeatherRead, PermAirportRead,
+				PermQRRead, PermWeatherRead, PermAirportRead, PermOpsRead,
 			},
 		},
 	}

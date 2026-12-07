@@ -1903,3 +1903,266 @@ export interface AIGeneration {
   created_by: string;
   created_at: string;
 }
+
+// v2.38 Operational Suite + Central Entitlements
+export type EntitlementDeploymentMode = 'self_hosted' | 'cloud' | 'enterprise_license';
+export type EntitlementPlanTier = 'free_selfhosted' | 'starter' | 'business' | 'enterprise' | 'addon';
+
+export interface EntitlementContext {
+  deployment_mode: EntitlementDeploymentMode;
+  plan_tier: EntitlementPlanTier;
+  active_addons: string[];
+  override_flags: Record<string, boolean>;
+}
+
+export interface FeatureDecision {
+  plugin_id: string;
+  key: string;
+  allowed: boolean;
+  required_tier: string;
+  addon_key?: string;
+  default_self_hosted: boolean;
+  description?: string;
+}
+
+export interface EntitlementsResponse {
+  context: EntitlementContext;
+  features: Record<string, FeatureDecision>;
+}
+
+export interface OpsSheetsFeed {
+  id: string;
+  workspace_id: string;
+  name: string;
+  slug: string;
+  source_url: string;
+  source_format: 'csv' | 'xlsx' | 'gsheets' | string;
+  has_auth_header: boolean;
+  theme_preset: string;
+  hide_out_of_stock: boolean;
+  stock_column: string;
+  refresh_interval_sec: number;
+  pagination_sec: number;
+  column_mapping: Record<string, unknown>;
+  conditional_rules: Array<Record<string, unknown>>;
+  custom_css: string;
+  cached_rows: Array<Record<string, unknown>>;
+  payload_sha256: string;
+  last_synced_at: string;
+  last_error: string;
+}
+
+export interface OpsAuthProxy {
+  id: string;
+  workspace_id: string;
+  name: string;
+  slug: string;
+  target_url: string;
+  auth_type: 'bearer' | 'api_key' | 'basic' | 'cookie' | 'sso_snapshot' | string;
+  header_name: string;
+  has_secret: boolean;
+  has_extra_headers: boolean;
+  crop_rect_selector: string;
+  refresh_interval_sec: number;
+  strip_frame_headers: boolean;
+  fallback_media_id: string;
+  snapshot_sha256: string;
+  snapshot_at: string;
+  alert_on_error: boolean;
+  last_status_code: number;
+  last_error: string;
+}
+
+export interface OpsRoomEvent {
+  uid: string;
+  title: string;
+  organizer?: string;
+  start_utc: string;
+  end_utc: string;
+  source: string;
+}
+
+export interface OpsMeetingRoom {
+  id: string;
+  workspace_id: string;
+  name: string;
+  slug: string;
+  room_code: string;
+  ics_url: string;
+  has_auth_header: boolean;
+  theme: string;
+  privacy_mode: boolean;
+  qr_instant_book: boolean;
+  auto_release_min: number;
+  work_hours_start: string;
+  work_hours_end: string;
+  logo_url: string;
+  cached_events: OpsRoomEvent[];
+  payload_sha256: string;
+  last_synced_at: string;
+  last_error: string;
+}
+
+export interface OpsEmergencyPreset {
+  id: string;
+  workspace_id: string;
+  name: string;
+  headline: string;
+  message: string;
+  severity: 'Extreme' | 'Severe' | 'Moderate' | string;
+  bg_color: string;
+  audio_asset_id: string;
+  mute_radio: boolean;
+  auto_expire_min: number;
+  target_group_ids: string[];
+  has_webhook_secret: boolean;
+  cap_feed_url: string;
+  cap_min_severity: string;
+  mqtt_topic: string;
+}
+
+export interface OpsEmergencyLog {
+  id: string;
+  preset_id: string;
+  override_id: string;
+  trigger_source: string;
+  triggered_by: string;
+  severity: string;
+  headline: string;
+  message: string;
+  target_scope: string;
+  mute_radio: boolean;
+  status: 'active' | 'cleared' | string;
+  activated_at: string;
+  cleared_at: string;
+  cleared_by: string;
+}
+
+export interface OpsRemotePresetCard {
+  id: string;
+  label: string;
+  message: string;
+  bg_color: string;
+  text_color: string;
+  duration_min: number;
+}
+
+export interface OpsRemotePin {
+  id: string;
+  label: string;
+  role_tag: string;
+  enabled: boolean;
+  created_at: string;
+}
+
+export interface OpsStoreRemote {
+  id: string;
+  workspace_id: string;
+  name: string;
+  short_token: string;
+  target_type: string;
+  target_id: string;
+  presets: OpsRemotePresetCard[];
+  allow_custom_text: boolean;
+  active_hours_start: string;
+  active_hours_end: string;
+  pins?: OpsRemotePin[];
+}
+
+export interface OpsReviewSource {
+  id: string;
+  workspace_id: string;
+  name: string;
+  slug: string;
+  provider: string;
+  place_id: string;
+  feed_url: string;
+  has_api_key: boolean;
+  min_stars: number;
+  exclude_keywords: string;
+  max_items: number;
+  dwell_sec: number;
+  layout: string;
+  review_cta_url: string;
+  auto_sync_daily: boolean;
+  show_avg_badge: boolean;
+  last_synced_at: string;
+  last_error: string;
+}
+
+export interface OpsReview {
+  id: string;
+  source_id: string;
+  author_name: string;
+  rating: number;
+  comment: string;
+  published_at: string;
+  status: 'approved' | 'pending' | 'hidden' | string;
+}
+
+export interface OpsSponsorCampaign {
+  id: string;
+  workspace_id: string;
+  name: string;
+  sponsor_name: string;
+  campaign_tag: string;
+  media_id: string;
+  guaranteed_plays_per_hour: number;
+  sov_weight_pct: number;
+  loop_every_n: number;
+  start_date: string;
+  end_date: string;
+  report_token: string;
+  white_label_brand: string;
+  alert_under_delivery: boolean;
+  enabled: boolean;
+}
+
+export interface OpsSponsorStats {
+  campaign: OpsSponsorCampaign;
+  total_plays: number;
+  total_played_ms: number;
+  active_screens: number;
+  actual_plays_per_hour: number;
+  fulfillment_pct: number;
+  under_delivery: boolean;
+  certified_digest_sha256: string;
+}
+
+export interface OpsWeatherCondition {
+  metric: 'temp_c' | 'precip_mm' | 'wind_kmh' | 'uv_index' | 'condition' | string;
+  operator: 'gte' | 'lte' | 'gt' | 'lt' | 'eq' | string;
+  value: number;
+  text?: string;
+}
+
+export interface OpsWeatherTrigger {
+  id: string;
+  workspace_id: string;
+  name: string;
+  weather_config_id: string;
+  device_id: string;
+  playlist_id: string;
+  media_id: string;
+  logic_op: 'AND' | 'OR' | string;
+  activate_conditions: OpsWeatherCondition[];
+  deactivate_conditions: OpsWeatherCondition[];
+  hysteresis_hold_min: number;
+  valid_hours_start: string;
+  valid_hours_end: string;
+  priority: number;
+  enabled: boolean;
+  is_active: boolean;
+  last_activated_at: string;
+  last_evaluated_at: string;
+}
+
+export interface OpsWeatherTriggerLog {
+  id: string;
+  trigger_id: string;
+  event: string;
+  temp_c: number;
+  condition: string;
+  details: string;
+  created_at: string;
+}

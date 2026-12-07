@@ -107,6 +107,8 @@ func (s *Server) withSecurityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		if strings.HasPrefix(r.URL.Path, "/menu/") && r.URL.Query().Get("embed") == "1" {
 			w.Header().Set("Content-Security-Policy", "frame-ancestors *")
+		} else if strings.HasPrefix(r.URL.Path, "/api/v1/public/ops/proxy/") {
+			// Authenticated dashboard proxy handles upstream frame-ancestors/X-Frame-Options stripping explicitly.
 		} else if strings.HasPrefix(r.URL.Path, "/wayfinder/pwa/") ||
 			strings.HasPrefix(r.URL.Path, "/queue/") ||
 			strings.HasPrefix(r.URL.Path, "/menu/") ||
@@ -114,6 +116,9 @@ func (s *Server) withSecurityHeaders(next http.Handler) http.Handler {
 			strings.HasPrefix(r.URL.Path, "/qr/") ||
 			strings.HasPrefix(r.URL.Path, "/weather/") ||
 			strings.HasPrefix(r.URL.Path, "/airport/") ||
+			strings.HasPrefix(r.URL.Path, "/ops/") ||
+			strings.HasPrefix(r.URL.Path, "/sponsor/report/") ||
+			strings.HasPrefix(r.URL.Path, "/r/") ||
 			(strings.HasPrefix(r.URL.Path, "/api/v1/plugins/") && strings.Contains(r.URL.Path, "/assets/")) ||
 			strings.HasPrefix(r.URL.Path, "/api/v1/media/html5/") {
 			w.Header().Set("X-Frame-Options", "SAMEORIGIN")
