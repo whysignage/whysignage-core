@@ -3,7 +3,7 @@ set -euo pipefail
 
 MODE="server"
 INSTALL_DIR="/opt/whysignage"
-VERSION="v2.29.0"
+VERSION="v2.30.0"
 DOMAIN="signage.local"
 
 while [[ $# -gt 0 ]]; do
@@ -17,7 +17,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --version)
-      VERSION="${2:-v2.29.0}"
+      VERSION="${2:-v2.30.0}"
       shift 2
       ;;
     --domain)
@@ -25,7 +25,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     *)
-      echo "Usage: $0 [--mode server|helper] [--dir /opt/whysignage] [--version v2.29.0] [--domain signage.example.com]"
+      echo "Usage: $0 [--mode server|helper] [--dir /opt/whysignage] [--version v2.30.0] [--domain signage.example.com]"
       exit 1
       ;;
   esac

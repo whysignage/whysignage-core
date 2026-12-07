@@ -12,12 +12,12 @@
   <a href="https://github.com/whysignage/whysignage-core/actions/workflows/ci.yml"><img src="https://github.com/whysignage/whysignage-core/actions/workflows/ci.yml/badge.svg" alt="CI Status"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-AGPLv3%20%2B%20Commercial-blue.svg" alt="License: AGPLv3 + Commercial"></a>
   <a href="https://go.dev/"><img src="https://img.shields.io/badge/Go-1.26%2B-00ADD8.svg" alt="Go 1.26+"></a>
-  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/Release-v2.29.0-emerald.svg" alt="Release v2.29.0"></a>
+  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/Release-v2.30.0-emerald.svg" alt="Release v2.30.0"></a>
 </p>
 
 ---
 
-**WhySignage** is a self-hosted, zero-trust, multi-zone digital signage platform built for local-network (LAN), air-gapped, and cloud-relayed screen fleets. `whysignage-core` houses the pure-Go control plane, Web Console (14 languages with RTL), E2E Relay, LAN Edge Cache, Supervisor Daemon, and MCP/A2A agentic automation plane.
+**WhySignage** is a self-hosted, zero-trust, multi-zone digital signage platform built for local-network (LAN), air-gapped, and cloud-relayed screen fleets, secured with **Hybrid Post-Quantum Cryptography v2 (FIPS 203/204)** and built-in **In-Store Radio**. `whysignage-core` houses the pure-Go control plane, Web Console (14 languages with RTL), E2E Relay, LAN Edge Cache, Supervisor Daemon, and MCP/A2A agentic automation plane.
 
 <!-- TODO(pre-public): Add real multi-zone player & WYSIWYG dashboard screenshot/GIF here:
 <p align="center">
@@ -72,12 +72,14 @@ For pairing outside your LAN, enter the **Server ID** from the Web Console in th
 
 | Area | Highlights |
 | :--- | :--- |
-| **Zero-Trust Security** | Ed25519 signed manifests, physical SAS pairing confirmation, SHA-256 Pre-Playback Integrity Gate, X25519 + ChaCha20-Poly1305 E2E Relay, SSRF `netguard` |
+| **Zero-Trust & PQC v2 Security** | Hybrid Post-Quantum Cryptography v2 (**TLS 1.3 `X25519MLKEM768` FIPS 203** + dual **`Ed25519 + ML-DSA-65` FIPS 204** signatures), SHA-384 asset integrity, compact Pairing QR v2, `REQUIRE_PQC_HYBRID` anti-downgrade ([benchmarks](./docs/PQC_V2_BENCHMARKS.md)), physical SAS pairing, SHA-256 Pre-Playback Integrity Gate, X25519 + ChaCha20-Poly1305 E2E Relay, SSRF `netguard` |
+| **In-Store Radio & Audio** | Dedicated ambient audio channels & schedules (`AudioRadioView`), spot-break ducking/pause/ICY timeshift policies, **Radio Granellìk In-Store** official plugin (`main-free` 1-click stream + Pro genre channels, Track-by-Track Smart Feed & Now Playing widget) |
+| **Smart TV & Multi-Platform Fleet** | **Smart TV Capability Matrix** (`pkg/protocol/capabilities.go`) with per-device hardware video decoder / codec / RTSP / audio capability negotiation and dashboard warnings for Android TV, Fire TV, Samsung Tizen, LG webOS & Chromium Kiosk |
 | **Multi-Zone & Videowall** | WYSIWYG Konva.js layout editor, deterministic NTP/Epoch frame sync (`pkg/ntp`, `pkg/protocol`), bezel compensation (`pkg/videowall`), multi-output display routing |
 | **Wayfinder & Kiosk** | Multi-floor A\* graph & PMR accessibility routing (`pkg/wayfinder`), interactive floorplan editor, QR mobile PWA handoff (`/wayfinder/pwa/{id}`) |
 | **Triggers & Automation** | OASIS CAP 1.2 emergency overrides, HMAC-SHA256 webhooks, MQTT, CalDAV/iCal, HID barcode/RFID, Data-Bound JSON/CSV/RSS widgets (`pkg/databound`) |
 | **Agentic Control Plane** | Native **MCP Streamable HTTP (`2025-03-26`)**, SSE, A2A JSON-RPC, CLI bridge (`whysignage-mcp`), simulate/stage/commit/rollback, workspace kill-switch |
-| **Plugin Sandbox** | Pure-Go **Wazero** WebAssembly runtime (`ws_log`, `ws_kv_*`, `ws_emit_event`, `ws_http_fetch_ex`, `ws_mqtt_publish`, `ws_ingest_media`) + Ed25519 signed registry |
+| **Plugin Sandbox** | Pure-Go **Wazero** WebAssembly runtime (`ws_log`, `ws_kv_*`, `ws_emit_event`, `ws_http_fetch_ex`, `ws_mqtt_publish`, `ws_ingest_media`) + Ed25519 & PQC Hybrid v2 signed registry |
 | **Fleet Ops & Telemetry** | RBAC with 6 roles + Zone Approver, approval quorum, GeoJSON Fleet Map (MapLibre), Proof-of-Play PDF/CSV, atomic A/B OTA, HDMI-CEC/DDC-CI power, Prometheus `/metrics` |
 
 ---
@@ -87,8 +89,9 @@ For pairing outside your LAN, enter the **Server ID** from the Web Console in th
 | Repository | Description | License |
 | :--- | :--- | :---: |
 | [`whysignage/whysignage-core`](https://github.com/whysignage/whysignage-core) | Go server, MCP CLI bridge, E2E relay, LAN edge cache, supervisor daemon & React web console | AGPLv3 (+ Commercial) |
-| [`whysignage/whysignage-player`](https://github.com/whysignage/whysignage-player) | Store-First Flutter player (`com.whysignage.player` / Flatpak `com.whysignage.Player`) for Linux, Windows, macOS, Android & iOS | AGPLv3 (+ Commercial) |
-| [`whysignage/whysignage-sdk`](https://github.com/whysignage/whysignage-sdk) | `@whysignage/sdk` JS/TS bridge, JSON Schemas Draft 2020-12, Wazero WASM Guest SDK & 9 official free plugins | MIT |
+| [`whysignage/whysignage-player`](https://github.com/whysignage/whysignage-player) | Store-First Flutter player (`com.whysignage.player` / Flatpak `com.whysignage.Player`) for Linux, Windows, macOS, Android, Android TV / Fire TV & iOS with Hybrid PQC v2 Rust FFI, In-Store Radio & Offline Demo mode | AGPLv3 (+ Commercial) |
+| [`whysignage/whysignage-web-player`](https://github.com/whysignage/whysignage-web-player) | Smart TV (**Samsung Tizen**, **LG webOS**) & Universal Browser/PWA player with Hybrid PQC v2 (`Ed25519 + ML-DSA-65`), bounded `VideoPool` & In-Store Radio audio layer | AGPLv3 (+ Commercial) |
+| [`whysignage/whysignage-sdk`](https://github.com/whysignage/whysignage-sdk) | `@whysignage/sdk` JS/TS bridge, JSON Schemas Draft 2020-12, Wazero WASM Guest SDK, Hybrid PQC v2 signing & 10 official free plugins (including **Radio Granellìk In-Store**) | MIT |
 
 ---
 
