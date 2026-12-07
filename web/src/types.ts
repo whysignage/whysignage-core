@@ -1168,3 +1168,171 @@ export interface PQCStatusResponse {
   };
   key_rotation_cert_live?: boolean;
 }
+
+export type QueueLocationStatus = 'open' | 'paused' | 'closed';
+export type QueueTicketState =
+  | 'waiting'
+  | 'called'
+  | 'serving'
+  | 'completed'
+  | 'no_show'
+  | 'cancelled';
+
+export interface QueueLocation {
+  id: string;
+  workspace_id: string;
+  slug: string;
+  name: string;
+  description: string;
+  timezone: string;
+  default_locale: string;
+  status: QueueLocationStatus;
+  max_waiting: number;
+  avg_service_sec: number;
+  require_qr_token: boolean;
+  qr_rotation_sec: number;
+  enable_sound: boolean;
+  enable_tts: boolean;
+  voice_locale: string;
+  accent_color: string;
+  welcome_message: string;
+  board_footer: string;
+  auto_reset_daily: boolean;
+  public_base_url: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QueueService {
+  id: string;
+  location_id: string;
+  workspace_id: string;
+  code: string;
+  name: string;
+  description: string;
+  color: string;
+  priority_weight: number;
+  estimated_service_sec: number;
+  active: boolean;
+  sort_order: number;
+  next_seq: number;
+  last_reset_date: string;
+  waiting_count?: number;
+  estimated_wait_sec?: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QueueTicket {
+  id: string;
+  location_id: string;
+  service_id: string;
+  workspace_id: string;
+  service_date: string;
+  seq_number: number;
+  ticket_code: string;
+  public_token: string;
+  status: QueueTicketState;
+  priority: number;
+  customer_name: string;
+  customer_note: string;
+  locale: string;
+  counter_id: string;
+  counter_name: string;
+  called_by_user_id: string;
+  recall_count: number;
+  service_code?: string;
+  service_name?: string;
+  service_color?: string;
+  created_at: string;
+  called_at?: string;
+  serving_at?: string;
+  completed_at?: string;
+  updated_at: string;
+}
+
+export interface QueueCounter {
+  id: string;
+  location_id: string;
+  workspace_id: string;
+  code: string;
+  name: string;
+  service_ids: string[];
+  status: QueueLocationStatus;
+  operator_user_id: string;
+  current_ticket_id: string;
+  current_ticket?: QueueTicket;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QueueLocationStats {
+  service_date: string;
+  waiting_count: number;
+  active_count: number;
+  completed_count: number;
+  no_show_count: number;
+  cancelled_count: number;
+  total_issued: number;
+  avg_wait_sec: number;
+  avg_service_sec: number;
+}
+
+export interface QueueLocationDetail {
+  location: QueueLocation;
+  services: QueueService[];
+  counters: QueueCounter[];
+  waiting_tickets: QueueTicket[];
+  active_tickets: QueueTicket[];
+  recent_tickets: QueueTicket[];
+  stats: QueueLocationStats;
+}
+
+export interface QueueTicketStatus {
+  ticket: QueueTicket;
+  location: QueueLocation;
+  service: QueueService;
+  position_ahead: number;
+  estimated_wait_sec: number;
+  updated_at: string;
+}
+
+export interface QueueAnalytics {
+  location_id: string;
+  date_from: string;
+  date_to: string;
+  total_issued: number;
+  waiting_now: number;
+  served_count: number;
+  no_show_count: number;
+  cancelled_count: number;
+  avg_wait_sec: number;
+  avg_service_sec: number;
+  by_service: Array<{
+    service_id: string;
+    code: string;
+    name: string;
+    color: string;
+    total_issued: number;
+    waiting_count: number;
+    served_count: number;
+    no_show_count: number;
+    cancelled_count: number;
+    avg_wait_sec: number;
+    avg_service_sec: number;
+  }>;
+  by_counter: Array<{
+    counter_id: string;
+    code: string;
+    name: string;
+    served_count: number;
+    no_show_count: number;
+    avg_service_sec: number;
+  }>;
+  by_hour: Array<{
+    hour: string;
+    issued: number;
+    served: number;
+  }>;
+  tickets: QueueTicket[];
+}

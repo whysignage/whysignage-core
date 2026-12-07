@@ -106,6 +106,7 @@ func (s *Server) withSecurityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		if strings.HasPrefix(r.URL.Path, "/wayfinder/pwa/") ||
+			strings.HasPrefix(r.URL.Path, "/queue/") ||
 			(strings.HasPrefix(r.URL.Path, "/api/v1/plugins/") && strings.Contains(r.URL.Path, "/assets/")) ||
 			strings.HasPrefix(r.URL.Path, "/api/v1/media/html5/") {
 			w.Header().Set("X-Frame-Options", "SAMEORIGIN")
@@ -367,11 +368,23 @@ func (s *Server) resolveUserPermissions(ctx context.Context, claims *UserClaims)
 }
 
 func (s *Server) requirePermission(perm string, next http.HandlerFunc) http.HandlerFunc {
+	return s.requireAnyPermission(next, perm)
+}
+
+func (s *Server) requireAnyPermission(next http.HandlerFunc, permsRequired ...string) http.HandlerFunc {
 	return s.requireUser(func(w http.ResponseWriter, r *http.Request) {
 		claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 		perms := s.resolveUserPermissions(r.Context(), claims)
-		if !rbac.HasPermission(perms, perm) {
-			writeError(w, http.StatusForbidden, "missing required permission: "+perm)
+		allowed := false
+		for _, p := range permsRequired {
+			if rbac.HasPermission(perms, p) {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			need := strings.Join(permsRequired, " or ")
+			writeError(w, http.StatusForbidden, "missing required permission: "+need)
 			return
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {

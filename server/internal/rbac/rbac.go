@@ -28,6 +28,9 @@ const (
 	PermUsersManage     = "users.manage"
 	PermWorkspaceManage = "workspace.manage"
 	PermAgentsManage    = "agents.manage"
+	PermQueueRead       = "queue.read"
+	PermQueueOperate    = "queue.operate"
+	PermQueueManage     = "queue.manage"
 )
 
 // AllPermissions returns all assignable granular permissions in stable order.
@@ -52,6 +55,9 @@ func AllPermissions() []string {
 		PermUsersManage,
 		PermWorkspaceManage,
 		PermAgentsManage,
+		PermQueueRead,
+		PermQueueOperate,
+		PermQueueManage,
 	}
 }
 
@@ -84,6 +90,7 @@ func DefaultRoles() []RoleSeed {
 				PermPlaylistsRead, PermPlaylistsWrite,
 				PermApprovalsReview, PermPluginsManage, PermOTAManage,
 				PermAnalyticsRead, PermUsersManage, PermWorkspaceManage, PermAgentsManage,
+				PermQueueRead, PermQueueOperate, PermQueueManage,
 			},
 		},
 		{
@@ -94,7 +101,7 @@ func DefaultRoles() []RoleSeed {
 				PermDevicesRead, PermMediaRead, PermMediaWrite,
 				PermTemplatesRead, PermTemplatesWrite,
 				PermPlaylistsRead, PermPlaylistsWrite,
-				PermAnalyticsRead,
+				PermAnalyticsRead, PermQueueRead, PermQueueOperate,
 			},
 		},
 		{
@@ -103,7 +110,7 @@ func DefaultRoles() []RoleSeed {
 			Slug: "approver",
 			Permissions: []string{
 				PermDevicesRead, PermDevicesPreview, PermMediaRead, PermTemplatesRead,
-				PermPlaylistsRead, PermApprovalsReview, PermAnalyticsRead,
+				PermPlaylistsRead, PermApprovalsReview, PermAnalyticsRead, PermQueueRead,
 			},
 		},
 		{
@@ -113,7 +120,7 @@ func DefaultRoles() []RoleSeed {
 			Permissions: []string{
 				PermDevicesRead, PermDevicesWrite, PermDevicesApprove,
 				PermDevicesPreview, PermDevicesStream, PermDevicesShell,
-				PermOTAManage, PermAnalyticsRead,
+				PermOTAManage, PermAnalyticsRead, PermQueueRead, PermQueueOperate,
 			},
 		},
 		{
@@ -122,7 +129,7 @@ func DefaultRoles() []RoleSeed {
 			Slug: "viewer",
 			Permissions: []string{
 				PermDevicesRead, PermMediaRead, PermTemplatesRead,
-				PermPlaylistsRead, PermAnalyticsRead,
+				PermPlaylistsRead, PermAnalyticsRead, PermQueueRead,
 			},
 		},
 	}

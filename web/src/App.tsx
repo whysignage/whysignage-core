@@ -17,6 +17,7 @@ import {
   Radio,
   Shield,
   Sparkles,
+  Ticket,
   User as UserIcon,
   Wrench,
   Zap,
@@ -37,6 +38,7 @@ import { OverviewView } from './components/OverviewView';
 import { PlaylistsView } from './components/PlaylistsView';
 import { PluginStoreView } from './components/PluginStoreView';
 import { ProfileModal } from './components/ProfileModal';
+import { QueueView } from './components/QueueView';
 import { TemplateEditorView } from './components/TemplateEditorView';
 import { TriggersIntegrationsView } from './components/TriggersIntegrationsView';
 import { VideowallView } from './components/VideowallView';
@@ -90,6 +92,7 @@ type Tab =
   | 'videowall'
   | 'databound'
   | 'radio'
+  | 'queue'
   | 'agents';
 
 const AppInner: React.FC = () => {
@@ -155,6 +158,7 @@ const AppInner: React.FC = () => {
   const [liveDeviceLogs, setLiveDeviceLogs] = useState<Record<string, DeviceLogEntry[]>>({});
   const [transcodeRevision, setTranscodeRevision] = useState(0);
   const [agentsRevision, setAgentsRevision] = useState(0);
+  const [queueRevision, setQueueRevision] = useState(0);
 
   const [tab, setTab] = useState<Tab>('easy');
   const initializedTabRef = useRef(false);
@@ -459,6 +463,10 @@ const AppInner: React.FC = () => {
             }
             return;
           }
+          if (msg.type === 'queue_updated') {
+            setQueueRevision((prev) => prev + 1);
+            return;
+          }
           scheduleSliceRefresh('all');
         } catch {
           // Ignore malformed frame
@@ -560,6 +568,12 @@ const AppInner: React.FC = () => {
               icon: <Radio className="w-4 h-4" />,
               visible: can('devices.read'),
             },
+            {
+              id: 'queue',
+              label: t('nav.queue'),
+              icon: <Ticket className="w-4 h-4" />,
+              visible: can('queue.read') || can('devices.read'),
+            },
           ],
         },
       ]
@@ -648,6 +662,12 @@ const AppInner: React.FC = () => {
               label: t('nav.radio'),
               icon: <Radio className="w-4 h-4" />,
               visible: can('devices.read'),
+            },
+            {
+              id: 'queue',
+              label: t('nav.queue'),
+              icon: <Ticket className="w-4 h-4" />,
+              visible: can('queue.read') || can('devices.read'),
             },
             {
               id: 'plugins',
@@ -1016,6 +1036,13 @@ const AppInner: React.FC = () => {
             <AudioRadioView
               devices={devices}
               media={media}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
+          )}
+          {effectiveTab === 'queue' && (
+            <QueueView
+              refreshSignal={queueRevision}
               onRefresh={refreshAll}
               onNotify={notify}
             />

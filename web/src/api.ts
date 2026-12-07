@@ -1076,4 +1076,126 @@ export const api = {
       server_pub_ed25519: string;
       server_pub_mldsa65: string;
     }>('/api/v1/workspace/rotate-keys', { method: 'POST', body: '{}' }),
+
+  // Smart Queue Management (v2.32)
+  listQueueLocations: () =>
+    request<import('./types').QueueLocation[]>('/api/v1/queue/locations'),
+  createQueueLocation: (payload: Partial<import('./types').QueueLocation> & { name: string; seed_defaults?: boolean }) =>
+    request<import('./types').QueueLocationDetail>('/api/v1/queue/locations', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getQueueLocation: (id: string) =>
+    request<import('./types').QueueLocationDetail>(`/api/v1/queue/locations/${encodeURIComponent(id)}`),
+  updateQueueLocation: (id: string, payload: Partial<import('./types').QueueLocation>) =>
+    request<import('./types').QueueLocationDetail>(`/api/v1/queue/locations/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteQueueLocation: (id: string) =>
+    request<{ status: string }>(`/api/v1/queue/locations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  createQueueService: (locationId: string, payload: Partial<import('./types').QueueService>) =>
+    request<import('./types').QueueService>(`/api/v1/queue/locations/${encodeURIComponent(locationId)}/services`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateQueueService: (id: string, payload: Partial<import('./types').QueueService>) =>
+    request<import('./types').QueueService>(`/api/v1/queue/services/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteQueueService: (id: string) =>
+    request<{ status: string }>(`/api/v1/queue/services/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  createQueueCounter: (locationId: string, payload: Partial<import('./types').QueueCounter>) =>
+    request<import('./types').QueueCounter>(`/api/v1/queue/locations/${encodeURIComponent(locationId)}/counters`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateQueueCounter: (id: string, payload: Partial<import('./types').QueueCounter>) =>
+    request<import('./types').QueueCounter>(`/api/v1/queue/counters/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteQueueCounter: (id: string) =>
+    request<{ status: string }>(`/api/v1/queue/counters/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  issueQueueTicket: (
+    locationId: string,
+    payload: { service_id: string; customer_name?: string; customer_note?: string; locale?: string; priority?: number }
+  ) =>
+    request<import('./types').QueueTicketStatus>(`/api/v1/queue/locations/${encodeURIComponent(locationId)}/tickets`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  callNextQueueTicket: (counterId: string, serviceId?: string) =>
+    request<import('./types').QueueTicket>(`/api/v1/queue/counters/${encodeURIComponent(counterId)}/call-next`, {
+      method: 'POST',
+      body: JSON.stringify(serviceId ? { service_id: serviceId } : {}),
+    }),
+  callQueueTicket: (ticketId: string, counterId: string) =>
+    request<import('./types').QueueTicket>(`/api/v1/queue/tickets/${encodeURIComponent(ticketId)}/call`, {
+      method: 'POST',
+      body: JSON.stringify({ counter_id: counterId }),
+    }),
+  recallQueueTicket: (ticketId: string) =>
+    request<import('./types').QueueTicket>(`/api/v1/queue/tickets/${encodeURIComponent(ticketId)}/recall`, {
+      method: 'POST',
+      body: '{}',
+    }),
+  serveQueueTicket: (ticketId: string) =>
+    request<import('./types').QueueTicket>(`/api/v1/queue/tickets/${encodeURIComponent(ticketId)}/serve`, {
+      method: 'POST',
+      body: '{}',
+    }),
+  completeQueueTicket: (ticketId: string) =>
+    request<import('./types').QueueTicket>(`/api/v1/queue/tickets/${encodeURIComponent(ticketId)}/complete`, {
+      method: 'POST',
+      body: '{}',
+    }),
+  noShowQueueTicket: (ticketId: string) =>
+    request<import('./types').QueueTicket>(`/api/v1/queue/tickets/${encodeURIComponent(ticketId)}/no-show`, {
+      method: 'POST',
+      body: '{}',
+    }),
+  cancelQueueTicket: (ticketId: string) =>
+    request<import('./types').QueueTicket>(`/api/v1/queue/tickets/${encodeURIComponent(ticketId)}/cancel`, {
+      method: 'POST',
+      body: '{}',
+    }),
+  transferQueueTicket: (ticketId: string, targetServiceId: string, priorityBoost = 0) =>
+    request<import('./types').QueueTicket>(`/api/v1/queue/tickets/${encodeURIComponent(ticketId)}/transfer`, {
+      method: 'POST',
+      body: JSON.stringify({ target_service_id: targetServiceId, priority_boost: priorityBoost }),
+    }),
+  resetQueueLocation: (locationId: string) =>
+    request<{ status: string }>(`/api/v1/queue/locations/${encodeURIComponent(locationId)}/reset`, {
+      method: 'POST',
+      body: '{}',
+    }),
+  getQueueAnalytics: (locationId: string, opts?: { from?: string; to?: string }) => {
+    const params = new URLSearchParams();
+    if (opts?.from) params.set('from', opts.from);
+    if (opts?.to) params.set('to', opts.to);
+    const qs = params.toString();
+    return request<import('./types').QueueAnalytics>(
+      `/api/v1/queue/locations/${encodeURIComponent(locationId)}/analytics${qs ? `?${qs}` : ''}`
+    );
+  },
+  downloadQueueCsv: async (locationId: string, opts?: { from?: string; to?: string }): Promise<Blob> => {
+    const token = getStoredToken();
+    const params = new URLSearchParams();
+    if (opts?.from) params.set('from', opts.from);
+    if (opts?.to) params.set('to', opts.to);
+    const qs = params.toString();
+    const res = await fetch(
+      `/api/v1/queue/locations/${encodeURIComponent(locationId)}/export.csv${qs ? `?${qs}` : ''}`,
+      { headers: token ? { Authorization: `Bearer ${token}` } : undefined }
+    );
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.blob();
+  },
+  createQueueQuickPlaylist: (locationId: string, payload?: { layout?: 'fullscreen' | 'compact'; locale?: string }) =>
+    request<import('./types').Playlist>(`/api/v1/queue/locations/${encodeURIComponent(locationId)}/quick-playlist`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
 };

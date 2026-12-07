@@ -499,6 +499,39 @@ func OfficialCatalog() []CatalogEntry {
 				},
 			},
 		},
+		{
+			ID:               "com.whysignage.queue",
+			Name:             "Smart Queue & QR Ticket (Elimina Code)",
+			Version:          "2.32.0",
+			Description:      "Sistema elimina code professionale con QR Code mobile check-in, postazioni multi-sportello, TTS vocale e supporto 14 lingue.",
+			Author:           "WhySignage Team",
+			License:          "MIT",
+			Categories:       []string{"widgets", "utilities"},
+			VerifiedOfficial: true,
+			Changelog:        "Gestione multi-sede, check-in QR anti-abuso HMAC, SSE real-time, tabellone sala d'attesa fullscreen/compact e 14 lingue.",
+			Manifest: plugin.Manifest{
+				ID:             "com.whysignage.queue",
+				Name:           "Smart Queue & QR Ticket",
+				Version:        "2.32.0",
+				Description:    "Professional QR Queue Management display widget and dashboard integration.",
+				Author:         "WhySignage Team",
+				License:        "MIT",
+				MinCoreVersion: "0.4.0",
+				Categories:     []string{"widgets", "utilities"},
+				Permissions:    []string{"events.emit", "storage.kv", "network.http", "locale.set"},
+				Layers: plugin.Layers{
+					DashboardUI: &plugin.DashboardUILayer{
+						Entrypoint: "dashboard/index.html",
+						HeightPX:   520,
+					},
+					ClientWidget: &plugin.ClientWidgetLayer{
+						Entrypoint:    "widget/index.html",
+						OfflineBundle: true,
+						SDKVersion:    "2.28.0",
+					},
+				},
+			},
+		},
 	}
 }
 
