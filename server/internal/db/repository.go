@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
+	"github.com/whysignage/whysignage-core/pkg/pqc"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
 )
 
@@ -57,6 +58,12 @@ type Workspace struct {
 	ServerPrivEd25519       string `json:"-"`
 	ServerPubX25519         string `json:"server_pub_x25519"`
 	ServerPrivX25519        string `json:"-"`
+	ServerKeyID             string `json:"server_key_id,omitempty"`
+	ServerPubMLDSA65        string `json:"server_pub_mldsa65,omitempty"`
+	ServerPrivMLDSA65Enc    string `json:"-"`
+	ServerPrivEd25519Enc    string `json:"-"`
+	KeyRotationCertJSON     string `json:"-"`
+	EnvelopeSeq             uint64 `json:"envelope_seq,omitempty"`
 	PairingWindowUntil      string `json:"pairing_window_until,omitempty"`
 	MaxPendingDevices       int    `json:"max_pending_devices"`
 	KioskUnlockPasswordHash string `json:"-"`
@@ -89,6 +96,7 @@ type DeviceGroup struct {
 	KioskPasswordSet        bool   `json:"kiosk_password_set"`
 	ApprovalPolicy          string `json:"approval_policy"`
 	RequiredApprovals       int    `json:"required_approvals"`
+	AudioProfileID          string `json:"audio_profile_id,omitempty"`
 	CreatedAt               string `json:"created_at"`
 }
 
@@ -103,11 +111,19 @@ type Device struct {
 	PairingStatus  string `json:"pairing_status"`
 	PubEd25519     string `json:"pub_ed25519"`
 	PubX25519      string `json:"pub_x25519"`
+	PubMLDSA65     string `json:"pub_mldsa65,omitempty"`
+	CryptoProfile  string `json:"crypto_profile"`
+	MinCryptoProfile string `json:"min_crypto_profile"`
+	PairingNonce   string `json:"pairing_nonce,omitempty"`
+	PairingCertV2JSON string `json:"-"`
 	CodeCommitment string `json:"-"`
 	CodeExpiresAt  string `json:"code_expires_at,omitempty"`
 	SAS            string `json:"sas,omitempty"`
 	GroupID        string `json:"group_id,omitempty"`
 	TemplateID     string `json:"template_id,omitempty"`
+	DeviceMode     string `json:"device_mode"`
+	BillingProfile string `json:"billing_profile"`
+	AudioProfileID string `json:"audio_profile_id,omitempty"`
 	Status           string   `json:"status"`
 	LastHeartbeat    string   `json:"last_heartbeat,omitempty"`
 	TelemetryJSON    string   `json:"telemetry_json"`
@@ -117,8 +133,12 @@ type Device struct {
 	OTAChannel       string   `json:"ota_channel"`
 	LastScreenshotAt string   `json:"last_screenshot_at,omitempty"`
 	CreatedAt        string   `json:"created_at"`
-	AssignmentLocked bool     `json:"assignment_locked"`
-	Tags             []string `json:"tags"`
+	AssignmentLocked   bool                                 `json:"assignment_locked"`
+	Tags               []string                             `json:"tags"`
+	Platform           string                               `json:"platform,omitempty"`
+	RuntimeEngine      string                               `json:"runtime_engine,omitempty"`
+	CapabilitiesJSON   string                               `json:"-"`
+	DeviceCapabilities *protocol.DeviceCapabilitiesEnvelope `json:"device_capabilities,omitempty"`
 }
 
 type MediaVariant struct {
@@ -151,6 +171,7 @@ type MediaAsset struct {
 	ApprovalStatus   string                  `json:"approval_status,omitempty"`
 	ImpressionURLs   []string                `json:"impression_urls,omitempty"`
 	NURL             string                  `json:"nurl,omitempty"`
+	LoudnessLUFS     *float64                `json:"loudness_lufs,omitempty"`
 	CreatedAt        string                  `json:"created_at"`
 }
 
@@ -248,7 +269,7 @@ func (r *Repository) insertWorkspaceWithKeys(ctx context.Context, id, name, loca
 	if err != nil {
 		return nil, err
 	}
-	edPub, edPriv, err := wscrypto.GenerateEd25519KeyPair()
+	kp, err := pqc.GenerateHybridKeyPair()
 	if err != nil {
 		return nil, err
 	}
@@ -256,29 +277,45 @@ func (r *Repository) insertWorkspaceWithKeys(ctx context.Context, id, name, loca
 	if err != nil {
 		return nil, err
 	}
+	kek := pqc.DeriveKEK(nil)
+	mlEnc, err := pqc.SealSecret(kek, kp.MLDSASeed[:])
+	if err != nil {
+		return nil, err
+	}
+	edEnc, err := pqc.SealSecret(kek, kp.EdSeed[:])
+	if err != nil {
+		return nil, err
+	}
+	keyID := "srv_key_" + strings.ReplaceAll(uuid.NewString()[:13], "-", "")
 
 	ws := &Workspace{
-		ID:                id,
-		Name:              name,
-		ServerID:          serverID,
-		UIMode:            "easy",
-		DefaultLocale:     locale,
-		ServerPubEd25519:  wscrypto.EncodeBase64(edPub),
-		ServerPrivEd25519: wscrypto.EncodeBase64(edPriv),
-		ServerPubX25519:   wscrypto.EncodeBase64(xPub.Bytes()),
-		ServerPrivX25519:  wscrypto.EncodeBase64(xPriv.Bytes()),
-		MaxPendingDevices: 20,
-		CreatedAt:         nowRFC3339(),
+		ID:                   id,
+		Name:                 name,
+		ServerID:             serverID,
+		UIMode:               "easy",
+		DefaultLocale:        locale,
+		ServerPubEd25519:     wscrypto.EncodeBase64(kp.EdPub),
+		ServerPrivEd25519:    wscrypto.EncodeBase64(kp.EdPriv),
+		ServerPubX25519:      wscrypto.EncodeBase64(xPub.Bytes()),
+		ServerPrivX25519:     wscrypto.EncodeBase64(xPriv.Bytes()),
+		ServerKeyID:          keyID,
+		ServerPubMLDSA65:     pqc.EncodeBase64URL(kp.MLDSAPub.Bytes()),
+		ServerPrivMLDSA65Enc: mlEnc,
+		ServerPrivEd25519Enc: edEnc,
+		MaxPendingDevices:    20,
+		CreatedAt:            nowRFC3339(),
 	}
 
 	_, err = r.db.Exec(ctx, `
 		INSERT INTO workspaces (
 			id, name, server_id, ui_mode, default_locale,
 			server_pub_ed25519, server_priv_ed25519, server_pub_x25519, server_priv_x25519,
+			server_key_id, server_pub_mldsa65, server_priv_mldsa65_enc, server_priv_ed25519_enc,
 			pairing_window_until, max_pending_devices, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
 		ws.ID, ws.Name, ws.ServerID, ws.UIMode, ws.DefaultLocale,
 		ws.ServerPubEd25519, ws.ServerPrivEd25519, ws.ServerPubX25519, ws.ServerPrivX25519,
+		ws.ServerKeyID, ws.ServerPubMLDSA65, ws.ServerPrivMLDSA65Enc, ws.ServerPrivEd25519Enc,
 		ws.MaxPendingDevices, ws.CreatedAt,
 	)
 	if err != nil {
@@ -292,15 +329,20 @@ func (r *Repository) insertWorkspaceWithKeys(ctx context.Context, id, name, loca
 
 const workspaceSelectCols = `id, name, server_id, ui_mode, default_locale,
 		       server_pub_ed25519, server_priv_ed25519, server_pub_x25519, server_priv_x25519,
+		       COALESCE(server_key_id, ''), COALESCE(server_pub_mldsa65, ''), COALESCE(server_priv_mldsa65_enc, ''), COALESCE(server_priv_ed25519_enc, ''),
+		       COALESCE(key_rotation_cert_json, ''), COALESCE(envelope_seq, 0),
 		       COALESCE(pairing_window_until, ''), max_pending_devices,
 		       COALESCE(kiosk_unlock_password_hash, ''), COALESCE(map_tile_url, ''), COALESCE(retention_days, 30), COALESCE(agents_frozen, 0), created_at`
 
 func scanWorkspace(sc interface{ Scan(...any) error }) (*Workspace, error) {
 	var ws Workspace
 	var frozen flexBool
+	var seqInt int64
 	err := sc.Scan(
 		&ws.ID, &ws.Name, &ws.ServerID, &ws.UIMode, &ws.DefaultLocale,
 		&ws.ServerPubEd25519, &ws.ServerPrivEd25519, &ws.ServerPubX25519, &ws.ServerPrivX25519,
+		&ws.ServerKeyID, &ws.ServerPubMLDSA65, &ws.ServerPrivMLDSA65Enc, &ws.ServerPrivEd25519Enc,
+		&ws.KeyRotationCertJSON, &seqInt,
 		&ws.PairingWindowUntil, &ws.MaxPendingDevices, &ws.KioskUnlockPasswordHash, &ws.MapTileURL, &ws.RetentionDays, &frozen, &ws.CreatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -308,6 +350,9 @@ func scanWorkspace(sc interface{ Scan(...any) error }) (*Workspace, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	if seqInt > 0 {
+		ws.EnvelopeSeq = uint64(seqInt)
 	}
 	ws.AgentsFrozen = frozen.val
 	ws.KioskPasswordSet = ws.KioskUnlockPasswordHash != ""
@@ -428,16 +473,39 @@ func (r *Repository) CountPendingDevices(ctx context.Context, workspaceID string
 }
 
 func (r *Repository) UpsertPendingDevice(ctx context.Context, d *Device) error {
+	mode := NormalizeDeviceMode(d.DeviceMode)
+	billingProf := DeriveBillingProfile(mode, d.BillingProfile)
+	d.DeviceMode = mode
+	d.BillingProfile = billingProf
+	cProf := strings.TrimSpace(d.CryptoProfile)
+	if cProf == "" {
+		cProf = pqc.ProfileEd25519V1
+	}
+	minProf := strings.TrimSpace(d.MinCryptoProfile)
+	if minProf == "" {
+		minProf = cProf
+	}
+	d.CryptoProfile = cProf
+	d.MinCryptoProfile = minProf
 	existing, err := r.GetDeviceByPubKey(ctx, d.PubEd25519)
 	if err == nil {
 		d.ID = existing.ID
 		_, err = r.db.Exec(ctx, `
 			UPDATE devices
 			SET workspace_id = ?, hostname = ?, os_type = ?, resolution = ?, app_version = ?, pub_x25519 = ?,
-			    code_commitment = ?, code_expires_at = ?, sas = ?, pairing_status = ?, group_id = COALESCE(NULLIF(?, ''), group_id)
+			    pub_mldsa65 = ?, crypto_profile = ?, min_crypto_profile = ?, pairing_nonce = ?,
+			    code_commitment = ?, code_expires_at = ?, sas = ?, pairing_status = ?, group_id = COALESCE(NULLIF(?, ''), group_id),
+			    device_mode = ?, billing_profile = ?,
+			    platform = COALESCE(NULLIF(?, ''), platform),
+			    runtime_engine = COALESCE(NULLIF(?, ''), runtime_engine),
+			    capabilities_json = COALESCE(NULLIF(NULLIF(?, '{}'), ''), capabilities_json)
 			WHERE id = ?`,
 			d.WorkspaceID, d.Hostname, d.OSType, d.Resolution, d.AppVersion, d.PubX25519,
-			d.CodeCommitment, d.CodeExpiresAt, d.SAS, d.PairingStatus, d.GroupID, existing.ID,
+			d.PubMLDSA65, cProf, minProf, d.PairingNonce,
+			d.CodeCommitment, d.CodeExpiresAt, d.SAS, d.PairingStatus, d.GroupID,
+			mode, billingProf,
+			d.Platform, d.RuntimeEngine, capJSONOrEmpty(d.CapabilitiesJSON),
+			existing.ID,
 		)
 		return err
 	}
@@ -453,12 +521,16 @@ func (r *Repository) UpsertPendingDevice(ctx context.Context, d *Device) error {
 	_, err = r.db.Exec(ctx, `
 		INSERT INTO devices (
 			id, workspace_id, name, hostname, os_type, resolution, app_version,
-			pairing_status, pub_ed25519, pub_x25519, code_commitment, code_expires_at,
-			sas, group_id, template_id, status, telemetry_json, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, '{}', ?)`,
+			pairing_status, pub_ed25519, pub_x25519, pub_mldsa65, crypto_profile, min_crypto_profile, pairing_nonce,
+			code_commitment, code_expires_at,
+			sas, group_id, template_id, device_mode, billing_profile, audio_profile_id, status, telemetry_json,
+			platform, runtime_engine, capabilities_json, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, '{}', ?, ?, ?, ?)`,
 		d.ID, d.WorkspaceID, d.Name, d.Hostname, d.OSType, d.Resolution, d.AppVersion,
-		d.PairingStatus, d.PubEd25519, d.PubX25519, d.CodeCommitment, d.CodeExpiresAt,
-		d.SAS, d.GroupID, d.TemplateID, d.Status, d.CreatedAt,
+		d.PairingStatus, d.PubEd25519, d.PubX25519, d.PubMLDSA65, cProf, minProf, d.PairingNonce,
+		d.CodeCommitment, d.CodeExpiresAt,
+		d.SAS, d.GroupID, d.TemplateID, mode, billingProf, d.AudioProfileID, d.Status,
+		d.Platform, d.RuntimeEngine, capJSONOrEmpty(d.CapabilitiesJSON), d.CreatedAt,
 	)
 	return err
 }
@@ -470,9 +542,13 @@ func scanDevice(scanner interface{ Scan(dest ...any) error }) (*Device, error) {
 	var tagsRaw string
 	err := scanner.Scan(
 		&d.ID, &d.WorkspaceID, &d.Name, &d.Hostname, &d.OSType, &d.Resolution, &d.AppVersion,
-		&d.PairingStatus, &d.PubEd25519, &d.PubX25519, &d.CodeCommitment, &d.CodeExpiresAt,
-		&d.SAS, &d.GroupID, &d.TemplateID, &d.Status, &d.LastHeartbeat, &d.TelemetryJSON,
+		&d.PairingStatus, &d.PubEd25519, &d.PubX25519,
+		&d.PubMLDSA65, &d.CryptoProfile, &d.MinCryptoProfile, &d.PairingNonce, &d.PairingCertV2JSON,
+		&d.CodeCommitment, &d.CodeExpiresAt,
+		&d.SAS, &d.GroupID, &d.TemplateID, &d.DeviceMode, &d.BillingProfile, &d.AudioProfileID,
+		&d.Status, &d.LastHeartbeat, &d.TelemetryJSON,
 		&lat, &lng, &d.LocationLabel, &d.OTAChannel, &d.LastScreenshotAt, &d.CreatedAt, &lockInt, &tagsRaw,
+		&d.Platform, &d.RuntimeEngine, &d.CapabilitiesJSON,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -485,6 +561,14 @@ func scanDevice(scanner interface{ Scan(dest ...any) error }) (*Device, error) {
 		v := lng.Float64
 		d.Lng = &v
 	}
+	d.DeviceMode = NormalizeDeviceMode(d.DeviceMode)
+	d.BillingProfile = DeriveBillingProfile(d.DeviceMode, d.BillingProfile)
+	if d.CryptoProfile == "" {
+		d.CryptoProfile = pqc.ProfileEd25519V1
+	}
+	if d.MinCryptoProfile == "" {
+		d.MinCryptoProfile = d.CryptoProfile
+	}
 	d.AssignmentLocked = lockInt != 0
 	d.Tags = []string{}
 	if tagsRaw != "" {
@@ -493,14 +577,20 @@ func scanDevice(scanner interface{ Scan(dest ...any) error }) (*Device, error) {
 			d.Tags = NormalizeMediaTags(parsed)
 		}
 	}
+	hydrateDeviceCapabilities(&d)
 	return &d, err
 }
 
 const deviceSelectCols = `
 	id, workspace_id, name, hostname, os_type, resolution, app_version,
-	pairing_status, pub_ed25519, pub_x25519, code_commitment, COALESCE(code_expires_at, ''),
-	sas, COALESCE(group_id, ''), COALESCE(template_id, ''), status, COALESCE(last_heartbeat, ''), telemetry_json,
-	lat, lng, COALESCE(location_label, ''), COALESCE(NULLIF(ota_channel, ''), 'stable'), COALESCE(last_screenshot_at, ''), created_at, COALESCE(assignment_locked, 0), COALESCE(tags, '[]')`
+	pairing_status, pub_ed25519, pub_x25519,
+	COALESCE(pub_mldsa65, ''), COALESCE(NULLIF(crypto_profile, ''), 'ed25519-v1'), COALESCE(NULLIF(min_crypto_profile, ''), 'ed25519-v1'), COALESCE(pairing_nonce, ''), COALESCE(pairing_cert_v2_json, ''),
+	code_commitment, COALESCE(code_expires_at, ''),
+	sas, COALESCE(group_id, ''), COALESCE(template_id, ''),
+	COALESCE(NULLIF(device_mode, ''), 'signage'), COALESCE(NULLIF(billing_profile, ''), 'screen'), COALESCE(audio_profile_id, ''),
+	status, COALESCE(last_heartbeat, ''), telemetry_json,
+	lat, lng, COALESCE(location_label, ''), COALESCE(NULLIF(ota_channel, ''), 'stable'), COALESCE(last_screenshot_at, ''), created_at, COALESCE(assignment_locked, 0), COALESCE(tags, '[]'),
+	COALESCE(platform, ''), COALESCE(runtime_engine, ''), COALESCE(NULLIF(capabilities_json, ''), '{}')`
 
 func (r *Repository) GetDevice(ctx context.Context, id string) (*Device, error) {
 	row := r.db.QueryRow(ctx, `SELECT `+deviceSelectCols+` FROM devices WHERE id = ?`, id)
@@ -606,7 +696,7 @@ func (r *Repository) DeleteDevice(ctx context.Context, id string) error {
 func (r *Repository) ListGroups(ctx context.Context, workspaceID string) ([]DeviceGroup, error) {
 	rows, err := r.db.Query(ctx, `
 		SELECT id, workspace_id, name, description, COALESCE(kiosk_unlock_password_hash, ''),
-		       COALESCE(approval_policy, 'none'), COALESCE(required_approvals, 1), created_at
+		       COALESCE(approval_policy, 'none'), COALESCE(required_approvals, 1), COALESCE(audio_profile_id, ''), created_at
 		FROM device_groups WHERE workspace_id = ? ORDER BY name ASC`, workspaceID)
 	if err != nil {
 		return nil, err
@@ -615,7 +705,7 @@ func (r *Repository) ListGroups(ctx context.Context, workspaceID string) ([]Devi
 	var out []DeviceGroup
 	for rows.Next() {
 		var g DeviceGroup
-		if err := rows.Scan(&g.ID, &g.WorkspaceID, &g.Name, &g.Description, &g.KioskUnlockPasswordHash, &g.ApprovalPolicy, &g.RequiredApprovals, &g.CreatedAt); err != nil {
+		if err := rows.Scan(&g.ID, &g.WorkspaceID, &g.Name, &g.Description, &g.KioskUnlockPasswordHash, &g.ApprovalPolicy, &g.RequiredApprovals, &g.AudioProfileID, &g.CreatedAt); err != nil {
 			return nil, err
 		}
 		if g.ApprovalPolicy == "" {
@@ -633,10 +723,10 @@ func (r *Repository) ListGroups(ctx context.Context, workspaceID string) ([]Devi
 func (r *Repository) GetGroup(ctx context.Context, id string) (*DeviceGroup, error) {
 	row := r.db.QueryRow(ctx, `
 		SELECT id, workspace_id, name, description, COALESCE(kiosk_unlock_password_hash, ''),
-		       COALESCE(approval_policy, 'none'), COALESCE(required_approvals, 1), created_at
+		       COALESCE(approval_policy, 'none'), COALESCE(required_approvals, 1), COALESCE(audio_profile_id, ''), created_at
 		FROM device_groups WHERE id = ?`, id)
 	var g DeviceGroup
-	err := row.Scan(&g.ID, &g.WorkspaceID, &g.Name, &g.Description, &g.KioskUnlockPasswordHash, &g.ApprovalPolicy, &g.RequiredApprovals, &g.CreatedAt)
+	err := row.Scan(&g.ID, &g.WorkspaceID, &g.Name, &g.Description, &g.KioskUnlockPasswordHash, &g.ApprovalPolicy, &g.RequiredApprovals, &g.AudioProfileID, &g.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -667,8 +757,8 @@ func (r *Repository) CreateGroup(ctx context.Context, g *DeviceGroup) error {
 		g.RequiredApprovals = 1
 	}
 	g.KioskPasswordSet = g.KioskUnlockPasswordHash != ""
-	_, err := r.db.Exec(ctx, `INSERT INTO device_groups (id, workspace_id, name, description, kiosk_unlock_password_hash, approval_policy, required_approvals, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		g.ID, g.WorkspaceID, g.Name, g.Description, g.KioskUnlockPasswordHash, g.ApprovalPolicy, g.RequiredApprovals, g.CreatedAt)
+	_, err := r.db.Exec(ctx, `INSERT INTO device_groups (id, workspace_id, name, description, kiosk_unlock_password_hash, approval_policy, required_approvals, audio_profile_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		g.ID, g.WorkspaceID, g.Name, g.Description, g.KioskUnlockPasswordHash, g.ApprovalPolicy, g.RequiredApprovals, g.AudioProfileID, g.CreatedAt)
 	return err
 }
 
@@ -791,7 +881,7 @@ const mediaSelectCols = `id, workspace_id, filename, mime_type, size_bytes, dura
 	COALESCE(valid_from, ''), COALESCE(expires_at, ''), auto_archive,
 	COALESCE(archived_at, ''), COALESCE(expiry_notified_at, ''), COALESCE(source_asset_id, ''),
 	COALESCE(variants_json, '[]'), COALESCE(NULLIF(approval_status, ''), 'approved'),
-	COALESCE(impression_urls_json, '[]'), COALESCE(nurl, ''), created_at`
+	COALESCE(impression_urls_json, '[]'), COALESCE(nurl, ''), loudness_lufs, created_at`
 
 func scanMediaRow(scan func(dest ...any) error) (MediaAsset, error) {
 	var m MediaAsset
@@ -799,15 +889,20 @@ func scanMediaRow(scan func(dest ...any) error) (MediaAsset, error) {
 	var chromaRaw string
 	var variantsRaw string
 	var impRaw string
+	var loudness sql.NullFloat64
 	hasAudio := flexBool{defaultVal: false}
 	autoArchive := flexBool{defaultVal: false}
 	if err := scan(
 		&m.ID, &m.WorkspaceID, &m.Filename, &m.MimeType, &m.SizeBytes,
 		&m.DurationMs, &m.SHA256Hash, &tagsRaw, &chromaRaw, &hasAudio,
 		&m.ValidFrom, &m.ExpiresAt, &autoArchive, &m.ArchivedAt, &m.ExpiryNotifiedAt,
-		&m.SourceAssetID, &variantsRaw, &m.ApprovalStatus, &impRaw, &m.NURL, &m.CreatedAt,
+		&m.SourceAssetID, &variantsRaw, &m.ApprovalStatus, &impRaw, &m.NURL, &loudness, &m.CreatedAt,
 	); err != nil {
 		return MediaAsset{}, err
+	}
+	if loudness.Valid {
+		v := loudness.Float64
+		m.LoudnessLUFS = &v
 	}
 	m.HasAudio = hasAudio.val
 	m.AutoArchive = autoArchive.val
@@ -867,11 +962,15 @@ func (r *Repository) CreateMediaAsset(ctx context.Context, m *MediaAsset) error 
 	if m.AutoArchive {
 		autoArchInt = 1
 	}
+	var loudnessVal any
+	if m.LoudnessLUFS != nil {
+		loudnessVal = *m.LoudnessLUFS
+	}
 	_, err := r.db.Exec(ctx, `
-		INSERT INTO media_assets (id, workspace_id, filename, mime_type, size_bytes, duration_ms, sha256_hash, tags_json, chroma_key_json, has_audio, valid_from, expires_at, auto_archive, archived_at, expiry_notified_at, source_asset_id, variants_json, approval_status, impression_urls_json, nurl, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT INTO media_assets (id, workspace_id, filename, mime_type, size_bytes, duration_ms, sha256_hash, tags_json, chroma_key_json, has_audio, valid_from, expires_at, auto_archive, archived_at, expiry_notified_at, source_asset_id, variants_json, approval_status, impression_urls_json, nurl, loudness_lufs, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		m.ID, m.WorkspaceID, m.Filename, m.MimeType, m.SizeBytes, m.DurationMs, m.SHA256Hash,
-		string(tagsRaw), chromaRaw, m.HasAudio, m.ValidFrom, m.ExpiresAt, autoArchInt, m.ArchivedAt, m.ExpiryNotifiedAt, m.SourceAssetID, variantsRaw, m.ApprovalStatus, impRaw, m.NURL, m.CreatedAt,
+		string(tagsRaw), chromaRaw, m.HasAudio, m.ValidFrom, m.ExpiresAt, autoArchInt, m.ArchivedAt, m.ExpiryNotifiedAt, m.SourceAssetID, variantsRaw, m.ApprovalStatus, impRaw, m.NURL, loudnessVal, m.CreatedAt,
 	)
 	return err
 }

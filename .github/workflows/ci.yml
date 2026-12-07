@@ -56,6 +56,9 @@ jobs:
           go-version: "1.26"
       - run: |
           go test -race -v ./pkg/... ./server/... ./relay/... ./supervisor/... ./edgecache/...
+          go test -fuzz=FuzzParseAndVerifyEnvelopeV2 -fuzztime=30s ./pkg/pqc
+          go test -fuzz=FuzzPairingHandshake -fuzztime=30s ./server/internal/pairing
+          go test -fuzz=FuzzManifestAndMetadata -fuzztime=30s ./pkg/protocol
           DATABASE_URL="postgres://whysignage:whysignage_ci_password@127.0.0.1:5432/whysignage?sslmode=disable" go test -v ./server/internal/db/...
           CGO_ENABLED=0 go build ./server/cmd/whysignage-server
           CGO_ENABLED=0 go build ./server/cmd/whysignage-mcp

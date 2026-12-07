@@ -15,6 +15,7 @@ import {
   Copy,
   Download,
   HardDrive,
+  Headphones,
   History,
   Lock,
   LockOpen,
@@ -26,17 +27,22 @@ import {
   Terminal,
   Trash2,
   UserX,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { api } from '../api';
+import { extractDeviceAudioTelemetry } from './AudioRadioView';
 import type {
   ApplianceInitResponse,
   AuditLog,
+  CompatibilityWarning,
   Device,
   DeviceConfig,
   DeviceGroup,
   DeviceLogEntry,
+  DeviceMode,
   DisplayOutput,
   EmergencyArrowDirection,
   EnrollmentTokenInfo,
@@ -193,6 +199,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
   const [deviceName, setDeviceName] = useState('');
   const [assignGroupId, setAssignGroupId] = useState('');
   const [assignTemplateId, setAssignTemplateId] = useState('');
+  const [assignDeviceMode, setAssignDeviceMode] = useState<DeviceMode>('signage');
   const [createdToken, setCreatedToken] = useState<{ token: string; qr_payload: string } | null>(null);
   const [nowMs, setNowMs] = useState(Date.now());
   const [editingCfgDeviceId, setEditingCfgDeviceId] = useState<string | null>(null);
@@ -226,6 +233,8 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
     templateId: string;
   } | null>(null);
   const [assigningTemplate, setAssigningTemplate] = useState(false);
+  const [compatibilityWarnings, setCompatibilityWarnings] = useState<CompatibilityWarning[]>([]);
+  const [checkingCompatibility, setCheckingCompatibility] = useState(false);
 
   // v2.8: Enrollment token configurator, max_pending_devices, bulk fleet actions & device audit events
   const [tokenGroupId, setTokenGroupId] = useState('');
@@ -359,6 +368,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
         name: deviceName || approvingDevice.hostname,
         group_id: assignGroupId,
         template_id: assignTemplateId,
+        device_mode: assignDeviceMode,
       });
       setApprovingDevice(null);
       setConfirmCode('');
@@ -1066,6 +1076,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                     onClick={() => {
                       setApprovingDevice(d);
                       setDeviceName(d.hostname || 'Nuovo Schermo');
+                      setAssignDeviceMode(d.device_mode || 'signage');
                       setApproveMethod('code');
                       setConfirmCode('');
                       setConfirmSas('');
@@ -1300,6 +1311,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                   ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35'
                   : 'bg-amber-500/15 text-amber-300 border border-amber-500/35';
               const telemetry = parseTelemetryMetrics(d.telemetry_json);
+              const audioTelemetry = extractDeviceAudioTelemetry(d.telemetry_json);
               const isSelected = selectedDeviceIds.includes(d.id);
               return (
                 <div key={d.id} data-testid={`device-row-block-${d.id}`} className="space-y-2">
@@ -1330,6 +1342,53 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                           <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${badgeColor}`}>
                             {d.pairing_status === 'revoked' ? 'REVOCATO' : d.status.toUpperCase()}
                           </span>
+                          {d.device_mode === 'audio_only' && (
+                            <span
+                              title="Player Audio-Only / Headless"
+                              className="inline-flex items-center gap-1 rounded-full bg-indigo-500/20 border border-indigo-500/40 px-2 py-0.5 text-[10px] font-semibold text-indigo-200"
+                            >
+                              <Headphones className="w-3 h-3" /> Audio Point
+                            </span>
+                          )}
+                          {d.device_mode === 'hybrid' && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 border border-sky-500/35 px-2 py-0.5 text-[10px] font-semibold text-sky-300">
+                              <Radio className="w-3 h-3" /> Hybrid Audio
+                            </span>
+                          )}
+                          {d.crypto_profile === 'hybrid-ed25519-mldsa65-v2' && (
+                            <span
+                              title="Firmata PQC Ibrido Ed25519 + ML-DSA-65 (FIPS 204)"
+                              className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/35 px-2 py-0.5 text-[10px] font-mono font-semibold text-emerald-300"
+                            >
+                              <ShieldCheck className="w-3 h-3" /> PQC v2
+                            </span>
+                          )}
+                          {d.device_capabilities?.platform && (
+                            <span
+                              data-testid={`platform-badge-${d.id}`}
+                              className="inline-flex items-center gap-1 rounded-full bg-slate-800 border border-slate-600/60 px-2 py-0.5 text-[10px] font-mono text-slate-200"
+                            >
+                              {d.device_capabilities.platform === 'tizen'
+                                ? 'Samsung Tizen'
+                                : d.device_capabilities.platform === 'webos'
+                                  ? 'LG webOS'
+                                  : d.device_capabilities.platform === 'web_browser'
+                                    ? 'Web PWA'
+                                    : d.device_capabilities.platform === 'android_tv'
+                                      ? 'Android TV'
+                                      : d.device_capabilities.platform === 'fire_tv'
+                                        ? 'Fire TV'
+                                        : d.device_capabilities.platform}
+                            </span>
+                          )}
+                          {d.device_capabilities?.capabilities.auto_boot_supported === false && (
+                            <span
+                              title="Questo schermo non supporta l'avvio automatico all'accensione elettrica: configurare URL Launcher o apertura browser manuale"
+                              className="inline-flex items-center gap-1 rounded-full bg-slate-800/80 border border-amber-500/30 px-2 py-0.5 text-[10px] text-amber-200"
+                            >
+                              Avvio Manuale
+                            </span>
+                          )}
                           {d.assignment_locked && (
                             <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/35 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
                               <Lock className="w-3 h-3" /> Bloccato
@@ -1379,10 +1438,42 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                             </span>
                           </div>
                         )}
+                        {audioTelemetry && (
+                          <div className="flex flex-wrap items-center gap-2 mt-1 text-[10px] font-mono text-indigo-300">
+                            <span className="inline-flex items-center gap-1">
+                              {audioTelemetry.muted ? (
+                                <VolumeX className="w-3 h-3 text-rose-400" />
+                              ) : (
+                                <Volume2 className="w-3 h-3 text-emerald-400" />
+                              )}
+                              {audioTelemetry.status || 'idle'}
+                              {audioTelemetry.current_track_title
+                                ? ` · ${audioTelemetry.current_track_title}`
+                                : ''}
+                            </span>
+                          </div>
+                        )}
                       </div>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        aria-label={`Modalità ${d.name || d.id}`}
+                        value={d.device_mode || 'signage'}
+                        disabled={d.pairing_status === 'revoked'}
+                        onChange={async (e) => {
+                          await api.patchDevice(d.id, {
+                            device_mode: e.target.value as DeviceMode,
+                          });
+                          await onRefresh();
+                          onNotify('Modalità dispositivo aggiornata');
+                        }}
+                        className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white"
+                      >
+                        <option value="signage">Signage</option>
+                        <option value="hybrid">Hybrid (+Radio)</option>
+                        <option value="audio_only">Audio Point</option>
+                      </select>
                       <select
                         aria-label={`Gruppo per ${d.name || d.id}`}
                         value={d.group_id || ''}
@@ -1406,8 +1497,23 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                         aria-label={`Template per ${d.name || d.id}`}
                         value={d.template_id || ''}
                         disabled={d.pairing_status === 'revoked' || Boolean(d.assignment_locked)}
-                        onChange={(e) => {
-                          setPendingTemplateAssign({ device: d, templateId: e.target.value });
+                        onChange={async (e) => {
+                          const templateId = e.target.value;
+                          setPendingTemplateAssign({ device: d, templateId });
+                          setCompatibilityWarnings([]);
+                          if (!templateId) return;
+                          setCheckingCompatibility(true);
+                          try {
+                            const res = await api.checkDeviceCompatibility({
+                              template_id: templateId,
+                              device_ids: [d.id],
+                            });
+                            setCompatibilityWarnings(res?.warnings ?? []);
+                          } catch {
+                            setCompatibilityWarnings([]);
+                          } finally {
+                            setCheckingCompatibility(false);
+                          }
                         }}
                         className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white disabled:opacity-50"
                       >
@@ -1546,22 +1652,32 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                           Config Remota
                         </button>
                         <button
-                          title="Accendi display remoto (HDMI-CEC/DDC su hardware supportato + uscita da standby nero sul player)"
+                          disabled={d.device_capabilities?.capabilities.hdmi_cec === false}
+                          title={
+                            d.device_capabilities?.capabilities.hdmi_cec === false
+                              ? 'Controllo HDMI-CEC non disponibile su questo modello Smart TV / Browser'
+                              : 'Accendi display remoto (HDMI-CEC/DDC su hardware supportato + uscita da standby nero sul player)'
+                          }
                           onClick={async () => {
                             const res = await api.sendDeviceCommand(d.id, 'display_on');
                             onNotify(res?.message || 'Comando HDMI-CEC Schermo ON inviato');
                           }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 px-2 py-1.5 text-xs font-semibold text-emerald-300"
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-40 disabled:cursor-not-allowed px-2 py-1.5 text-xs font-semibold text-emerald-300"
                         >
                           Schermo ON
                         </button>
                         <button
-                          title="Spegni o metti in standby nero il display remoto (HDMI-CEC/DDC + schermata nera senza audio)"
+                          disabled={d.device_capabilities?.capabilities.hdmi_cec === false}
+                          title={
+                            d.device_capabilities?.capabilities.hdmi_cec === false
+                              ? 'Controllo HDMI-CEC non disponibile su questo modello Smart TV / Browser'
+                              : 'Spegni o metti in standby nero il display remoto (HDMI-CEC/DDC + schermata nera senza audio)'
+                          }
                           onClick={async () => {
                             const res = await api.sendDeviceCommand(d.id, 'display_off');
                             onNotify(res?.message || 'Comando HDMI-CEC Schermo OFF inviato');
                           }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 px-2 py-1.5 text-xs font-semibold text-amber-300"
+                          className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 disabled:opacity-40 disabled:cursor-not-allowed px-2 py-1.5 text-xs font-semibold text-amber-300"
                         >
                           Schermo OFF
                         </button>
@@ -3026,6 +3142,8 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
         }
         devices={pendingTemplateAssign ? [pendingTemplateAssign.device] : []}
         confirming={assigningTemplate}
+        warnings={compatibilityWarnings}
+        checkingCompatibility={checkingCompatibility}
         confirmLabel="Conferma & Assegna"
         onConfirm={async () => {
           if (!pendingTemplateAssign) return;
@@ -3132,7 +3250,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">Gruppo</label>
                 <select
@@ -3146,6 +3264,18 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                       {g.name}
                     </option>
                   ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">Modalità</label>
+                <select
+                  value={assignDeviceMode}
+                  onChange={(e) => setAssignDeviceMode(e.target.value as DeviceMode)}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-white"
+                >
+                  <option value="signage">signage</option>
+                  <option value="hybrid">hybrid</option>
+                  <option value="audio_only">audio_only</option>
                 </select>
               </div>
               <div>

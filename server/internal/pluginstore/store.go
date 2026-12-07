@@ -466,6 +466,39 @@ func OfficialCatalog() []CatalogEntry {
 				},
 			},
 		},
+		{
+			ID:               "com.whysignage.radio-granellik",
+			Name:             "Radio Granellìk In-Store",
+			Version:          "2.28.0",
+			Description:      "Integrazione gratuita ufficiale Radio In-Store per Radio Granellìk (Canale Negozi Free + canali Pro a tema e Smart Feed Track-by-Track) con widget Now Playing.",
+			Author:           "WhySignage Team",
+			License:          "MIT",
+			Categories:       []string{"audio", "widgets", "integrations"},
+			VerifiedOfficial: true,
+			Changelog:        "Canale Negozi Free pronto all'uso, supporto canali Pro tematici, Smart Feed Track-by-Track e widget visivo Now Playing.",
+			Manifest: plugin.Manifest{
+				ID:             "com.whysignage.radio-granellik",
+				Name:           "Radio Granellìk In-Store",
+				Version:        "2.28.0",
+				Description:    "Official free In-Store Radio integration for Radio Granellìk (Canale Negozi Free + Pro channels & Smart Feed) with live Now Playing widget.",
+				Author:         "WhySignage Team",
+				License:        "MIT",
+				MinCoreVersion: "0.4.0",
+				Categories:     []string{"audio", "widgets", "integrations"},
+				Permissions:    []string{"zone.audio", "events.emit", "storage.kv", "network.http"},
+				Layers: plugin.Layers{
+					DashboardUI: &plugin.DashboardUILayer{
+						Entrypoint: "dashboard/index.html",
+						HeightPX:   640,
+					},
+					ClientWidget: &plugin.ClientWidgetLayer{
+						Entrypoint:    "widget/index.html",
+						OfflineBundle: true,
+						SDKVersion:    "2.28.0",
+					},
+				},
+			},
+		},
 	}
 }
 

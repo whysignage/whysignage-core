@@ -218,7 +218,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
               className="rounded-lg border border-slate-700 bg-slate-900 pl-8 pr-3 py-1.5 text-xs text-white"
             />
           </div>
-          {['all', 'widgets', 'wayfinder', 'integrations', 'ai-edge', 'utilities'].map((c) => (
+          {['all', 'audio', 'widgets', 'wayfinder', 'integrations', 'ai-edge', 'utilities'].map((c) => (
             <button
               key={c}
               onClick={() => setCategory(c)}

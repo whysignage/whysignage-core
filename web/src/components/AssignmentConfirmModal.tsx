@@ -1,7 +1,7 @@
 import React from 'react';
 import { AlertTriangle, CheckCircle2, Lock, MapPin, Monitor, X } from 'lucide-react';
 import { useI18n } from '../i18n';
-import type { Device } from '../types';
+import type { CompatibilityWarning, Device } from '../types';
 
 export function extractCityFromLocation(
   locationLabel?: string,
@@ -40,6 +40,8 @@ export const AssignmentConfirmModal: React.FC<{
   targetTagExpr?: string;
   confirming?: boolean;
   confirmLabel?: string;
+  warnings?: CompatibilityWarning[];
+  checkingCompatibility?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }> = ({
@@ -51,6 +53,8 @@ export const AssignmentConfirmModal: React.FC<{
   targetTagExpr = '',
   confirming = false,
   confirmLabel,
+  warnings = [],
+  checkingCompatibility = false,
   onConfirm,
   onCancel,
 }) => {
@@ -143,6 +147,38 @@ export const AssignmentConfirmModal: React.FC<{
                 .map((d) => `${d.name || d.id} (${extractCityFromLocation(d.location_label, d.lat, d.lng)})`)
                 .join(', ')}
             </div>
+          </div>
+        )}
+
+        {checkingCompatibility && (
+          <div className="rounded-xl border border-slate-700 bg-slate-900/60 px-3 py-2 text-[11px] text-slate-300">
+            Verifica compatibilità hardware/decoder del display in corso...
+          </div>
+        )}
+
+        {!checkingCompatibility && warnings.length > 0 && (
+          <div
+            data-testid="compatibility-warnings-panel"
+            className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-100 space-y-2"
+          >
+            <div className="font-semibold flex items-center gap-1.5 text-amber-300">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              Avvisi di compatibilità hardware ({warnings.length}) — pubblicazione consentita con fallback automatico
+            </div>
+            <ul className="space-y-1.5 text-[11px]">
+              {warnings.map((w, idx) => (
+                <li key={`${w.code}-${w.device_id}-${idx}`} className="rounded-lg bg-slate-950/50 border border-amber-500/20 px-2.5 py-1.5">
+                  <div className="flex items-center justify-between gap-2 font-semibold text-amber-200">
+                    <span>{w.code}</span>
+                    <span className="font-mono text-[10px] text-slate-400">
+                      {w.device_name} ({w.platform})
+                    </span>
+                  </div>
+                  <div className="text-slate-200 mt-0.5">{w.message}</div>
+                  <div className="text-slate-400 mt-0.5">Fallback: {w.fallback_behavior}</div>
+                </li>
+              ))}
+            </ul>
           </div>
         )}
 

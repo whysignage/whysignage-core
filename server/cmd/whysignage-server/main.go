@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"log/slog"
@@ -20,6 +21,7 @@ import (
 	"github.com/whysignage/whysignage-core/pkg/discovery"
 	"github.com/whysignage/whysignage-core/pkg/hooks"
 	"github.com/whysignage/whysignage-core/pkg/ntp"
+	"github.com/whysignage/whysignage-core/pkg/pqc"
 	"github.com/whysignage/whysignage-core/pkg/storage"
 	"github.com/whysignage/whysignage-core/pkg/tunnel"
 	"github.com/whysignage/whysignage-core/server/internal/api"
@@ -184,16 +186,36 @@ func main() {
 		}
 	}
 
+	certFile := strings.TrimSpace(os.Getenv("TLS_CERT_FILE"))
+	keyFile := strings.TrimSpace(os.Getenv("TLS_KEY_FILE"))
+	allowLegacyTLS12 := strings.EqualFold(strings.TrimSpace(os.Getenv("ALLOW_LEGACY_TLS12_DASHBOARD")), "true")
+
 	httpSrv := &http.Server{
 		Addr:              ":" + port,
-		Handler:           handler,
+		Handler:           pqc.HTTPMiddleware(handler, srv.TLSStats(), logger),
 		ReadHeaderTimeout: 10 * time.Second,
+	}
+	useTLS := false
+	if certFile != "" && keyFile != "" {
+		cert, tlsErr := tls.LoadX509KeyPair(certFile, keyFile)
+		if tlsErr != nil {
+			logger.Error("failed loading TLS cert/key", "err", tlsErr)
+			os.Exit(1)
+		}
+		httpSrv.TLSConfig = pqc.ServerTLSConfig(allowLegacyTLS12, cert)
+		useTLS = true
 	}
 
 	go func() {
-		logger.Info("whysignage-server listening", "port", port, "server_id", wsModel.ServerID, "db_dialect", database.Dialect)
-		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("http server failed", "err", err)
+		logger.Info("whysignage-server listening", "port", port, "server_id", wsModel.ServerID, "db_dialect", database.Dialect, "tls_pqc", useTLS)
+		var serveErr error
+		if useTLS {
+			serveErr = httpSrv.ListenAndServeTLS("", "")
+		} else {
+			serveErr = httpSrv.ListenAndServe()
+		}
+		if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			logger.Error("http server failed", "err", serveErr)
 			stop()
 		}
 	}()

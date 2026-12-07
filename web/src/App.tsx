@@ -14,6 +14,7 @@ import {
   MapPin,
   Monitor,
   Package,
+  Radio,
   Shield,
   Sparkles,
   User as UserIcon,
@@ -24,6 +25,7 @@ import { api, getStoredToken, setStoredToken } from './api';
 import { AgentsView } from './components/AgentsView';
 import { AnalyticsOtaView } from './components/AnalyticsOtaView';
 import { AuthView } from './components/AuthView';
+import { AudioRadioView } from './components/AudioRadioView';
 import { DataBoundView } from './components/DataBoundView';
 import { DevicesView } from './components/DevicesView';
 import { EasyModeView } from './components/EasyModeView';
@@ -87,6 +89,7 @@ type Tab =
   | 'triggers'
   | 'videowall'
   | 'databound'
+  | 'radio'
   | 'agents';
 
 const AppInner: React.FC = () => {
@@ -551,6 +554,12 @@ const AppInner: React.FC = () => {
               icon: <Film className="w-4 h-4" />,
               visible: can('media.read'),
             },
+            {
+              id: 'radio',
+              label: t('nav.radio'),
+              icon: <Radio className="w-4 h-4" />,
+              visible: can('devices.read'),
+            },
           ],
         },
       ]
@@ -633,6 +642,12 @@ const AppInner: React.FC = () => {
               label: t('nav.triggers'),
               icon: <Zap className="w-4 h-4" />,
               visible: can('templates.read') || can('workspace.manage'),
+            },
+            {
+              id: 'radio',
+              label: t('nav.radio'),
+              icon: <Radio className="w-4 h-4" />,
+              visible: can('devices.read'),
             },
             {
               id: 'plugins',
@@ -997,6 +1012,14 @@ const AppInner: React.FC = () => {
             />
           )}
           {effectiveTab === 'databound' && <DataBoundView onNotify={notify} onRefresh={refreshAll} />}
+          {effectiveTab === 'radio' && (
+            <AudioRadioView
+              devices={devices}
+              media={media}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
+          )}
           {effectiveTab === 'agents' && (
             <AgentsView
               groups={groups}

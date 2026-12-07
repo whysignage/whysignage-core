@@ -531,9 +531,9 @@ func (r *Repository) InsertProofOfPlayBatch(ctx context.Context, workspaceID str
 			id = "pop-" + uuid.NewString()[:8]
 		}
 		if _, err := r.db.Exec(ctx, `
-			INSERT INTO proof_of_play (id, workspace_id, device_id, zone_id, media_id, filename, started_at_utc, ended_at_utc, played_ms, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			id, workspaceID, rec.DeviceID, rec.ZoneID, rec.MediaID, rec.Filename, rec.StartedAtUTC, rec.EndedAtUTC, rec.PlayedMs, now); err != nil {
+			INSERT INTO proof_of_play (id, workspace_id, device_id, zone_id, media_id, filename, started_at_utc, ended_at_utc, played_ms, jingle_id, strategy_used, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, workspaceID, rec.DeviceID, rec.ZoneID, rec.MediaID, rec.Filename, rec.StartedAtUTC, rec.EndedAtUTC, rec.PlayedMs, rec.JingleID, rec.StrategyUsed, now); err != nil {
 			return err
 		}
 	}
@@ -545,10 +545,14 @@ func (r *Repository) ListProofOfPlay(ctx context.Context, workspaceID, deviceID 
 }
 
 func (r *Repository) ListProofOfPlayFiltered(ctx context.Context, workspaceID, deviceID, mediaID, fromUTC, toUTC string, limit int) ([]protocol.ProofOfPlayRecord, error) {
+	return r.ListProofOfPlayWithZoneFilter(ctx, workspaceID, deviceID, mediaID, "", fromUTC, toUTC, limit)
+}
+
+func (r *Repository) ListProofOfPlayWithZoneFilter(ctx context.Context, workspaceID, deviceID, mediaID, zonePrefix, fromUTC, toUTC string, limit int) ([]protocol.ProofOfPlayRecord, error) {
 	if limit <= 0 || limit > 1000 {
 		limit = 250
 	}
-	query := `SELECT id, device_id, zone_id, media_id, filename, started_at_utc, ended_at_utc, played_ms FROM proof_of_play WHERE workspace_id = ?`
+	query := `SELECT id, device_id, zone_id, media_id, filename, started_at_utc, ended_at_utc, played_ms, COALESCE(jingle_id, ''), COALESCE(strategy_used, '') FROM proof_of_play WHERE workspace_id = ?`
 	args := []any{workspaceID}
 	if deviceID != "" {
 		query += ` AND device_id = ?`
@@ -557,6 +561,10 @@ func (r *Repository) ListProofOfPlayFiltered(ctx context.Context, workspaceID, d
 	if mediaID != "" {
 		query += ` AND media_id = ?`
 		args = append(args, mediaID)
+	}
+	if zonePrefix != "" {
+		query += ` AND zone_id LIKE ?`
+		args = append(args, zonePrefix+"%")
 	}
 	if fromUTC != "" {
 		query += ` AND started_at_utc >= ?`
@@ -576,7 +584,7 @@ func (r *Repository) ListProofOfPlayFiltered(ctx context.Context, workspaceID, d
 	var out []protocol.ProofOfPlayRecord
 	for rows.Next() {
 		var p protocol.ProofOfPlayRecord
-		if err := rows.Scan(&p.ID, &p.DeviceID, &p.ZoneID, &p.MediaID, &p.Filename, &p.StartedAtUTC, &p.EndedAtUTC, &p.PlayedMs); err != nil {
+		if err := rows.Scan(&p.ID, &p.DeviceID, &p.ZoneID, &p.MediaID, &p.Filename, &p.StartedAtUTC, &p.EndedAtUTC, &p.PlayedMs, &p.JingleID, &p.StrategyUsed); err != nil {
 			return nil, err
 		}
 		out = append(out, p)

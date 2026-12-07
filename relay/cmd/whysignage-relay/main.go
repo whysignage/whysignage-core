@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/whysignage/whysignage-core/pkg/pqc"
 	"github.com/whysignage/whysignage-core/relay/internal/hub"
 )
 
@@ -45,16 +47,43 @@ func main() {
 	h := hub.NewHub(capMbps, rpm, logger)
 	h.SetRegion(region)
 
+	tlsStats := pqc.NewTLSStats()
+	certFile := strings.TrimSpace(os.Getenv("RELAY_TLS_CERT_FILE"))
+	if certFile == "" {
+		certFile = strings.TrimSpace(os.Getenv("TLS_CERT_FILE"))
+	}
+	keyFile := strings.TrimSpace(os.Getenv("RELAY_TLS_KEY_FILE"))
+	if keyFile == "" {
+		keyFile = strings.TrimSpace(os.Getenv("TLS_KEY_FILE"))
+	}
+
 	srv := &http.Server{
 		Addr:              ":" + port,
-		Handler:           h.Handler(),
+		Handler:           pqc.HTTPMiddleware(h.Handler(), tlsStats, logger),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
+	useTLS := false
+	if certFile != "" && keyFile != "" {
+		cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+		if err != nil {
+			logger.Error("failed to load relay TLS keypair", "err", err)
+			os.Exit(1)
+		}
+		srv.TLSConfig = pqc.ServerTLSConfig(false, cert)
+		useTLS = true
+	}
+
 	go func() {
-		logger.Info("whysignage-relay listening", "port", port, "bandwidth_cap_mbps", capMbps)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("relay server failed", "err", err)
+		logger.Info("whysignage-relay listening", "port", port, "bandwidth_cap_mbps", capMbps, "tls_pqc", useTLS)
+		var serveErr error
+		if useTLS {
+			serveErr = srv.ListenAndServeTLS("", "")
+		} else {
+			serveErr = srv.ListenAndServe()
+		}
+		if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			logger.Error("relay server failed", "err", serveErr)
 			stop()
 		}
 	}()

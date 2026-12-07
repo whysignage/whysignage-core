@@ -1,0 +1,12 @@
+ALTER TABLE workspaces ADD COLUMN server_key_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE workspaces ADD COLUMN server_pub_mldsa65 TEXT NOT NULL DEFAULT '';
+ALTER TABLE workspaces ADD COLUMN server_priv_mldsa65_enc TEXT NOT NULL DEFAULT '';
+ALTER TABLE workspaces ADD COLUMN server_priv_ed25519_enc TEXT NOT NULL DEFAULT '';
+ALTER TABLE workspaces ADD COLUMN key_rotation_cert_json TEXT NOT NULL DEFAULT '';
+ALTER TABLE workspaces ADD COLUMN envelope_seq INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE devices ADD COLUMN pub_mldsa65 TEXT NOT NULL DEFAULT '';
+ALTER TABLE devices ADD COLUMN crypto_profile TEXT NOT NULL DEFAULT 'ed25519-v1';
+ALTER TABLE devices ADD COLUMN min_crypto_profile TEXT NOT NULL DEFAULT 'ed25519-v1';
+ALTER TABLE devices ADD COLUMN pairing_nonce TEXT NOT NULL DEFAULT '';
+ALTER TABLE devices ADD COLUMN pairing_cert_v2_json TEXT NOT NULL DEFAULT '';

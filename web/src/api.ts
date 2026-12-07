@@ -114,7 +114,14 @@ export const api = {
   listDevices: () => request<Device[]>('/api/v1/devices'),
   approveDevice: (
     id: string,
-    payload: { confirmation_code?: string; confirmed_sas?: string; name: string; group_id?: string; template_id?: string }
+    payload: {
+      confirmation_code?: string;
+      confirmed_sas?: string;
+      name: string;
+      group_id?: string;
+      template_id?: string;
+      device_mode?: import('./types').DeviceMode;
+    }
   ) =>
     request<Device>(`/api/v1/devices/${id}/approve`, {
       method: 'POST',
@@ -130,6 +137,9 @@ export const api = {
       template_id?: string;
       assignment_locked?: boolean;
       tags?: string[];
+      device_mode?: import('./types').DeviceMode;
+      billing_profile?: import('./types').BillingProfile;
+      audio_profile_id?: string;
     }
   ) =>
     request<Device>(`/api/v1/devices/${id}`, {
@@ -202,6 +212,7 @@ export const api = {
       kiosk_unlock_password?: string;
       approval_policy?: string;
       required_approvals?: number;
+      audio_profile_id?: string;
     }
   ) =>
     request<DeviceGroup>(`/api/v1/groups/${id}`, {
@@ -422,18 +433,41 @@ export const api = {
     request<{ device_id: string; image_b64: string; captured_at: string }>(
       `/api/v1/devices/${id}/screenshot`
     ),
-  sendDeviceCommand: (id: string, action: string) =>
+  sendDeviceCommand: (
+    id: string,
+    action: string,
+    params?: { volume_percent?: number; muted?: boolean; jingle_id?: string }
+  ) =>
     request<{
       device_id: string;
       action: string;
       dispatched_ws?: boolean;
+      status?: string;
+      reason?: string;
+      volume_percent?: number;
+      muted?: boolean;
+      jingle_id?: string;
       ota_available?: boolean;
       latest_version?: string;
       current_version?: string;
       message?: string;
     }>(`/api/v1/devices/${id}/command`, {
       method: 'POST',
-      body: JSON.stringify({ action }),
+      body: JSON.stringify({ action, ...(params || {}) }),
+    }),
+  checkDeviceCompatibility: (payload: {
+    template_id: string;
+    device_ids?: string[];
+    group_id?: string;
+    audio_profile_id?: string;
+  }) =>
+    request<{
+      compatible: boolean;
+      checked_devices: number;
+      warnings: import('./types').CompatibilityWarning[];
+    }>('/api/v1/devices/compatibility-check', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 
   listProofOfPlay: (deviceId = '') =>
@@ -443,12 +477,14 @@ export const api = {
   listProofOfPlayFiltered: (params: {
     device_id?: string;
     media_id?: string;
+    zone_prefix?: string;
     from?: string;
     to?: string;
   }) => {
     const qs = new URLSearchParams();
     if (params.device_id) qs.set('device_id', params.device_id);
     if (params.media_id) qs.set('media_id', params.media_id);
+    if (params.zone_prefix) qs.set('zone_prefix', params.zone_prefix);
     if (params.from) qs.set('from', params.from);
     if (params.to) qs.set('to', params.to);
     const tail = qs.toString();
@@ -458,12 +494,13 @@ export const api = {
   },
   exportProofOfPlay: async (
     format: 'csv' | 'json' | 'pdf',
-    params: { device_id?: string; media_id?: string; from?: string; to?: string } = {}
+    params: { device_id?: string; media_id?: string; zone_prefix?: string; from?: string; to?: string } = {}
   ): Promise<Blob> => {
     const qs = new URLSearchParams();
     qs.set('format', format);
     if (params.device_id) qs.set('device_id', params.device_id);
     if (params.media_id) qs.set('media_id', params.media_id);
+    if (params.zone_prefix) qs.set('zone_prefix', params.zone_prefix);
     if (params.from) qs.set('from', params.from);
     if (params.to) qs.set('to', params.to);
     const token = getStoredToken();
@@ -997,4 +1034,46 @@ export const api = {
     ),
   listAgentActionLogs: (limit = 100) =>
     request<import('./types').AgentActionLog[]>(`/api/v1/agents/logs?limit=${limit}`),
+
+  // In-Store Radio & Audio Layer (v2.29)
+  listAudioProfiles: () =>
+    request<import('./types').AudioProfile[]>('/api/v1/audio-profiles'),
+  createAudioProfile: (payload: {
+    name: string;
+    description?: string;
+    enabled?: boolean;
+    config: import('./types').AudioLayerConfig;
+  }) =>
+    request<import('./types').AudioProfile>('/api/v1/audio-profiles', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateAudioProfile: (
+    id: string,
+    payload: {
+      name?: string;
+      description?: string;
+      enabled?: boolean;
+      config: import('./types').AudioLayerConfig;
+    }
+  ) =>
+    request<import('./types').AudioProfile>(`/api/v1/audio-profiles/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteAudioProfile: (id: string) =>
+    request<{ deleted: boolean; id: string }>(`/api/v1/audio-profiles/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  listAudioSources: () =>
+    request<import('./types').AudioSourcesResponse>('/api/v1/audio-sources'),
+
+  // Post-Quantum Hybrid Cryptography (v2.30)
+  getPQCStatus: () => request<import('./types').PQCStatusResponse>('/api/v1/system/pqc-status'),
+  rotateWorkspaceKeys: () =>
+    request<{
+      server_key_id: string;
+      server_pub_ed25519: string;
+      server_pub_mldsa65: string;
+    }>('/api/v1/workspace/rotate-keys', { method: 'POST', body: '{}' }),
 };

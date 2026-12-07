@@ -28,6 +28,18 @@ type DisplayOutputTelemetry struct {
 	RefreshHz  int    `json:"refresh_hz,omitempty"`
 }
 
+// AudioTelemetryPayload reports live In-Store Radio playback state from the player.
+type AudioTelemetryPayload struct {
+	Status                string `json:"status"`
+	SourceID              string `json:"source_id,omitempty"`
+	CurrentTrackTitle     string `json:"current_track_title,omitempty"`
+	VolumePercent         int    `json:"volume_percent"`
+	Muted                 bool   `json:"muted"`
+	TimeshiftLagSec       int    `json:"timeshift_lag_sec,omitempty"`
+	OfflineFallbackActive bool   `json:"offline_fallback_active"`
+	StreamReconnectCount  int    `json:"stream_reconnect_count_24h,omitempty"`
+}
+
 // TelemetryPayload reports client hardware and synchronization health.
 type TelemetryPayload struct {
 	CPUPercent       float64                  `json:"cpu_percent"`
@@ -47,5 +59,8 @@ type TelemetryPayload struct {
 	CacheStatus      string                   `json:"cache_status,omitempty"`
 	DecodeErrors     int                      `json:"decode_errors,omitempty"`
 	LastDecodeError  string                   `json:"last_decode_error,omitempty"`
-	Outputs          []DisplayOutputTelemetry `json:"outputs,omitempty"`
+	Outputs            []DisplayOutputTelemetry    `json:"outputs,omitempty"`
+	AudioTelemetry     *AudioTelemetryPayload      `json:"audio_telemetry,omitempty"`
+	DeviceCapabilities *DeviceCapabilitiesEnvelope `json:"device_capabilities,omitempty"`
+	CapabilityWarnings []string                    `json:"capability_warnings,omitempty"`
 }

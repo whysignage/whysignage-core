@@ -19,6 +19,7 @@ import (
 
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
 	"github.com/whysignage/whysignage-core/pkg/netguard"
+	"github.com/whysignage/whysignage-core/pkg/pqc"
 	"github.com/whysignage/whysignage-core/pkg/plugin"
 	"github.com/whysignage/whysignage-core/server/internal/db"
 )
@@ -247,13 +248,29 @@ func (s *Server) handleInstallRegistryPlugin(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	// Never trust client-claimed VerifiedOfficial flag; require an Ed25519-verified official registry match.
+	// Never trust client-claimed VerifiedOfficial flag; require an Ed25519 (or Hybrid PQC v2) verified official registry match.
 	verifiedOfficial := false
 	if req.SignedRegistry != nil {
 		trustedPubB64 := strings.TrimSpace(os.Getenv("WHYSIGNAGE_OFFICIAL_REGISTRY_PUBKEY_B64"))
+		trustedMLPkb64 := strings.TrimSpace(os.Getenv("WHYSIGNAGE_OFFICIAL_REGISTRY_MLDSA65_PUBKEY_B64U"))
 		if trustedPubB64 != "" {
 			if pubBytes, decErr := wscrypto.DecodeBase64(trustedPubB64); decErr == nil && len(pubBytes) == ed25519.PublicKeySize {
-				if regDoc, vErr := plugin.VerifySignedRegistry(*req.SignedRegistry, ed25519.PublicKey(pubBytes)); vErr == nil {
+				var regDoc *plugin.RegistryDocument
+				var vErr error
+				if req.SignedRegistry.EnvelopeV2 != nil && trustedMLPkb64 != "" {
+					bundle := pqc.PublicBundle{
+						KeyID:          req.SignedRegistry.EnvelopeV2.KeyID,
+						Ed25519PubB64u: pqc.EncodeBase64URL(pubBytes),
+						MLDSA65PubB64u: trustedMLPkb64,
+					}
+					regDoc, vErr = plugin.VerifySignedRegistryHybrid(*req.SignedRegistry, bundle, pqc.VerifyOptions{
+						MinCryptoProfile: pqc.ProfileHybridV2,
+						SkipReplayCheck:  true,
+					})
+				} else if !db.RequirePQCHybridEnabled() {
+					regDoc, vErr = plugin.VerifySignedRegistry(*req.SignedRegistry, ed25519.PublicKey(pubBytes))
+				}
+				if vErr == nil && regDoc != nil {
 					for _, entry := range regDoc.Plugins {
 						if strings.EqualFold(entry.ZipSHA256, actualSHA) &&
 							(req.PluginID == "" || entry.ID == req.PluginID) &&

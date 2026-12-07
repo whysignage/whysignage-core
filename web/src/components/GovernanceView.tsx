@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, CheckCircle, Eye, Link2, Mail, Play, Shield, Trash2, UserPlus, XCircle } from 'lucide-react';
+import { Bell, CheckCircle, Eye, KeyRound, Link2, Mail, Play, Shield, Trash2, UserPlus, XCircle } from 'lucide-react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
-import type { ApprovalRequest, DeviceGroup, NotificationWebhook, Role, User, Workspace, WorkspaceSMTPConfig, ZoneSpec } from '../types';
+import type { ApprovalRequest, DeviceGroup, NotificationWebhook, PQCStatusResponse, Role, User, Workspace, WorkspaceSMTPConfig, ZoneSpec } from '../types';
 
 const WEBHOOK_EVENT_OPTIONS: Array<{ id: string; label: string }> = [
   { id: 'approval', label: 'Approvazioni' },
@@ -56,6 +56,12 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
   const { t } = useI18n();
   const [retentionDaysDraft, setRetentionDaysDraft] = useState(workspace?.retention_days ?? 30);
   const [savingRetention, setSavingRetention] = useState(false);
+  const [pqcStatus, setPqcStatus] = useState<PQCStatusResponse | null>(null);
+  const [rotatingKeys, setRotatingKeys] = useState(false);
+
+  useEffect(() => {
+    api.getPQCStatus?.().then(setPqcStatus).catch(() => {});
+  }, [workspace?.id]);
 
   useEffect(() => {
     if (workspace?.retention_days) {
@@ -977,6 +983,58 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
                 <Play className="w-3 h-3" /> Prova SMTP
               </button>
             </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-emerald-400" />
+                {t('gov.pqcTitle')}
+              </h3>
+              <button
+                type="button"
+                disabled={rotatingKeys}
+                onClick={async () => {
+                  setRotatingKeys(true);
+                  try {
+                    const res = await api.rotateWorkspaceKeys();
+                    const fresh = await api.getPQCStatus().catch(() => null);
+                    if (fresh) setPqcStatus(fresh);
+                    await onRefresh();
+                    onNotify(`${t('gov.pqcRotated')}: ${res.server_key_id}`);
+                  } catch (err) {
+                    onNotify(err instanceof Error ? err.message : 'Key rotation failed');
+                  } finally {
+                    setRotatingKeys(false);
+                  }
+                }}
+                className="rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-3 py-1.5 text-xs font-semibold text-white"
+              >
+                {rotatingKeys ? '...' : t('gov.pqcRotateBtn')}
+              </button>
+            </div>
+            {pqcStatus && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5">
+                  <div className="text-[10px] text-slate-400">TLS KEM</div>
+                  <div className="font-mono text-emerald-300 font-semibold">{pqcStatus.preferred_tls_kem}</div>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5">
+                  <div className="text-[10px] text-slate-400">Key ID</div>
+                  <div className="font-mono text-white truncate">{pqcStatus.server_key_id}</div>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5">
+                  <div className="text-[10px] text-slate-400">Player PQC v2</div>
+                  <div className="font-mono text-sky-300 font-semibold">
+                    {pqcStatus.hybrid_v2_devices} PQC / {pqcStatus.legacy_v1_devices} v1
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5">
+                  <div className="text-[10px] text-slate-400">Envelope Seq</div>
+                  <div className="font-mono text-white">#{pqcStatus.envelope_seq}</div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>
