@@ -924,5 +924,15 @@
   "adv.hours.timezone": "Timezone (IANA)",
   "adv.hours.holidays": "Holidays (YYYY-MM-DD)",
   "adv.hours.rosterCsv": "Duty roster CSV",
-  "adv.hours.addBtn": "Save Hours & Duty Roster"
+  "adv.hours.addBtn": "Save Hours & Duty Roster",
+  "qrSecurity.modeLabel": "QR Security Mode",
+  "qrSecurity.modeOneTime": "Single-use per screen (Anti-spam)",
+  "qrSecurity.modeStatic": "Static until staff revokes",
+  "qrSecurity.ttlLabel": "QR token TTL (seconds)",
+  "qrSecurity.sessionTtlLabel": "Order session TTL (seconds)",
+  "qrSecurity.revokeRotateBtn": "Revoke & Regenerate Static QR",
+  "qrSecurity.revokeConfirm": "Old printed or shared QR codes will stop working immediately.",
+  "qrSecurity.confirmBtn": "Confirm Revoke",
+  "qrSecurity.cancelBtn": "Cancel",
+  "qrSecurity.rotatedNotice": "Previous QR revoked — new QR code issued"
 }

@@ -51,6 +51,10 @@ type MenuVenue struct {
 	TaxIncluded        bool   `json:"tax_included"`
 	WelcomeMessage     string `json:"welcome_message"`
 	BoardFooter        string `json:"board_footer"`
+	OrderQRMode        string `json:"order_qr_mode"`
+	OrderQRTTLSec      int    `json:"order_qr_ttl_sec"`
+	OrderSessionTTLSec int    `json:"order_session_ttl_sec"`
+	StaticAccessToken  string `json:"static_access_token"`
 	CreatedAt          string `json:"created_at"`
 	UpdatedAt          string `json:"updated_at"`
 }
@@ -368,6 +372,8 @@ func menuCheckAffected(res sql.Result) error {
 	return nil
 }
 
+const menuVenueCols = `id, workspace_id, slug, name, tagline, description, timezone, currency, default_locale, status, ordering_enabled, require_table_code, public_base_url, website_url, theme, accent_color, logo_media_id, cover_media_id, service_charge_cents, tax_included, welcome_message, board_footer, order_qr_mode, order_qr_ttl_sec, order_session_ttl_sec, static_access_token, created_at, updated_at`
+
 func scanMenuVenue(sc interface{ Scan(...any) error }) (*MenuVenue, error) {
 	var v MenuVenue
 	var ord, reqTbl, taxInc flexBool
@@ -377,6 +383,7 @@ func scanMenuVenue(sc interface{ Scan(...any) error }) (*MenuVenue, error) {
 		&ord, &reqTbl, &v.PublicBaseURL, &v.WebsiteURL,
 		&v.Theme, &v.AccentColor, &v.LogoMediaID, &v.CoverMediaID,
 		&v.ServiceChargeCents, &taxInc, &v.WelcomeMessage, &v.BoardFooter,
+		&v.OrderQRMode, &v.OrderQRTTLSec, &v.OrderSessionTTLSec, &v.StaticAccessToken,
 		&v.CreatedAt, &v.UpdatedAt,
 	); err != nil {
 		return nil, menuMapErr(err)
@@ -384,6 +391,13 @@ func scanMenuVenue(sc interface{ Scan(...any) error }) (*MenuVenue, error) {
 	v.OrderingEnabled = ord.val
 	v.RequireTableCode = reqTbl.val
 	v.TaxIncluded = taxInc.val
+	v.OrderQRMode = NormalizeQRSecurityMode(v.OrderQRMode, QRModeOneTimeDisplay)
+	if v.OrderQRTTLSec <= 0 {
+		v.OrderQRTTLSec = 180
+	}
+	if v.OrderSessionTTLSec <= 0 {
+		v.OrderSessionTTLSec = 900
+	}
 	return &v, nil
 }
 
@@ -539,6 +553,16 @@ func (r *Repository) CreateMenuVenue(ctx context.Context, v *MenuVenue, seedDefa
 	}
 	v.PublicBaseURL = strings.TrimRight(strings.TrimSpace(v.PublicBaseURL), "/")
 	v.WebsiteURL = strings.TrimSpace(v.WebsiteURL)
+	v.OrderQRMode = NormalizeQRSecurityMode(v.OrderQRMode, QRModeOneTimeDisplay)
+	if v.OrderQRTTLSec <= 0 {
+		v.OrderQRTTLSec = 180
+	}
+	if v.OrderSessionTTLSec <= 0 {
+		v.OrderSessionTTLSec = 900
+	}
+	if strings.TrimSpace(v.StaticAccessToken) == "" {
+		v.StaticAccessToken, _ = randomSecurityHexToken("mst_", 12)
+	}
 	v.CreatedAt = now
 	v.UpdatedAt = now
 
@@ -547,12 +571,15 @@ func (r *Repository) CreateMenuVenue(ctx context.Context, v *MenuVenue, seedDefa
 			id, workspace_id, slug, name, tagline, description, timezone, currency,
 			default_locale, status, ordering_enabled, require_table_code, public_base_url,
 			website_url, theme, accent_color, logo_media_id, cover_media_id,
-			service_charge_cents, tax_included, welcome_message, board_footer, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			service_charge_cents, tax_included, welcome_message, board_footer,
+			order_qr_mode, order_qr_ttl_sec, order_session_ttl_sec, static_access_token,
+			created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		v.ID, v.WorkspaceID, v.Slug, v.Name, v.Tagline, v.Description, v.Timezone, v.Currency,
 		v.DefaultLocale, v.Status, boolToInt(v.OrderingEnabled), boolToInt(v.RequireTableCode),
 		v.PublicBaseURL, v.WebsiteURL, v.Theme, v.AccentColor, v.LogoMediaID, v.CoverMediaID,
 		v.ServiceChargeCents, boolToInt(v.TaxIncluded), v.WelcomeMessage, v.BoardFooter,
+		v.OrderQRMode, v.OrderQRTTLSec, v.OrderSessionTTLSec, v.StaticAccessToken,
 		v.CreatedAt, v.UpdatedAt,
 	)
 	if err != nil {
@@ -594,12 +621,7 @@ func (r *Repository) CreateMenuVenue(ctx context.Context, v *MenuVenue, seedDefa
 }
 
 func (r *Repository) ListMenuVenues(ctx context.Context, workspaceID string) ([]MenuVenue, error) {
-	rows, err := r.db.Query(ctx, `
-		SELECT id, workspace_id, slug, name, tagline, description, timezone, currency,
-			default_locale, status, ordering_enabled, require_table_code, public_base_url,
-			website_url, theme, accent_color, logo_media_id, cover_media_id,
-			service_charge_cents, tax_included, welcome_message, board_footer, created_at, updated_at
-		FROM menu_venues WHERE workspace_id = ? ORDER BY created_at ASC`, workspaceID)
+	rows, err := r.db.Query(ctx, `SELECT `+menuVenueCols+` FROM menu_venues WHERE workspace_id = ? ORDER BY created_at ASC`, workspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -616,22 +638,12 @@ func (r *Repository) ListMenuVenues(ctx context.Context, workspaceID string) ([]
 }
 
 func (r *Repository) GetMenuVenue(ctx context.Context, id string) (*MenuVenue, error) {
-	row := r.db.QueryRow(ctx, `
-		SELECT id, workspace_id, slug, name, tagline, description, timezone, currency,
-			default_locale, status, ordering_enabled, require_table_code, public_base_url,
-			website_url, theme, accent_color, logo_media_id, cover_media_id,
-			service_charge_cents, tax_included, welcome_message, board_footer, created_at, updated_at
-		FROM menu_venues WHERE id = ?`, id)
+	row := r.db.QueryRow(ctx, `SELECT `+menuVenueCols+` FROM menu_venues WHERE id = ?`, id)
 	return scanMenuVenue(row)
 }
 
 func (r *Repository) GetMenuVenueBySlug(ctx context.Context, slug string) (*MenuVenue, error) {
-	row := r.db.QueryRow(ctx, `
-		SELECT id, workspace_id, slug, name, tagline, description, timezone, currency,
-			default_locale, status, ordering_enabled, require_table_code, public_base_url,
-			website_url, theme, accent_color, logo_media_id, cover_media_id,
-			service_charge_cents, tax_included, welcome_message, board_footer, created_at, updated_at
-		FROM menu_venues WHERE slug = ?`, NormalizeQueueSlug(slug))
+	row := r.db.QueryRow(ctx, `SELECT `+menuVenueCols+` FROM menu_venues WHERE slug = ?`, NormalizeQueueSlug(slug))
 	return scanMenuVenue(row)
 }
 
@@ -658,6 +670,13 @@ func (r *Repository) UpdateMenuVenue(ctx context.Context, v *MenuVenue) error {
 	}
 	v.PublicBaseURL = strings.TrimRight(strings.TrimSpace(v.PublicBaseURL), "/")
 	v.WebsiteURL = strings.TrimSpace(v.WebsiteURL)
+	v.OrderQRMode = NormalizeQRSecurityMode(v.OrderQRMode, QRModeOneTimeDisplay)
+	if v.OrderQRTTLSec <= 0 {
+		v.OrderQRTTLSec = 180
+	}
+	if v.OrderSessionTTLSec <= 0 {
+		v.OrderSessionTTLSec = 900
+	}
 	v.UpdatedAt = nowRFC3339()
 
 	res, err := r.db.Exec(ctx, `
@@ -666,13 +685,18 @@ func (r *Repository) UpdateMenuVenue(ctx context.Context, v *MenuVenue) error {
 			default_locale=?, status=?, ordering_enabled=?, require_table_code=?,
 			public_base_url=?, website_url=?, theme=?, accent_color=?, logo_media_id=?,
 			cover_media_id=?, service_charge_cents=?, tax_included=?,
-			welcome_message=?, board_footer=?, updated_at=?
+			welcome_message=?, board_footer=?,
+			order_qr_mode=?, order_qr_ttl_sec=?, order_session_ttl_sec=?,
+			static_access_token=COALESCE(NULLIF(?, ''), static_access_token),
+			updated_at=?
 		WHERE id=? AND workspace_id=?`,
 		v.Slug, strings.TrimSpace(v.Name), v.Tagline, v.Description, v.Timezone, v.Currency,
 		v.DefaultLocale, v.Status, boolToInt(v.OrderingEnabled), boolToInt(v.RequireTableCode),
 		v.PublicBaseURL, v.WebsiteURL, v.Theme, v.AccentColor, v.LogoMediaID,
 		v.CoverMediaID, v.ServiceChargeCents, boolToInt(v.TaxIncluded),
-		v.WelcomeMessage, v.BoardFooter, v.UpdatedAt, v.ID, v.WorkspaceID,
+		v.WelcomeMessage, v.BoardFooter,
+		v.OrderQRMode, v.OrderQRTTLSec, v.OrderSessionTTLSec, v.StaticAccessToken,
+		v.UpdatedAt, v.ID, v.WorkspaceID,
 	)
 	if err != nil {
 		return menuMapErr(err)
@@ -1151,12 +1175,7 @@ func (r *Repository) CreateMenuOrder(ctx context.Context, in CreateMenuOrderInpu
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	vRow := tx.QueryRowContext(ctx, r.db.Rebind(`
-		SELECT id, workspace_id, slug, name, tagline, description, timezone, currency,
-			default_locale, status, ordering_enabled, require_table_code, public_base_url,
-			website_url, theme, accent_color, logo_media_id, cover_media_id,
-			service_charge_cents, tax_included, welcome_message, board_footer, created_at, updated_at
-		FROM menu_venues WHERE id = ?`), in.VenueID)
+	vRow := tx.QueryRowContext(ctx, r.db.Rebind(`SELECT `+menuVenueCols+` FROM menu_venues WHERE id = ?`), in.VenueID)
 	venue, err := scanMenuVenue(vRow)
 	if err != nil {
 		return nil, err

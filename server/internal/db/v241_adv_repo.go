@@ -548,6 +548,7 @@ type AdvLocalizerSlide struct {
 	ActiveOverrideLocale string                             `json:"active_override_locale"`
 	ActiveOverrideUntil  string                             `json:"active_override_until"`
 	PayloadSHA256        string                             `json:"payload_sha256"`
+	QRMode               string                             `json:"qr_mode"`
 	CreatedAt            string                             `json:"created_at"`
 	UpdatedAt            string                             `json:"updated_at"`
 }
@@ -576,18 +577,19 @@ func (r *Repository) CreateAdvLocalizerSlide(ctx context.Context, s *AdvLocalize
 		s.Translations = map[string]AdvLocalizerTranslation{}
 	}
 	now := opsNowUTC()
+	s.QRMode = NormalizeQRSecurityMode(s.QRMode, QRModeOneTimeDisplay)
 	s.CreatedAt = now
 	s.UpdatedAt = now
 	_, err := r.db.Exec(ctx, `INSERT INTO adv_localizer_slides
 		(id, workspace_id, name, slug, source_locale, source_title, source_body, source_cta,
 		 target_locales_json, provider, api_key_enc, glossary_json, translations_json,
 		 rotation_sec, qr_switcher_enabled, qr_override_sec, active_override_locale,
-		 active_override_until, payload_sha256, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 active_override_until, payload_sha256, qr_mode, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		s.ID, s.WorkspaceID, s.Name, s.Slug, s.SourceLocale, s.SourceTitle, s.SourceBody, s.SourceCTA,
 		mustJSON(s.TargetLocales, `["en"]`), s.Provider, s.APIKeyEnc, mustJSON(s.Glossary, "[]"),
 		mustJSON(s.Translations, "{}"), s.RotationSec, b2i(s.QRSwitcherEnabled), s.QROverrideSec,
-		s.ActiveOverrideLocale, s.ActiveOverrideUntil, s.PayloadSHA256, s.CreatedAt, s.UpdatedAt,
+		s.ActiveOverrideLocale, s.ActiveOverrideUntil, s.PayloadSHA256, s.QRMode, s.CreatedAt, s.UpdatedAt,
 	)
 	return err
 }
@@ -599,11 +601,12 @@ func scanAdvLocalizerSlide(scanner interface{ Scan(...any) error }) (*AdvLocaliz
 	err := scanner.Scan(&s.ID, &s.WorkspaceID, &s.Name, &s.Slug, &s.SourceLocale, &s.SourceTitle,
 		&s.SourceBody, &s.SourceCTA, &targetsRaw, &s.Provider, &s.APIKeyEnc, &glossaryRaw, &transRaw,
 		&s.RotationSec, &qrEn, &s.QROverrideSec, &s.ActiveOverrideLocale, &s.ActiveOverrideUntil,
-		&s.PayloadSHA256, &s.CreatedAt, &s.UpdatedAt)
+		&s.PayloadSHA256, &s.QRMode, &s.CreatedAt, &s.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
 	s.QRSwitcherEnabled = i2b(qrEn)
+	s.QRMode = NormalizeQRSecurityMode(s.QRMode, QRModeOneTimeDisplay)
 	s.HasAPIKey = s.APIKeyEnc != ""
 	s.TargetLocales = []string{}
 	_ = json.Unmarshal([]byte(targetsRaw), &s.TargetLocales)
@@ -618,7 +621,7 @@ func (r *Repository) ListAdvLocalizerSlides(ctx context.Context, workspaceID str
 	rows, err := r.db.Query(ctx, `SELECT id, workspace_id, name, slug, source_locale, source_title,
 		source_body, source_cta, target_locales_json, provider, api_key_enc, glossary_json,
 		translations_json, rotation_sec, qr_switcher_enabled, qr_override_sec,
-		active_override_locale, active_override_until, payload_sha256, created_at, updated_at
+		active_override_locale, active_override_until, payload_sha256, qr_mode, created_at, updated_at
 		FROM adv_localizer_slides WHERE workspace_id = ? ORDER BY created_at DESC`, workspaceID)
 	if err != nil {
 		return nil, err
@@ -639,7 +642,7 @@ func (r *Repository) GetAdvLocalizerSlide(ctx context.Context, workspaceID, id s
 	row := r.db.QueryRow(ctx, `SELECT id, workspace_id, name, slug, source_locale, source_title,
 		source_body, source_cta, target_locales_json, provider, api_key_enc, glossary_json,
 		translations_json, rotation_sec, qr_switcher_enabled, qr_override_sec,
-		active_override_locale, active_override_until, payload_sha256, created_at, updated_at
+		active_override_locale, active_override_until, payload_sha256, qr_mode, created_at, updated_at
 		FROM adv_localizer_slides WHERE workspace_id = ? AND id = ?`, workspaceID, id)
 	item, err := scanAdvLocalizerSlide(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -652,7 +655,7 @@ func (r *Repository) GetAdvLocalizerSlideBySlug(ctx context.Context, slug string
 	row := r.db.QueryRow(ctx, `SELECT id, workspace_id, name, slug, source_locale, source_title,
 		source_body, source_cta, target_locales_json, provider, api_key_enc, glossary_json,
 		translations_json, rotation_sec, qr_switcher_enabled, qr_override_sec,
-		active_override_locale, active_override_until, payload_sha256, created_at, updated_at
+		active_override_locale, active_override_until, payload_sha256, qr_mode, created_at, updated_at
 		FROM adv_localizer_slides WHERE slug = ?`, slug)
 	item, err := scanAdvLocalizerSlide(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -663,16 +666,17 @@ func (r *Repository) GetAdvLocalizerSlideBySlug(ctx context.Context, slug string
 
 func (r *Repository) UpdateAdvLocalizerSlide(ctx context.Context, s *AdvLocalizerSlide) error {
 	s.UpdatedAt = opsNowUTC()
+	s.QRMode = NormalizeQRSecurityMode(s.QRMode, QRModeOneTimeDisplay)
 	res, err := r.db.Exec(ctx, `UPDATE adv_localizer_slides SET
 		name=?, source_locale=?, source_title=?, source_body=?, source_cta=?,
 		target_locales_json=?, provider=?, api_key_enc=?, glossary_json=?, translations_json=?,
 		rotation_sec=?, qr_switcher_enabled=?, qr_override_sec=?, active_override_locale=?,
-		active_override_until=?, payload_sha256=?, updated_at=?
+		active_override_until=?, payload_sha256=?, qr_mode=?, updated_at=?
 		WHERE workspace_id=? AND id=?`,
 		s.Name, s.SourceLocale, s.SourceTitle, s.SourceBody, s.SourceCTA,
 		mustJSON(s.TargetLocales, `["en"]`), s.Provider, s.APIKeyEnc, mustJSON(s.Glossary, "[]"),
 		mustJSON(s.Translations, "{}"), s.RotationSec, b2i(s.QRSwitcherEnabled), s.QROverrideSec,
-		s.ActiveOverrideLocale, s.ActiveOverrideUntil, s.PayloadSHA256, s.UpdatedAt, s.WorkspaceID, s.ID,
+		s.ActiveOverrideLocale, s.ActiveOverrideUntil, s.PayloadSHA256, s.QRMode, s.UpdatedAt, s.WorkspaceID, s.ID,
 	)
 	if err != nil {
 		return err

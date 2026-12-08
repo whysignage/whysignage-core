@@ -76,6 +76,7 @@ export function QRHubView({ uiMode = 'pro', playlists = [], refreshSignal = 0, o
   // Editable selected state
   const [draft, setDraft] = useState<QRCampaign | null>(null);
   const [saving, setSaving] = useState(false);
+  const [confirmRevokeQR, setConfirmRevokeQR] = useState(false);
   const [analytics, setAnalytics] = useState<QRAnalytics | null>(null);
   const [submissions, setSubmissions] = useState<QRFormSubmission[]>([]);
   const [copiedKey, setCopiedKey] = useState('');
@@ -194,6 +195,23 @@ export function QRHubView({ uiMode = 'pro', playlists = [], refreshSignal = 0, o
       setCampaigns((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
       setDraft(JSON.parse(JSON.stringify(updated)) as QRCampaign);
       onNotify('ok', t('qrhub.saved'));
+      onRefresh();
+    } catch (e) {
+      onNotify('err', (e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRotateCode = async () => {
+    if (!draft) return;
+    setSaving(true);
+    try {
+      const updated = await api.rotateQRCampaignCode(draft.id);
+      setCampaigns((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      setDraft(JSON.parse(JSON.stringify(updated)) as QRCampaign);
+      setConfirmRevokeQR(false);
+      onNotify('ok', t('qrSecurity.rotatedNotice'));
       onRefresh();
     } catch (e) {
       onNotify('err', (e as Error).message);
@@ -744,6 +762,76 @@ export function QRHubView({ uiMode = 'pro', playlists = [], refreshSignal = 0, o
                     </div>
                   </div>
 
+                  <div className="rounded-lg border border-slate-800 bg-[#0c0f15] p-3 grid grid-cols-1 md:grid-cols-2 gap-3 items-end">
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1" htmlFor="qrhub-qr-mode">
+                        {t('qrSecurity.modeLabel')}
+                      </label>
+                      <select
+                        id="qrhub-qr-mode"
+                        aria-label={t('qrSecurity.modeLabel')}
+                        value={draft.qr_mode || 'static_revocable'}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            qr_mode: e.target.value as 'one_time_display' | 'static_revocable',
+                          })
+                        }
+                        className="w-full px-3 py-2 rounded-lg bg-[#131821] border border-slate-700 text-xs text-slate-100"
+                      >
+                        <option value="static_revocable">{t('qrSecurity.modeStatic')}</option>
+                        <option value="one_time_display">{t('qrSecurity.modeOneTime')}</option>
+                      </select>
+                    </div>
+                    {(draft.qr_mode || 'static_revocable') === 'one_time_display' ? (
+                      <div>
+                        <label className="block text-xs text-slate-400 mb-1" htmlFor="qrhub-otp-ttl">
+                          {t('qrSecurity.ttlLabel')}
+                        </label>
+                        <input
+                          id="qrhub-otp-ttl"
+                          type="number"
+                          min={15}
+                          value={draft.one_time_ttl_sec ?? 180}
+                          onChange={(e) =>
+                            setDraft({ ...draft, one_time_ttl_sec: Number(e.target.value) || 180 })
+                          }
+                          className="w-full px-3 py-2 rounded-lg bg-[#131821] border border-slate-700 text-xs text-slate-100"
+                        />
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {!confirmRevokeQR ? (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRevokeQR(true)}
+                            className="px-3 py-2 rounded-lg border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-xs font-medium text-amber-200"
+                          >
+                            {t('qrSecurity.revokeRotateBtn')}
+                          </button>
+                        ) : (
+                          <>
+                            <span className="text-[11px] text-amber-200">{t('qrSecurity.revokeConfirm')}</span>
+                            <button
+                              type="button"
+                              onClick={() => void handleRotateCode()}
+                              className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-xs font-semibold text-white"
+                            >
+                              {t('qrSecurity.confirmBtn')}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmRevokeQR(false)}
+                              className="px-2.5 py-1.5 rounded-lg border border-slate-700 text-xs text-slate-300"
+                            >
+                              {t('qrSecurity.cancelBtn')}
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
                   <div className="flex justify-end">
                     <button
                       type="button"
@@ -805,6 +893,16 @@ export function QRHubView({ uiMode = 'pro', playlists = [], refreshSignal = 0, o
                         <Monitor className="w-3.5 h-3.5" />
                         {t('qrhub.quickPlaylistBtn')}
                       </button>
+                      {(draft.qr_mode || 'static_revocable') === 'static_revocable' && (
+                        <button
+                          type="button"
+                          onClick={() => void handleRotateCode()}
+                          className="sm:col-span-2 px-3 py-2 rounded-lg border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-xs font-semibold text-amber-200 flex items-center justify-center gap-1.5"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          {t('qrSecurity.revokeRotateBtn')}
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>

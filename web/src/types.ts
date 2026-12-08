@@ -1199,6 +1199,8 @@ export interface QueueLocation {
   board_footer: string;
   auto_reset_daily: boolean;
   public_base_url: string;
+  qr_security_mode?: 'one_time_display' | 'static_revocable';
+  static_access_token?: string;
   created_at: string;
   updated_at: string;
 }
@@ -1377,6 +1379,10 @@ export interface MenuVenue {
   tax_included: boolean;
   welcome_message: string;
   board_footer: string;
+  order_qr_mode?: 'one_time_display' | 'static_revocable';
+  order_qr_ttl_sec?: number;
+  order_session_ttl_sec?: number;
+  static_access_token?: string;
   created_at: string;
   updated_at: string;
 }
@@ -1601,6 +1607,9 @@ export interface QRCampaign {
   public_base_url: string;
   total_scans: number;
   last_scanned_at: string;
+  qr_mode?: 'one_time_display' | 'static_revocable';
+  one_time_ttl_sec?: number;
+  revoked_version?: number;
   created_at: string;
   updated_at: string;
 }

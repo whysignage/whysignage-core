@@ -56,6 +56,7 @@ type Server struct {
 	menuLimiter       *ipRateLimiter
 	menuSSE           *menuSSEBroker
 	qrLimiter         *ipRateLimiter
+	qrSecuritySSE     *menuSSEBroker
 	airportSSE        *menuSSEBroker
 	trainSSE          *menuSSEBroker
 	weatherHTTP       *http.Client
@@ -113,6 +114,7 @@ func NewServer(repo *db.Repository, cas storage.CASStore, jwtSecret []byte, logg
 		menuLimiter:      newIPRateLimiter(30, time.Minute),
 		menuSSE:          newMenuSSEBroker(),
 		qrLimiter:        newIPRateLimiter(60, time.Minute),
+		qrSecuritySSE:    newMenuSSEBroker(),
 		airportSSE:       newMenuSSEBroker(),
 		trainSSE:         newMenuSSEBroker(),
 		weatherHTTP:      &http.Client{Timeout: 8 * time.Second},
@@ -403,6 +405,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerV239TrainRoutes(mux)
 	s.registerV240QueueBookingRoutes(mux)
 	s.registerV241AdvancedRoutes(mux)
+	s.registerV242QRSecurityRoutes(mux)
 
 	// Authenticated Device endpoints
 	mux.HandleFunc("GET /api/v1/device/manifest", s.requireDevice(false, s.handleDeviceManifest))

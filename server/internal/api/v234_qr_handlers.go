@@ -219,6 +219,8 @@ func (s *Server) handleCreateQRCampaign(w http.ResponseWriter, r *http.Request) 
 		DisplaySubtitle string          `json:"display_subtitle"`
 		DefaultLocale   string          `json:"default_locale"`
 		PublicBaseURL   string          `json:"public_base_url"`
+		QRMode          string          `json:"qr_mode"`
+		OneTimeTTLSec   int             `json:"one_time_ttl_sec"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -262,6 +264,8 @@ func (s *Server) handleCreateQRCampaign(w http.ResponseWriter, r *http.Request) 
 		DisplaySubtitle: strings.TrimSpace(req.DisplaySubtitle),
 		DefaultLocale:   loc,
 		PublicBaseURL:   strings.TrimSpace(req.PublicBaseURL),
+		QRMode:          req.QRMode,
+		OneTimeTTLSec:   req.OneTimeTTLSec,
 	}
 	if err := s.repo.CreateQRCampaign(r.Context(), c); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -328,6 +332,8 @@ func (s *Server) handleUpdateQRCampaign(w http.ResponseWriter, r *http.Request) 
 		DisplaySubtitle *string          `json:"display_subtitle"`
 		DefaultLocale   *string          `json:"default_locale"`
 		PublicBaseURL   *string          `json:"public_base_url"`
+		QRMode          *string          `json:"qr_mode"`
+		OneTimeTTLSec   *int             `json:"one_time_ttl_sec"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -404,6 +410,12 @@ func (s *Server) handleUpdateQRCampaign(w http.ResponseWriter, r *http.Request) 
 	}
 	if req.PublicBaseURL != nil {
 		existing.PublicBaseURL = strings.TrimSpace(*req.PublicBaseURL)
+	}
+	if req.QRMode != nil {
+		existing.QRMode = db.NormalizeQRSecurityMode(*req.QRMode, existing.QRMode)
+	}
+	if req.OneTimeTTLSec != nil && *req.OneTimeTTLSec > 0 {
+		existing.OneTimeTTLSec = *req.OneTimeTTLSec
 	}
 	if err := s.repo.UpdateQRCampaign(r.Context(), existing); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -598,6 +610,33 @@ func (s *Server) handlePublicQRResolve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	formClaimToken := ""
+	if c.QRMode == db.QRModeOneTimeDisplay {
+		qt := strings.TrimSpace(r.URL.Query().Get("qt"))
+		if c.TargetType == "form" {
+			claimed, nextTok, qErr := s.repo.ClaimScreenQRToken(r.Context(), db.QRScopeQRHub, c.ID, qt, 900, c.OneTimeTTLSec)
+			if qErr != nil {
+				s.writeQRTokenError(w, qErr)
+				return
+			}
+			formClaimToken = claimed.ClaimToken
+			nextStr := ""
+			if nextTok != nil {
+				nextStr = nextTok.Token
+			}
+			s.broadcastQRRotated(c.WorkspaceID, db.QRScopeQRHub, c.ID, c.ShortCode, claimed.ScreenID, nextStr, "claimed")
+		} else {
+			_, nextTok, qErr := s.repo.ConsumeQRTokenOrClaim(r.Context(), db.QRScopeQRHub, c.ID, qt, "", c.OneTimeTTLSec)
+			if qErr != nil {
+				s.writeQRTokenError(w, qErr)
+				return
+			}
+			if nextTok != nil {
+				s.broadcastQRRotated(c.WorkspaceID, db.QRScopeQRHub, c.ID, c.ShortCode, nextTok.ScreenID, nextTok.Token, "consumed")
+			}
+		}
+	}
+
 	ua := r.UserAgent()
 	_ = s.repo.RecordQRScan(
 		r.Context(),
@@ -625,7 +664,7 @@ func (s *Server) handlePublicQRResolve(w http.ResponseWriter, r *http.Request) {
 	case "form":
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write([]byte(renderQRFormPage(c, loc)))
+		_, _ = w.Write([]byte(renderQRFormPage(c, loc, formClaimToken)))
 	case "vcard":
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
@@ -656,14 +695,16 @@ func (s *Server) handlePublicQRFormSubmit(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var req struct {
-		Name    string            `json:"name"`
-		Email   string            `json:"email"`
-		Phone   string            `json:"phone"`
-		Company string            `json:"company"`
-		Notes   string            `json:"notes"`
-		Consent bool              `json:"consent"`
-		Locale  string            `json:"locale"`
-		Extra   map[string]string `json:"extra"`
+		Name         string            `json:"name"`
+		Email        string            `json:"email"`
+		Phone        string            `json:"phone"`
+		Company      string            `json:"company"`
+		Notes        string            `json:"notes"`
+		Consent      bool              `json:"consent"`
+		Locale       string            `json:"locale"`
+		Extra        map[string]string `json:"extra"`
+		QRToken      string            `json:"qr_token"`
+		QRClaimToken string            `json:"qr_claim_token"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -672,6 +713,18 @@ func (s *Server) handlePublicQRFormSubmit(w http.ResponseWriter, r *http.Request
 	if strings.TrimSpace(req.Name) == "" && strings.TrimSpace(req.Email) == "" && strings.TrimSpace(req.Phone) == "" {
 		writeError(w, http.StatusBadRequest, "at least name, email or phone is required")
 		return
+	}
+	if c.QRMode == db.QRModeOneTimeDisplay {
+		_, nextTok, qErr := s.repo.ConsumeQRTokenOrClaim(
+			r.Context(), db.QRScopeQRHub, c.ID, strings.TrimSpace(req.QRToken), strings.TrimSpace(req.QRClaimToken), c.OneTimeTTLSec,
+		)
+		if qErr != nil {
+			s.writeQRTokenError(w, qErr)
+			return
+		}
+		if nextTok != nil {
+			s.broadcastQRRotated(c.WorkspaceID, db.QRScopeQRHub, c.ID, c.ShortCode, nextTok.ScreenID, nextTok.Token, "consumed")
+		}
 	}
 	loc := detectPublicLocale(r, c.DefaultLocale)
 	if norm, ok := normalizeSupportedLocale(req.Locale); ok {
@@ -768,8 +821,23 @@ func (s *Server) handlePublicQRSVG(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	payload := s.resolveQRShortURL(r, c)
-	if r.URL.Query().Get("kind") == "wifi" || (c.TargetType == "wifi" && r.URL.Query().Get("direct") == "1") {
+	screenID := db.NormalizeQRScreenID(r.URL.Query().Get("screen_id"))
+	download := r.URL.Query().Get("download") == "1"
+	isWifiDirect := r.URL.Query().Get("kind") == "wifi" || (c.TargetType == "wifi" && r.URL.Query().Get("direct") == "1")
+	if isWifiDirect {
 		payload = buildQRWifiPayload(c)
+	} else if c.QRMode == db.QRModeOneTimeDisplay && !download {
+		tok, tErr := s.repo.IssueOrGetScreenQRToken(
+			r.Context(), db.QRScopeQRHub, c.WorkspaceID, c.ID, c.ShortCode,
+			screenID, "", "", c.OneTimeTTLSec, r.URL.Query().Get("refresh") == "1",
+		)
+		if tErr != nil {
+			writeError(w, http.StatusInternalServerError, tErr.Error())
+			return
+		}
+		payload = appendURLQueryParam(payload, "qt", tok.Token)
+		w.Header().Set("X-WhySignage-QR-Token", tok.Token)
+		w.Header().Set("X-WhySignage-Screen-ID", tok.ScreenID)
 	}
 	svg, err := qrcode.RenderSVG(payload, 3)
 	if err != nil {
@@ -813,6 +881,9 @@ func (s *Server) handlePublicQRState(w http.ResponseWriter, r *http.Request) {
 		"background_color": c.BackgroundColor,
 		"active":           db.IsQRCampaignUsable(c, time.Now().UTC()),
 		"total_scans":      c.TotalScans,
+		"qr_mode":          c.QRMode,
+		"one_time_ttl_sec": c.OneTimeTTLSec,
+		"revoked_version":  c.RevokedVersion,
 		"short_url":        s.resolveQRShortURL(r, c),
 		"qr_svg_url":       "/api/v1/public/qr/" + url.PathEscape(c.ShortCode) + "/qr.svg",
 		"locale":           loc,

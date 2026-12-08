@@ -195,6 +195,9 @@ func (s *Server) handleCreateMenuVenue(w http.ResponseWriter, r *http.Request) {
 		TaxIncluded        *bool  `json:"tax_included"`
 		WelcomeMessage     string `json:"welcome_message"`
 		BoardFooter        string `json:"board_footer"`
+		OrderQRMode        string `json:"order_qr_mode"`
+		OrderQRTTLSec      int    `json:"order_qr_ttl_sec"`
+		OrderSessionTTLSec int    `json:"order_session_ttl_sec"`
 		SeedDefaults       *bool  `json:"seed_defaults"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -235,6 +238,9 @@ func (s *Server) handleCreateMenuVenue(w http.ResponseWriter, r *http.Request) {
 		TaxIncluded:        taxInc,
 		WelcomeMessage:     req.WelcomeMessage,
 		BoardFooter:        req.BoardFooter,
+		OrderQRMode:        req.OrderQRMode,
+		OrderQRTTLSec:      req.OrderQRTTLSec,
+		OrderSessionTTLSec: req.OrderSessionTTLSec,
 	}
 	if err := s.repo.CreateMenuVenue(r.Context(), v, seed); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -303,6 +309,9 @@ func (s *Server) handleUpdateMenuVenue(w http.ResponseWriter, r *http.Request) {
 		TaxIncluded        *bool   `json:"tax_included"`
 		WelcomeMessage     *string `json:"welcome_message"`
 		BoardFooter        *string `json:"board_footer"`
+		OrderQRMode        *string `json:"order_qr_mode"`
+		OrderQRTTLSec      *int    `json:"order_qr_ttl_sec"`
+		OrderSessionTTLSec *int    `json:"order_session_ttl_sec"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -367,6 +376,15 @@ func (s *Server) handleUpdateMenuVenue(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.BoardFooter != nil {
 		existing.BoardFooter = *req.BoardFooter
+	}
+	if req.OrderQRMode != nil {
+		existing.OrderQRMode = db.NormalizeQRSecurityMode(*req.OrderQRMode, existing.OrderQRMode)
+	}
+	if req.OrderQRTTLSec != nil && *req.OrderQRTTLSec > 0 {
+		existing.OrderQRTTLSec = *req.OrderQRTTLSec
+	}
+	if req.OrderSessionTTLSec != nil && *req.OrderSessionTTLSec > 0 {
+		existing.OrderSessionTTLSec = *req.OrderSessionTTLSec
 	}
 	if err := s.repo.UpdateMenuVenue(r.Context(), existing); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -1297,6 +1315,7 @@ func (s *Server) handlePublicMenuState(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	state.Venue.StaticAccessToken = ""
 	writeJSON(w, http.StatusOK, state)
 }
 
@@ -1314,6 +1333,7 @@ func (s *Server) handlePublicMenuStream(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	state.Venue.StaticAccessToken = ""
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		writeError(w, http.StatusInternalServerError, "streaming unsupported")
@@ -1345,10 +1365,22 @@ func (s *Server) handlePublicMenuStream(w http.ResponseWriter, r *http.Request) 
 			flusher.Flush()
 		case ev := <-ch:
 			if updated, err := s.repo.GetPublicMenuStateBySlug(r.Context(), state.Venue.Slug); err == nil {
+				updated.Venue.StaticAccessToken = ""
 				writeEvent(ev, updated)
 			}
 		}
 	}
+}
+
+func appendURLQueryParam(rawURL, key, val string) string {
+	if val == "" {
+		return rawURL
+	}
+	sep := "?"
+	if strings.Contains(rawURL, "?") {
+		sep = "&"
+	}
+	return rawURL + sep + url.QueryEscape(key) + "=" + url.QueryEscape(val)
 }
 
 func (s *Server) handlePublicMenuQRSVG(w http.ResponseWriter, r *http.Request) {
@@ -1363,7 +1395,25 @@ func (s *Server) handlePublicMenuQRSVG(w http.ResponseWriter, r *http.Request) {
 	}
 	tableCode := db.NormalizeMenuTableCode(r.URL.Query().Get("table"))
 	locale := r.URL.Query().Get("locale")
+	screenID := db.NormalizeQRScreenID(r.URL.Query().Get("screen_id"))
+	download := r.URL.Query().Get("download") == "1"
 	joinURL := s.resolveMenuPublicURL(r, venue, tableCode, locale)
+	if venue.OrderQRMode == db.QRModeOneTimeDisplay && !download {
+		tok, tErr := s.repo.IssueOrGetScreenQRToken(
+			r.Context(), db.QRScopeMenuOrder, venue.WorkspaceID, venue.ID, venue.Slug,
+			screenID, tableCode, locale, venue.OrderQRTTLSec, r.URL.Query().Get("refresh") == "1",
+		)
+		if tErr != nil {
+			writeError(w, http.StatusInternalServerError, tErr.Error())
+			return
+		}
+		joinURL = appendURLQueryParam(joinURL, "qt", tok.Token)
+		w.Header().Set("X-WhySignage-QR-Token", tok.Token)
+		w.Header().Set("X-WhySignage-Screen-ID", tok.ScreenID)
+	} else if venue.OrderQRMode == db.QRModeStaticRevocable && venue.StaticAccessToken != "" {
+		joinURL = appendURLQueryParam(joinURL, "st", venue.StaticAccessToken)
+		w.Header().Set("X-WhySignage-Screen-ID", screenID)
+	}
 	svg, err := qrcode.RenderSVG(joinURL, 2)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "qr encode failed")
@@ -1371,7 +1421,7 @@ func (s *Server) handlePublicMenuQRSVG(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	if r.URL.Query().Get("download") == "1" {
+	if download {
 		fname := "menu-" + venue.Slug
 		if tableCode != "" {
 			fname += "-" + strings.ToLower(tableCode)
@@ -1425,14 +1475,43 @@ func (s *Server) handlePublicCreateMenuOrder(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	var req db.CreateMenuOrderInput
+	var req struct {
+		db.CreateMenuOrderInput
+		QRToken      string `json:"qr_token"`
+		QRClaimToken string `json:"qr_claim_token"`
+		StaticToken  string `json:"static_token"`
+	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	req.VenueID = venue.ID
-	req.Manual = false
-	order, err := s.repo.CreateMenuOrder(r.Context(), req)
+	if venue.Status == "open" && venue.OrderingEnabled {
+		if venue.OrderQRMode == db.QRModeOneTimeDisplay {
+			qt := strings.TrimSpace(req.QRToken)
+			if qt == "" {
+				qt = strings.TrimSpace(r.URL.Query().Get("qt"))
+			}
+			consumed, nextTok, qErr := s.repo.ConsumeQRTokenOrClaim(
+				r.Context(), db.QRScopeMenuOrder, venue.ID, qt, strings.TrimSpace(req.QRClaimToken), venue.OrderQRTTLSec,
+			)
+			if qErr != nil {
+				s.writeQRTokenError(w, qErr)
+				return
+			}
+			if nextTok != nil {
+				s.broadcastQRRotated(venue.WorkspaceID, db.QRScopeMenuOrder, venue.ID, venue.Slug, nextTok.ScreenID, nextTok.Token, "consumed")
+			}
+			if strings.TrimSpace(req.TableCode) == "" && consumed != nil && consumed.TableCode != "" {
+				req.TableCode = consumed.TableCode
+			}
+		} else if venue.StaticAccessToken != "" && strings.TrimSpace(req.StaticToken) != venue.StaticAccessToken {
+			writeError(w, http.StatusGone, "static menu qr revoked or invalid")
+			return
+		}
+	}
+	req.CreateMenuOrderInput.VenueID = venue.ID
+	req.CreateMenuOrderInput.Manual = false
+	order, err := s.repo.CreateMenuOrder(r.Context(), req.CreateMenuOrderInput)
 	if err != nil {
 		switch {
 		case errors.Is(err, db.ErrMenuClosed), errors.Is(err, db.ErrMenuOrderingOff):

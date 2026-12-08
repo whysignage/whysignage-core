@@ -214,6 +214,8 @@ export const QueueView: React.FC<QueueViewProps> = ({
     }
   };
 
+  const [confirmRevokeQueueQR, setConfirmRevokeQueueQR] = useState(false);
+
   const handleSaveLocation = async () => {
     if (!detail) return;
     try {
@@ -221,6 +223,19 @@ export const QueueView: React.FC<QueueViewProps> = ({
       await loadLocations();
       await loadDetail();
       onNotify(t('queue.locationSaved'));
+    } catch (err) {
+      onNotify((err as Error).message);
+    }
+  };
+
+  const handleRotateQueueStaticQR = async () => {
+    if (!detail) return;
+    try {
+      const updated = await api.rotateQueueStaticToken(detail.location.id);
+      setLocDraft((d) => ({ ...d, static_access_token: updated.static_access_token }));
+      setConfirmRevokeQueueQR(false);
+      await loadDetail();
+      onNotify(t('qrSecurity.rotatedNotice'));
     } catch (err) {
       onNotify((err as Error).message);
     }
@@ -1149,6 +1164,59 @@ export const QueueView: React.FC<QueueViewProps> = ({
                     />
                     {t('queue.autoResetDaily')}
                   </label>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-[var(--ws-recessed)] p-3 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex-1 min-w-[220px]">
+                    <label htmlFor="queue-qr-security-mode" className="block text-[11px] text-slate-400 mb-1">
+                      {t('qrSecurity.modeLabel')}
+                    </label>
+                    <select
+                      id="queue-qr-security-mode"
+                      aria-label={t('qrSecurity.modeLabel')}
+                      value={locDraft.qr_security_mode || 'one_time_display'}
+                      onChange={(e) =>
+                        setLocDraft((d) => ({
+                          ...d,
+                          qr_security_mode: e.target.value as 'one_time_display' | 'static_revocable',
+                        }))
+                      }
+                      className="w-full rounded-lg border border-slate-700 bg-[var(--ws-panel)] px-2.5 py-1.5 text-xs text-slate-100"
+                    >
+                      <option value="one_time_display">{t('qrSecurity.modeOneTime')}</option>
+                      <option value="static_revocable">{t('qrSecurity.modeStatic')}</option>
+                    </select>
+                  </div>
+                  {(locDraft.qr_security_mode || 'one_time_display') === 'static_revocable' && (
+                    <div className="flex flex-wrap items-center gap-2 pt-3">
+                      {!confirmRevokeQueueQR ? (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmRevokeQueueQR(true)}
+                          className="rounded-lg border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 px-3 py-1.5 text-xs font-medium text-amber-200"
+                        >
+                          {t('qrSecurity.revokeRotateBtn')}
+                        </button>
+                      ) : (
+                        <>
+                          <span className="text-[11px] text-amber-200">{t('qrSecurity.revokeConfirm')}</span>
+                          <button
+                            type="button"
+                            onClick={() => void handleRotateQueueStaticQR()}
+                            className="rounded-lg bg-rose-600 hover:bg-rose-700 px-3 py-1 text-xs font-semibold text-white"
+                          >
+                            {t('qrSecurity.confirmBtn')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRevokeQueueQR(false)}
+                            className="rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-300"
+                          >
+                            {t('qrSecurity.cancelBtn')}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <button

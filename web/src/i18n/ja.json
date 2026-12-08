@@ -924,5 +924,15 @@
   "adv.hours.timezone": "タイムゾーン (IANA)",
   "adv.hours.holidays": "祝日 (YYYY-MM-DD)",
   "adv.hours.rosterCsv": "当番表 CSV",
-  "adv.hours.addBtn": "営業時間・当番表を保存"
+  "adv.hours.addBtn": "営業時間・当番表を保存",
+  "qrSecurity.modeLabel": "QRセキュリティモード",
+  "qrSecurity.modeOneTime": "画面ごとに1回限り (スパム対策)",
+  "qrSecurity.modeStatic": "スタッフが無効化するまで静的",
+  "qrSecurity.ttlLabel": "QRトークン有効期間 (秒)",
+  "qrSecurity.sessionTtlLabel": "注文セッション有効期間 (秒)",
+  "qrSecurity.revokeRotateBtn": "静的QRを無効化して再発行",
+  "qrSecurity.revokeConfirm": "以前に印刷・共有されたQRコードは直ちに無効になります。",
+  "qrSecurity.confirmBtn": "無効化を確定",
+  "qrSecurity.cancelBtn": "キャンセル",
+  "qrSecurity.rotatedNotice": "旧QRを無効化しました — 新しいQRコードが有効です"
 }

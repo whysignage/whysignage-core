@@ -924,5 +924,15 @@
   "adv.hours.timezone": "Zeitzone (IANA)",
   "adv.hours.holidays": "Feiertage (JJJJ-MM-TT)",
   "adv.hours.rosterCsv": "Notdienstplan CSV",
-  "adv.hours.addBtn": "Öffnungszeiten speichern"
+  "adv.hours.addBtn": "Öffnungszeiten speichern",
+  "qrSecurity.modeLabel": "QR-Sicherheitsmodus",
+  "qrSecurity.modeOneTime": "Einmalig pro Bildschirm (Anti-Spam)",
+  "qrSecurity.modeStatic": "Statisch bis zum Widerruf durch Personal",
+  "qrSecurity.ttlLabel": "QR-Token-Gültigkeit (Sekunden)",
+  "qrSecurity.sessionTtlLabel": "Bestellsitzungs-Gültigkeit (Sekunden)",
+  "qrSecurity.revokeRotateBtn": "Statischen QR widerrufen & neu erzeugen",
+  "qrSecurity.revokeConfirm": "Alte gedruckte oder geteilte QR-Codes funktionieren sofort nicht mehr.",
+  "qrSecurity.confirmBtn": "Widerruf bestätigen",
+  "qrSecurity.cancelBtn": "Abbrechen",
+  "qrSecurity.rotatedNotice": "Alter QR-Code widerrufen — neuer QR-Code aktiv"
 }

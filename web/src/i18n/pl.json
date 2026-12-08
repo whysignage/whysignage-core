@@ -924,5 +924,15 @@
   "adv.hours.timezone": "Strefa czasowa (IANA)",
   "adv.hours.holidays": "Święta (RRRR-MM-DD)",
   "adv.hours.rosterCsv": "Harmonogram dyżurów CSV",
-  "adv.hours.addBtn": "Zapisz Godziny i Dyżury"
+  "adv.hours.addBtn": "Zapisz Godziny i Dyżury",
+  "qrSecurity.modeLabel": "Tryb bezpieczeństwa QR",
+  "qrSecurity.modeOneTime": "Jednorazowy na ekran (Antyspam)",
+  "qrSecurity.modeStatic": "Statyczny do odwołania przez personel",
+  "qrSecurity.ttlLabel": "Ważność tokenu QR (sekundy)",
+  "qrSecurity.sessionTtlLabel": "Ważność sesji zamówienia (sekundy)",
+  "qrSecurity.revokeRotateBtn": "Unieważnij i wygeneruj nowy statyczny QR",
+  "qrSecurity.revokeConfirm": "Stare wydrukowane lub udostępnione kody QR przestaną działać natychmiast.",
+  "qrSecurity.confirmBtn": "Potwierdź unieważnienie",
+  "qrSecurity.cancelBtn": "Anuluj",
+  "qrSecurity.rotatedNotice": "Poprzedni kod QR unieważniony — nowy kod aktywny"
 }

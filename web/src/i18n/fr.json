@@ -924,5 +924,15 @@
   "adv.hours.timezone": "Fuseau horaire (IANA)",
   "adv.hours.holidays": "Jours fériés (AAAA-MM-JJ)",
   "adv.hours.rosterCsv": "Planning de garde CSV",
-  "adv.hours.addBtn": "Enregistrer Horaires & Gardes"
+  "adv.hours.addBtn": "Enregistrer Horaires & Gardes",
+  "qrSecurity.modeLabel": "Mode de sécurité QR",
+  "qrSecurity.modeOneTime": "Usage unique par écran (Anti-spam)",
+  "qrSecurity.modeStatic": "Statique jusqu’à révocation par le personnel",
+  "qrSecurity.ttlLabel": "Validité du jeton QR (secondes)",
+  "qrSecurity.sessionTtlLabel": "Validité de session de commande (secondes)",
+  "qrSecurity.revokeRotateBtn": "Révoquer et régénérer le QR statique",
+  "qrSecurity.revokeConfirm": "Les anciens QR imprimés ou partagés cesseront de fonctionner immédiatement.",
+  "qrSecurity.confirmBtn": "Confirmer la révocation",
+  "qrSecurity.cancelBtn": "Annuler",
+  "qrSecurity.rotatedNotice": "Ancien QR révoqué — nouveau QR code actif"
 }

@@ -924,5 +924,15 @@
   "adv.hours.timezone": "时区 (IANA)",
   "adv.hours.holidays": "节假日 (YYYY-MM-DD)",
   "adv.hours.rosterCsv": "值班表 CSV",
-  "adv.hours.addBtn": "保存营业时间与值班表"
+  "adv.hours.addBtn": "保存营业时间与值班表",
+  "qrSecurity.modeLabel": "二维码安全模式",
+  "qrSecurity.modeOneTime": "每块屏幕单次有效（防刷防骚扰）",
+  "qrSecurity.modeStatic": "静态长期有效，直至员工吊销",
+  "qrSecurity.ttlLabel": "二维码令牌有效期（秒）",
+  "qrSecurity.sessionTtlLabel": "点单会话有效期（秒）",
+  "qrSecurity.revokeRotateBtn": "吊销并重新生成静态二维码",
+  "qrSecurity.revokeConfirm": "旧的已打印或分享的二维码将立即失效。",
+  "qrSecurity.confirmBtn": "确认吊销",
+  "qrSecurity.cancelBtn": "取消",
+  "qrSecurity.rotatedNotice": "旧二维码已吊销 — 新二维码已生效"
 }

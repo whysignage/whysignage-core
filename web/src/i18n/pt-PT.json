@@ -924,5 +924,15 @@
   "adv.hours.timezone": "Fuso horário (IANA)",
   "adv.hours.holidays": "Feriados (AAAA-MM-DD)",
   "adv.hours.rosterCsv": "Escala de serviço CSV",
-  "adv.hours.addBtn": "Guardar Horários e Escala"
+  "adv.hours.addBtn": "Guardar Horários e Escala",
+  "qrSecurity.modeLabel": "Modo de segurança QR",
+  "qrSecurity.modeOneTime": "Uso único por ecrã (Anti-spam)",
+  "qrSecurity.modeStatic": "Estático até revogação pelo pessoal",
+  "qrSecurity.ttlLabel": "Validade do token QR (segundos)",
+  "qrSecurity.sessionTtlLabel": "Validade da sessão de pedido (segundos)",
+  "qrSecurity.revokeRotateBtn": "Revogar e regenerar QR estático",
+  "qrSecurity.revokeConfirm": "Os códigos QR impressos ou partilhados anteriormente deixarão de funcionar de imediato.",
+  "qrSecurity.confirmBtn": "Confirmar revogação",
+  "qrSecurity.cancelBtn": "Cancelar",
+  "qrSecurity.rotatedNotice": "QR anterior revogado — novo código QR ativo"
 }

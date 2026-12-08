@@ -43,11 +43,13 @@ type QueueLocation struct {
 	VoiceLocale    string `json:"voice_locale"`
 	AccentColor    string `json:"accent_color"`
 	WelcomeMessage string `json:"welcome_message"`
-	BoardFooter    string `json:"board_footer"`
-	AutoResetDaily bool   `json:"auto_reset_daily"`
-	PublicBaseURL  string `json:"public_base_url"`
-	CreatedAt      string `json:"created_at"`
-	UpdatedAt      string `json:"updated_at"`
+	BoardFooter       string `json:"board_footer"`
+	AutoResetDaily    bool   `json:"auto_reset_daily"`
+	PublicBaseURL     string `json:"public_base_url"`
+	QRSecurityMode    string `json:"qr_security_mode"`
+	StaticAccessToken string `json:"static_access_token"`
+	CreatedAt         string `json:"created_at"`
+	UpdatedAt         string `json:"updated_at"`
 }
 
 type QueueService struct {
@@ -301,7 +303,7 @@ func parseRFC3339Safe(raw string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-const queueLocationCols = `id, workspace_id, slug, name, description, timezone, default_locale, status, max_waiting, avg_service_sec, require_qr_token, qr_rotation_sec, enable_sound, enable_tts, voice_locale, accent_color, welcome_message, board_footer, auto_reset_daily, public_base_url, created_at, updated_at`
+const queueLocationCols = `id, workspace_id, slug, name, description, timezone, default_locale, status, max_waiting, avg_service_sec, require_qr_token, qr_rotation_sec, enable_sound, enable_tts, voice_locale, accent_color, welcome_message, board_footer, auto_reset_daily, public_base_url, qr_security_mode, static_access_token, created_at, updated_at`
 
 func scanQueueLocation(sc interface{ Scan(...any) error }) (*QueueLocation, error) {
 	var loc QueueLocation
@@ -311,6 +313,7 @@ func scanQueueLocation(sc interface{ Scan(...any) error }) (*QueueLocation, erro
 		&loc.Timezone, &loc.DefaultLocale, &loc.Status, &loc.MaxWaiting, &loc.AvgServiceSec,
 		&reqQR, &loc.QRRotationSec, &sound, &tts, &loc.VoiceLocale,
 		&loc.AccentColor, &loc.WelcomeMessage, &loc.BoardFooter, &autoReset, &loc.PublicBaseURL,
+		&loc.QRSecurityMode, &loc.StaticAccessToken,
 		&loc.CreatedAt, &loc.UpdatedAt,
 	)
 	if err != nil {
@@ -320,6 +323,7 @@ func scanQueueLocation(sc interface{ Scan(...any) error }) (*QueueLocation, erro
 	loc.EnableSound = sound.val
 	loc.EnableTTS = tts.val
 	loc.AutoResetDaily = autoReset.val
+	loc.QRSecurityMode = NormalizeQRSecurityMode(loc.QRSecurityMode, QRModeOneTimeDisplay)
 	return &loc, nil
 }
 
@@ -459,6 +463,7 @@ func applyLocationDefaults(loc *QueueLocation) {
 		loc.AccentColor = "#2563eb"
 	}
 	loc.PublicBaseURL = strings.TrimRight(strings.TrimSpace(loc.PublicBaseURL), "/")
+	loc.QRSecurityMode = NormalizeQRSecurityMode(loc.QRSecurityMode, QRModeOneTimeDisplay)
 }
 
 func (r *Repository) CreateQueueLocation(ctx context.Context, loc *QueueLocation, seedDefaults bool) error {
@@ -466,6 +471,9 @@ func (r *Repository) CreateQueueLocation(ctx context.Context, loc *QueueLocation
 		loc.ID = "qloc-" + uuid.NewString()[:8]
 	}
 	applyLocationDefaults(loc)
+	if strings.TrimSpace(loc.StaticAccessToken) == "" {
+		loc.StaticAccessToken, _ = randomSecurityHexToken("qst_", 12)
+	}
 	var exists int
 	if err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM queue_locations WHERE slug = ?`, loc.Slug).Scan(&exists); err == nil && exists > 0 {
 		return fmt.Errorf("%w: slug %q already exists", ErrQueueConflict, loc.Slug)
@@ -475,12 +483,13 @@ func (r *Repository) CreateQueueLocation(ctx context.Context, loc *QueueLocation
 	loc.UpdatedAt = now
 	_, err := r.db.Exec(ctx, `
 		INSERT INTO queue_locations (`+queueLocationCols+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		loc.ID, loc.WorkspaceID, loc.Slug, loc.Name, loc.Description,
 		loc.Timezone, loc.DefaultLocale, loc.Status, loc.MaxWaiting, loc.AvgServiceSec,
 		boolToInt(loc.RequireQRToken), loc.QRRotationSec, boolToInt(loc.EnableSound), boolToInt(loc.EnableTTS),
 		loc.VoiceLocale, loc.AccentColor, loc.WelcomeMessage, loc.BoardFooter,
-		boolToInt(loc.AutoResetDaily), loc.PublicBaseURL, loc.CreatedAt, loc.UpdatedAt,
+		boolToInt(loc.AutoResetDaily), loc.PublicBaseURL, loc.QRSecurityMode, loc.StaticAccessToken,
+		loc.CreatedAt, loc.UpdatedAt,
 	)
 	if err != nil {
 		return err
@@ -526,12 +535,15 @@ func (r *Repository) UpdateQueueLocation(ctx context.Context, loc *QueueLocation
 		SET slug = ?, name = ?, description = ?, timezone = ?, default_locale = ?, status = ?,
 		    max_waiting = ?, avg_service_sec = ?, require_qr_token = ?, qr_rotation_sec = ?,
 		    enable_sound = ?, enable_tts = ?, voice_locale = ?, accent_color = ?,
-		    welcome_message = ?, board_footer = ?, auto_reset_daily = ?, public_base_url = ?, updated_at = ?
+		    welcome_message = ?, board_footer = ?, auto_reset_daily = ?, public_base_url = ?,
+		    qr_security_mode = ?, static_access_token = COALESCE(NULLIF(?, ''), static_access_token),
+		    updated_at = ?
 		WHERE workspace_id = ? AND id = ?`,
 		loc.Slug, loc.Name, loc.Description, loc.Timezone, loc.DefaultLocale, loc.Status,
 		loc.MaxWaiting, loc.AvgServiceSec, boolToInt(loc.RequireQRToken), loc.QRRotationSec,
 		boolToInt(loc.EnableSound), boolToInt(loc.EnableTTS), loc.VoiceLocale, loc.AccentColor,
-		loc.WelcomeMessage, loc.BoardFooter, boolToInt(loc.AutoResetDaily), loc.PublicBaseURL, loc.UpdatedAt,
+		loc.WelcomeMessage, loc.BoardFooter, boolToInt(loc.AutoResetDaily), loc.PublicBaseURL,
+		loc.QRSecurityMode, loc.StaticAccessToken, loc.UpdatedAt,
 		loc.WorkspaceID, loc.ID,
 	)
 	if err != nil {
