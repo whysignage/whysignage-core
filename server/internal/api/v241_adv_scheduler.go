@@ -166,6 +166,22 @@ func (s *Server) RunAdvancedSuiteBackgroundTick(ctx context.Context) int {
 				}
 			}
 		}
+
+		// 6. Programmatic DOOH VAST + creative media pre-download into CAS
+		if doohCfgs, err := s.repo.ListAdvDOOHVastConfigs(ctx, ws.ID); err == nil {
+			for i := range doohCfgs {
+				dc := &doohCfgs[i]
+				if !dc.Enabled || strings.TrimSpace(dc.VastTagURL) == "" {
+					continue
+				}
+				needsMedia := dc.CachedCreative == nil || (!dc.CachedCreative.Blocked && dc.CachedCreative.CachedMediaSHA256 == "")
+				if needsMedia || dueByLastSync(dc.LastFetchedAt, 5*time.Minute, now) {
+					if _, _, fErr := s.fetchAndCacheDOOHVast(ctx, dc, ""); fErr == nil {
+						processed++
+					}
+				}
+			}
+		}
 	}
 
 	return processed

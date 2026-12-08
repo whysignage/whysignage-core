@@ -532,6 +532,32 @@ func (s *Server) handlePublicOpsRoomInstantBook(w http.ResponseWriter, r *http.R
 	writeJSON(w, http.StatusCreated, bk)
 }
 
+var roomPublicI18n = map[string]map[string]string{
+	"it": {"free": "LIBERA", "busy": "OCCUPATA", "min": "min", "qr_required": "Inquadra il QR sul display della sala per prenotare.", "qr_used": "QR già utilizzato: inquadra il nuovo QR sul display.", "qr_expired": "QR scaduto o non valido: inquadra il nuovo QR sul display.", "booked": "Prenotazione confermata.", "conflict": "Sala già occupata in questa fascia.", "error": "Prenotazione non riuscita."},
+	"en": {"free": "FREE", "busy": "BUSY", "min": "min", "qr_required": "Scan the QR code on the room display to book.", "qr_used": "QR already used: scan the new QR code on the display.", "qr_expired": "QR expired or invalid: scan the new QR code on the display.", "booked": "Booking confirmed.", "conflict": "Room already occupied during this slot.", "error": "Booking failed."},
+	"es": {"free": "LIBRE", "busy": "OCUPADA", "min": "min", "qr_required": "Escanea el código QR en la pantalla de la sala para reservar.", "qr_used": "QR ya utilizado: escanea el nuevo código QR en la pantalla.", "qr_expired": "QR caducado o no válido: escanea el nuevo QR en la pantalla.", "booked": "Reserva confirmada.", "conflict": "La sala ya está ocupada en ese horario.", "error": "Error al reservar."},
+	"fr": {"free": "LIBRE", "busy": "OCCUPÉE", "min": "min", "qr_required": "Scannez le QR affiché sur l’écran de la salle pour réserver.", "qr_used": "QR déjà utilisé : scannez le nouveau QR sur l’écran.", "qr_expired": "QR expiré ou invalide : scannez le nouveau QR sur l’écran.", "booked": "Réservation confirmée.", "conflict": "Salle déjà occupée sur ce créneau.", "error": "Échec de la réservation."},
+	"de": {"free": "FREI", "busy": "BELEGT", "min": "Min.", "qr_required": "Scannen Sie den QR-Code auf dem Raumdisplay zum Buchen.", "qr_used": "QR bereits verwendet: Scannen Sie den neuen QR-Code am Display.", "qr_expired": "QR abgelaufen oder ungültig: Scannen Sie den neuen QR-Code.", "booked": "Buchung bestätigt.", "conflict": "Raum in diesem Zeitraum bereits belegt.", "error": "Buchung fehlgeschlagen."},
+	"pt-PT": {"free": "LIVRE", "busy": "OCUPADA", "min": "min", "qr_required": "Leia o código QR no ecrã da sala para reservar.", "qr_used": "QR já utilizado: leia o novo código QR no ecrã.", "qr_expired": "QR expirado ou inválido: leia o novo código QR no ecrã.", "booked": "Reserva confirmada.", "conflict": "Sala já ocupada neste horário.", "error": "Falha na reserva."},
+	"pt-BR": {"free": "LIVRE", "busy": "OCUPADA", "min": "min", "qr_required": "Escaneie o QR code na tela da sala para reservar.", "qr_used": "QR já usado: escaneie o novo QR code na tela.", "qr_expired": "QR expirado ou inválido: escaneie o novo QR code na tela.", "booked": "Reserva confirmada.", "conflict": "Sala já ocupada neste horário.", "error": "Falha na reserva."},
+	"pl": {"free": "WOLNA", "busy": "ZAJĘTA", "min": "min", "qr_required": "Zeskanuj kod QR na ekranie sali, aby zarezerwować.", "qr_used": "Kod QR został już użyty: zeskanuj nowy kod z ekranu.", "qr_expired": "Kod QR wygasł lub jest nieprawidłowy: zeskanuj nowy kod.", "booked": "Rezerwacja potwierdzona.", "conflict": "Sala jest już zajęta w tym czasie.", "error": "Nie udało się zarezerwować."},
+	"ru": {"free": "СВОБОДНА", "busy": "ЗАНЯТА", "min": "мин", "qr_required": "Отсканируйте QR-код на экране переговорной для бронирования.", "qr_used": "QR-код уже использован: отсканируйте новый код с экрана.", "qr_expired": "QR-код истёк или недействителен: отсканируйте новый код.", "booked": "Бронирование подтверждено.", "conflict": "Переговорная уже занята в это время.", "error": "Ошибка бронирования."},
+	"zh": {"free": "空闲", "busy": "使用中", "min": "分钟", "qr_required": "请扫描会议室屏幕上的二维码进行预订。", "qr_used": "二维码已使用：请扫描屏幕上的新二维码。", "qr_expired": "二维码已过期或无效：请扫描屏幕上的新二维码。", "booked": "预订已确认。", "conflict": "该时段会议室已被占用。", "error": "预订失败。"},
+	"hi": {"free": "खाली", "busy": "व्यस्त", "min": "मिनट", "qr_required": "बुक करने के लिए रूम डिस्प्ले पर QR कोड स्कैन करें।", "qr_used": "QR पहले ही उपयोग हो चुका है: डिस्प्ले पर नया QR स्कैन करें।", "qr_expired": "QR समाप्त या अमान्य है: डिस्प्ले पर नया QR स्कैन करें।", "booked": "बुकिंग की पुष्टि हुई।", "conflict": "कमरा इस समय पहले से बुक है।", "error": "बुकिंग विफल रही।"},
+	"ja": {"free": "空室", "busy": "使用中", "min": "分", "qr_required": "予約するには会議室ディスプレイのQRコードを読み取ってください。", "qr_used": "このQRは使用済みです。ディスプレイの新しいQRを読み取ってください。", "qr_expired": "QRの有効期限切れまたは無効です。新しいQRを読み取ってください。", "booked": "予約が確定しました。", "conflict": "この時間帯はすでに予約されています。", "error": "予約に失敗しました。"},
+	"ar": {"free": "متاحة", "busy": "مشغولة", "min": "دقيقة", "qr_required": "امسح رمز QR على شاشة القاعة للحجز.", "qr_used": "تم استخدام رمز QR بالفعل: امسح الرمز الجديد على الشاشة.", "qr_expired": "رمز QR منتهي الصلاحية أو غير صالح: امسح الرمز الجديد.", "booked": "تم تأكيد الحجز.", "conflict": "القاعة مشغولة بالفعل في هذه الفترة.", "error": "تعذر إتمام الحجز."},
+	"he": {"free": "פנוי", "busy": "תפוס", "min": "דק׳", "qr_required": "סרוק את קוד ה-QR שעל צג החדר כדי להזמין.", "qr_used": "קוד QR כבר נוצל: סרוק את הקוד החדש שעל הצג.", "qr_expired": "קוד QR פג תוקף או אינו תקין: סרוק את הקוד החדש.", "booked": "ההזמנה אושרה.", "conflict": "החדר כבר תפוס במועד זה.", "error": "ההזמנה נכשלה."},
+}
+
+func resolveRoomLocale(r *http.Request) string {
+	if q := strings.TrimSpace(r.URL.Query().Get("lang")); q != "" {
+		if norm, ok := normalizeSupportedLocale(q); ok {
+			return norm
+		}
+	}
+	return detectPublicLocale(r, "en")
+}
+
 func (s *Server) handlePublicOpsRoomPage(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	rm, err := s.repo.GetOpsMeetingRoomBySlug(r.Context(), slug)
@@ -539,19 +565,28 @@ func (s *Server) handlePublicOpsRoomPage(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusNotFound, "room not found")
 		return
 	}
+	loc := resolveRoomLocale(r)
+	dir := "ltr"
+	if loc == "ar" || loc == "he" {
+		dir = "rtl"
+	}
+	dict := roomPublicI18n[loc]
+	if dict == nil {
+		dict = roomPublicI18n["en"]
+	}
 	claimTok := ""
-	qrErr := ""
+	qrErrKey := ""
 	if rm.QRInstantBook && rm.QRMode == db.QRModeOneTimeDisplay {
 		qt := strings.TrimSpace(r.URL.Query().Get("qt"))
 		if qt == "" {
-			qrErr = "Inquadra il QR sul display della sala per prenotare."
+			qrErrKey = "qr_required"
 		} else {
 			claimed, nextTok, err := s.repo.ClaimScreenQRToken(r.Context(), db.QRScopeRoomBook, rm.ID, qt, 300, 180)
 			if err != nil {
 				if errors.Is(err, db.ErrQRTokenAlreadyUsed) {
-					qrErr = "QR già utilizzato: inquadra il nuovo QR sul display."
+					qrErrKey = "qr_used"
 				} else {
-					qrErr = "QR scaduto o non valido: inquadra il nuovo QR sul display."
+					qrErrKey = "qr_expired"
 				}
 			} else {
 				claimTok = claimed.ClaimToken
@@ -563,7 +598,20 @@ func (s *Server) handlePublicOpsRoomPage(w http.ResponseWriter, r *http.Request)
 			}
 		}
 	}
+	qrErr := ""
+	if qrErrKey != "" {
+		qrErr = dict[qrErrKey]
+	}
+	var langOpts strings.Builder
+	for _, m := range queueLocaleList {
+		sel := ""
+		if m.Code == loc {
+			sel = " selected"
+		}
+		langOpts.WriteString(`<option value="` + html.EscapeString(m.Code) + `"` + sel + `>` + html.EscapeString(m.Label) + `</option>`)
+	}
+	i18nJSON, _ := json.Marshal(roomPublicI18n)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = io.WriteString(w, `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>`+html.EscapeString(rm.Name)+`</title><style>body{margin:0;min-height:100vh;background:#0a0c10;color:#f8fafc;font-family:system-ui,sans-serif;padding:24px;display:flex;flex-direction:column;justify-content:space-between}.badge{display:inline-block;padding:10px 18px;border-radius:999px;font-weight:800}.free{background:#059669}.busy{background:#e11d48}.btns{display:flex;gap:10px;margin-top:16px}button{padding:12px 18px;border-radius:10px;border:none;background:#2563eb;color:#fff;font-weight:700;cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}</style></head><body><div><h1>`+html.EscapeString(rm.Name)+`</h1><div id="st" class="badge free">FREE</div><p id="cur">`+html.EscapeString(qrErr)+`</p><div class="btns"><button onclick="book(15)">15 min</button><button onclick="book(30)">30 min</button><button onclick="book(60)">60 min</button></div></div><script>var slug=`+strconv.Quote(rm.Slug)+`;var qrClaim=`+strconv.Quote(claimTok)+`;var qrBlocked=`+strconv.Quote(qrErr)+`;if(qrBlocked){document.querySelectorAll('.btns button').forEach(function(b){b.disabled=true;});}var key='ws_room_'+slug;function evaluate(tl){var now=Date.now(),cur=null;for(var i=0;i<tl.length;i++){var s=Date.parse(tl[i].start_utc),e=Date.parse(tl[i].end_utc);if(now>=s&&now<e){cur=tl[i];break;}}var b=document.getElementById('st'),c=document.getElementById('cur');if(cur){b.className='badge busy';b.textContent='BUSY';c.textContent=cur.title+' ('+cur.start_utc+' - '+cur.end_utc+')';}else{b.className='badge free';b.textContent='FREE';c.textContent=qrBlocked||'';}}function sync(){fetch('/api/v1/public/ops/rooms/'+encodeURIComponent(slug)+'/state').then(function(r){return r.json()}).then(function(d){localStorage.setItem(key,JSON.stringify(d.timeline_24h||[]));evaluate(d.timeline_24h||[]);}).catch(function(){try{evaluate(JSON.parse(localStorage.getItem(key)||'[]'));}catch(e){}});}function book(m){fetch('/api/v1/public/ops/rooms/'+encodeURIComponent(slug)+'/book',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({duration_min:m,qr_claim_token:qrClaim})}).then(function(){document.querySelectorAll('.btns button').forEach(function(b){b.disabled=true;});sync();});}sync();setInterval(function(){try{evaluate(JSON.parse(localStorage.getItem(key)||'[]'));}catch(e){}},5000);setInterval(sync,30000);</script></body></html>`)
+	_, _ = io.WriteString(w, `<!doctype html><html lang="`+html.EscapeString(loc)+`" dir="`+dir+`"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>`+html.EscapeString(rm.Name)+`</title><style>body{margin:0;min-height:100vh;background:#0a0c10;color:#f8fafc;font-family:'Hiragino Sans','Noto Sans JP',system-ui,sans-serif;padding:24px;display:flex;flex-direction:column;justify-content:space-between;box-sizing:border-box}.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.badge{display:inline-block;padding:10px 18px;border-radius:999px;font-weight:800}.free{background:#059669}.busy{background:#e11d48}.btns{display:flex;gap:10px;margin-top:16px;flex-wrap:wrap}select{padding:8px 12px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#f8fafc;font:inherit}button{padding:12px 18px;border-radius:10px;border:none;background:#2563eb;color:#fff;font-weight:700;cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}</style></head><body><div><div class="top"><h1 style="margin:0">`+html.EscapeString(rm.Name)+`</h1><select id="langSel" aria-label="Language">`+langOpts.String()+`</select></div><div id="st" class="badge free" style="margin-top:14px">`+html.EscapeString(dict["free"])+`</div><p id="cur">`+html.EscapeString(qrErr)+`</p><div class="btns"><button id="b15" onclick="book(15)">15 `+html.EscapeString(dict["min"])+`</button><button id="b30" onclick="book(30)">30 `+html.EscapeString(dict["min"])+`</button><button id="b60" onclick="book(60)">60 `+html.EscapeString(dict["min"])+`</button></div></div><script>var I18N=`+string(i18nJSON)+`;var curLoc=`+strconv.Quote(loc)+`;var slug=`+strconv.Quote(rm.Slug)+`;var qrClaim=`+strconv.Quote(claimTok)+`;var qrErrKey=`+strconv.Quote(qrErrKey)+`;var lastTL=[];function T(k){var d=I18N[curLoc]||I18N.en;return (d&&d[k])||I18N.en[k]||k;}function applyLang(l){curLoc=I18N[l]?l:'en';document.documentElement.lang=curLoc;document.documentElement.dir=(curLoc==='ar'||curLoc==='he')?'rtl':'ltr';document.getElementById('b15').textContent='15 '+T('min');document.getElementById('b30').textContent='30 '+T('min');document.getElementById('b60').textContent='60 '+T('min');evaluate(lastTL);}if(qrErrKey){document.querySelectorAll('.btns button').forEach(function(b){b.disabled=true;});}document.getElementById('langSel').onchange=function(e){applyLang(e.target.value);};var key='ws_room_'+slug;function evaluate(tl){lastTL=tl||[];var now=Date.now(),cur=null;for(var i=0;i<lastTL.length;i++){var s=Date.parse(lastTL[i].start_utc),e=Date.parse(lastTL[i].end_utc);if(now>=s&&now<e){cur=lastTL[i];break;}}var b=document.getElementById('st'),c=document.getElementById('cur');if(cur){b.className='badge busy';b.textContent=T('busy');c.textContent=cur.title+' ('+cur.start_utc+' - '+cur.end_utc+')';}else{b.className='badge free';b.textContent=T('free');if(qrErrKey)c.textContent=T(qrErrKey);}}function sync(){fetch('/api/v1/public/ops/rooms/'+encodeURIComponent(slug)+'/state').then(function(r){return r.json()}).then(function(d){localStorage.setItem(key,JSON.stringify(d.timeline_24h||[]));evaluate(d.timeline_24h||[]);}).catch(function(){try{evaluate(JSON.parse(localStorage.getItem(key)||'[]'));}catch(e){}});}function book(m){fetch('/api/v1/public/ops/rooms/'+encodeURIComponent(slug)+'/book',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({duration_min:m,qr_claim_token:qrClaim})}).then(function(r){var c=document.getElementById('cur');if(r.status===409){c.textContent=T('conflict');return;}if(!r.ok){c.textContent=T('error');return;}c.textContent=T('booked');document.querySelectorAll('.btns button').forEach(function(b){b.disabled=true;});sync();});}sync();setInterval(function(){evaluate(lastTL);},5000);setInterval(sync,30000);</script></body></html>`)
 }

@@ -84,6 +84,7 @@ func (s *Server) registerV241AdvancedRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/adv/dooh-vast/{id}/fetch", s.requireAnyPermission(s.handleFetchAdvDOOHVast, rbac.PermOpsManage, rbac.PermPlaylistsWrite))
 	mux.HandleFunc("GET /api/v1/adv/dooh-vast/{id}/reconciliation", s.requireAnyPermission(s.handleGetAdvDOOHReconciliation, rbac.PermOpsRead, rbac.PermAnalyticsRead))
 	mux.HandleFunc("GET /api/v1/public/adv/dooh/{slug}/creative", s.handlePublicAdvDOOHCreative)
+	mux.HandleFunc("GET /api/v1/public/adv/dooh/{slug}/media", s.handlePublicAdvDOOHMedia)
 	mux.HandleFunc("POST /api/v1/public/adv/dooh/{slug}/impression", s.handlePublicAdvDOOHImpression)
 
 	// Plugin 16: smart-hours-duty
@@ -279,6 +280,34 @@ func (s *Server) appendAdvDataSources(ctx context.Context, workspaceID string, d
 				Kind:       "adv_comms",
 				CachedRows: rows,
 				SyncedAt:   b.UpdatedAt,
+			})
+		}
+	}
+	if doohs, err := s.repo.ListAdvDOOHVastConfigs(ctx, workspaceID); err == nil {
+		for _, d := range doohs {
+			if !d.Enabled || d.CachedCreative == nil || d.CachedCreative.Blocked {
+				continue
+			}
+			cr := d.CachedCreative
+			rows := []map[string]any{{
+				"_meta":                   true,
+				"slug":                    d.Slug,
+				"creative_id":             cr.CreativeID,
+				"ad_title":                cr.AdTitle,
+				"media_url":               cr.MediaURL,
+				"cached_media_url":        cr.CachedMediaURL,
+				"cached_media_sha256":     cr.CachedMediaSHA256,
+				"cached_media_size_bytes": cr.CachedMediaSizeBytes,
+				"mime_type":               cr.MimeType,
+				"duration_sec":            cr.DurationSec,
+				"payload_sha256":          cr.PayloadSHA256,
+			}}
+			*dst = append(*dst, protocol.DataSourceSnapshotSpec{
+				ID:         "adv-dooh-" + d.ID,
+				Name:       d.Name,
+				Kind:       "adv_dooh",
+				CachedRows: rows,
+				SyncedAt:   d.LastFetchedAt,
 			})
 		}
 	}

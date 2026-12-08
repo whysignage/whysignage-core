@@ -1357,5 +1357,8 @@ func (r *Repository) WorkspaceReferencesSHA256(ctx context.Context, workspaceID,
 	if err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM plugin_assets WHERE workspace_id = ? AND LOWER(COALESCE(sha256, '')) = ?`, workspaceID, norm).Scan(&cnt); err == nil && cnt > 0 {
 		return true, nil
 	}
+	if err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM adv_dooh_vast_configs WHERE workspace_id = ? AND LOWER(COALESCE(cached_creative_json, '')) LIKE ?`, workspaceID, "%"+norm+"%").Scan(&cnt); err == nil && cnt > 0 {
+		return true, nil
+	}
 	return false, nil
 }

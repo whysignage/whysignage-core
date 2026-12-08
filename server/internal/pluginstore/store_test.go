@@ -88,3 +88,102 @@ func containsStr(list []string, target string) bool {
 	}
 	return false
 }
+
+func TestAllCatalogWidgetsLocalizedAndNoSDKReadyFallback(t *testing.T) {
+	catalog := OfficialCatalog()
+	if len(catalog) == 0 {
+		t.Fatal("OfficialCatalog returned empty list")
+	}
+
+	needI18n := map[string]bool{
+		"com.whysignage.wayfinder":           true,
+		"com.whysignage.wordpress":           true,
+		"com.whysignage.grafana":             true,
+		"com.whysignage.caldav":              true,
+		"com.whysignage.ai-audience-counter": true,
+		"com.whysignage.ai-voice-kiosk":      true,
+		"com.whysignage.queue":               true,
+		"com.whysignage.menu":                true,
+		"com.whysignage.room-signage":        true,
+		"com.whysignage.sheets-sync":         true,
+		"com.whysignage.emergency-override":  true,
+		"com.whysignage.ai-studio":           true,
+	}
+
+	foundWidgets := 0
+	for _, entry := range catalog {
+		if entry.Manifest.Layers.ClientWidget == nil {
+			continue
+		}
+		foundWidgets++
+		assets := CatalogPluginAssets(entry)
+		var widgetHTML string
+		for _, a := range assets {
+			if a.Path == entry.Manifest.Layers.ClientWidget.Entrypoint {
+				widgetHTML = string(a.Content)
+				break
+			}
+		}
+		if widgetHTML == "" {
+			t.Fatalf("plugin %s has ClientWidget entrypoint %q but no asset content", entry.ID, entry.Manifest.Layers.ClientWidget.Entrypoint)
+		}
+		if strings.Contains(widgetHTML, "SDK Ready") {
+			t.Fatalf("plugin %s widget unexpectedly fell back to generic SDK Ready panel", entry.ID)
+		}
+
+		if needI18n[entry.ID] {
+			for _, tok := range []string{"locale.changed", "ja:", "ar:", "he:", "applyDir", "T("} {
+				if !strings.Contains(widgetHTML, tok) {
+					t.Fatalf("plugin %s widget missing 14-language token %q", entry.ID, tok)
+				}
+			}
+			for _, badLit := range []string{">0 waiting<", ">FREE<", ">BUSY<", ">Loading...<", ">Scan QR to join<"} {
+				if strings.Contains(widgetHTML, badLit) {
+					t.Fatalf("plugin %s widget still contains unlocalized literal %q", entry.ID, badLit)
+				}
+			}
+		}
+
+		switch entry.ID {
+		case "com.whysignage.programmatic-dooh":
+			for _, tok := range []string{"cached_media_url", "cached_media_sha256", "createObjectURL", "subtle.digest"} {
+				if !strings.Contains(widgetHTML, tok) {
+					t.Fatalf("programmatic-dooh widget missing pre-download token %q", tok)
+				}
+			}
+		case "com.whysignage.ai-audience-counter":
+			if strings.Contains(widgetHTML, "activeZones / 2") {
+				t.Fatalf("ai-audience-counter still uses naive activeZones / 2 formula")
+			}
+			if !strings.Contains(widgetHTML, "getTelemetry") {
+				t.Fatalf("ai-audience-counter widget missing getTelemetry sensor polling")
+			}
+			if !strings.Contains(strings.ToLower(entry.Description), "stima") {
+				t.Fatalf("ai-audience-counter description should reflect estimation: %q", entry.Description)
+			}
+		case "com.whysignage.ai-voice-kiosk":
+			for _, tok := range []string{"MediaRecorder", "isLocal", "/api/generate", "voiceRecordStart"} {
+				if !strings.Contains(widgetHTML, tok) {
+					t.Fatalf("ai-voice-kiosk widget missing voice QA token %q", tok)
+				}
+			}
+		case "com.whysignage.quick-store-remote", "com.whysignage.sponsor-sov", "com.whysignage.weather-triggers":
+			if !strings.Contains(widgetHTML, "box-sizing:border-box") {
+				t.Fatalf("plugin %s widget missing box-sizing:border-box to avoid horizontal overflow", entry.ID)
+			}
+		case "com.whysignage.social-reviews":
+			for _, tok := range []string{"Nessuna recensione", "No reviews yet", "cnt<=0"} {
+				if !strings.Contains(widgetHTML, tok) {
+					t.Fatalf("social-reviews widget missing empty-state token %q", tok)
+				}
+			}
+			if strings.Contains(widgetHTML, ":'5.0'") {
+				t.Fatalf("social-reviews widget still falls back to hardcoded 5.0 when empty")
+			}
+		}
+	}
+
+	if foundWidgets < len(needI18n) {
+		t.Fatalf("expected at least %d widgets in catalog, found %d", len(needI18n), foundWidgets)
+	}
+}

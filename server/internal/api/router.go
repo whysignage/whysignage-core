@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/csv"
@@ -25,6 +26,7 @@ import (
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
 	"github.com/whysignage/whysignage-core/pkg/entitlements"
 	"github.com/whysignage/whysignage-core/pkg/hooks"
+	"github.com/whysignage/whysignage-core/pkg/plugin"
 	"github.com/whysignage/whysignage-core/pkg/pqc"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
 	"github.com/whysignage/whysignage-core/pkg/storage"
@@ -35,6 +37,7 @@ import (
 	"github.com/whysignage/whysignage-core/server/internal/integrations"
 	"github.com/whysignage/whysignage-core/server/internal/notify"
 	"github.com/whysignage/whysignage-core/server/internal/pairing"
+	"github.com/whysignage/whysignage-core/server/internal/pluginstore"
 	"github.com/whysignage/whysignage-core/server/internal/rbac"
 	"github.com/whysignage/whysignage-core/server/internal/workers"
 	"github.com/whysignage/whysignage-core/server/internal/ws"
@@ -160,7 +163,49 @@ func NewServer(repo *db.Repository, cas storage.CASStore, jwtSecret []byte, logg
 		s.notifySmartPlaylistDevices(hookCtx, wsID)
 	})
 	s.backfillVideoMetadata(context.Background())
+	s.refreshOfficialPluginAssets(context.Background())
 	return s
+}
+
+func (s *Server) refreshOfficialPluginAssets(ctx context.Context) {
+	if s.repo == nil || s.cas == nil {
+		return
+	}
+	workspaces, err := s.repo.ListWorkspaces(ctx)
+	if err != nil {
+		return
+	}
+	for _, ws := range workspaces {
+		installed, lErr := s.repo.ListInstalledPlugins(ctx, ws.ID)
+		if lErr != nil {
+			continue
+		}
+		for _, p := range installed {
+			if !p.VerifiedOfficial {
+				continue
+			}
+			entry, ok := pluginstore.FindByID(p.ID)
+			if !ok {
+				continue
+			}
+			for _, f := range pluginstore.CatalogPluginAssets(entry) {
+				wantSHA := wscrypto.SHA256Bytes(f.Content)
+				cur, gErr := s.repo.GetPluginAsset(ctx, ws.ID, p.ID, f.Path)
+				if gErr == nil && cur != nil && strings.EqualFold(cur.SHA256, wantSHA) {
+					continue
+				}
+				if meta, pErr := s.cas.Put(ctx, bytes.NewReader(f.Content)); pErr == nil {
+					_ = s.repo.UpsertPluginAsset(ctx, &db.PluginAsset{
+						WorkspaceID: ws.ID,
+						PluginID:    p.ID,
+						AssetPath:   f.Path,
+						SHA256:      meta.SHA256,
+						MimeType:    f.MimeType,
+					})
+				}
+			}
+		}
+	}
 }
 
 // SetGeocodeBaseURL overrides the geocoding upstream URL (primarily for unit tests).
@@ -3567,6 +3612,29 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 
 	audioLayer := s.buildAudioLayerForDevice(r.Context(), wsModel.ID, dev, assetMap)
 
+	if doohConfigs, dErr := s.repo.ListAdvDOOHVastConfigs(r.Context(), wsModel.ID); dErr == nil {
+		for _, dc := range doohConfigs {
+			if !dc.Enabled || dc.CachedCreative == nil || dc.CachedCreative.Blocked || dc.CachedCreative.CachedMediaSHA256 == "" {
+				continue
+			}
+			cr := dc.CachedCreative
+			key := "adv-dooh-" + dc.ID
+			if _, exists := assetMap[key]; exists {
+				continue
+			}
+			assetMap[key] = protocol.AssetSpec{
+				ID:           key,
+				Filename:     "dooh-" + dc.Slug,
+				MimeType:     cr.MimeType,
+				SizeBytes:    cr.CachedMediaSizeBytes,
+				DurationMs:   int64(cr.DurationSec) * 1000,
+				SHA256Hash:   cr.CachedMediaSHA256,
+				DownloadPath: "/api/v1/device/blobs/" + cr.CachedMediaSHA256,
+				Tags:         []string{"adv-dooh", "slug:" + dc.Slug},
+			}
+		}
+	}
+
 	assets := make([]protocol.AssetSpec, 0, len(assetMap))
 	for _, a := range assetMap {
 		assets = append(assets, a)
@@ -3700,6 +3768,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 	s.appendOpsDataSources(r.Context(), wsModel.ID, &dataSources)
 	s.appendTrainDataSources(r.Context(), wsModel.ID, &dataSources)
 	s.appendAdvDataSources(r.Context(), wsModel.ID, &dataSources)
+	s.populateImplicitZonePluginPermissions(r.Context(), wsModel.ID, playlists, zoneOverrides, &tplSpec, extraTemplates)
 
 	manifest := protocol.Manifest{
 		Version:           1,
@@ -3736,6 +3805,112 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, env)
 }
 
+func (s *Server) populateImplicitZonePluginPermissions(
+	ctx context.Context,
+	workspaceID string,
+	playlists []protocol.PlaylistSpec,
+	zoneOverrides []protocol.ZoneOverrideSpec,
+	primaryTpl *protocol.TemplateSpec,
+	extraTpls []protocol.TemplateSpec,
+) {
+	if s == nil || s.repo == nil || strings.TrimSpace(workspaceID) == "" {
+		return
+	}
+	installed, err := s.repo.ListInstalledPlugins(ctx, workspaceID)
+	if err != nil || len(installed) == 0 {
+		return
+	}
+	permsByPluginID := make(map[string][]string, len(installed))
+	for _, p := range installed {
+		if !p.Enabled {
+			continue
+		}
+		var perms []string
+		if strings.TrimSpace(p.ManifestJSON) != "" {
+			var man plugin.Manifest
+			if json.Unmarshal([]byte(p.ManifestJSON), &man) == nil && len(man.Permissions) > 0 {
+				perms = man.Permissions
+			}
+		}
+		if len(perms) == 0 {
+			if entry, ok := pluginstore.FindByID(p.ID); ok && len(entry.Manifest.Permissions) > 0 {
+				perms = entry.Manifest.Permissions
+			}
+		}
+		if len(perms) > 0 {
+			permsByPluginID[p.ID] = perms
+		}
+	}
+	if len(permsByPluginID) == 0 {
+		return
+	}
+	plItems := make(map[string][]protocol.PlaylistItemSpec, len(playlists))
+	for _, pl := range playlists {
+		plItems[pl.ID] = pl.Items
+	}
+	applyToTemplate := func(tpl *protocol.TemplateSpec) {
+		if tpl == nil {
+			return
+		}
+		for zi := range tpl.Zones {
+			z := &tpl.Zones[zi]
+			if len(z.AllowedActions) > 0 {
+				continue
+			}
+			var urls []string
+			for _, it := range plItems[z.PlaylistID] {
+				if strings.TrimSpace(it.URL) != "" {
+					urls = append(urls, it.URL)
+				}
+			}
+			if z.FixedItem != nil && strings.TrimSpace(z.FixedItem.URL) != "" {
+				urls = append(urls, z.FixedItem.URL)
+			}
+			for _, ov := range zoneOverrides {
+				if !ov.Enabled || strings.TrimSpace(ov.URL) == "" {
+					continue
+				}
+				if ov.ZoneID != "" && ov.ZoneID != z.ID {
+					continue
+				}
+				if ov.TemplateID != "" && ov.TemplateID != tpl.ID {
+					continue
+				}
+				urls = append(urls, ov.URL)
+			}
+			if len(urls) == 0 {
+				continue
+			}
+			seen := make(map[string]struct{})
+			var derived []string
+			for _, u := range urls {
+				pid := extractDevicePluginID(u)
+				if pid == "" {
+					continue
+				}
+				for _, perm := range permsByPluginID[pid] {
+					clean := strings.TrimSpace(perm)
+					if clean == "" {
+						continue
+					}
+					if _, dup := seen[clean]; dup {
+						continue
+					}
+					seen[clean] = struct{}{}
+					derived = append(derived, clean)
+				}
+			}
+			if len(derived) > 0 {
+				z.AllowedActions = derived
+			}
+		}
+	}
+	applyToTemplate(primaryTpl)
+	for i := range extraTpls {
+		applyToTemplate(&extraTpls[i])
+	}
+}
+
 type throttledReadSeeker struct {
 	tr io.Reader
 	rs io.ReadSeeker
@@ -3753,8 +3928,9 @@ const whySignageSDKJS = `(function(){
   if (window.WhySignage && window.WhySignage.__initialized && window.WhySignage.version === '2.28.0') return;
   var existing = window.WhySignage || {};
   var listeners = existing._listeners || {};
-  var cfg = existing._config || {};
-  var ctx = Object.assign({ deviceId: 'unpaired', workspaceId: 'default', zoneId: 'main', locale: 'it', allowedPermissions: [], config: cfg }, window.__WHYSIGNAGE_CONTEXT__ || {});
+  var ctx = Object.assign({ deviceId: 'unpaired', workspaceId: 'default', zoneId: 'main', locale: 'it', allowedPermissions: [], config: {} }, window.__WHYSIGNAGE_CONTEXT__ || {});
+  var cfg = (ctx.config && typeof ctx.config === 'object') ? ctx.config : (existing._config || {});
+  ctx.config = cfg;
   function emitLocal(name, detail) {
     window.dispatchEvent(new CustomEvent('whysignage:' + name, { detail: detail }));
     var list = listeners[name] || [];
@@ -3786,6 +3962,10 @@ const whySignageSDKJS = `(function(){
     _initialized: true,
     __initialized: true,
     version: '2.28.0',
+    init: function(opts) {
+      if (opts && Array.isArray(opts.permissions)) ctx.allowedPermissions = opts.permissions;
+      return Promise.resolve({ initialized: true, version: '2.28.0' });
+    },
     getContext: function() { return Object.assign({}, ctx, { config: cfg }); },
     getConfig: function() { return cfg; },
     on: function(ev, fn) {
@@ -3805,7 +3985,14 @@ const whySignageSDKJS = `(function(){
       setMuted: function(zone, muted) { return sendNative('zone.mute', { zone: zone, muted: !!muted }, buildDeeplink('zone/mute', { zone: zone, muted: !!muted })); },
       setVolume: function(zone, volume) { return sendNative('zone.volume', { zone: zone, volume: Number(volume) }, buildDeeplink('zone/volume', { zone: zone, volume: Number(volume) })); }
     },
-    wayfinder: { open: function(dest, opts) { return sendNative('wayfinder.open', Object.assign({ dest: dest }, opts || {}), buildDeeplink('wayfinder/open', { dest: dest, id: opts && opts.buildingId })); } },
+    wayfinder: {
+      open: function(destOrBuilding, optsOrDest) {
+        var bldg = (optsOrDest && typeof optsOrDest === 'object' && optsOrDest.buildingId) ? optsOrDest.buildingId : (typeof optsOrDest === 'string' ? destOrBuilding : ((cfg && cfg.building_id) || 'bldg-hq'));
+        var dest = (typeof optsOrDest === 'string') ? optsOrDest : destOrBuilding;
+        var params = { id: bldg, building: bldg, dest: dest };
+        return sendNative('wayfinder.open', params, buildDeeplink('wayfinder/open', params));
+      }
+    },
     events: {
       emit: function(name, payload) { return window.WhySignage.emitEvent(name, payload); },
       on: function(ev, fn) { return window.WhySignage.on(ev, fn); }
@@ -3815,12 +4002,24 @@ const whySignageSDKJS = `(function(){
       set: function(key, val) { try { window.localStorage.setItem('whysignage:' + key, String(val)); } catch (e) {} return sendNative('storage.kv', { key: key, value: String(val) }); },
       remove: function(key) { try { window.localStorage.removeItem('whysignage:' + key); } catch (e) {} return sendNative('storage.kv', { key: key, op: 'delete' }); }
     },
-    locale: { set: function(loc) { return sendNative('locale.set', { loc: loc }, buildDeeplink('locale/set', { loc: loc })); } },
+    locale: { set: function(loc) { return sendNative('locale.set', { lang: loc, loc: loc }, buildDeeplink('locale/set', { lang: loc, loc: loc })); } },
     http: { fetch: function(url, opts) { return sendNative('network.http', Object.assign({ url: url }, opts || {}), buildDeeplink('network/http', { url: url, method: (opts && opts.method) || 'GET' })); } },
     videowall: { syncStatus: function(st) { return sendNative('videowall.sync', st || {}, buildDeeplink('videowall/sync', st || {})); } },
     ai: {
-      reportAnonymousAudience: function(p) { return sendNative('ai.vision.anonymous', p || {}, buildDeeplink('ai/vision/anonymous', p || {})); },
-      emitVoiceIntent: function(p) { return sendNative('ai.voice.local', p || {}, buildDeeplink('ai/voice/local', p || {})); }
+      reportPresence: function(occupancyCount, dwellMsAvg, extra) {
+        var p = Object.assign({ sensor_kind: 'vision_anonymous', occupancy_count: Number(occupancyCount || 0), dwell_ms_avg: Number(dwellMsAvg || 0) }, extra || {});
+        return sendNative('ai.vision.anonymous', p, buildDeeplink('ai/vision/anonymous', p));
+      },
+      reportAnonymousAudience: function(p) {
+        var pay = Object.assign({ sensor_kind: 'vision_anonymous' }, p || {});
+        return sendNative('ai.vision.anonymous', pay, buildDeeplink('ai/vision/anonymous', pay));
+      },
+      emitVoiceIntent: function(p) {
+        var pay = Object.assign({ sensor_kind: 'voice_local' }, p || {});
+        return sendNative('ai.voice.local', pay, buildDeeplink('ai/voice/local', pay));
+      },
+      getTelemetry: function() { return sendNative('ai.getTelemetry', {}); },
+      voiceAsk: function(p) { return sendNative('ai.voice.ask', p || {}); }
     },
     sensors: { emitReading: function(p) { return sendNative('sensors.read', p || {}, buildDeeplink('sensors/read', p || {})); } }
   });

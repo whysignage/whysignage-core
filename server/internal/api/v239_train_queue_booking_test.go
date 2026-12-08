@@ -137,13 +137,14 @@ func TestV239TrainFIDSEndToEnd(t *testing.T) {
 		t.Fatalf("expected merged swiss_opendata + manual shuttle, got %d %s", pubRec.Code, pubRec.Body.String())
 	}
 
-	// Solari board HTML in Italian & Arabic RTL + SAMEORIGIN frame header
+	// Solari board HTML in Italian & Arabic RTL + embeddable CSP frame-ancestors (omits X-Frame-Options)
 	boardRec := doJSON(t, h, http.MethodGet, "/train/board/hotel-centrale?locale=it", "", nil)
 	if boardRec.Code != http.StatusOK || !strings.Contains(boardRec.Body.String(), "flap-char") || !strings.Contains(boardRec.Body.String(), "PARTENZE") {
 		t.Fatalf("expected solari split-flap train page, got %d", boardRec.Code)
 	}
-	if boardRec.Header().Get("X-Frame-Options") != "SAMEORIGIN" {
-		t.Fatalf("expected SAMEORIGIN on /train/board, got %q", boardRec.Header().Get("X-Frame-Options"))
+	if boardRec.Header().Get("X-Frame-Options") != "" || !strings.Contains(boardRec.Header().Get("Content-Security-Policy"), "frame-ancestors") {
+		t.Fatalf("expected embeddable CSP frame-ancestors without X-Frame-Options on /train/board, got xfo=%q csp=%q",
+			boardRec.Header().Get("X-Frame-Options"), boardRec.Header().Get("Content-Security-Policy"))
 	}
 	rtlRec := doJSON(t, h, http.MethodGet, "/train/board/hotel-centrale?locale=ar", "", nil)
 	if rtlRec.Code != http.StatusOK || !strings.Contains(rtlRec.Body.String(), `dir="rtl"`) {

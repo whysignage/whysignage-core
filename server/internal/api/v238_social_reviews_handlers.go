@@ -542,6 +542,23 @@ func (s *Server) handlePublicReviewsQR(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, svg)
 }
 
+var reviewsPublicI18n = map[string]map[string]string{
+	"it":    {"empty": "Nessuna recensione", "rating": "Valutazione"},
+	"en":    {"empty": "No reviews yet", "rating": "Rating"},
+	"es":    {"empty": "Sin reseñas todavía", "rating": "Valoración"},
+	"fr":    {"empty": "Aucun avis pour le moment", "rating": "Note"},
+	"de":    {"empty": "Noch keine Bewertungen", "rating": "Bewertung"},
+	"pt-PT": {"empty": "Sem avaliações ainda", "rating": "Classificação"},
+	"pt-BR": {"empty": "Nenhuma avaliação ainda", "rating": "Avaliação"},
+	"pl":    {"empty": "Brak opinii", "rating": "Ocena"},
+	"ru":    {"empty": "Пока нет отзывов", "rating": "Рейтинг"},
+	"zh":    {"empty": "暂无评价", "rating": "评分"},
+	"hi":    {"empty": "अभी कोई समीक्षा नहीं", "rating": "रेटिंग"},
+	"ja":    {"empty": "レビューはまだありません", "rating": "評価"},
+	"ar":    {"empty": "لا توجد تقييمات بعد", "rating": "التقييم"},
+	"he":    {"empty": "אין ביקורות עדיין", "rating": "דירוג"},
+}
+
 func (s *Server) handlePublicReviewsPage(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	src, err := s.repo.GetOpsReviewSourceBySlug(r.Context(), slug)
@@ -549,6 +566,16 @@ func (s *Server) handlePublicReviewsPage(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusNotFound, "review source not found")
 		return
 	}
+	loc := resolveRoomLocale(r)
+	dir := "ltr"
+	if loc == "ar" || loc == "he" {
+		dir = "rtl"
+	}
+	dict := reviewsPublicI18n[loc]
+	if dict == nil {
+		dict = reviewsPublicI18n["en"]
+	}
+	i18nJSON, _ := json.Marshal(reviewsPublicI18n)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = io.WriteString(w, `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>`+html.EscapeString(src.Name)+`</title><style>body{margin:0;background:#0a0c10;color:#f8fafc;font-family:system-ui,sans-serif;padding:24px}.card{background:#131821;border:1px solid #222938;border-radius:14px;padding:18px;margin-bottom:12px}.stars{color:#fbbf24;font-weight:700}</style></head><body><h1>`+html.EscapeString(src.Name)+`</h1><div id="avg"></div><div id="list"></div><div id="qr"></div><script>var slug=`+strconv.Quote(src.Slug)+`;var key='ws_rev_'+slug;function draw(d){document.getElementById('avg').textContent='Rating: '+(d.average_rating||0).toFixed(1)+' ('+(d.total_count||0)+')';document.getElementById('list').innerHTML=(d.reviews||[]).map(function(x){return'<div class="card"><div class="stars">'+('★'.repeat(x.rating||5))+' · '+x.author_name+'</div><p>'+x.comment+'</p></div>';}).join('');if(d.qr_svg){document.getElementById('qr').innerHTML=d.qr_svg;}}fetch('/api/v1/public/ops/reviews/'+encodeURIComponent(slug)+'/data').then(function(r){return r.json()}).then(function(d){localStorage.setItem(key,JSON.stringify(d));draw(d);}).catch(function(){try{draw(JSON.parse(localStorage.getItem(key)||'{}'));}catch(e){}});</script></body></html>`)
+	_, _ = io.WriteString(w, `<!doctype html><html lang="`+html.EscapeString(loc)+`" dir="`+dir+`"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>`+html.EscapeString(src.Name)+`</title><style>*,*::before,*::after{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;background:#0a0c10;color:#f8fafc;font-family:'Hiragino Sans','Noto Sans JP',system-ui,sans-serif;padding:24px;box-sizing:border-box}.card{background:#131821;border:1px solid #222938;border-radius:14px;padding:18px;margin-bottom:12px}.stars{color:#fbbf24;font-weight:700}</style></head><body><h1>`+html.EscapeString(src.Name)+`</h1><div id="avg">`+html.EscapeString(dict["empty"])+`</div><div id="list"></div><div id="qr"></div><script>var I18N=`+string(i18nJSON)+`;var curLoc=`+strconv.Quote(loc)+`;var slug=`+strconv.Quote(src.Slug)+`;var key='ws_rev_'+slug;function T(k){var d=I18N[curLoc]||I18N.en;return (d&&d[k])||I18N.en[k]||k;}function esc(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}function draw(d){var cnt=(d&&Number(d.total_count))||0;if(cnt<=0){document.getElementById('avg').textContent=T('empty');document.getElementById('list').innerHTML='';if(d&&d.qr_svg){document.getElementById('qr').innerHTML=d.qr_svg;}return;}document.getElementById('avg').textContent=T('rating')+': '+Number(d.average_rating||0).toFixed(1)+' ('+cnt+')';document.getElementById('list').innerHTML=(d.reviews||[]).map(function(x){return'<div class="card"><div class="stars">'+('★'.repeat(x.rating||5))+' · '+esc(x.author_name)+'</div><p>'+esc(x.comment)+'</p></div>';}).join('');if(d.qr_svg){document.getElementById('qr').innerHTML=d.qr_svg;}}fetch('/api/v1/public/ops/reviews/'+encodeURIComponent(slug)+'/data').then(function(r){return r.json()}).then(function(d){localStorage.setItem(key,JSON.stringify(d));draw(d);}).catch(function(){try{draw(JSON.parse(localStorage.getItem(key)||'{}'));}catch(e){}});</script></body></html>`)
 }

@@ -1368,19 +1368,22 @@ func (r *Repository) ListAdvScanEvents(ctx context.Context, workspaceID, kioskID
 // =====================================================================
 
 type AdvDOOHCreativeSnapshot struct {
-	CreativeID    string   `json:"creative_id"`
-	AdTitle       string   `json:"ad_title"`
-	MediaURL      string   `json:"media_url"`
-	MimeType      string   `json:"mime_type"`
-	DurationSec   int      `json:"duration_sec"`
-	IABCategory   string   `json:"iab_category"`
-	ImpressionURL string   `json:"impression_url"`
-	CPM           float64  `json:"cpm"`
-	Blocked       bool     `json:"blocked"`
-	BlockReason   string   `json:"block_reason,omitempty"`
-	Warnings      []string `json:"warnings,omitempty"`
-	FetchedAt     string   `json:"fetched_at"`
-	PayloadSHA256 string   `json:"payload_sha256"`
+	CreativeID           string   `json:"creative_id"`
+	AdTitle              string   `json:"ad_title"`
+	MediaURL             string   `json:"media_url"`
+	CachedMediaURL       string   `json:"cached_media_url,omitempty"`
+	CachedMediaSHA256    string   `json:"cached_media_sha256,omitempty"`
+	CachedMediaSizeBytes int64    `json:"cached_media_size_bytes,omitempty"`
+	MimeType             string   `json:"mime_type"`
+	DurationSec          int      `json:"duration_sec"`
+	IABCategory          string   `json:"iab_category"`
+	ImpressionURL        string   `json:"impression_url"`
+	CPM                  float64  `json:"cpm"`
+	Blocked              bool     `json:"blocked"`
+	BlockReason          string   `json:"block_reason,omitempty"`
+	Warnings             []string `json:"warnings,omitempty"`
+	FetchedAt            string   `json:"fetched_at"`
+	PayloadSHA256        string   `json:"payload_sha256"`
 }
 
 type AdvDOOHVastConfig struct {

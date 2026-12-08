@@ -384,9 +384,9 @@ func OfficialCatalog() []CatalogEntry {
 		},
 		{
 			ID:               "com.whysignage.ai-audience-counter",
-			Name:             "AI Edge Anonymous Audience & Dwell Counter",
+			Name:             "AI Edge Anonymous Audience & Dwell Estimator",
 			Version:          "1.0.0",
-			Description:      "Conteggio anonimo presenze e dwell-time GDPR-safe tramite ONNX Runtime / OpenCV locale senza salvataggio biometrico.",
+			Description:      "Stima anonima dell'affluenza e dwell-time GDPR-safe sul dispositivo o da sensore edge locale, senza salvataggio di immagini o dati biometrici.",
 			Author:           "WhySignage Team",
 			License:          "MIT",
 			Categories:       []string{"ai-edge"},
@@ -394,14 +394,14 @@ func OfficialCatalog() []CatalogEntry {
 			Changelog:        "Rilascio Fase 4 con privacy-by-design GDPR.",
 			Manifest: plugin.Manifest{
 				ID:             "com.whysignage.ai-audience-counter",
-				Name:           "AI Edge Anonymous Audience & Dwell Counter",
+				Name:           "AI Edge Anonymous Audience & Dwell Estimator",
 				Version:        "1.0.0",
-				Description:    "Conteggio anonimo presenze e dwell-time GDPR-safe.",
+				Description:    "Stima anonima dell'affluenza e dwell-time GDPR-safe.",
 				Author:         "WhySignage Team",
 				License:        "MIT",
 				MinCoreVersion: "0.4.0",
 				Categories:     []string{"ai-edge"},
-				Permissions:    []string{"ai.vision.anonymous", "events.emit", "storage.kv"},
+				Permissions:    []string{"ai.vision.anonymous", "events.emit", "storage.kv", "locale.set"},
 				Layers: plugin.Layers{
 					DashboardUI: &plugin.DashboardUILayer{Entrypoint: "dashboard/index.html", HeightPX: 480},
 					ClientWidget: &plugin.ClientWidgetLayer{

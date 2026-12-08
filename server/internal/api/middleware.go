@@ -100,32 +100,119 @@ func (l *ipRateLimiter) Allow(ip string) bool {
 	return true
 }
 
+func parseWebPlayerOrigins() []string {
+	raw := strings.TrimSpace(os.Getenv("WEB_PLAYER_ORIGINS"))
+	if raw == "" {
+		return nil
+	}
+	fields := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == ' ' || r == '\t' || r == '\r' || r == '\n'
+	})
+	var out []string
+	seen := make(map[string]struct{}, len(fields))
+	for _, f := range fields {
+		clean := strings.TrimRight(strings.TrimSpace(f), "/")
+		if clean == "" || strings.ContainsAny(clean, " \t\r\n;'\"") {
+			continue
+		}
+		if clean == "*" ||
+			strings.HasPrefix(clean, "http://") ||
+			strings.HasPrefix(clean, "https://") ||
+			strings.HasPrefix(clean, "file://") ||
+			strings.HasPrefix(clean, "app://") ||
+			strings.HasPrefix(clean, "capacitor://") {
+			if _, ok := seen[clean]; !ok {
+				seen[clean] = struct{}{}
+				out = append(out, clean)
+			}
+		}
+	}
+	return out
+}
+
+func webPlayerFrameAncestorsDirective() string {
+	origins := parseWebPlayerOrigins()
+	if len(origins) == 0 {
+		return "frame-ancestors *"
+	}
+	for _, o := range origins {
+		if o == "*" {
+			return "frame-ancestors *"
+		}
+	}
+	return "frame-ancestors 'self' " + strings.Join(origins, " ")
+}
+
+func webPlayerMediaPermissionsPolicy() string {
+	origins := parseWebPlayerOrigins()
+	if len(origins) == 0 {
+		return "camera=*, microphone=*, geolocation=()"
+	}
+	var quoted []string
+	for _, o := range origins {
+		if o == "*" {
+			return "camera=*, microphone=*, geolocation=()"
+		}
+		quoted = append(quoted, `"`+o+`"`)
+	}
+	allowList := "self " + strings.Join(quoted, " ")
+	return "camera=(" + allowList + "), microphone=(" + allowList + "), geolocation=()"
+}
+
+func isDeviceEmbeddableWidgetPath(p string) bool {
+	return (strings.HasPrefix(p, "/api/v1/device/plugins/") && strings.Contains(p, "/assets/")) ||
+		strings.HasPrefix(p, "/api/v1/device/html5/")
+}
+
+func isDOOHPublicMediaPath(p string) bool {
+	return strings.HasPrefix(p, "/api/v1/public/adv/dooh/") && strings.HasSuffix(p, "/media")
+}
+
+func isSignageBoardPath(p string) bool {
+	return strings.HasPrefix(p, "/wayfinder/pwa/") ||
+		strings.HasPrefix(p, "/queue/board/") ||
+		strings.HasPrefix(p, "/menu/board/") ||
+		strings.HasPrefix(p, "/weather/board/") ||
+		strings.HasPrefix(p, "/airport/board/") ||
+		strings.HasPrefix(p, "/train/board/") ||
+		strings.HasPrefix(p, "/ops/room/") ||
+		strings.HasPrefix(p, "/ops/reviews/") ||
+		strings.HasPrefix(p, "/q/") ||
+		strings.HasPrefix(p, "/qr/")
+}
+
 func (s *Server) withSecurityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-		if strings.HasPrefix(r.URL.Path, "/menu/") && r.URL.Query().Get("embed") == "1" {
+		switch {
+		case isDeviceEmbeddableWidgetPath(p):
+			w.Header().Set("Permissions-Policy", webPlayerMediaPermissionsPolicy())
+			w.Header().Set("Content-Security-Policy", webPlayerFrameAncestorsDirective())
+		case isDOOHPublicMediaPath(p):
+			// handlePublicAdvDOOHMedia sets strict sandbox CSP with webPlayerFrameAncestorsDirective and omits X-Frame-Options.
+		case strings.HasPrefix(p, "/menu/") && r.URL.Query().Get("embed") == "1":
 			w.Header().Set("Content-Security-Policy", "frame-ancestors *")
-		} else if strings.HasPrefix(r.URL.Path, "/queue/book/") {
+		case strings.HasPrefix(p, "/queue/book/"):
 			// Dynamic strict Content-Security-Policy frame-ancestors is applied per location inside handleQueueBookingPage.
-		} else if strings.HasPrefix(r.URL.Path, "/api/v1/public/ops/proxy/") {
+		case strings.HasPrefix(p, "/api/v1/public/ops/proxy/"):
 			// Authenticated dashboard proxy handles upstream frame-ancestors/X-Frame-Options stripping explicitly.
-		} else if strings.HasPrefix(r.URL.Path, "/wayfinder/pwa/") ||
-			strings.HasPrefix(r.URL.Path, "/queue/") ||
-			strings.HasPrefix(r.URL.Path, "/menu/") ||
-			strings.HasPrefix(r.URL.Path, "/q/") ||
-			strings.HasPrefix(r.URL.Path, "/qr/") ||
-			strings.HasPrefix(r.URL.Path, "/weather/") ||
-			strings.HasPrefix(r.URL.Path, "/airport/") ||
-			strings.HasPrefix(r.URL.Path, "/train/") ||
-			strings.HasPrefix(r.URL.Path, "/ops/") ||
-			strings.HasPrefix(r.URL.Path, "/sponsor/report/") ||
-			strings.HasPrefix(r.URL.Path, "/r/") ||
-			(strings.HasPrefix(r.URL.Path, "/api/v1/plugins/") && strings.Contains(r.URL.Path, "/assets/")) ||
-			strings.HasPrefix(r.URL.Path, "/api/v1/media/html5/") {
+		case isSignageBoardPath(p):
+			w.Header().Set("Content-Security-Policy", webPlayerFrameAncestorsDirective())
+		case (strings.HasPrefix(p, "/api/v1/plugins/") && strings.Contains(p, "/assets/")) ||
+			strings.HasPrefix(p, "/api/v1/media/html5/") ||
+			strings.HasPrefix(p, "/queue/") ||
+			strings.HasPrefix(p, "/menu/") ||
+			strings.HasPrefix(p, "/weather/") ||
+			strings.HasPrefix(p, "/airport/") ||
+			strings.HasPrefix(p, "/train/") ||
+			strings.HasPrefix(p, "/ops/") ||
+			strings.HasPrefix(p, "/sponsor/report/") ||
+			strings.HasPrefix(p, "/r/"):
 			w.Header().Set("X-Frame-Options", "SAMEORIGIN")
-		} else {
+		default:
 			w.Header().Set("X-Frame-Options", "DENY")
 		}
 		next.ServeHTTP(w, r)
@@ -291,12 +378,18 @@ func (s *Server) authenticateUserSubresource(w http.ResponseWriter, r *http.Requ
 
 func (s *Server) authenticateDeviceSubresource(w http.ResponseWriter, r *http.Request, scope, targetID, cookiePath string) (string, bool) {
 	if dev, _, _, _ := s.authenticateDevice(r, false); dev != nil {
+		isHTTPS := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+		sameSite := http.SameSiteLaxMode
+		if isHTTPS {
+			sameSite = http.SameSiteNoneMode
+		}
 		http.SetCookie(w, &http.Cookie{
 			Name:     "ws_subres_d_" + targetID,
 			Value:    s.signScopedCookieToken(scope+":"+targetID, dev.WorkspaceID, 15*time.Minute),
 			Path:     cookiePath,
 			HttpOnly: true,
-			SameSite: http.SameSiteLaxMode,
+			Secure:   isHTTPS,
+			SameSite: sameSite,
 			MaxAge:   900,
 		})
 		return dev.WorkspaceID, true
