@@ -58,7 +58,7 @@ vi.mock('../api', async () => {
             default_mode: 'icy_live',
             stream_url: 'https://stream.radiogranellik.it/live',
             disclaimer:
-              'WhySignage è esclusivamente il software di riproduzione. I contenuti audio e le eventuali licenze/certificazioni sui diritti d’autore sono forniti direttamente dal provider.',
+              "WhySignage è esclusivamente il software di riproduzione. Radio Granellìk rilascia una licenza che certifica che tutti i brani trasmessi sono royalty free (privi di diritti d'autore) e non si occupa di enti nazionali di gestione collettiva: ogni esercente deve verificare nella propria nazione se sia comunque dovuto qualcosa all'ente nazionale per poter trasmettere musica nel proprio negozio, anche se libera da royalties.",
           },
         ],
       }),
@@ -189,6 +189,9 @@ describe('v2.29 In-Store Radio & AudioRadioView', () => {
     expect(screen.getByText('jingle_promo_1')).toBeInTheDocument();
     expect(screen.getByText('icy_boundary_timeshift')).toBeInTheDocument();
     expect(screen.getByText(/WhySignage è esclusivamente il software di riproduzione/i)).toBeInTheDocument();
+    expect(screen.getByText(/royalty free/i)).toBeInTheDocument();
+    expect(screen.getByText(/verificare nella propria nazione/i)).toBeInTheDocument();
+    expect(screen.queryByText(/\b(SIAE|SCF|SGAE)\b/i)).not.toBeInTheDocument();
 
     // 1-click Radio Granellìk preset
     fireEvent.click(screen.getByRole('button', { name: /Radio Granellìk \(1-Click\)/i }));
@@ -197,5 +200,30 @@ describe('v2.29 In-Store Radio & AudioRadioView', () => {
         plugin_id: 'com.whysignage.radio-granellik',
       });
     });
+  });
+
+  it('keeps radio.legalDisclaimer accurate and free of SIAE/SCF/SGAE claims across all 14 locales', async () => {
+    const localeNames = [
+      'it',
+      'en',
+      'es',
+      'fr',
+      'de',
+      'pt-PT',
+      'pt-BR',
+      'pl',
+      'ru',
+      'zh',
+      'hi',
+      'ja',
+      'ar',
+      'he',
+    ] as const;
+    for (const loc of localeNames) {
+      const mod = (await import(`../i18n/${loc}.json`)) as { default: Record<string, string> };
+      const txt = mod.default['radio.legalDisclaimer'] || '';
+      expect(txt, `${loc} radio.legalDisclaimer must reference Radio Granellìk`).toContain('Radio Granellìk');
+      expect(txt, `${loc} radio.legalDisclaimer must not claim SIAE/SCF/SGAE`).not.toMatch(/\b(SIAE|SCF|SGAE)\b/i);
+    }
   });
 });

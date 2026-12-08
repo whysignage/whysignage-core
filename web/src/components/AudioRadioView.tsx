@@ -340,8 +340,10 @@ export const AudioRadioView: React.FC<AudioRadioViewProps> = ({
     }
   };
 
-  const disclaimerText =
-    sources.find((s) => s.disclaimer)?.disclaimer || t('radio.legalDisclaimer');
+  const customProviderDisclaimer = sources.find(
+    (s) => s.disclaimer && s.plugin_id !== 'com.whysignage.radio-granellik'
+  )?.disclaimer;
+  const disclaimerText = customProviderDisclaimer || t('radio.legalDisclaimer');
 
   return (
     <div className="space-y-6">

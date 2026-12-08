@@ -194,7 +194,7 @@
   "radio.offlineFallbackTitle": "オフライン監視＆フォールバック",
   "radio.popTitle": "オーディオ再生証明 (Proof-of-Play)",
   "radio.noPopRecords": "オーディオジングルの再生履歴はまだありません。",
-  "radio.legalDisclaimer": "WhySignage は再生ソフトウェアのみを提供します。音声コンテンツおよび必要な著作権・ライセンス処理（SIAE/SCF/SGAE 等）は、選択したオーディオプロバイダーが直接提供・保証します。",
+  "radio.legalDisclaimer": "WhySignage は再生ソフトウェアのみを提供します。Radio Granellìk は配信される全楽曲がロイヤリティフリー（著作権使用料の対象外）であることを証明するライセンスを提供しますが、各国の著作権管理団体への手続きを代行するものではありません。ロイヤリティフリー楽曲であっても、店舗で音楽を流す際に国の機関への支払い・届出が必要かどうかは、各事業者が自国の規定をご確認ください。",
   "gov.pqcTitle": "ハイブリッド耐量子暗号 (Ed25519 + ML-DSA-65)",
   "gov.pqcRotateBtn": "サーバー鍵をローテーション",
   "gov.pqcRotated": "ハイブリッド鍵を更新しました",
