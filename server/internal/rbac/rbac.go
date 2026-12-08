@@ -31,6 +31,23 @@ const (
 	PermQueueRead       = "queue.read"
 	PermQueueOperate    = "queue.operate"
 	PermQueueManage     = "queue.manage"
+	PermMenuRead        = "menu.read"
+	PermMenuOperate     = "menu.operate"
+	PermMenuManage      = "menu.manage"
+	PermQRRead          = "qr.read"
+	PermQROperate       = "qr.operate"
+	PermQRManage        = "qr.manage"
+	PermWeatherRead     = "weather.read"
+	PermWeatherManage   = "weather.manage"
+	PermAirportRead      = "airport.read"
+	PermAirportManage    = "airport.manage"
+	PermTrainRead        = "train.read"
+	PermTrainManage      = "train.manage"
+	PermAIUse            = "ai.use"
+	PermAIManage         = "ai.manage"
+	PermOpsRead          = "ops.read"
+	PermOpsManage        = "ops.manage"
+	PermEmergencyTrigger = "emergency.trigger"
 )
 
 // AllPermissions returns all assignable granular permissions in stable order.
@@ -58,6 +75,23 @@ func AllPermissions() []string {
 		PermQueueRead,
 		PermQueueOperate,
 		PermQueueManage,
+		PermMenuRead,
+		PermMenuOperate,
+		PermMenuManage,
+		PermQRRead,
+		PermQROperate,
+		PermQRManage,
+		PermWeatherRead,
+		PermWeatherManage,
+		PermAirportRead,
+		PermAirportManage,
+		PermTrainRead,
+		PermTrainManage,
+		PermAIUse,
+		PermAIManage,
+		PermOpsRead,
+		PermOpsManage,
+		PermEmergencyTrigger,
 	}
 }
 
@@ -91,6 +125,13 @@ func DefaultRoles() []RoleSeed {
 				PermApprovalsReview, PermPluginsManage, PermOTAManage,
 				PermAnalyticsRead, PermUsersManage, PermWorkspaceManage, PermAgentsManage,
 				PermQueueRead, PermQueueOperate, PermQueueManage,
+				PermMenuRead, PermMenuOperate, PermMenuManage,
+				PermQRRead, PermQROperate, PermQRManage,
+				PermWeatherRead, PermWeatherManage,
+				PermAirportRead, PermAirportManage,
+				PermTrainRead, PermTrainManage,
+				PermAIUse, PermAIManage,
+				PermOpsRead, PermOpsManage, PermEmergencyTrigger,
 			},
 		},
 		{
@@ -102,6 +143,13 @@ func DefaultRoles() []RoleSeed {
 				PermTemplatesRead, PermTemplatesWrite,
 				PermPlaylistsRead, PermPlaylistsWrite,
 				PermAnalyticsRead, PermQueueRead, PermQueueOperate,
+				PermMenuRead, PermMenuOperate, PermMenuManage,
+				PermQRRead, PermQROperate, PermQRManage,
+				PermWeatherRead, PermWeatherManage,
+				PermAirportRead, PermAirportManage,
+				PermTrainRead, PermTrainManage,
+				PermAIUse,
+				PermOpsRead, PermOpsManage,
 			},
 		},
 		{
@@ -111,6 +159,8 @@ func DefaultRoles() []RoleSeed {
 			Permissions: []string{
 				PermDevicesRead, PermDevicesPreview, PermMediaRead, PermTemplatesRead,
 				PermPlaylistsRead, PermApprovalsReview, PermAnalyticsRead, PermQueueRead,
+				PermMenuRead,
+				PermQRRead, PermWeatherRead, PermAirportRead, PermTrainRead, PermOpsRead,
 			},
 		},
 		{
@@ -121,6 +171,9 @@ func DefaultRoles() []RoleSeed {
 				PermDevicesRead, PermDevicesWrite, PermDevicesApprove,
 				PermDevicesPreview, PermDevicesStream, PermDevicesShell,
 				PermOTAManage, PermAnalyticsRead, PermQueueRead, PermQueueOperate,
+				PermMenuRead, PermMenuOperate,
+				PermQRRead, PermQROperate, PermWeatherRead, PermAirportRead, PermTrainRead,
+				PermOpsRead, PermOpsManage, PermEmergencyTrigger,
 			},
 		},
 		{
@@ -130,6 +183,8 @@ func DefaultRoles() []RoleSeed {
 			Permissions: []string{
 				PermDevicesRead, PermMediaRead, PermTemplatesRead,
 				PermPlaylistsRead, PermAnalyticsRead, PermQueueRead,
+				PermMenuRead,
+				PermQRRead, PermWeatherRead, PermAirportRead, PermTrainRead, PermOpsRead,
 			},
 		},
 	}
