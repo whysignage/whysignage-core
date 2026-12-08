@@ -16,6 +16,7 @@ import (
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
 	"github.com/whysignage/whysignage-core/server/internal/db"
+	"github.com/whysignage/whysignage-core/server/internal/pluginstore"
 )
 
 func makeTinyWAV(durationSamples int) []byte {
@@ -127,8 +128,40 @@ func TestV229InStoreRadioBackendLifecycle(t *testing.T) {
 	if srcRec.Code != http.StatusOK {
 		t.Fatalf("GET /api/v1/audio-sources failed: %d %s", srcRec.Code, srcRec.Body.String())
 	}
-	if !strings.Contains(srcRec.Body.String(), "com.whysignage.radio-granellik") || !strings.Contains(srcRec.Body.String(), "stream.radiogranellik.it/live") {
-		t.Fatalf("expected radio-granellik stream source in discovery response: %s", srcRec.Body.String())
+	srcBody := srcRec.Body.String()
+	if !strings.Contains(srcBody, "com.whysignage.radio-granellik") || !strings.Contains(srcBody, "stream.radiogranellik.it/live") {
+		t.Fatalf("expected radio-granellik stream source in discovery response: %s", srcBody)
+	}
+	if !strings.Contains(strings.ToLower(srcBody), "royalty free") || !strings.Contains(srcBody, "verificare nella propria nazione") {
+		t.Fatalf("expected royalty-free certification and national verification notice in audio-sources response: %s", srcBody)
+	}
+	for _, forbidden := range []string{"SIAE", "SCF", "SGAE"} {
+		if strings.Contains(srcBody, forbidden) {
+			t.Fatalf("audio-sources disclaimer must not claim %s handling: %s", forbidden, srcBody)
+		}
+	}
+	foundDash := false
+	for _, entry := range pluginstore.OfficialCatalog() {
+		if entry.ID != "com.whysignage.radio-granellik" {
+			continue
+		}
+		for _, asset := range pluginstore.CatalogPluginAssets(entry) {
+			if asset.Path == "dashboard/index.html" {
+				foundDash = true
+				dashHTML := string(asset.Content)
+				if !strings.Contains(strings.ToLower(dashHTML), "royalty free") || !strings.Contains(dashHTML, "verificare nella propria nazione") {
+					t.Fatalf("expected royalty-free + national verification disclaimer in radio-granellik dashboard HTML: %s", dashHTML)
+				}
+				for _, forbidden := range []string{"SIAE", "SCF", "SGAE"} {
+					if strings.Contains(dashHTML, forbidden) {
+						t.Fatalf("radio-granellik dashboard HTML must not claim %s handling: %s", forbidden, dashHTML)
+					}
+				}
+			}
+		}
+	}
+	if !foundDash {
+		t.Fatalf("expected built-in dashboard/index.html asset for com.whysignage.radio-granellik")
 	}
 
 	// 3. Upload local WAV jingle + fallback track and verify duration parsing & sha256

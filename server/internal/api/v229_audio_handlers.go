@@ -431,7 +431,7 @@ func (s *Server) handleListAudioSources(w http.ResponseWriter, r *http.Request) 
 			Channels:    channels,
 		}
 		if p.ID == defaultRadioGranellikPluginID {
-			src.Disclaimer = "WhySignage è esclusivamente il software di riproduzione. I contenuti audio e le eventuali licenze/certificazioni sui diritti d'autore (es. SIAE/SCF/SGAE) sono forniti e garantiti direttamente dal provider audio scelto."
+			src.Disclaimer = "WhySignage è esclusivamente il software di riproduzione. Radio Granellìk rilascia una licenza che certifica che tutti i brani trasmessi sono royalty free (privi di diritti d'autore) e non si occupa di enti nazionali di gestione collettiva: ogni esercente deve verificare nella propria nazione se sia comunque dovuto qualcosa all'ente nazionale per poter trasmettere musica nel proprio negozio, anche se libera da royalties."
 		}
 		sources = append(sources, src)
 	}

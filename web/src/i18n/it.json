@@ -194,7 +194,7 @@
   "radio.offlineFallbackTitle": "Watchdog Offline & Playlist Fallback",
   "radio.popTitle": "Proof-of-Play Audio",
   "radio.noPopRecords": "Nessun evento Proof-of-Play audio registrato.",
-  "radio.legalDisclaimer": "WhySignage è esclusivamente il software di riproduzione. I contenuti audio e le eventuali certificazioni sui diritti d'autore (es. SIAE/SCF/SGAE) sono forniti direttamente dal provider audio scelto.",
+  "radio.legalDisclaimer": "WhySignage è esclusivamente il software di riproduzione. Radio Granellìk rilascia una licenza che certifica che tutti i brani trasmessi sono royalty free (privi di diritti d'autore) e non si occupa di enti nazionali: ogni esercente deve verificare nella propria nazione se sia comunque dovuto qualcosa all'ente nazionale per poter trasmettere musica nel proprio negozio, anche se libera da royalties.",
   "gov.pqcTitle": "Crittografia Post-Quantum Ibrida (Ed25519 + ML-DSA-65 / X25519MLKEM768)",
   "gov.pqcRotateBtn": "Ruota Chiavi Server (Zero-Downtime)",
   "gov.pqcRotated": "Chiavi ibride workspace ruotate",
