@@ -292,15 +292,22 @@ func TestV238OperationalSuiteEndToEnd(t *testing.T) {
 	if room2Rec.Code != http.StatusCreated {
 		t.Fatalf("create room 2 failed: %d", room2Rec.Code)
 	}
+	roomQR1 := doJSON(t, h, http.MethodGet, "/api/v1/public/ops/rooms/focus-pod-b/qr.svg?screen_id=scr-1", "", nil)
+	if roomQR1.Code != http.StatusOK || roomQR1.Header().Get("X-WhySignage-QR-Token") == "" {
+		t.Fatalf("expected room QR token header, got %d", roomQR1.Code)
+	}
 	book1 := doJSON(t, h, http.MethodPost, "/api/v1/public/ops/rooms/focus-pod-b/book", "", map[string]any{
 		"duration_min": 15,
 		"title":        "Ad-hoc Call",
+		"qr_token":     roomQR1.Header().Get("X-WhySignage-QR-Token"),
 	})
 	if book1.Code != http.StatusCreated {
 		t.Fatalf("instant QR booking failed: %d %s", book1.Code, book1.Body.String())
 	}
+	roomQR2 := doJSON(t, h, http.MethodGet, "/api/v1/public/ops/rooms/focus-pod-b/qr.svg?screen_id=scr-1&refresh=1", "", nil)
 	bookOverlap := doJSON(t, h, http.MethodPost, "/api/v1/public/ops/rooms/focus-pod-b/book", "", map[string]any{
 		"duration_min": 30,
+		"qr_token":     roomQR2.Header().Get("X-WhySignage-QR-Token"),
 	})
 	if bookOverlap.Code != http.StatusConflict {
 		t.Fatalf("expected 409 Conflict on double booking, got %d", bookOverlap.Code)

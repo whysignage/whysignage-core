@@ -72,6 +72,9 @@ type QRCampaign struct {
 	PublicBaseURL   string       `json:"public_base_url"`
 	TotalScans      int          `json:"total_scans"`
 	LastScannedAt   string       `json:"last_scanned_at"`
+	QRMode          string       `json:"qr_mode"`
+	OneTimeTTLSec   int          `json:"one_time_ttl_sec"`
+	RevokedVersion  int          `json:"revoked_version"`
 	CreatedAt       string       `json:"created_at"`
 	UpdatedAt       string       `json:"updated_at"`
 }
@@ -175,18 +178,26 @@ func scanQRCampaign(sc interface{ Scan(...any) error }) (*QRCampaign, error) {
 		&c.WifiEncryption, &wifiHidden, &vcRaw, &fsRaw, &c.UTMSource, &c.UTMMedium,
 		&c.UTMCampaign, &active, &c.ExpiresAt, &c.ForegroundColor, &c.BackgroundColor,
 		&c.DisplayTitle, &c.DisplaySubtitle, &c.DefaultLocale, &c.PublicBaseURL,
-		&c.TotalScans, &c.LastScannedAt, &c.CreatedAt, &c.UpdatedAt,
+		&c.TotalScans, &c.LastScannedAt, &c.QRMode, &c.OneTimeTTLSec, &c.RevokedVersion,
+		&c.CreatedAt, &c.UpdatedAt,
 	); err != nil {
 		return nil, menuMapErr(err)
 	}
 	c.WifiHidden = wifiHidden.val
 	c.Active = active.val
+	c.QRMode = NormalizeQRSecurityMode(c.QRMode, QRModeStaticRevocable)
+	if c.OneTimeTTLSec <= 0 {
+		c.OneTimeTTLSec = 180
+	}
+	if c.RevokedVersion <= 0 {
+		c.RevokedVersion = 1
+	}
 	_ = json.Unmarshal([]byte(vcRaw), &c.VCard)
 	_ = json.Unmarshal([]byte(fsRaw), &c.FormSchema)
 	return &c, nil
 }
 
-const qrCampaignCols = `id, workspace_id, short_code, name, description, target_type, target_url, content_kind, content_ref, wifi_ssid, wifi_password, wifi_encryption, wifi_hidden, vcard_json, form_schema_json, utm_source, utm_medium, utm_campaign, active, expires_at, foreground_color, background_color, display_title, display_subtitle, default_locale, public_base_url, total_scans, last_scanned_at, created_at, updated_at`
+const qrCampaignCols = `id, workspace_id, short_code, name, description, target_type, target_url, content_kind, content_ref, wifi_ssid, wifi_password, wifi_encryption, wifi_hidden, vcard_json, form_schema_json, utm_source, utm_medium, utm_campaign, active, expires_at, foreground_color, background_color, display_title, display_subtitle, default_locale, public_base_url, total_scans, last_scanned_at, qr_mode, one_time_ttl_sec, revoked_version, created_at, updated_at`
 
 func (r *Repository) ensureUniqueQRCode(ctx context.Context, requested, excludeID string) (string, error) {
 	base := NormalizeQRShortCode(requested)
@@ -235,6 +246,13 @@ func (r *Repository) CreateQRCampaign(ctx context.Context, c *QRCampaign) error 
 		c.DefaultLocale = "it"
 	}
 	c.PublicBaseURL = strings.TrimRight(strings.TrimSpace(c.PublicBaseURL), "/")
+	c.QRMode = NormalizeQRSecurityMode(c.QRMode, QRModeStaticRevocable)
+	if c.OneTimeTTLSec <= 0 {
+		c.OneTimeTTLSec = 180
+	}
+	if c.RevokedVersion <= 0 {
+		c.RevokedVersion = 1
+	}
 	c.CreatedAt = now
 	c.UpdatedAt = now
 	vcRaw, _ := json.Marshal(c.VCard)
@@ -247,14 +265,15 @@ func (r *Repository) CreateQRCampaign(ctx context.Context, c *QRCampaign) error 
 			wifi_hidden, vcard_json, form_schema_json, utm_source, utm_medium,
 			utm_campaign, active, expires_at, foreground_color, background_color,
 			display_title, display_subtitle, default_locale, public_base_url,
-			total_scans, last_scanned_at, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '', ?, ?)`,
+			total_scans, last_scanned_at, qr_mode, one_time_ttl_sec, revoked_version,
+			created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '', ?, ?, ?, ?, ?)`,
 		c.ID, c.WorkspaceID, c.ShortCode, c.Name, c.Description, c.TargetType, c.TargetURL,
 		c.ContentKind, c.ContentRef, c.WifiSSID, c.WifiPassword, c.WifiEncryption,
 		boolToInt(c.WifiHidden), string(vcRaw), string(fsRaw), c.UTMSource, c.UTMMedium,
 		c.UTMCampaign, boolToInt(c.Active), c.ExpiresAt, c.ForegroundColor, c.BackgroundColor,
 		c.DisplayTitle, c.DisplaySubtitle, c.DefaultLocale, c.PublicBaseURL,
-		c.CreatedAt, c.UpdatedAt,
+		c.QRMode, c.OneTimeTTLSec, c.RevokedVersion, c.CreatedAt, c.UpdatedAt,
 	)
 	return menuMapErr(err)
 }
@@ -295,6 +314,10 @@ func (r *Repository) UpdateQRCampaign(ctx context.Context, c *QRCampaign) error 
 	c.WifiEncryption = normalizeQRWifiEncryption(c.WifiEncryption)
 	c.FormSchema = defaultQRFormSchema(c.FormSchema)
 	c.PublicBaseURL = strings.TrimRight(strings.TrimSpace(c.PublicBaseURL), "/")
+	c.QRMode = NormalizeQRSecurityMode(c.QRMode, QRModeStaticRevocable)
+	if c.OneTimeTTLSec <= 0 {
+		c.OneTimeTTLSec = 180
+	}
 	c.UpdatedAt = nowRFC3339()
 	vcRaw, _ := json.Marshal(c.VCard)
 	fsRaw, _ := json.Marshal(c.FormSchema)
@@ -305,13 +328,15 @@ func (r *Repository) UpdateQRCampaign(ctx context.Context, c *QRCampaign) error 
 			wifi_ssid=?, wifi_password=?, wifi_encryption=?, wifi_hidden=?,
 			vcard_json=?, form_schema_json=?, utm_source=?, utm_medium=?, utm_campaign=?,
 			active=?, expires_at=?, foreground_color=?, background_color=?,
-			display_title=?, display_subtitle=?, default_locale=?, public_base_url=?, updated_at=?
+			display_title=?, display_subtitle=?, default_locale=?, public_base_url=?,
+			qr_mode=?, one_time_ttl_sec=?, updated_at=?
 		WHERE id=? AND workspace_id=?`,
 		c.Name, c.Description, c.TargetType, c.TargetURL, c.ContentKind, c.ContentRef,
 		c.WifiSSID, c.WifiPassword, c.WifiEncryption, boolToInt(c.WifiHidden),
 		string(vcRaw), string(fsRaw), c.UTMSource, c.UTMMedium, c.UTMCampaign,
 		boolToInt(c.Active), c.ExpiresAt, c.ForegroundColor, c.BackgroundColor,
-		c.DisplayTitle, c.DisplaySubtitle, c.DefaultLocale, c.PublicBaseURL, c.UpdatedAt,
+		c.DisplayTitle, c.DisplaySubtitle, c.DefaultLocale, c.PublicBaseURL,
+		c.QRMode, c.OneTimeTTLSec, c.UpdatedAt,
 		c.ID, c.WorkspaceID,
 	)
 	if err != nil {

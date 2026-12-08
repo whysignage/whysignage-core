@@ -119,11 +119,16 @@ func TestV233DigitalMenuEndToEnd(t *testing.T) {
 		t.Fatalf("create promotion failed: %d %s", promoRec.Code, promoRec.Body.String())
 	}
 
+	ordQRRec := doJSON(t, h, http.MethodGet, "/api/v1/public/menu/osteria-moderno/qr.svg?table=T01&screen_id=scr-t1", "", nil)
+	if ordQRRec.Code != http.StatusOK || ordQRRec.Header().Get("X-WhySignage-QR-Token") == "" {
+		t.Fatalf("expected one-time menu QR token header, got %d hdr=%q", ordQRRec.Code, ordQRRec.Header().Get("X-WhySignage-QR-Token"))
+	}
 	ordRec := doJSON(t, h, http.MethodPost, "/api/v1/public/menu/osteria-moderno/orders", "", map[string]any{
 		"table_code":    "T01",
 		"customer_name": "Luca",
 		"promo_code":    "vip10",
 		"locale":        "it",
+		"qr_token":      ordQRRec.Header().Get("X-WhySignage-QR-Token"),
 		"items": []map[string]any{
 			{"item_id": firstItem.ID, "quantity": 2, "notes": "senza pepe"},
 		},

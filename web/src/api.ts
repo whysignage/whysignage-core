@@ -1094,6 +1094,10 @@ export const api = {
     }),
   deleteQueueLocation: (id: string) =>
     request<{ status: string }>(`/api/v1/queue/locations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  rotateQueueStaticToken: (id: string) =>
+    request<import('./types').QueueLocation>(`/api/v1/queue/locations/${encodeURIComponent(id)}/rotate-static-token`, {
+      method: 'POST',
+    }),
   createQueueService: (locationId: string, payload: Partial<import('./types').QueueService>) =>
     request<import('./types').QueueService>(`/api/v1/queue/locations/${encodeURIComponent(locationId)}/services`, {
       method: 'POST',
@@ -1216,6 +1220,10 @@ export const api = {
   deleteMenuVenue: (id: string) =>
     request<{ deleted: string }>(`/api/v1/menu/venues/${encodeURIComponent(id)}`, {
       method: 'DELETE',
+    }),
+  rotateMenuStaticToken: (id: string) =>
+    request<import('./types').MenuVenue>(`/api/v1/menu/venues/${encodeURIComponent(id)}/rotate-static-token`, {
+      method: 'POST',
     }),
   createMenuCategory: (venueId: string, payload: Partial<import('./types').MenuCategory> & { name: string }) =>
     request<import('./types').MenuCategory>(`/api/v1/menu/venues/${encodeURIComponent(venueId)}/categories`, {
@@ -1364,6 +1372,10 @@ export const api = {
   deleteQRCampaign: (id: string) =>
     request<{ deleted: boolean }>(`/api/v1/qr/campaigns/${encodeURIComponent(id)}`, {
       method: 'DELETE',
+    }),
+  rotateQRCampaignCode: (id: string) =>
+    request<import('./types').QRCampaign>(`/api/v1/qr/campaigns/${encodeURIComponent(id)}/rotate-code`, {
+      method: 'POST',
     }),
   getQRAnalytics: (id: string, opts?: { date_from?: string; date_to?: string }) => {
     const params = new URLSearchParams();

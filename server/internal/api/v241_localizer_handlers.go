@@ -159,6 +159,9 @@ func (s *Server) handleUpdateAdvLocalizer(w http.ResponseWriter, r *http.Request
 	if req.QROverrideSec > 0 {
 		cur.QROverrideSec = req.QROverrideSec
 	}
+	if req.QRMode != "" {
+		cur.QRMode = db.NormalizeQRSecurityMode(req.QRMode, cur.QRMode)
+	}
 	if req.APIKey != "" && req.APIKey != "••••••••" {
 		if enc, err := s.encryptAdvSecret(claims.WorkspaceID, "loc:api", req.APIKey); err == nil {
 			cur.APIKeyEnc = enc
@@ -273,7 +276,16 @@ func (s *Server) handlePublicAdvLocalizerData(w http.ResponseWriter, r *http.Req
 			activeOverride = slide.ActiveOverrideLocale
 		}
 	}
-	qrSVG, _ := qrcode.RenderSVG("/adv/lang/"+url.PathEscape(slide.Slug), 3)
+	screenID := db.NormalizeQRScreenID(r.URL.Query().Get("screen_id"))
+	qrTarget := "/adv/lang/" + url.PathEscape(slide.Slug)
+	qrTokStr := ""
+	if slide.QRSwitcherEnabled && slide.QRMode == db.QRModeOneTimeDisplay {
+		if tok, tErr := s.repo.IssueOrGetScreenQRToken(r.Context(), db.QRScopeLocalizerSwitch, slide.WorkspaceID, slide.ID, slide.Slug, screenID, "", "", 180, false); tErr == nil {
+			qrTokStr = tok.Token
+			qrTarget = appendURLQueryParam(qrTarget, "qt", tok.Token)
+		}
+	}
+	qrSVG, _ := qrcode.RenderSVG(qrTarget, 3)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"name":                   slide.Name,
 		"slug":                   slide.Slug,
@@ -285,6 +297,9 @@ func (s *Server) handlePublicAdvLocalizerData(w http.ResponseWriter, r *http.Req
 		"active_override_locale": activeOverride,
 		"active_override_until":  slide.ActiveOverrideUntil,
 		"qr_svg":                 qrSVG,
+		"qr_mode":                slide.QRMode,
+		"qr_token":               qrTokStr,
+		"screen_id":              screenID,
 		"payload_sha256":         slide.PayloadSHA256,
 	})
 }
@@ -295,12 +310,28 @@ func (s *Server) handlePublicAdvLocalizerQR(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusNotFound, "localizer slide not found")
 		return
 	}
-	svg, err := qrcode.RenderSVG("/adv/lang/"+url.PathEscape(slide.Slug), 3)
+	screenID := db.NormalizeQRScreenID(r.URL.Query().Get("screen_id"))
+	qrTarget := "/adv/lang/" + url.PathEscape(slide.Slug)
+	if slide.QRSwitcherEnabled && slide.QRMode == db.QRModeOneTimeDisplay {
+		tok, tErr := s.repo.IssueOrGetScreenQRToken(
+			r.Context(), db.QRScopeLocalizerSwitch, slide.WorkspaceID, slide.ID, slide.Slug,
+			screenID, "", "", 180, r.URL.Query().Get("refresh") == "1",
+		)
+		if tErr != nil {
+			writeError(w, http.StatusInternalServerError, tErr.Error())
+			return
+		}
+		qrTarget = appendURLQueryParam(qrTarget, "qt", tok.Token)
+		w.Header().Set("X-WhySignage-QR-Token", tok.Token)
+		w.Header().Set("X-WhySignage-Screen-ID", tok.ScreenID)
+	}
+	svg, err := qrcode.RenderSVG(qrTarget, 3)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
 	_, _ = io.WriteString(w, svg)
 }
 
@@ -315,7 +346,9 @@ func (s *Server) handlePublicAdvLocalizerSwitch(w http.ResponseWriter, r *http.R
 		return
 	}
 	var req struct {
-		Locale string `json:"locale"`
+		Locale       string `json:"locale"`
+		QRToken      string `json:"qr_token"`
+		QRClaimToken string `json:"qr_claim_token"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -325,6 +358,22 @@ func (s *Server) handlePublicAdvLocalizerSwitch(w http.ResponseWriter, r *http.R
 	if loc == "" {
 		writeError(w, http.StatusBadRequest, "locale required")
 		return
+	}
+	if slide.QRMode == db.QRModeOneTimeDisplay {
+		qt := strings.TrimSpace(req.QRToken)
+		if qt == "" {
+			qt = strings.TrimSpace(r.URL.Query().Get("qt"))
+		}
+		_, nextTok, qErr := s.repo.ConsumeQRTokenOrClaim(
+			r.Context(), db.QRScopeLocalizerSwitch, slide.ID, qt, strings.TrimSpace(req.QRClaimToken), 180,
+		)
+		if qErr != nil {
+			s.writeQRTokenError(w, qErr)
+			return
+		}
+		if nextTok != nil {
+			s.broadcastQRRotated(slide.WorkspaceID, db.QRScopeLocalizerSwitch, slide.ID, slide.Slug, nextTok.ScreenID, nextTok.Token, "consumed")
+		}
 	}
 	until := time.Now().UTC().Add(time.Duration(slide.QROverrideSec) * time.Second).Format(time.RFC3339)
 	slide.ActiveOverrideLocale = loc
@@ -351,9 +400,33 @@ func (s *Server) handlePublicAdvLocalizerPage(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusNotFound, "localizer slide not found")
 		return
 	}
+	claimTok := ""
+	promptMsg := fmt.Sprintf("Select your language to switch the display for %ds:", slide.QROverrideSec)
+	qrBlocked := false
+	if slide.QRSwitcherEnabled && slide.QRMode == db.QRModeOneTimeDisplay {
+		qt := strings.TrimSpace(r.URL.Query().Get("qt"))
+		if qt == "" {
+			qrBlocked = true
+			promptMsg = "Scan the current display QR code to change language."
+		} else {
+			claimed, nextTok, err := s.repo.ClaimScreenQRToken(r.Context(), db.QRScopeLocalizerSwitch, slide.ID, qt, 300, 180)
+			if err != nil {
+				qrBlocked = true
+				promptMsg = "QR already used or expired. Scan the new QR code on the display."
+			} else {
+				claimTok = claimed.ClaimToken
+				nextStr := ""
+				if nextTok != nil {
+					nextStr = nextTok.Token
+				}
+				s.broadcastQRRotated(slide.WorkspaceID, db.QRScopeLocalizerSwitch, slide.ID, slide.Slug, claimed.ScreenID, nextStr, "claimed")
+			}
+		}
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = io.WriteString(w, fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%s</title><style>body{font-family:system-ui,sans-serif;background:#0a0c10;color:#f8fafc;padding:24px;max-width:480px;margin:auto}button{display:block;width:100%%;padding:14px;margin:8px 0;border-radius:12px;border:1px solid #334155;background:#1e293b;color:#fff;font-size:16px;font-weight:600;cursor:pointer}button:hover{background:#2563eb}</style></head><body><h2>%s</h2><p id="msg">Select your language to switch the display for %ds:</p><div id="btns"></div><script>const slug=%q;const locales=%s;const root=document.getElementById('btns');locales.forEach(l=>{const b=document.createElement('button');b.textContent=l.toUpperCase();b.onclick=()=>{fetch('/api/v1/public/adv/localizer/'+encodeURIComponent(slug)+'/switch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({locale:l})}).then(r=>r.json()).then(()=>{document.getElementById('msg').textContent='Switched to '+l.toUpperCase();});};root.appendChild(b);});</script></body></html>`,
-		html.EscapeString(slide.Name), html.EscapeString(slide.Name), slide.QROverrideSec, slide.Slug, mustJSONString(slide.TargetLocales)))
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = io.WriteString(w, fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%s</title><style>body{font-family:system-ui,sans-serif;background:#0a0c10;color:#f8fafc;padding:24px;max-width:480px;margin:auto}button{display:block;width:100%%;padding:14px;margin:8px 0;border-radius:12px;border:1px solid #334155;background:#1e293b;color:#fff;font-size:16px;font-weight:600;cursor:pointer}button:hover{background:#2563eb}button:disabled{opacity:.45;cursor:not-allowed}</style></head><body><h2>%s</h2><p id="msg">%s</p><div id="btns"></div><script>const slug=%q;const locales=%s;const qrClaim=%q;const qrBlocked=%t;const root=document.getElementById('btns');locales.forEach(l=>{const b=document.createElement('button');b.textContent=l.toUpperCase();b.disabled=qrBlocked;b.onclick=()=>{fetch('/api/v1/public/adv/localizer/'+encodeURIComponent(slug)+'/switch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({locale:l,qr_claim_token:qrClaim})}).then(r=>{if(!r.ok)throw new Error('blocked');return r.json();}).then(()=>{document.getElementById('msg').textContent='Switched to '+l.toUpperCase();document.querySelectorAll('#btns button').forEach(x=>x.disabled=true);}).catch(()=>{document.getElementById('msg').textContent='QR expired or already used';});};root.appendChild(b);});</script></body></html>`,
+		html.EscapeString(slide.Name), html.EscapeString(slide.Name), html.EscapeString(promptMsg), slide.Slug, mustJSONString(slide.TargetLocales), claimTok, qrBlocked))
 }
 
 func mustJSONString(v any) string {

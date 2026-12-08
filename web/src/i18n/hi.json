@@ -924,5 +924,15 @@
   "adv.hours.timezone": "समय क्षेत्र (IANA)",
   "adv.hours.holidays": "अवकाश (YYYY-MM-DD)",
   "adv.hours.rosterCsv": "ड्यूटी रोस्टर CSV",
-  "adv.hours.addBtn": "समय और रोस्टर सहेजें"
+  "adv.hours.addBtn": "समय और रोस्टर सहेजें",
+  "qrSecurity.modeLabel": "QR सुरक्षा मोड",
+  "qrSecurity.modeOneTime": "प्रति स्क्रीन एकल-उपयोग (एंटी-स्पैम)",
+  "qrSecurity.modeStatic": "स्टाफ द्वारा रद्द करने तक स्थिर",
+  "qrSecurity.ttlLabel": "QR टोकन वैधता (सेकंड)",
+  "qrSecurity.sessionTtlLabel": "ऑर्डर सत्र वैधता (सेकंड)",
+  "qrSecurity.revokeRotateBtn": "स्थिर QR रद्द करें और नया बनाएं",
+  "qrSecurity.revokeConfirm": "पुराने प्रिंट या साझा किए गए QR कोड तुरंत काम करना बंद कर देंगे।",
+  "qrSecurity.confirmBtn": "रद्द करने की पुष्टि करें",
+  "qrSecurity.cancelBtn": "रद्द करें",
+  "qrSecurity.rotatedNotice": "पुराना QR रद्द — नया QR कोड सक्रिय"
 }

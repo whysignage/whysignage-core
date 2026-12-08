@@ -451,6 +451,7 @@ type OpsMeetingRoom struct {
 	PayloadSHA256  string         `json:"payload_sha256"`
 	LastSyncedAt   string         `json:"last_synced_at"`
 	LastError      string         `json:"last_error"`
+	QRMode         string         `json:"qr_mode"`
 	CreatedAt      string         `json:"created_at"`
 	UpdatedAt      string         `json:"updated_at"`
 }
@@ -475,13 +476,15 @@ func scanMeetingRoom(scan func(dest ...any) error) (*OpsMeetingRoom, error) {
 	err := scan(
 		&rm.ID, &rm.WorkspaceID, &rm.Name, &rm.Slug, &rm.RoomCode, &rm.ICSURL, &rm.AuthHeaderEnc,
 		&rm.Theme, &privInt, &qrInt, &rm.AutoReleaseMin, &rm.WorkHoursStart, &rm.WorkHoursEnd,
-		&rm.LogoURL, &eventsRaw, &rm.PayloadSHA256, &rm.LastSyncedAt, &rm.LastError, &rm.CreatedAt, &rm.UpdatedAt,
+		&rm.LogoURL, &eventsRaw, &rm.PayloadSHA256, &rm.LastSyncedAt, &rm.LastError, &rm.QRMode,
+		&rm.CreatedAt, &rm.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err
 	}
 	rm.PrivacyMode = privInt != 0
 	rm.QRInstantBook = qrInt != 0
+	rm.QRMode = NormalizeQRSecurityMode(rm.QRMode, QRModeOneTimeDisplay)
 	rm.HasAuthHeader = strings.TrimSpace(rm.AuthHeaderEnc) != ""
 	_ = json.Unmarshal([]byte(eventsRaw), &rm.CachedEvents)
 	if rm.CachedEvents == nil {
@@ -510,19 +513,20 @@ func (r *Repository) CreateOpsMeetingRoom(ctx context.Context, rm *OpsMeetingRoo
 	if rm.WorkHoursEnd == "" {
 		rm.WorkHoursEnd = "20:00"
 	}
+	rm.QRMode = NormalizeQRSecurityMode(rm.QRMode, QRModeOneTimeDisplay)
 	rm.HasAuthHeader = strings.TrimSpace(rm.AuthHeaderEnc) != ""
 	_, err := r.db.Exec(ctx, `INSERT INTO ops_meeting_rooms
-		(id, workspace_id, name, slug, room_code, ics_url, auth_header_enc, theme, privacy_mode, qr_instant_book, auto_release_min, work_hours_start, work_hours_end, logo_url, cached_events_json, payload_sha256, last_synced_at, last_error, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		(id, workspace_id, name, slug, room_code, ics_url, auth_header_enc, theme, privacy_mode, qr_instant_book, auto_release_min, work_hours_start, work_hours_end, logo_url, cached_events_json, payload_sha256, last_synced_at, last_error, qr_mode, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		rm.ID, rm.WorkspaceID, rm.Name, rm.Slug, rm.RoomCode, rm.ICSURL, rm.AuthHeaderEnc, rm.Theme,
 		boolToInt(rm.PrivacyMode), boolToInt(rm.QRInstantBook), rm.AutoReleaseMin, rm.WorkHoursStart, rm.WorkHoursEnd,
-		rm.LogoURL, mustJSON(rm.CachedEvents, "[]"), rm.PayloadSHA256, rm.LastSyncedAt, rm.LastError, rm.CreatedAt, rm.UpdatedAt,
+		rm.LogoURL, mustJSON(rm.CachedEvents, "[]"), rm.PayloadSHA256, rm.LastSyncedAt, rm.LastError, rm.QRMode, rm.CreatedAt, rm.UpdatedAt,
 	)
 	return err
 }
 
 func (r *Repository) ListOpsMeetingRooms(ctx context.Context, workspaceID string) ([]OpsMeetingRoom, error) {
-	rows, err := r.db.Query(ctx, `SELECT id, workspace_id, name, slug, room_code, ics_url, auth_header_enc, theme, privacy_mode, qr_instant_book, auto_release_min, work_hours_start, work_hours_end, logo_url, cached_events_json, payload_sha256, last_synced_at, last_error, created_at, updated_at
+	rows, err := r.db.Query(ctx, `SELECT id, workspace_id, name, slug, room_code, ics_url, auth_header_enc, theme, privacy_mode, qr_instant_book, auto_release_min, work_hours_start, work_hours_end, logo_url, cached_events_json, payload_sha256, last_synced_at, last_error, qr_mode, created_at, updated_at
 		FROM ops_meeting_rooms WHERE workspace_id = ? ORDER BY created_at DESC`, workspaceID)
 	if err != nil {
 		return nil, err
@@ -540,7 +544,7 @@ func (r *Repository) ListOpsMeetingRooms(ctx context.Context, workspaceID string
 }
 
 func (r *Repository) GetOpsMeetingRoom(ctx context.Context, id string) (*OpsMeetingRoom, error) {
-	row := r.db.QueryRow(ctx, `SELECT id, workspace_id, name, slug, room_code, ics_url, auth_header_enc, theme, privacy_mode, qr_instant_book, auto_release_min, work_hours_start, work_hours_end, logo_url, cached_events_json, payload_sha256, last_synced_at, last_error, created_at, updated_at
+	row := r.db.QueryRow(ctx, `SELECT id, workspace_id, name, slug, room_code, ics_url, auth_header_enc, theme, privacy_mode, qr_instant_book, auto_release_min, work_hours_start, work_hours_end, logo_url, cached_events_json, payload_sha256, last_synced_at, last_error, qr_mode, created_at, updated_at
 		FROM ops_meeting_rooms WHERE id = ?`, id)
 	item, err := scanMeetingRoom(row.Scan)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -550,7 +554,7 @@ func (r *Repository) GetOpsMeetingRoom(ctx context.Context, id string) (*OpsMeet
 }
 
 func (r *Repository) GetOpsMeetingRoomBySlug(ctx context.Context, slug string) (*OpsMeetingRoom, error) {
-	row := r.db.QueryRow(ctx, `SELECT id, workspace_id, name, slug, room_code, ics_url, auth_header_enc, theme, privacy_mode, qr_instant_book, auto_release_min, work_hours_start, work_hours_end, logo_url, cached_events_json, payload_sha256, last_synced_at, last_error, created_at, updated_at
+	row := r.db.QueryRow(ctx, `SELECT id, workspace_id, name, slug, room_code, ics_url, auth_header_enc, theme, privacy_mode, qr_instant_book, auto_release_min, work_hours_start, work_hours_end, logo_url, cached_events_json, payload_sha256, last_synced_at, last_error, qr_mode, created_at, updated_at
 		FROM ops_meeting_rooms WHERE slug = ?`, slug)
 	item, err := scanMeetingRoom(row.Scan)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -561,15 +565,16 @@ func (r *Repository) GetOpsMeetingRoomBySlug(ctx context.Context, slug string) (
 
 func (r *Repository) UpdateOpsMeetingRoom(ctx context.Context, rm *OpsMeetingRoom) error {
 	rm.UpdatedAt = opsNowUTC()
+	rm.QRMode = NormalizeQRSecurityMode(rm.QRMode, QRModeOneTimeDisplay)
 	rm.HasAuthHeader = strings.TrimSpace(rm.AuthHeaderEnc) != ""
 	_, err := r.db.Exec(ctx, `UPDATE ops_meeting_rooms SET
 		name = ?, room_code = ?, ics_url = ?, auth_header_enc = ?, theme = ?, privacy_mode = ?, qr_instant_book = ?,
 		auto_release_min = ?, work_hours_start = ?, work_hours_end = ?, logo_url = ?, cached_events_json = ?,
-		payload_sha256 = ?, last_synced_at = ?, last_error = ?, updated_at = ?
+		payload_sha256 = ?, last_synced_at = ?, last_error = ?, qr_mode = ?, updated_at = ?
 		WHERE id = ? AND workspace_id = ?`,
 		rm.Name, rm.RoomCode, rm.ICSURL, rm.AuthHeaderEnc, rm.Theme, boolToInt(rm.PrivacyMode), boolToInt(rm.QRInstantBook),
 		rm.AutoReleaseMin, rm.WorkHoursStart, rm.WorkHoursEnd, rm.LogoURL, mustJSON(rm.CachedEvents, "[]"),
-		rm.PayloadSHA256, rm.LastSyncedAt, rm.LastError, rm.UpdatedAt, rm.ID, rm.WorkspaceID,
+		rm.PayloadSHA256, rm.LastSyncedAt, rm.LastError, rm.QRMode, rm.UpdatedAt, rm.ID, rm.WorkspaceID,
 	)
 	return err
 }

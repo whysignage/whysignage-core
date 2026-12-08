@@ -924,5 +924,15 @@
   "adv.hours.timezone": "المنطقة الزمنية (IANA)",
   "adv.hours.holidays": "العطلات (YYYY-MM-DD)",
   "adv.hours.rosterCsv": "جدول المناوبة CSV",
-  "adv.hours.addBtn": "حفظ الساعات وجدول المناوبة"
+  "adv.hours.addBtn": "حفظ الساعات وجدول المناوبة",
+  "qrSecurity.modeLabel": "وضع أمان رمز QR",
+  "qrSecurity.modeOneTime": "استخدام مرة واحدة لكل شاشة (مكافحة السبام)",
+  "qrSecurity.modeStatic": "ثابت حتى يلغيه الموظفون",
+  "qrSecurity.ttlLabel": "صلاحية رمز QR (بالثواني)",
+  "qrSecurity.sessionTtlLabel": "صلاحية جلسة الطلب (بالثواني)",
+  "qrSecurity.revokeRotateBtn": "إلغاء وإعادة إنشاء QR ثابت",
+  "qrSecurity.revokeConfirm": "ستتوقف رموز QR المطبوعة أو المشاركة القديمة عن العمل فورًا.",
+  "qrSecurity.confirmBtn": "تأكيد الإلغاء",
+  "qrSecurity.cancelBtn": "إلغاء",
+  "qrSecurity.rotatedNotice": "تم إلغاء رمز QR السابق — رمز QR جديد جاهز"
 }

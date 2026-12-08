@@ -173,7 +173,7 @@ func renderQRVCardPage(c *db.QRCampaign, loc string) string {
 	)
 }
 
-func renderQRFormPage(c *db.QRCampaign, loc string) string {
+func renderQRFormPage(c *db.QRCampaign, loc, claimToken string) string {
 	fs := c.FormSchema
 	heading := fs.Heading
 	if heading == "" {
@@ -233,6 +233,14 @@ const okEl = document.getElementById('qr-ok');
 const btn = document.getElementById('qr-submit-btn');
 const sendingText = %s;
 const redirectAfter = %s;
+const qrClaimToken = %s;
+if (qrClaimToken && window.history && window.history.replaceState) {
+  try {
+    const u = new URL(window.location.href);
+    u.searchParams.delete('qt');
+    window.history.replaceState({}, '', u.pathname + u.search + u.hash);
+  } catch {}
+}
 form.addEventListener('submit', async (ev) => {
   ev.preventDefault();
   btn.disabled = true;
@@ -245,7 +253,8 @@ form.addEventListener('submit', async (ev) => {
     company: String(fd.get('company') || ''),
     notes: String(fd.get('notes') || ''),
     consent: fd.get('consent') === 'on',
-    locale: %s
+    locale: %s,
+    qr_claim_token: qrClaimToken
   };
   try {
     const res = await fetch(%s, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
@@ -275,6 +284,7 @@ form.addEventListener('submit', async (ev) => {
 		html.EscapeString(thanksCopy),
 		safeJSONForScript(qrText(loc, "form_sending")),
 		safeJSONForScript(fs.RedirectAfter),
+		safeJSONForScript(claimToken),
 		safeJSONForScript(loc),
 		safeJSONForScript(submitURL),
 		safeJSONForScript(submitLabel),
@@ -298,6 +308,7 @@ func renderQRDisplayPage(c *db.QRCampaign, loc, shortURL string) string {
 	if c.TargetType == "wifi" {
 		svgURL += "?kind=wifi"
 	}
+	isWifiDirect := c.TargetType == "wifi"
 	return fmt.Sprintf(`<!DOCTYPE html>
 <html lang="%s" dir="%s">
 <head>
@@ -319,9 +330,50 @@ p{margin:0 auto 28px;max-width:540px;color:#94a3b8;font-size:clamp(1rem,2vw,1.25
 <main class="board">
 <h1>%s</h1>
 <p>%s</p>
-<div class="qr-wrap"><img src="%s" alt="QR Code"></div>
+<div class="qr-wrap"><img id="qrImg" src="%s" alt="QR Code"></div>
 <div class="code">%s</div>
 </main>
+<script>
+(function(){
+  const shortCode = %s;
+  const isWifi = %t;
+  const qrMode = %s;
+  function getQRScreenId(){
+    const q = new URLSearchParams(window.location.search).get('screen_id');
+    if (q) return q;
+    const k = 'ws_screen_id_qr_' + shortCode;
+    try {
+      let v = localStorage.getItem(k);
+      if (!v) { v = 'scr-' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36); localStorage.setItem(k, v); }
+      return v;
+    } catch { return 'scr-' + Math.random().toString(36).slice(2, 10); }
+  }
+  const screenId = getQRScreenId();
+  function refreshQR(){
+    const img = document.getElementById('qrImg');
+    if (!img) return;
+    const q = isWifi ? 'kind=wifi&' : ('screen_id=' + encodeURIComponent(screenId) + '&');
+    img.src = '/api/v1/public/qr/' + encodeURIComponent(shortCode) + '/qr.svg?' + q + 't=' + Date.now();
+  }
+  refreshQR();
+  if (window.EventSource) {
+    const es = new EventSource('/api/v1/public/qr-security/stream/qr_campaign/' + encodeURIComponent(shortCode));
+    es.addEventListener('qr_rotated', function(e){
+      try {
+        const ev = JSON.parse(e.data || '{}');
+        if (ev.reason === 'static_code_revoked' && ev.next_token) {
+          location.href = '/qr/display/' + encodeURIComponent(ev.next_token);
+          return;
+        }
+        if (!ev.screen_id || ev.screen_id === screenId) refreshQR();
+      } catch { refreshQR(); }
+    });
+  }
+  if (qrMode === 'one_time_display' && !isWifi) {
+    setInterval(refreshQR, 60000);
+  }
+})();
+</script>
 </body>
 </html>`,
 		html.EscapeString(loc),
@@ -333,5 +385,8 @@ p{margin:0 auto 28px;max-width:540px;color:#94a3b8;font-size:clamp(1rem,2vw,1.25
 		html.EscapeString(sub),
 		html.EscapeString(svgURL),
 		html.EscapeString(shortURL),
+		safeJSONForScript(c.ShortCode),
+		isWifiDirect,
+		safeJSONForScript(c.QRMode),
 	)
 }

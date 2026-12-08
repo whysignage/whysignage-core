@@ -475,6 +475,8 @@ export const MenuView: React.FC<Props> = ({ media, refreshSignal = 0, onRefresh,
     }
   };
 
+  const [confirmRevokeMenuQR, setConfirmRevokeMenuQR] = useState(false);
+
   const handleSaveVenueSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!detail) return;
@@ -483,6 +485,19 @@ export const MenuView: React.FC<Props> = ({ media, refreshSignal = 0, onRefresh,
       await loadVenues();
       await loadDetail(detail.venue.id);
       onNotify(t('menu.savedNotice'));
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Error');
+    }
+  };
+
+  const handleRotateMenuStaticQR = async () => {
+    if (!detail) return;
+    try {
+      const updated = await api.rotateMenuStaticToken(detail.venue.id);
+      setVenueForm((f) => ({ ...f, static_access_token: updated.static_access_token }));
+      setConfirmRevokeMenuQR(false);
+      await loadDetail(detail.venue.id);
+      onNotify(t('qrSecurity.rotatedNotice'));
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Error');
     }
@@ -1994,6 +2009,94 @@ export const MenuView: React.FC<Props> = ({ media, refreshSignal = 0, onRefresh,
                     />
                     {t('menu.requireTableCode')}
                   </label>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-[var(--ws-recessed)] p-3 space-y-2">
+                  <label htmlFor="menu-qr-security-mode" className="block text-xs font-medium text-slate-200">
+                    {t('qrSecurity.modeLabel')}
+                  </label>
+                  <select
+                    id="menu-qr-security-mode"
+                    aria-label={t('qrSecurity.modeLabel')}
+                    value={venueForm.order_qr_mode || 'one_time_display'}
+                    onChange={(e) =>
+                      setVenueForm((f) => ({
+                        ...f,
+                        order_qr_mode: e.target.value as 'one_time_display' | 'static_revocable',
+                      }))
+                    }
+                    className="w-full rounded-lg border border-slate-700 bg-[var(--ws-panel)] px-2.5 py-2 text-xs text-slate-100"
+                  >
+                    <option value="one_time_display">{t('qrSecurity.modeOneTime')}</option>
+                    <option value="static_revocable">{t('qrSecurity.modeStatic')}</option>
+                  </select>
+                  {(venueForm.order_qr_mode || 'one_time_display') === 'one_time_display' ? (
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      <div>
+                        <label className="block text-[11px] text-slate-400 mb-1">
+                          {t('qrSecurity.ttlLabel')}
+                        </label>
+                        <input
+                          type="number"
+                          min={15}
+                          value={venueForm.order_qr_ttl_sec ?? 180}
+                          onChange={(e) =>
+                            setVenueForm((f) => ({
+                              ...f,
+                              order_qr_ttl_sec: Number(e.target.value) || 180,
+                            }))
+                          }
+                          className="w-full rounded-lg border border-slate-700 bg-[var(--ws-panel)] px-2.5 py-1.5 text-xs text-slate-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-slate-400 mb-1">
+                          {t('qrSecurity.sessionTtlLabel')}
+                        </label>
+                        <input
+                          type="number"
+                          min={60}
+                          value={venueForm.order_session_ttl_sec ?? 900}
+                          onChange={(e) =>
+                            setVenueForm((f) => ({
+                              ...f,
+                              order_session_ttl_sec: Number(e.target.value) || 900,
+                            }))
+                          }
+                          className="w-full rounded-lg border border-slate-700 bg-[var(--ws-panel)] px-2.5 py-1.5 text-xs text-slate-100"
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="pt-1 flex flex-wrap items-center gap-2">
+                      {!confirmRevokeMenuQR ? (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmRevokeMenuQR(true)}
+                          className="rounded-lg border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 px-3 py-1.5 text-xs font-medium text-amber-200"
+                        >
+                          {t('qrSecurity.revokeRotateBtn')}
+                        </button>
+                      ) : (
+                        <>
+                          <span className="text-[11px] text-amber-200">{t('qrSecurity.revokeConfirm')}</span>
+                          <button
+                            type="button"
+                            onClick={() => void handleRotateMenuStaticQR()}
+                            className="rounded-lg bg-rose-600 hover:bg-rose-700 px-3 py-1 text-xs font-semibold text-white"
+                          >
+                            {t('qrSecurity.confirmBtn')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRevokeMenuQR(false)}
+                            className="rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-300"
+                          >
+                            {t('qrSecurity.cancelBtn')}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
                 <button
                   type="submit"

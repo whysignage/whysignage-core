@@ -47,6 +47,52 @@ func (s *Server) handleMenuPublicPage(w http.ResponseWriter, r *http.Request) {
 	}
 	embed := r.URL.Query().Get("embed") == "1"
 	tableCode := db.NormalizeMenuTableCode(r.URL.Query().Get("table"))
+	qt := strings.TrimSpace(r.URL.Query().Get("qt"))
+	st := strings.TrimSpace(r.URL.Query().Get("st"))
+	realStaticToken := state.Venue.StaticAccessToken
+	state.Venue.StaticAccessToken = ""
+
+	qrClaimToken := ""
+	staticOrderToken := ""
+	qrBlockedReason := ""
+	if state.Venue.Status == "open" && state.Venue.OrderingEnabled {
+		if state.Venue.OrderQRMode == db.QRModeOneTimeDisplay {
+			if qt != "" {
+				claimed, nextTok, qErr := s.repo.ClaimScreenQRToken(
+					r.Context(), db.QRScopeMenuOrder, state.Venue.ID, qt,
+					state.Venue.OrderSessionTTLSec, state.Venue.OrderQRTTLSec,
+				)
+				if qErr != nil {
+					switch {
+					case errors.Is(qErr, db.ErrQRTokenAlreadyUsed):
+						qrBlockedReason = "already_used"
+					case errors.Is(qErr, db.ErrQRTokenExpired):
+						qrBlockedReason = "expired"
+					default:
+						qrBlockedReason = "invalid"
+					}
+				} else {
+					qrClaimToken = claimed.ClaimToken
+					if tableCode == "" && claimed.TableCode != "" {
+						tableCode = claimed.TableCode
+					}
+					nextStr := ""
+					if nextTok != nil {
+						nextStr = nextTok.Token
+					}
+					s.broadcastQRRotated(state.Venue.WorkspaceID, db.QRScopeMenuOrder, state.Venue.ID, state.Venue.Slug, claimed.ScreenID, nextStr, "claimed")
+				}
+			} else {
+				qrBlockedReason = "missing"
+			}
+		} else if realStaticToken != "" {
+			if st == realStaticToken {
+				staticOrderToken = st
+			} else {
+				qrBlockedReason = "revoked"
+			}
+		}
+	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -186,6 +232,16 @@ let STATE = %s;
 const I18N = %s;
 let activeLocale = %q;
 let lockedTable = %q;
+let qrClaimToken = %q;
+const staticOrderToken = %q;
+const qrBlockedReason = %q;
+if (qrClaimToken && window.history && window.history.replaceState) {
+  try {
+    const u = new URL(window.location.href);
+    u.searchParams.delete('qt');
+    window.history.replaceState({}, '', u.pathname + u.search + u.hash);
+  } catch {}
+}
 let selectedCatId = 'all';
 let selectedDiet = 'all';
 let searchQuery = '';
@@ -242,10 +298,17 @@ function applyStaticLabels(){
     tb.style.display = 'inline-block';
     document.getElementById('tableInput').value = lockedTable;
   }
-  const canOrder = STATE.venue && STATE.venue.status === 'open' && STATE.venue.ordering_enabled;
+  const canOrder = STATE.venue && STATE.venue.status === 'open' && STATE.venue.ordering_enabled && !qrBlockedReason;
   const cw = document.getElementById('closedWarn');
   if (STATE.venue && STATE.venue.status !== 'open') {
     cw.textContent = tr('closed_msg');
+    cw.style.display = 'block';
+  } else if (STATE.venue && STATE.venue.ordering_enabled && qrBlockedReason) {
+    cw.textContent = qrBlockedReason === 'already_used'
+      ? 'QR già utilizzato: puoi consultare il menu, oppure inquadra un nuovo QR sullo schermo per ordinare.'
+      : (qrBlockedReason === 'revoked'
+        ? 'QR disattivato dal personale: puoi consultare il menu, chiedi il nuovo QR in sala per ordinare.'
+        : 'Menu in sola lettura: inquadra il QR dallo schermo in sala per inviare un ordine.');
     cw.style.display = 'block';
   } else {
     cw.style.display = 'none';
@@ -286,7 +349,7 @@ function renderAllergens(){
 }
 
 function renderItemCard(it){
-  const canOrder = STATE.venue && STATE.venue.status === 'open' && STATE.venue.ordering_enabled;
+  const canOrder = STATE.venue && STATE.venue.status === 'open' && STATE.venue.ordering_enabled && !qrBlockedReason;
   const img = itemImgSrc(it);
   const name = locField(it, 'name');
   const desc = locField(it, 'description');
@@ -438,7 +501,7 @@ function renderCart(){
   document.getElementById('totalsBox').innerHTML = rows;
   const subBtn = document.getElementById('submitOrderBtn');
   subBtn.textContent = tr('place_order');
-  subBtn.disabled = !canOrder || !cart.length;
+  subBtn.disabled = !canOrder || !!qrBlockedReason || !cart.length;
 }
 
 document.getElementById('locSel').onchange = e => {
@@ -470,6 +533,8 @@ document.getElementById('submitOrderBtn').onclick = async () => {
         customer_notes: document.getElementById('notesInput').value.trim(),
         promo_code: appliedPromoCode || document.getElementById('promoInput').value.trim().toUpperCase(),
         locale: activeLocale,
+        qr_claim_token: qrClaimToken,
+        static_token: staticOrderToken,
         items: cart.map(c => ({ item_id: c.item.id, quantity: c.qty, notes: c.notes }))
       })
     });
@@ -539,6 +604,9 @@ checkSavedOrder();
 		safeJSONForScript(menuPublicI18n),
 		loc,
 		tableCode,
+		qrClaimToken,
+		staticOrderToken,
+		qrBlockedReason,
 	)
 }
 
@@ -728,6 +796,7 @@ func (s *Server) handleMenuBoardPage(w http.ResponseWriter, r *http.Request) {
 	if !strings.HasPrefix(accent, "#") {
 		accent = "#2563eb"
 	}
+	state.Venue.StaticAccessToken = ""
 	menuURL := s.resolveMenuPublicURL(r, &state.Venue, "", loc)
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -778,7 +847,7 @@ func (s *Server) handleMenuBoardPage(w http.ResponseWriter, r *http.Request) {
         <div id="sideList" style="display:flex;flex-direction:column;gap:8px;overflow:hidden"></div>
       </section>
       <section class="qr-card">
-        <img class="qr-img" src="/api/v1/public/menu/%s/qr.svg" alt="Menu QR Code"/>
+        <img id="qrImg" class="qr-img" src="/api/v1/public/menu/%s/qr.svg" alt="Menu QR Code"/>
         <div style="min-width:0">
           <div id="lblScanQR" style="font-size:clamp(15px,1.4vw,20px);font-weight:700"></div>
           <div style="margin-top:5px;font-size:12px;color:var(--muted);word-break:break-all;font-family:ui-monospace,monospace">%s</div>
@@ -863,7 +932,25 @@ async function refresh(){
   } catch {}
 }
 
+function getMenuScreenId(){
+  const q = new URLSearchParams(window.location.search).get('screen_id');
+  if (q) return q;
+  const k = 'ws_screen_id_menu_' + (STATE.venue && STATE.venue.slug || 'default');
+  try {
+    let v = localStorage.getItem(k);
+    if (!v) { v = 'scr-' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36); localStorage.setItem(k, v); }
+    return v;
+  } catch { return 'scr-' + Math.random().toString(36).slice(2, 10); }
+}
+const menuScreenId = getMenuScreenId();
+function refreshMenuQR(){
+  const img = document.getElementById('qrImg');
+  if (!img || !STATE.venue) return;
+  img.src = '/api/v1/public/menu/' + encodeURIComponent(STATE.venue.slug) + '/qr.svg?screen_id=' + encodeURIComponent(menuScreenId) + '&t=' + Date.now();
+}
+
 render();
+refreshMenuQR();
 updateClock();
 setInterval(updateClock, 5000);
 setInterval(() => { spotIdx++; render(); }, 7000);
@@ -872,6 +959,13 @@ if (window.EventSource) {
   const onEv = e => { try { STATE = JSON.parse(e.data); render(); } catch { refresh(); } };
   es.onmessage = onEv;
   ['menu_state','venue_updated','category_created','category_updated','category_deleted','item_created','item_updated','item_deleted','promotion_created','promotion_updated','promotion_deleted'].forEach(ev => es.addEventListener(ev, onEv));
+  const qrEs = new EventSource('/api/v1/public/qr-security/stream/menu_order/' + encodeURIComponent(STATE.venue.slug));
+  qrEs.addEventListener('qr_rotated', e => {
+    try {
+      const ev = JSON.parse(e.data || '{}');
+      if (!ev.screen_id || ev.screen_id === menuScreenId) refreshMenuQR();
+    } catch { refreshMenuQR(); }
+  });
 }
 setInterval(refresh, 15000);
 </script>

@@ -924,5 +924,15 @@
   "adv.hours.timezone": "אזור זמן (IANA)",
   "adv.hours.holidays": "חגים (YYYY-MM-DD)",
   "adv.hours.rosterCsv": "לוח תורנויות CSV",
-  "adv.hours.addBtn": "שמור שעות ותורנויות"
+  "adv.hours.addBtn": "שמור שעות ותורנויות",
+  "qrSecurity.modeLabel": "מצב אבטחת QR",
+  "qrSecurity.modeOneTime": "חד-פעמי לכל מסך (אנטי-ספאם)",
+  "qrSecurity.modeStatic": "קבוע עד ביטול על ידי הצוות",
+  "qrSecurity.ttlLabel": "תוקף אסימון QR (שניות)",
+  "qrSecurity.sessionTtlLabel": "תוקף סשן הזמנה (שניות)",
+  "qrSecurity.revokeRotateBtn": "בטל וייצר מחדש QR קבוע",
+  "qrSecurity.revokeConfirm": "קודי QR ישנים שהודפסו או שותפו יפסיקו לפעול מיד.",
+  "qrSecurity.confirmBtn": "אשר ביטול",
+  "qrSecurity.cancelBtn": "ביטול",
+  "qrSecurity.rotatedNotice": "ה-QR הקודם בוטל — קוד QR חדש פעיל"
 }

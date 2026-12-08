@@ -300,7 +300,14 @@ func TestV241AdvancedSuiteEndToEnd(t *testing.T) {
 	if locTrans.Code != http.StatusOK || !strings.Contains(locTrans.Body.String(), "Benvenuto") || !strings.Contains(locTrans.Body.String(), "Radio Granellìk") {
 		t.Fatalf("localizer translate failed or mangled protected brand terms: %d %s", locTrans.Code, locTrans.Body.String())
 	}
-	locSwitch := doJSON(t, h, http.MethodPost, "/api/v1/public/adv/localizer/lobby-welcome/switch", "", map[string]any{"locale": "it"})
+	locQRInit := doJSON(t, h, http.MethodGet, "/api/v1/public/adv/localizer/lobby-welcome/qr.svg?screen_id=scr-1", "", nil)
+	if locQRInit.Code != http.StatusOK || locQRInit.Header().Get("X-WhySignage-QR-Token") == "" {
+		t.Fatalf("expected localizer QR token header, got %d", locQRInit.Code)
+	}
+	locSwitch := doJSON(t, h, http.MethodPost, "/api/v1/public/adv/localizer/lobby-welcome/switch", "", map[string]any{
+		"locale":   "it",
+		"qr_token": locQRInit.Header().Get("X-WhySignage-QR-Token"),
+	})
 	if locSwitch.Code != http.StatusOK || !strings.Contains(locSwitch.Body.String(), `"active_override_locale":"it"`) {
 		t.Fatalf("localizer QR switch failed: %d %s", locSwitch.Code, locSwitch.Body.String())
 	}

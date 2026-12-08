@@ -52,6 +52,44 @@ func (s *Server) handleQueueJoinPage(w http.ResponseWriter, r *http.Request) {
 		accent = "#2563eb"
 	}
 	qt := strings.TrimSpace(r.URL.Query().Get("qt"))
+	st := strings.TrimSpace(r.URL.Query().Get("st"))
+	realStaticToken := state.Location.StaticAccessToken
+	state.Location.StaticAccessToken = ""
+
+	qrClaimToken := ""
+	staticQueueToken := ""
+	qrJoinErrMsg := ""
+	if state.Location.RequireQRToken && state.Location.QRSecurityMode == db.QRModeOneTimeDisplay {
+		if qt != "" {
+			claimed, nextTok, qErr := s.repo.ClaimScreenQRToken(
+				r.Context(), db.QRScopeQueueJoin, state.Location.ID, qt, 900, state.Location.QRRotationSec,
+			)
+			if qErr != nil {
+				if errors.Is(qErr, db.ErrQRTokenAlreadyUsed) {
+					qrJoinErrMsg = "QR già utilizzato: inquadra il nuovo codice sullo schermo."
+				} else {
+					qrJoinErrMsg = "QR scaduto o non valido: inquadra il nuovo codice sullo schermo."
+				}
+				qt = ""
+			} else {
+				qrClaimToken = claimed.ClaimToken
+				qt = ""
+				nextStr := ""
+				if nextTok != nil {
+					nextStr = nextTok.Token
+				}
+				s.broadcastQRRotated(state.Location.WorkspaceID, db.QRScopeQueueJoin, state.Location.ID, state.Location.Slug, claimed.ScreenID, nextStr, "claimed")
+			}
+		} else {
+			qrJoinErrMsg = "Inquadra il QR esposto sullo schermo per prendere il ticket."
+		}
+	} else if st != "" {
+		if realStaticToken != "" && st != realStaticToken {
+			qrJoinErrMsg = "QR statico disattivato dal personale."
+		} else {
+			staticQueueToken = st
+		}
+	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -118,6 +156,16 @@ const STATE = %s;
 const I18N = %s;
 let activeLocale = %q;
 const qrToken = %q;
+const qrClaimToken = %q;
+const staticQueueToken = %q;
+const qrJoinErrMsg = %q;
+if (qrClaimToken && window.history && window.history.replaceState) {
+  try {
+    const u = new URL(window.location.href);
+    u.searchParams.delete('qt');
+    window.history.replaceState({}, '', u.pathname + u.search + u.hash);
+  } catch {}
+}
 let selectedServiceId = (STATE.services && STATE.services[0] && STATE.services[0].id) || '';
 
 function tr(k){ return (I18N[activeLocale] && I18N[activeLocale][k]) || I18N.en[k] || k; }
@@ -163,9 +211,11 @@ function renderServices() {
   });
   const locClosed = STATE.location && STATE.location.status !== 'open';
   const btn = document.getElementById('takeBtn');
-  btn.disabled = locClosed || !selectedServiceId;
+  btn.disabled = locClosed || !selectedServiceId || !!qrJoinErrMsg;
   if (locClosed) {
     showErr(tr('closed_msg'));
+  } else if (qrJoinErrMsg) {
+    showErr(qrJoinErrMsg);
   }
 }
 
@@ -210,7 +260,9 @@ document.getElementById('takeBtn').onclick = async () => {
         service_id: selectedServiceId,
         customer_name: document.getElementById('nameInput').value.trim(),
         locale: activeLocale,
-        qr_token: qrToken
+        qr_token: qrToken,
+        qr_claim_token: qrClaimToken,
+        static_token: staticQueueToken
       })
     });
     const data = await resp.json().catch(() => ({}));
@@ -252,6 +304,9 @@ checkSavedTicket();
 		safeJSONForScript(queuePublicI18n),
 		loc,
 		qt,
+		qrClaimToken,
+		staticQueueToken,
+		qrJoinErrMsg,
 	)
 }
 
@@ -694,12 +749,25 @@ async function refresh() {
   } catch {}
 }
 
+function getQueueScreenId() {
+  const q = new URLSearchParams(window.location.search).get('screen_id');
+  if (q) return q;
+  const k = 'ws_screen_id_queue_' + ((STATE.location && STATE.location.slug) || 'default');
+  try {
+    let v = localStorage.getItem(k);
+    if (!v) { v = 'scr-' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36); localStorage.setItem(k, v); }
+    return v;
+  } catch { return 'scr-' + Math.random().toString(36).slice(2, 10); }
+}
+const queueScreenId = getQueueScreenId();
+
 function refreshQR() {
   const img = document.getElementById('qrImg');
-  img.src = '/api/v1/public/queue/' + encodeURIComponent(STATE.location.slug) + '/qr.svg?t=' + Date.now();
+  img.src = '/api/v1/public/queue/' + encodeURIComponent(STATE.location.slug) + '/qr.svg?screen_id=' + encodeURIComponent(queueScreenId) + '&t=' + Date.now();
 }
 
 render();
+refreshQR();
 updateClock();
 setInterval(updateClock, 5000);
 const rotSec = (STATE.location && STATE.location.require_qr_token) ? Math.max(20, Math.floor((STATE.location.qr_rotation_sec || 120) / 2)) : 300;
@@ -709,6 +777,13 @@ if (window.EventSource) {
   es.onmessage = (e) => { try { STATE = JSON.parse(e.data); render(); } catch { refresh(); } };
   const evHandler = (e) => { try { STATE = JSON.parse(e.data); render(); } catch { refresh(); } };
   ['queue_state','ticket_issued','ticket_called','ticket_recalled','ticket_serving','ticket_completed','ticket_no_show','ticket_cancelled','ticket_transferred','queue_reset','location_updated','service_created','service_updated','service_deleted','counter_created','counter_updated','counter_deleted'].forEach(ev => es.addEventListener(ev, evHandler));
+  const qrEs = new EventSource('/api/v1/public/qr-security/stream/queue_join/' + encodeURIComponent(STATE.location.slug));
+  qrEs.addEventListener('qr_rotated', (e) => {
+    try {
+      const ev = JSON.parse(e.data || '{}');
+      if (!ev.screen_id || ev.screen_id === queueScreenId) refreshQR();
+    } catch { refreshQR(); }
+  });
 }
 setInterval(refresh, 15000);
 </script>

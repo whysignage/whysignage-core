@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -46,6 +47,7 @@ func (s *Server) handleCreateOpsRoom(w http.ResponseWriter, r *http.Request) {
 		WorkHoursStart string `json:"work_hours_start"`
 		WorkHoursEnd   string `json:"work_hours_end"`
 		LogoURL        string `json:"logo_url"`
+		QRMode         string `json:"qr_mode"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -90,6 +92,7 @@ func (s *Server) handleCreateOpsRoom(w http.ResponseWriter, r *http.Request) {
 		WorkHoursStart: req.WorkHoursStart,
 		WorkHoursEnd:   req.WorkHoursEnd,
 		LogoURL:        req.LogoURL,
+		QRMode:         req.QRMode,
 	}
 	if err := s.repo.CreateOpsMeetingRoom(r.Context(), rm); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -132,6 +135,7 @@ func (s *Server) handleUpdateOpsRoom(w http.ResponseWriter, r *http.Request) {
 		WorkHoursStart string `json:"work_hours_start"`
 		WorkHoursEnd   string `json:"work_hours_end"`
 		LogoURL        string `json:"logo_url"`
+		QRMode         string `json:"qr_mode"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -175,6 +179,9 @@ func (s *Server) handleUpdateOpsRoom(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.LogoURL != "" {
 		rm.LogoURL = req.LogoURL
+	}
+	if req.QRMode != "" {
+		rm.QRMode = db.NormalizeQRSecurityMode(req.QRMode, rm.QRMode)
 	}
 	if strings.TrimSpace(req.AuthHeader) != "" {
 		enc, err := workers.EncryptAESVaultSecret(s.jwtSecret, claims.WorkspaceID, "room:"+rm.ID, req.AuthHeader)
@@ -380,7 +387,15 @@ func (s *Server) handlePublicOpsRoomState(w http.ResponseWriter, r *http.Request
 	timeline := mergeRoomTimeline(*rm, bookings)
 	now := time.Now().UTC()
 	status, cur, nxt := computeRoomStatus(timeline, now)
+	screenID := db.NormalizeQRScreenID(r.URL.Query().Get("screen_id"))
 	bookURL := "/ops/room/" + rm.Slug
+	qrTokStr := ""
+	if rm.QRInstantBook && rm.QRMode == db.QRModeOneTimeDisplay {
+		if tok, tErr := s.repo.IssueOrGetScreenQRToken(r.Context(), db.QRScopeRoomBook, rm.WorkspaceID, rm.ID, rm.Slug, screenID, "", "", 180, false); tErr == nil {
+			qrTokStr = tok.Token
+			bookURL = appendURLQueryParam(bookURL, "qt", tok.Token)
+		}
+	}
 	qrSVG, _ := qrcode.RenderSVG(bookURL, 2)
 	publicRoom := *rm
 	if publicRoom.PrivacyMode {
@@ -397,6 +412,9 @@ func (s *Server) handlePublicOpsRoomState(w http.ResponseWriter, r *http.Request
 		"payload_sha256": sha256JSON(timeline),
 		"qr_booking_url": bookURL,
 		"qr_svg":         qrSVG,
+		"qr_mode":        rm.QRMode,
+		"qr_token":       qrTokStr,
+		"screen_id":      screenID,
 	})
 }
 
@@ -407,12 +425,28 @@ func (s *Server) handlePublicOpsRoomQR(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "room not found")
 		return
 	}
-	svg, err := qrcode.RenderSVG("/ops/room/"+rm.Slug, 2)
+	screenID := db.NormalizeQRScreenID(r.URL.Query().Get("screen_id"))
+	bookURL := "/ops/room/" + rm.Slug
+	if rm.QRInstantBook && rm.QRMode == db.QRModeOneTimeDisplay {
+		tok, tErr := s.repo.IssueOrGetScreenQRToken(
+			r.Context(), db.QRScopeRoomBook, rm.WorkspaceID, rm.ID, rm.Slug,
+			screenID, "", "", 180, r.URL.Query().Get("refresh") == "1",
+		)
+		if tErr != nil {
+			writeError(w, http.StatusInternalServerError, tErr.Error())
+			return
+		}
+		bookURL = appendURLQueryParam(bookURL, "qt", tok.Token)
+		w.Header().Set("X-WhySignage-QR-Token", tok.Token)
+		w.Header().Set("X-WhySignage-Screen-ID", tok.ScreenID)
+	}
+	svg, err := qrcode.RenderSVG(bookURL, 2)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
 	_, _ = io.WriteString(w, svg)
 }
 
@@ -431,9 +465,11 @@ func (s *Server) handlePublicOpsRoomInstantBook(w http.ResponseWriter, r *http.R
 		return
 	}
 	var req struct {
-		DurationMin int    `json:"duration_min"` // 15 | 30 | 60
-		Title       string `json:"title"`
-		BookedBy    string `json:"booked_by"`
+		DurationMin  int    `json:"duration_min"` // 15 | 30 | 60
+		Title        string `json:"title"`
+		BookedBy     string `json:"booked_by"`
+		QRToken      string `json:"qr_token"`
+		QRClaimToken string `json:"qr_claim_token"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -444,6 +480,22 @@ func (s *Server) handlePublicOpsRoomInstantBook(w http.ResponseWriter, r *http.R
 	default:
 		writeError(w, http.StatusBadRequest, "duration_min must be 15, 30, or 60")
 		return
+	}
+	if rm.QRMode == db.QRModeOneTimeDisplay {
+		qt := strings.TrimSpace(req.QRToken)
+		if qt == "" {
+			qt = strings.TrimSpace(r.URL.Query().Get("qt"))
+		}
+		_, nextTok, qErr := s.repo.ConsumeQRTokenOrClaim(
+			r.Context(), db.QRScopeRoomBook, rm.ID, qt, strings.TrimSpace(req.QRClaimToken), 180,
+		)
+		if qErr != nil {
+			s.writeQRTokenError(w, qErr)
+			return
+		}
+		if nextTok != nil {
+			s.broadcastQRRotated(rm.WorkspaceID, db.QRScopeRoomBook, rm.ID, rm.Slug, nextTok.ScreenID, nextTok.Token, "consumed")
+		}
 	}
 	now := time.Now().UTC()
 	end := now.Add(time.Duration(req.DurationMin) * time.Minute)
@@ -487,6 +539,31 @@ func (s *Server) handlePublicOpsRoomPage(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusNotFound, "room not found")
 		return
 	}
+	claimTok := ""
+	qrErr := ""
+	if rm.QRInstantBook && rm.QRMode == db.QRModeOneTimeDisplay {
+		qt := strings.TrimSpace(r.URL.Query().Get("qt"))
+		if qt == "" {
+			qrErr = "Inquadra il QR sul display della sala per prenotare."
+		} else {
+			claimed, nextTok, err := s.repo.ClaimScreenQRToken(r.Context(), db.QRScopeRoomBook, rm.ID, qt, 300, 180)
+			if err != nil {
+				if errors.Is(err, db.ErrQRTokenAlreadyUsed) {
+					qrErr = "QR già utilizzato: inquadra il nuovo QR sul display."
+				} else {
+					qrErr = "QR scaduto o non valido: inquadra il nuovo QR sul display."
+				}
+			} else {
+				claimTok = claimed.ClaimToken
+				nextStr := ""
+				if nextTok != nil {
+					nextStr = nextTok.Token
+				}
+				s.broadcastQRRotated(rm.WorkspaceID, db.QRScopeRoomBook, rm.ID, rm.Slug, claimed.ScreenID, nextStr, "claimed")
+			}
+		}
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = io.WriteString(w, `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>`+html.EscapeString(rm.Name)+`</title><style>body{margin:0;min-height:100vh;background:#0a0c10;color:#f8fafc;font-family:system-ui,sans-serif;padding:24px;display:flex;flex-direction:column;justify-content:space-between}.badge{display:inline-block;padding:10px 18px;border-radius:999px;font-weight:800}.free{background:#059669}.busy{background:#e11d48}.btns{display:flex;gap:10px;margin-top:16px}button{padding:12px 18px;border-radius:10px;border:none;background:#2563eb;color:#fff;font-weight:700;cursor:pointer}</style></head><body><div><h1>`+html.EscapeString(rm.Name)+`</h1><div id="st" class="badge free">FREE</div><p id="cur"></p><div class="btns"><button onclick="book(15)">15 min</button><button onclick="book(30)">30 min</button><button onclick="book(60)">60 min</button></div></div><script>var slug=`+strconv.Quote(rm.Slug)+`;var key='ws_room_'+slug;function evaluate(tl){var now=Date.now(),cur=null;for(var i=0;i<tl.length;i++){var s=Date.parse(tl[i].start_utc),e=Date.parse(tl[i].end_utc);if(now>=s&&now<e){cur=tl[i];break;}}var b=document.getElementById('st'),c=document.getElementById('cur');if(cur){b.className='badge busy';b.textContent='BUSY';c.textContent=cur.title+' ('+cur.start_utc+' - '+cur.end_utc+')';}else{b.className='badge free';b.textContent='FREE';c.textContent='';}}function sync(){fetch('/api/v1/public/ops/rooms/'+encodeURIComponent(slug)+'/state').then(function(r){return r.json()}).then(function(d){localStorage.setItem(key,JSON.stringify(d.timeline_24h||[]));evaluate(d.timeline_24h||[]);}).catch(function(){try{evaluate(JSON.parse(localStorage.getItem(key)||'[]'));}catch(e){}});}function book(m){fetch('/api/v1/public/ops/rooms/'+encodeURIComponent(slug)+'/book',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({duration_min:m})}).then(sync);}sync();setInterval(function(){try{evaluate(JSON.parse(localStorage.getItem(key)||'[]'));}catch(e){}},5000);setInterval(sync,30000);</script></body></html>`)
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = io.WriteString(w, `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>`+html.EscapeString(rm.Name)+`</title><style>body{margin:0;min-height:100vh;background:#0a0c10;color:#f8fafc;font-family:system-ui,sans-serif;padding:24px;display:flex;flex-direction:column;justify-content:space-between}.badge{display:inline-block;padding:10px 18px;border-radius:999px;font-weight:800}.free{background:#059669}.busy{background:#e11d48}.btns{display:flex;gap:10px;margin-top:16px}button{padding:12px 18px;border-radius:10px;border:none;background:#2563eb;color:#fff;font-weight:700;cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}</style></head><body><div><h1>`+html.EscapeString(rm.Name)+`</h1><div id="st" class="badge free">FREE</div><p id="cur">`+html.EscapeString(qrErr)+`</p><div class="btns"><button onclick="book(15)">15 min</button><button onclick="book(30)">30 min</button><button onclick="book(60)">60 min</button></div></div><script>var slug=`+strconv.Quote(rm.Slug)+`;var qrClaim=`+strconv.Quote(claimTok)+`;var qrBlocked=`+strconv.Quote(qrErr)+`;if(qrBlocked){document.querySelectorAll('.btns button').forEach(function(b){b.disabled=true;});}var key='ws_room_'+slug;function evaluate(tl){var now=Date.now(),cur=null;for(var i=0;i<tl.length;i++){var s=Date.parse(tl[i].start_utc),e=Date.parse(tl[i].end_utc);if(now>=s&&now<e){cur=tl[i];break;}}var b=document.getElementById('st'),c=document.getElementById('cur');if(cur){b.className='badge busy';b.textContent='BUSY';c.textContent=cur.title+' ('+cur.start_utc+' - '+cur.end_utc+')';}else{b.className='badge free';b.textContent='FREE';c.textContent=qrBlocked||'';}}function sync(){fetch('/api/v1/public/ops/rooms/'+encodeURIComponent(slug)+'/state').then(function(r){return r.json()}).then(function(d){localStorage.setItem(key,JSON.stringify(d.timeline_24h||[]));evaluate(d.timeline_24h||[]);}).catch(function(){try{evaluate(JSON.parse(localStorage.getItem(key)||'[]'));}catch(e){}});}function book(m){fetch('/api/v1/public/ops/rooms/'+encodeURIComponent(slug)+'/book',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({duration_min:m,qr_claim_token:qrClaim})}).then(function(){document.querySelectorAll('.btns button').forEach(function(b){b.disabled=true;});sync();});}sync();setInterval(function(){try{evaluate(JSON.parse(localStorage.getItem(key)||'[]'));}catch(e){}},5000);setInterval(sync,30000);</script></body></html>`)
 }

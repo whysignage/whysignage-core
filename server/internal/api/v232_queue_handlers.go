@@ -218,6 +218,7 @@ func (s *Server) handleCreateQueueLocation(w http.ResponseWriter, r *http.Reques
 		BoardFooter    string `json:"board_footer"`
 		AutoResetDaily *bool  `json:"auto_reset_daily"`
 		PublicBaseURL  string `json:"public_base_url"`
+		QRSecurityMode string `json:"qr_security_mode"`
 		SeedDefaults   *bool  `json:"seed_defaults"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -269,6 +270,7 @@ func (s *Server) handleCreateQueueLocation(w http.ResponseWriter, r *http.Reques
 		BoardFooter:    req.BoardFooter,
 		AutoResetDaily: autoReset,
 		PublicBaseURL:  req.PublicBaseURL,
+		QRSecurityMode: req.QRSecurityMode,
 	}
 	if err := s.repo.CreateQueueLocation(r.Context(), loc, seedDefaults); err != nil {
 		if errors.Is(err, db.ErrQueueConflict) {
@@ -341,6 +343,7 @@ func (s *Server) handleUpdateQueueLocation(w http.ResponseWriter, r *http.Reques
 		BoardFooter    *string `json:"board_footer"`
 		AutoResetDaily *bool   `json:"auto_reset_daily"`
 		PublicBaseURL  *string `json:"public_base_url"`
+		QRSecurityMode *string `json:"qr_security_mode"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -403,6 +406,9 @@ func (s *Server) handleUpdateQueueLocation(w http.ResponseWriter, r *http.Reques
 	}
 	if req.PublicBaseURL != nil {
 		existing.PublicBaseURL = *req.PublicBaseURL
+	}
+	if req.QRSecurityMode != nil {
+		existing.QRSecurityMode = db.NormalizeQRSecurityMode(*req.QRSecurityMode, existing.QRSecurityMode)
 	}
 	if err := s.repo.UpdateQueueLocation(r.Context(), existing); err != nil {
 		if errors.Is(err, db.ErrQueueConflict) {
@@ -974,6 +980,7 @@ func (s *Server) handlePublicQueueState(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	state.Location.StaticAccessToken = ""
 	writeJSON(w, http.StatusOK, state)
 }
 
@@ -1005,6 +1012,7 @@ func (s *Server) handlePublicQueueStream(w http.ResponseWriter, r *http.Request)
 		if sErr != nil {
 			return
 		}
+		state.Location.StaticAccessToken = ""
 		raw, _ := json.Marshal(state)
 		_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev, raw)
 		flusher.Flush()
@@ -1037,7 +1045,25 @@ func (s *Server) handlePublicQueueQRSVG(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	joinURL := s.resolveQueueJoinURL(r, loc, true)
+	screenID := db.NormalizeQRScreenID(r.URL.Query().Get("screen_id"))
+	download := r.URL.Query().Get("download") == "1"
+	joinURL := s.resolveQueueJoinURL(r, loc, false)
+	if loc.RequireQRToken && loc.QRSecurityMode == db.QRModeOneTimeDisplay && !download {
+		tok, tErr := s.repo.IssueOrGetScreenQRToken(
+			r.Context(), db.QRScopeQueueJoin, loc.WorkspaceID, loc.ID, loc.Slug,
+			screenID, "", "", loc.QRRotationSec, r.URL.Query().Get("refresh") == "1",
+		)
+		if tErr != nil {
+			writeError(w, http.StatusInternalServerError, tErr.Error())
+			return
+		}
+		joinURL = appendURLQueryParam(joinURL, "qt", tok.Token)
+		w.Header().Set("X-WhySignage-QR-Token", tok.Token)
+		w.Header().Set("X-WhySignage-Screen-ID", tok.ScreenID)
+	} else if loc.QRSecurityMode == db.QRModeStaticRevocable && loc.StaticAccessToken != "" {
+		joinURL = appendURLQueryParam(joinURL, "st", loc.StaticAccessToken)
+		w.Header().Set("X-WhySignage-Screen-ID", screenID)
+	}
 	svg, err := qrcode.RenderSVG(joinURL, 4)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -1068,20 +1094,46 @@ func (s *Server) handlePublicIssueQueueTicket(w http.ResponseWriter, r *http.Req
 		CustomerNote string `json:"customer_note"`
 		Locale       string `json:"locale"`
 		QRToken      string `json:"qr_token"`
+		QRClaimToken string `json:"qr_claim_token"`
+		StaticToken  string `json:"static_token"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
+	st := strings.TrimSpace(req.StaticToken)
+	if st == "" {
+		st = strings.TrimSpace(r.URL.Query().Get("st"))
+	}
 	if loc.RequireQRToken {
-		qt := strings.TrimSpace(req.QRToken)
-		if qt == "" {
-			qt = strings.TrimSpace(r.URL.Query().Get("qt"))
+		if loc.QRSecurityMode == db.QRModeOneTimeDisplay {
+			qt := strings.TrimSpace(req.QRToken)
+			if qt == "" {
+				qt = strings.TrimSpace(r.URL.Query().Get("qt"))
+			}
+			_, nextTok, qErr := s.repo.ConsumeQRTokenOrClaim(
+				r.Context(), db.QRScopeQueueJoin, loc.ID, qt, strings.TrimSpace(req.QRClaimToken), loc.QRRotationSec,
+			)
+			if qErr != nil {
+				s.writeQRTokenError(w, qErr)
+				return
+			}
+			if nextTok != nil {
+				s.broadcastQRRotated(loc.WorkspaceID, db.QRScopeQueueJoin, loc.ID, loc.Slug, nextTok.ScreenID, nextTok.Token, "consumed")
+			}
+		} else {
+			if st == "" {
+				writeError(w, http.StatusForbidden, "missing static queue token")
+				return
+			}
+			if loc.StaticAccessToken != "" && st != loc.StaticAccessToken {
+				writeError(w, http.StatusGone, "static queue qr revoked or invalid")
+				return
+			}
 		}
-		if !s.verifyQueueQRToken(loc.ID, qt, loc.QRRotationSec, time.Now().UTC()) {
-			writeError(w, http.StatusForbidden, "invalid or expired qr token")
-			return
-		}
+	} else if st != "" && loc.StaticAccessToken != "" && st != loc.StaticAccessToken {
+		writeError(w, http.StatusGone, "static queue qr revoked or invalid")
+		return
 	}
 	svcID := strings.TrimSpace(req.ServiceID)
 	if svcID == "" {

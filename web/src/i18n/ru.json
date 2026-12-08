@@ -924,5 +924,15 @@
   "adv.hours.timezone": "Часовой пояс (IANA)",
   "adv.hours.holidays": "Праздники (ГГГГ-ММ-ДД)",
   "adv.hours.rosterCsv": "График дежурств CSV",
-  "adv.hours.addBtn": "Сохранить часы и дежурство"
+  "adv.hours.addBtn": "Сохранить часы и дежурство",
+  "qrSecurity.modeLabel": "Режим безопасности QR",
+  "qrSecurity.modeOneTime": "Одноразовый на экран (Антиспам)",
+  "qrSecurity.modeStatic": "Статический до отзыва персоналом",
+  "qrSecurity.ttlLabel": "Срок действия QR-токена (сек.)",
+  "qrSecurity.sessionTtlLabel": "Срок сессии заказа (сек.)",
+  "qrSecurity.revokeRotateBtn": "Отозвать и перевыпустить статический QR",
+  "qrSecurity.revokeConfirm": "Прежние распечатанные или отправленные QR-коды сразу перестанут работать.",
+  "qrSecurity.confirmBtn": "Подтвердить отзыв",
+  "qrSecurity.cancelBtn": "Отмена",
+  "qrSecurity.rotatedNotice": "Старый QR отозван — создан новый QR-код"
 }
