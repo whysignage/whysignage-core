@@ -1620,4 +1620,140 @@ export const api = {
     request<import('./types').OpsWeatherTriggerLog[]>(`/api/v1/ops/weather-triggers/${encodeURIComponent(id)}/logs`),
   deleteWeatherTrigger: (id: string) =>
     request<void>(`/api/v1/ops/weather-triggers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // Train Station FIDS (v2.39)
+  searchTrainDirectory: (q = '') =>
+    request<import('./types').TrainStationDirectoryEntry[]>(
+      `/api/v1/train/directory${q ? `?q=${encodeURIComponent(q)}` : ''}`
+    ),
+  listTrainBoards: () => request<import('./types').TrainBoard[]>('/api/v1/train/boards'),
+  createTrainBoard: (payload: Record<string, unknown>) =>
+    request<import('./types').TrainBoard>('/api/v1/train/boards', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateTrainBoard: (id: string, payload: Record<string, unknown>) =>
+    request<import('./types').TrainBoard>(`/api/v1/train/boards/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteTrainBoard: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/train/boards/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  refreshTrainBoard: (id: string) =>
+    request<import('./types').TrainBoard>(`/api/v1/train/boards/${encodeURIComponent(id)}/refresh`, {
+      method: 'POST',
+      body: '{}',
+    }),
+  listTrainManualEntries: (boardId: string) =>
+    request<import('./types').TrainDepartureRow[]>(
+      `/api/v1/train/boards/${encodeURIComponent(boardId)}/entries`
+    ),
+  createTrainManualEntry: (boardId: string, payload: Partial<import('./types').TrainDepartureRow>) =>
+    request<import('./types').TrainDepartureRow>(
+      `/api/v1/train/boards/${encodeURIComponent(boardId)}/entries`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  deleteTrainManualEntry: (entryId: string, boardId?: string) =>
+    request<{ deleted: boolean }>(
+      `/api/v1/train/entries/${encodeURIComponent(entryId)}${boardId ? `?board_id=${encodeURIComponent(boardId)}` : ''}`,
+      { method: 'DELETE' }
+    ),
+  createTrainQuickPlaylist: (boardId: string, payload?: { locale?: string; display_style?: string }) =>
+    request<Playlist>(`/api/v1/train/boards/${encodeURIComponent(boardId)}/quick-playlist`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+
+  // Smart Queue Web & App Advance Booking (v2.40)
+  getQueueBookingConfig: (locationId: string) =>
+    request<import('./types').QueueBookingConfig>(
+      `/api/v1/queue/locations/${encodeURIComponent(locationId)}/booking-config`
+    ),
+  updateQueueBookingConfig: (
+    locationId: string,
+    payload: Partial<import('./types').QueueBookingConfig> & { rotate_embed_secret?: boolean }
+  ) =>
+    request<import('./types').QueueBookingConfig>(
+      `/api/v1/queue/locations/${encodeURIComponent(locationId)}/booking-config`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    ),
+  createQueueEmbedToken: (locationId: string, payload?: { ttl_minutes?: number; external_ref?: string }) =>
+    request<import('./types').QueueEmbedTokenResponse>(
+      `/api/v1/queue/locations/${encodeURIComponent(locationId)}/booking-embed-token`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload || {}),
+      }
+    ),
+  listQueueCalendarExceptions: (locationId: string) =>
+    request<import('./types').QueueCalendarException[]>(
+      `/api/v1/queue/locations/${encodeURIComponent(locationId)}/booking-exceptions`
+    ),
+  upsertQueueCalendarException: (
+    locationId: string,
+    payload: {
+      exception_date: string;
+      is_closed: boolean;
+      custom_ranges?: import('./types').BookingTimeRange[];
+      note?: string;
+    }
+  ) =>
+    request<import('./types').QueueCalendarException>(
+      `/api/v1/queue/locations/${encodeURIComponent(locationId)}/booking-exceptions`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  deleteQueueCalendarException: (exceptionId: string) =>
+    request<{ deleted: boolean }>(
+      `/api/v1/queue/booking-exceptions/${encodeURIComponent(exceptionId)}`,
+      { method: 'DELETE' }
+    ),
+  listQueueAppointments: (
+    locationId: string,
+    opts?: { from?: string; to?: string; status?: string; service_id?: string }
+  ) => {
+    const params = new URLSearchParams();
+    if (opts?.from) params.set('from', opts.from);
+    if (opts?.to) params.set('to', opts.to);
+    if (opts?.status && opts.status !== 'all') params.set('status', opts.status);
+    if (opts?.service_id) params.set('service_id', opts.service_id);
+    const qs = params.toString();
+    return request<import('./types').QueueAppointment[]>(
+      `/api/v1/queue/locations/${encodeURIComponent(locationId)}/appointments${qs ? `?${qs}` : ''}`
+    );
+  },
+  checkInQueueAppointment: (appointmentId: string) =>
+    request<{ appointment: import('./types').QueueAppointment; ticket: import('./types').QueueTicketStatus }>(
+      `/api/v1/queue/appointments/${encodeURIComponent(appointmentId)}/checkin`,
+      { method: 'POST', body: '{}' }
+    ),
+  updateQueueAppointmentStatus: (appointmentId: string, status: string) =>
+    request<import('./types').QueueAppointment>(
+      `/api/v1/queue/appointments/${encodeURIComponent(appointmentId)}/status`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      }
+    ),
+  downloadQueueAppointmentsCSV: async (locationId: string): Promise<Blob> => {
+    const token = getStoredToken();
+    const res = await fetch(
+      `/api/v1/queue/locations/${encodeURIComponent(locationId)}/appointments.csv`,
+      {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      }
+    );
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.blob();
+  },
 };

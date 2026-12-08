@@ -92,3 +92,25 @@ plugins:
         default_self_hosted: true
         min_cloud_tier: business
         description: Unlimited AND/OR weather matrix rules with configurable hysteresis and activation logs.
+
+  train-fids:
+    features:
+      - key: train-fids:base
+        default_self_hosted: true
+        min_cloud_tier: starter
+        description: Free commercial Swiss/FI/BE/NO open-data rail boards, manual station shuttles, and modern rail themes.
+      - key: train-fids:pro_connectors_and_solari
+        default_self_hosted: true
+        min_cloud_tier: business
+        description: Authentic Solari Split-Flap 3D animations with audio click and vaulted BYO SNCF/DB/NS/GTFS-RT-JSON connectors.
+
+  queue:
+    features:
+      - key: queue:web_booking_basic
+        default_self_hosted: true
+        min_cloud_tier: starter
+        description: Standalone advance web booking link with day/slot picker and self-service check-in QR pass.
+      - key: queue:secure_app_embed_and_calendar
+        default_self_hosted: true
+        min_cloud_tier: business
+        description: Strict CSP frame-ancestors website embed, HMAC-signed app API tokens, holiday overrides, and CSV export.
