@@ -107,9 +107,21 @@ func (s *Server) withSecurityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		if strings.HasPrefix(r.URL.Path, "/menu/") && r.URL.Query().Get("embed") == "1" {
 			w.Header().Set("Content-Security-Policy", "frame-ancestors *")
+		} else if strings.HasPrefix(r.URL.Path, "/queue/book/") {
+			// Dynamic strict Content-Security-Policy frame-ancestors is applied per location inside handleQueueBookingPage.
+		} else if strings.HasPrefix(r.URL.Path, "/api/v1/public/ops/proxy/") {
+			// Authenticated dashboard proxy handles upstream frame-ancestors/X-Frame-Options stripping explicitly.
 		} else if strings.HasPrefix(r.URL.Path, "/wayfinder/pwa/") ||
 			strings.HasPrefix(r.URL.Path, "/queue/") ||
 			strings.HasPrefix(r.URL.Path, "/menu/") ||
+			strings.HasPrefix(r.URL.Path, "/q/") ||
+			strings.HasPrefix(r.URL.Path, "/qr/") ||
+			strings.HasPrefix(r.URL.Path, "/weather/") ||
+			strings.HasPrefix(r.URL.Path, "/airport/") ||
+			strings.HasPrefix(r.URL.Path, "/train/") ||
+			strings.HasPrefix(r.URL.Path, "/ops/") ||
+			strings.HasPrefix(r.URL.Path, "/sponsor/report/") ||
+			strings.HasPrefix(r.URL.Path, "/r/") ||
 			(strings.HasPrefix(r.URL.Path, "/api/v1/plugins/") && strings.Contains(r.URL.Path, "/assets/")) ||
 			strings.HasPrefix(r.URL.Path, "/api/v1/media/html5/") {
 			w.Header().Set("X-Frame-Options", "SAMEORIGIN")
@@ -136,7 +148,7 @@ func (s *Server) withCORS(next http.Handler) http.Handler {
 			}
 		}
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Device-ID, X-Device-Timestamp, X-Device-Signature, X-WhySignage-Timestamp, X-WhySignage-Nonce, X-WhySignage-Signature, X-WhySignage-API-Key, Mcp-Session-Id, MCP-Protocol-Version, X-Agent-Timestamp, X-Agent-Nonce, X-Agent-Signature, X-WhySignage-Agent-Token")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Device-ID, X-Device-Timestamp, X-Device-Signature, X-WhySignage-Timestamp, X-WhySignage-Nonce, X-WhySignage-Signature, X-WhySignage-API-Key, X-WhySignage-Embed-Token, Mcp-Session-Id, MCP-Protocol-Version, X-Agent-Timestamp, X-Agent-Nonce, X-Agent-Signature, X-WhySignage-Agent-Token")
 		w.Header().Set("Access-Control-Expose-Headers", "Mcp-Session-Id, MCP-Protocol-Version")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
