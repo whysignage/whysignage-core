@@ -202,8 +202,8 @@ describe('v2.42 QR anti-spam & staff-revocable static QR UI', () => {
       </I18nProvider>
     );
 
-    await waitFor(() => expect(screen.getByText(/Trattoria 242/)).toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: /settings|impostazioni/i }));
+    const menuSettingsBtn = await screen.findByRole('button', { name: /settings|impostazioni/i });
+    fireEvent.click(menuSettingsBtn);
 
     const modeSelect = await screen.findByLabelText(/QR Security Mode/i);
     expect((modeSelect as HTMLSelectElement).value).toBe('one_time_display');
@@ -246,10 +246,8 @@ describe('v2.42 QR anti-spam & staff-revocable static QR UI', () => {
       </I18nProvider>
     );
 
-    await waitFor(() => expect(screen.getByText(/Sportello 242/)).toBeInTheDocument());
-    const tabs = screen.getAllByRole('button');
-    const settingsBtn = tabs.find((b) => /Configuration|Configurazione/i.test(b.textContent || ''));
-    if (settingsBtn) fireEvent.click(settingsBtn);
+    const queueConfigBtn = await screen.findByRole('button', { name: /Configuration|Configurazione/i });
+    fireEvent.click(queueConfigBtn);
 
     fireEvent.click(await screen.findByRole('button', { name: /Revoke & Regenerate Static QR/i }));
     fireEvent.click(screen.getByRole('button', { name: /Confirm Revoke/i }));
