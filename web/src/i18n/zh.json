@@ -934,5 +934,7 @@
   "qrSecurity.revokeConfirm": "旧的已打印或分享的二维码将立即失效。",
   "qrSecurity.confirmBtn": "确认吊销",
   "qrSecurity.cancelBtn": "取消",
-  "qrSecurity.rotatedNotice": "旧二维码已吊销 — 新二维码已生效"
+  "qrSecurity.rotatedNotice": "旧二维码已吊销 — 新二维码已生效",
+  "adv.eco.exportCsv": "导出 ESG CSV",
+  "adv.eco.exportPdf": "导出 ESG PDF"
 }

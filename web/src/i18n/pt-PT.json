@@ -934,5 +934,7 @@
   "qrSecurity.revokeConfirm": "Os códigos QR impressos ou partilhados anteriormente deixarão de funcionar de imediato.",
   "qrSecurity.confirmBtn": "Confirmar revogação",
   "qrSecurity.cancelBtn": "Cancelar",
-  "qrSecurity.rotatedNotice": "QR anterior revogado — novo código QR ativo"
+  "qrSecurity.rotatedNotice": "QR anterior revogado — novo código QR ativo",
+  "adv.eco.exportCsv": "Exportar ESG CSV",
+  "adv.eco.exportPdf": "Exportar ESG PDF"
 }

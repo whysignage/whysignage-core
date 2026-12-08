@@ -1227,7 +1227,7 @@ func OfficialCatalog() []CatalogEntry {
 				},
 				SettingsSchema: []plugin.SettingFieldSchema{
 					{Key: "kiosk_slug", Type: "text", TierUI: "easy", Default: "grocery-1", Required: true},
-					{Key: "currency", Type: "select", TierUI: "easy", Default: "EUR", Options: []string{"EUR", "USD", "GBP", "CHF"}},
+					{Key: "currency", Type: "select", TierUI: "easy", Default: "EUR", Options: []string{"EUR", "USD", "GBP", "CHF", "JPY"}},
 					{Key: "display_timeout_sec", Type: "number", TierUI: "pro", Default: 12},
 					{Key: "enable_cross_sell", Type: "boolean", TierUI: "pro", Default: true},
 				},

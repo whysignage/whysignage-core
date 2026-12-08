@@ -934,5 +934,7 @@
   "qrSecurity.revokeConfirm": "Stare wydrukowane lub udostępnione kody QR przestaną działać natychmiast.",
   "qrSecurity.confirmBtn": "Potwierdź unieważnienie",
   "qrSecurity.cancelBtn": "Anuluj",
-  "qrSecurity.rotatedNotice": "Poprzedni kod QR unieważniony — nowy kod aktywny"
+  "qrSecurity.rotatedNotice": "Poprzedni kod QR unieważniony — nowy kod aktywny",
+  "adv.eco.exportCsv": "Eksportuj ESG CSV",
+  "adv.eco.exportPdf": "Eksportuj ESG PDF"
 }

@@ -934,5 +934,7 @@
   "qrSecurity.revokeConfirm": "Прежние распечатанные или отправленные QR-коды сразу перестанут работать.",
   "qrSecurity.confirmBtn": "Подтвердить отзыв",
   "qrSecurity.cancelBtn": "Отмена",
-  "qrSecurity.rotatedNotice": "Старый QR отозван — создан новый QR-код"
+  "qrSecurity.rotatedNotice": "Старый QR отозван — создан новый QR-код",
+  "adv.eco.exportCsv": "Экспорт ESG CSV",
+  "adv.eco.exportPdf": "Экспорт ESG PDF"
 }
