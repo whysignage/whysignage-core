@@ -934,5 +934,7 @@
   "qrSecurity.revokeConfirm": "קודי QR ישנים שהודפסו או שותפו יפסיקו לפעול מיד.",
   "qrSecurity.confirmBtn": "אשר ביטול",
   "qrSecurity.cancelBtn": "ביטול",
-  "qrSecurity.rotatedNotice": "ה-QR הקודם בוטל — קוד QR חדש פעיל"
+  "qrSecurity.rotatedNotice": "ה-QR הקודם בוטל — קוד QR חדש פעיל",
+  "adv.eco.exportCsv": "ייצוא ESG CSV",
+  "adv.eco.exportPdf": "ייצוא ESG PDF"
 }

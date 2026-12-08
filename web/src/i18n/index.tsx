@@ -118,6 +118,7 @@ export function normalizeLocaleCode(v: unknown): LocaleCode | null {
     case 'hi':
       return 'hi';
     case 'ja':
+    case 'ja-jp':
       return 'ja';
     case 'ar':
       return 'ar';

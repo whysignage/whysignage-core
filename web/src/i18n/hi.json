@@ -934,5 +934,7 @@
   "qrSecurity.revokeConfirm": "पुराने प्रिंट या साझा किए गए QR कोड तुरंत काम करना बंद कर देंगे।",
   "qrSecurity.confirmBtn": "रद्द करने की पुष्टि करें",
   "qrSecurity.cancelBtn": "रद्द करें",
-  "qrSecurity.rotatedNotice": "पुराना QR रद्द — नया QR कोड सक्रिय"
+  "qrSecurity.rotatedNotice": "पुराना QR रद्द — नया QR कोड सक्रिय",
+  "adv.eco.exportCsv": "ESG CSV निर्यात करें",
+  "adv.eco.exportPdf": "ESG PDF निर्यात करें"
 }

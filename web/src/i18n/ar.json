@@ -934,5 +934,7 @@
   "qrSecurity.revokeConfirm": "ستتوقف رموز QR المطبوعة أو المشاركة القديمة عن العمل فورًا.",
   "qrSecurity.confirmBtn": "تأكيد الإلغاء",
   "qrSecurity.cancelBtn": "إلغاء",
-  "qrSecurity.rotatedNotice": "تم إلغاء رمز QR السابق — رمز QR جديد جاهز"
+  "qrSecurity.rotatedNotice": "تم إلغاء رمز QR السابق — رمز QR جديد جاهز",
+  "adv.eco.exportCsv": "تصدير ESG CSV",
+  "adv.eco.exportPdf": "تصدير ESG PDF"
 }

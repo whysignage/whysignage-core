@@ -150,6 +150,31 @@ func ComputeNationalHolidays(countryCode string, year int) map[string]string {
 			holidays[fmt.Sprintf("%04d-11-11", year)] = "Narodowe Święto Niepodległości"
 			holidays[fmt.Sprintf("%04d-12-26", year)] = "Drugi dzień Bożego Narodzenia"
 		}
+	case "JP":
+		// Christmas Day is not a national public holiday in Japan.
+		delete(holidays, fmt.Sprintf("%04d-12-25", year))
+		vernalDay := 20
+		autumnalDay := 23
+		if year >= 1980 && year <= 2099 {
+			vernalDay = int(20.8431+0.242194*float64(year-1980)) - (year-1980)/4
+			autumnalDay = int(23.2488+0.242194*float64(year-1980)) - (year-1980)/4
+		}
+		holidays[fmt.Sprintf("%04d-01-01", year)] = "元日"
+		holidays[nthWeekdayOfMonth(year, time.January, time.Monday, 2).Format("2006-01-02")] = "成人の日"
+		holidays[fmt.Sprintf("%04d-02-11", year)] = "建国記念の日"
+		holidays[fmt.Sprintf("%04d-02-23", year)] = "天皇誕生日"
+		holidays[fmt.Sprintf("%04d-03-%02d", year, vernalDay)] = "春分の日"
+		holidays[fmt.Sprintf("%04d-04-29", year)] = "昭和の日"
+		holidays[fmt.Sprintf("%04d-05-03", year)] = "憲法記念日"
+		holidays[fmt.Sprintf("%04d-05-04", year)] = "みどりの日"
+		holidays[fmt.Sprintf("%04d-05-05", year)] = "こどもの日"
+		holidays[nthWeekdayOfMonth(year, time.July, time.Monday, 3).Format("2006-01-02")] = "海の日"
+		holidays[fmt.Sprintf("%04d-08-11", year)] = "山の日"
+		holidays[nthWeekdayOfMonth(year, time.September, time.Monday, 3).Format("2006-01-02")] = "敬老の日"
+		holidays[fmt.Sprintf("%04d-09-%02d", year, autumnalDay)] = "秋分の日"
+		holidays[nthWeekdayOfMonth(year, time.October, time.Monday, 2).Format("2006-01-02")] = "スポーツの日"
+		holidays[fmt.Sprintf("%04d-11-03", year)] = "文化の日"
+		holidays[fmt.Sprintf("%04d-11-23", year)] = "勤労感謝の日"
 	}
 	return holidays
 }

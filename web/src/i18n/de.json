@@ -934,5 +934,7 @@
   "qrSecurity.revokeConfirm": "Alte gedruckte oder geteilte QR-Codes funktionieren sofort nicht mehr.",
   "qrSecurity.confirmBtn": "Widerruf bestätigen",
   "qrSecurity.cancelBtn": "Abbrechen",
-  "qrSecurity.rotatedNotice": "Alter QR-Code widerrufen — neuer QR-Code aktiv"
+  "qrSecurity.rotatedNotice": "Alter QR-Code widerrufen — neuer QR-Code aktiv",
+  "adv.eco.exportCsv": "ESG CSV exportieren",
+  "adv.eco.exportPdf": "ESG PDF exportieren"
 }

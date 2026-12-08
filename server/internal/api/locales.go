@@ -30,7 +30,7 @@ func normalizeSupportedLocale(raw string) (string, bool) {
 		return "zh", true
 	case "hi":
 		return "hi", true
-	case "ja":
+	case "ja", "ja-jp":
 		return "ja", true
 	case "ar":
 		return "ar", true

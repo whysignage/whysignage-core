@@ -368,7 +368,7 @@ export const AdvancedSuiteView: React.FC<Props> = ({
                 }}
                 className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700"
               >
-                Export ESG CSV
+                {t('adv.eco.exportCsv')}
               </button>
               <button
                 type="button"
@@ -387,7 +387,7 @@ export const AdvancedSuiteView: React.FC<Props> = ({
                 }}
                 className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-500"
               >
-                Export ESG PDF
+                {t('adv.eco.exportPdf')}
               </button>
               <EntitlementGateBadge decision={feature('eco-power-cec:esg_carbon_report')} onSelectLocked={setUpgradeBanner} />
             </div>
@@ -755,7 +755,7 @@ export const AdvancedSuiteView: React.FC<Props> = ({
               aria-label={t('adv.localizer.targetLocales')}
               value={locTargets}
               onChange={(e) => setLocTargets(e.target.value)}
-              placeholder="it,es,fr,de"
+              placeholder="it,es,fr,de,ja"
               className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
             />
           </div>
@@ -1145,6 +1145,8 @@ export const AdvancedSuiteView: React.FC<Props> = ({
               <option value="EUR">EUR (€)</option>
               <option value="USD">USD ($)</option>
               <option value="GBP">GBP (£)</option>
+              <option value="CHF">CHF (CHF)</option>
+              <option value="JPY">JPY (¥)</option>
             </select>
           </div>
 

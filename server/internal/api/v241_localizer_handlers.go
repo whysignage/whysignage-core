@@ -49,6 +49,13 @@ var advBuiltInGlossaryDict = map[string]map[string]string{
 	"fr": {"Welcome": "Bienvenue", "Open": "Ouvert", "Closed": "Fermé"},
 	"de": {"Welcome": "Willkommen", "Open": "Geöffnet", "Closed": "Geschlossen"},
 	"pt": {"Welcome": "Bem-vindo", "Open": "Aberto", "Closed": "Fechado"},
+	"pl": {"Welcome": "Witamy", "Open": "Otwarte", "Closed": "Zamknięte"},
+	"ru": {"Welcome": "Добро пожаловать", "Open": "Открыто", "Closed": "Закрыто"},
+	"zh": {"Welcome": "欢迎", "Open": "营业中", "Closed": "已休息"},
+	"hi": {"Welcome": "स्वागत है", "Open": "खुला", "Closed": "बंद"},
+	"ja": {"Welcome": "ようこそ", "Open": "営業中", "Closed": "閉店"},
+	"ar": {"Welcome": "أهلاً بكم", "Open": "مفتوح", "Closed": "مغلق"},
+	"he": {"Welcome": "ברוכים הבאים", "Open": "פתוח", "Closed": "סגור"},
 }
 
 func defaultBuiltInTranslate(text, targetLocale string) string {
@@ -225,9 +232,16 @@ func (s *Server) translateViaProvider(ctx context.Context, provider, apiKey, sou
 				base = "https://api.deepl.com"
 			}
 		}
-		targetCode := strings.ToUpper(targetLocale)
-		if targetCode == "EN" {
+		targetCode := strings.ToUpper(strings.TrimSpace(strings.ReplaceAll(targetLocale, "_", "-")))
+		switch targetCode {
+		case "EN":
 			targetCode = "EN-US"
+		case "EN-US", "EN-GB", "PT-BR", "PT-PT":
+			// Preserve regional DeepL variants verbatim.
+		default:
+			if idx := strings.Index(targetCode, "-"); idx > 0 {
+				targetCode = targetCode[:idx]
+			}
 		}
 		reqBody, _ := json.Marshal(map[string]any{
 			"text":        []string{text},
@@ -639,7 +653,7 @@ func (s *Server) handlePublicAdvLocalizerPage(w http.ResponseWriter, r *http.Req
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = io.WriteString(w, fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%s</title><style>body{font-family:system-ui,sans-serif;background:#0a0c10;color:#f8fafc;padding:24px;max-width:480px;margin:auto}button{display:block;width:100%%;padding:14px;margin:8px 0;border-radius:12px;border:1px solid #334155;background:#1e293b;color:#fff;font-size:16px;font-weight:600;cursor:pointer}button:hover{background:#2563eb}button:disabled{opacity:.45;cursor:not-allowed}</style></head><body><h2>%s</h2><p id="msg">%s</p><div id="btns"></div><script>const slug=%q;const locales=%s;const qrClaim=%q;const qrBlocked=%t;const root=document.getElementById('btns');locales.forEach(l=>{const b=document.createElement('button');b.textContent=l.toUpperCase();b.disabled=qrBlocked;b.onclick=()=>{fetch('/api/v1/public/adv/localizer/'+encodeURIComponent(slug)+'/switch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({locale:l,qr_claim_token:qrClaim})}).then(r=>{if(!r.ok)throw new Error('blocked');return r.json();}).then(()=>{document.getElementById('msg').textContent='Switched to '+l.toUpperCase();document.querySelectorAll('#btns button').forEach(x=>x.disabled=true);}).catch(()=>{document.getElementById('msg').textContent='QR expired or already used';});};root.appendChild(b);});</script></body></html>`,
+	_, _ = io.WriteString(w, fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%s</title><style>body{font-family:'Hiragino Sans','Noto Sans JP',system-ui,sans-serif;background:#0a0c10;color:#f8fafc;padding:24px;max-width:480px;margin:auto}button{display:block;width:100%%;padding:14px;margin:8px 0;border-radius:12px;border:1px solid #334155;background:#1e293b;color:#fff;font-size:16px;font-weight:600;cursor:pointer}button:hover{background:#2563eb}button:disabled{opacity:.45;cursor:not-allowed}</style></head><body><h2>%s</h2><p id="msg">%s</p><div id="btns"></div><script>const slug=%q;const locales=%s;const qrClaim=%q;const qrBlocked=%t;const LABELS={it:'Italiano (IT)',en:'English (EN)',es:'Español (ES)',fr:'Français (FR)',de:'Deutsch (DE)','pt-PT':'Português (PT)','pt-BR':'Português (BR)',pl:'Polski (PL)',ru:'Русский (RU)',zh:'中文 (ZH)',hi:'हिन्दी (HI)',ja:'日本語 (JA)',ar:'العربية (AR)',he:'עברית (HE)'};function labelFor(l){const k=String(l||'').trim();if(k.toLowerCase()==='ja-jp'||k.toLowerCase()==='ja')return LABELS.ja;return LABELS[k]||LABELS[k.toLowerCase()]||k.toUpperCase();}const root=document.getElementById('btns');locales.forEach(l=>{const b=document.createElement('button');b.textContent=labelFor(l);b.disabled=qrBlocked;b.onclick=()=>{fetch('/api/v1/public/adv/localizer/'+encodeURIComponent(slug)+'/switch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({locale:l,qr_claim_token:qrClaim})}).then(r=>{if(!r.ok)throw new Error('blocked');return r.json();}).then(()=>{document.getElementById('msg').textContent='Switched to '+labelFor(l);document.querySelectorAll('#btns button').forEach(x=>x.disabled=true);}).catch(()=>{document.getElementById('msg').textContent='QR expired or already used';});};root.appendChild(b);});</script></body></html>`,
 		html.EscapeString(slide.Name), html.EscapeString(slide.Name), html.EscapeString(promptMsg), slide.Slug, mustJSONString(slide.TargetLocales), claimTok, qrBlocked))
 }
 

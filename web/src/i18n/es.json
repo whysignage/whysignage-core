@@ -934,5 +934,7 @@
   "qrSecurity.revokeConfirm": "Los códigos QR impresos o compartidos anteriormente dejarán de funcionar de inmediato.",
   "qrSecurity.confirmBtn": "Confirmar revocación",
   "qrSecurity.cancelBtn": "Cancelar",
-  "qrSecurity.rotatedNotice": "QR anterior revocado — nuevo código QR activo"
+  "qrSecurity.rotatedNotice": "QR anterior revocado — nuevo código QR activo",
+  "adv.eco.exportCsv": "Exportar ESG CSV",
+  "adv.eco.exportPdf": "Exportar ESG PDF"
 }
