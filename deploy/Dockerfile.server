@@ -13,6 +13,7 @@ ARG TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
+COPY config/ ./config/
 COPY pkg/ ./pkg/
 COPY server/ ./server/
 COPY --from=web-builder /src/server/webui/dist ./server/webui/dist
