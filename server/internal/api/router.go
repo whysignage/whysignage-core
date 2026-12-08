@@ -402,6 +402,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerV238OpsRoutes(mux)
 	s.registerV239TrainRoutes(mux)
 	s.registerV240QueueBookingRoutes(mux)
+	s.registerV241AdvancedRoutes(mux)
 
 	// Authenticated Device endpoints
 	mux.HandleFunc("GET /api/v1/device/manifest", s.requireDevice(false, s.handleDeviceManifest))
@@ -3667,6 +3668,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 
 	s.appendOpsDataSources(r.Context(), wsModel.ID, &dataSources)
 	s.appendTrainDataSources(r.Context(), wsModel.ID, &dataSources)
+	s.appendAdvDataSources(r.Context(), wsModel.ID, &dataSources)
 
 	manifest := protocol.Manifest{
 		Version:           1,

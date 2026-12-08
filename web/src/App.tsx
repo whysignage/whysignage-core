@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { api, getStoredToken, setStoredToken } from './api';
 import { AgentsView } from './components/AgentsView';
+import { AdvancedSuiteView } from './components/AdvancedSuiteView';
 import { AIStudioView } from './components/AIStudioView';
 import { AirportFidsView } from './components/AirportFidsView';
 import { AnalyticsOtaView } from './components/AnalyticsOtaView';
@@ -114,6 +115,7 @@ type Tab =
   | 'train'
   | 'aistudio'
   | 'opssuite'
+  | 'advsuite'
   | 'agents';
 
 const AppInner: React.FC = () => {
@@ -678,6 +680,12 @@ const AppInner: React.FC = () => {
               icon: <SlidersHorizontal className="w-4 h-4" />,
               visible: can('ops.read') || can('devices.read'),
             },
+            {
+              id: 'advsuite',
+              label: t('nav.advsuite'),
+              icon: <Sparkles className="w-4 h-4" />,
+              visible: can('ops.read') || can('devices.read'),
+            },
           ],
         },
       ]
@@ -813,6 +821,12 @@ const AppInner: React.FC = () => {
               id: 'opssuite',
               label: t('nav.opssuite'),
               icon: <SlidersHorizontal className="w-4 h-4" />,
+              visible: can('ops.read') || can('devices.read'),
+            },
+            {
+              id: 'advsuite',
+              label: t('nav.advsuite'),
+              icon: <Sparkles className="w-4 h-4" />,
               visible: can('ops.read') || can('devices.read'),
             },
             {
@@ -1245,6 +1259,17 @@ const AppInner: React.FC = () => {
           )}
           {effectiveTab === 'opssuite' && (
             <OperationalSuiteView
+              devices={devices}
+              playlists={playlists}
+              uiMode={effectiveUIMode}
+              canManage={can('workspace.manage')}
+              refreshSignal={opsRevision}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
+          )}
+          {effectiveTab === 'advsuite' && (
+            <AdvancedSuiteView
               devices={devices}
               playlists={playlists}
               uiMode={effectiveUIMode}

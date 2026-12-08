@@ -8,8 +8,8 @@ func TestEntitlementsSelfHostedUnlocksAll16Features(t *testing.T) {
 		t.Fatalf("NewDefaultResolver failed: %v", err)
 	}
 	rules := r.ListRules()
-	if len(rules) != 20 {
-		t.Fatalf("expected 20 declared feature rules across 10 plugins, got %d", len(rules))
+	if len(rules) != 35 {
+		t.Fatalf("expected 35 declared feature rules across 18 plugins, got %d", len(rules))
 	}
 
 	ctx := EntitlementContext{
@@ -95,5 +95,49 @@ func TestEntitlementsCloudTiersAddonsAndOverrides(t *testing.T) {
 	}
 	if ok, _ := r.CanUse(overrideCtx, "sheets-sync:base"); ok {
 		t.Fatalf("expected OverrideFlags=false to deny feature")
+	}
+
+	// Block-2 cloud tier & add-on verification
+	block2Starter := []struct {
+		key         string
+		wantAllowed bool
+		wantTier    string
+	}{
+		{"eco-power-cec:schedule_and_dimming", true, TierStarter},
+		{"eco-power-cec:esg_carbon_report", false, TierBusiness},
+		{"internal-comms-bridge:webhook_single_channel", false, TierBusiness},
+		{"internal-comms-bridge:moderation_and_sharepoint", false, TierEnterprise},
+		{"auto-localizer:static_rotation", false, TierBusiness},
+		{"auto-localizer:qr_interactive_and_glossary", false, TierEnterprise},
+		{"transit-departures:gtfs_standard", true, TierStarter},
+		{"transit-departures:multi_stop_and_alerts", false, TierBusiness},
+		{"smart-web-clipper:basic_snapshot", true, TierStarter},
+		{"smart-web-clipper:css_crop_and_scripts", false, TierBusiness},
+		{"scan-and-check:offline_catalog", false, TierBusiness},
+		{"scan-and-check:erp_webhook_and_analytics", false, TierEnterprise},
+		{"programmatic-dooh:vast_tag", false, TierEnterprise},
+		{"smart-hours-duty:weekly_and_holidays", true, TierStarter},
+		{"smart-hours-duty:duty_roster_sync", false, TierBusiness},
+	}
+	for _, tc := range block2Starter {
+		allowed, req := r.CanUse(starterCtx, tc.key)
+		if allowed != tc.wantAllowed || req != tc.wantTier {
+			t.Errorf("block2 starter %s: got (%v, %q), want (%v, %q)", tc.key, allowed, req, tc.wantAllowed, tc.wantTier)
+		}
+	}
+
+	addonCtx := EntitlementContext{
+		DeploymentMode: DeploymentCloud,
+		PlanTier:       TierBusiness,
+		ActiveAddons:   []string{"addon_auto_localizer", "addon_scan_and_check", "addon_programmatic_dooh"},
+	}
+	for _, k := range []string{
+		"auto-localizer:qr_interactive_and_glossary",
+		"scan-and-check:erp_webhook_and_analytics",
+		"programmatic-dooh:vast_tag",
+	} {
+		if ok, _ := r.CanUse(addonCtx, k); !ok {
+			t.Fatalf("expected active addon to unlock %s on business plan", k)
+		}
 	}
 }

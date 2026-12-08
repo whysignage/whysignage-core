@@ -1,0 +1,403 @@
+package api
+
+import (
+	"encoding/csv"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/whysignage/whysignage-core/pkg/protocol"
+	"github.com/whysignage/whysignage-core/server/internal/db"
+)
+
+// estimatePanelWatts approximates panel wattage from diagonal inches when exact panel wattage is not provided.
+func estimatePanelWatts(inches int, custom float64) float64 {
+	if custom > 0 {
+		return custom
+	}
+	switch {
+	case inches <= 32:
+		return 35
+	case inches <= 43:
+		return 50
+	case inches <= 55:
+		return 65
+	case inches <= 65:
+		return 95
+	case inches <= 75:
+		return 135
+	default:
+		return 180
+	}
+}
+
+// ComputeNOAAAstronomicalSun calculates approximate UTC sunrise & sunset ("HH:MM") for lat/lon on date.
+func ComputeNOAAAstronomicalSun(lat, lon float64, day time.Time) (sunriseUTC string, sunsetUTC string) {
+	_, offset := day.Zone()
+	_ = offset
+	n := float64(day.UTC().YearDay())
+	lngHour := lon / 15.0
+
+	calcEvent := func(isRise bool) string {
+		var t float64
+		if isRise {
+			t = n + ((6.0 - lngHour) / 24.0)
+		} else {
+			t = n + ((18.0 - lngHour) / 24.0)
+		}
+		M := (0.9856 * t) - 3.289
+		rad := math.Pi / 180.0
+		L := M + (1.916 * math.Sin(M*rad)) + (0.020 * math.Sin(2*M*rad)) + 282.634
+		L = math.Mod(L+360.0, 360.0)
+		RA := (180.0 / math.Pi) * math.Atan(0.91764*math.Tan(L*rad))
+		RA = math.Mod(RA+360.0, 360.0)
+		Lquadrant := math.Floor(L/90.0) * 90.0
+		RAquadrant := math.Floor(RA/90.0) * 90.0
+		RA = (RA + (Lquadrant - RAquadrant)) / 15.0
+
+		sinDec := 0.39782 * math.Sin(L*rad)
+		cosDec := math.Cos(math.Asin(sinDec))
+		zenith := 90.833
+		cosH := (math.Cos(zenith*rad) - (sinDec * math.Sin(lat*rad))) / (cosDec * math.Cos(lat*rad))
+		if cosH > 1 {
+			return "07:00"
+		}
+		if cosH < -1 {
+			return "21:00"
+		}
+		var H float64
+		if isRise {
+			H = 360.0 - (180.0/math.Pi)*math.Acos(cosH)
+		} else {
+			H = (180.0 / math.Pi) * math.Acos(cosH)
+		}
+		H /= 15.0
+		T := H + RA - (0.06571 * t) - 6.622
+		UT := math.Mod(T-lngHour+48.0, 24.0)
+		h := int(math.Floor(UT))
+		min := int(math.Round((UT - float64(h)) * 60.0))
+		if min == 60 {
+			h = (h + 1) % 24
+			min = 0
+		}
+		return fmt.Sprintf("%02d:%02d", h, min)
+	}
+	return calcEvent(true), calcEvent(false)
+}
+
+func (s *Server) handleListAdvEcoPower(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	list, err := s.repo.ListAdvEcoPowerConfigs(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	now := time.Now().UTC()
+	out := make([]map[string]any, 0, len(list))
+	for _, cfg := range list {
+		sr, ss := ComputeNOAAAstronomicalSun(cfg.Latitude, cfg.Longitude, now)
+		out = append(out, map[string]any{
+			"config":      cfg,
+			"sunrise_utc": sr,
+			"sunset_utc":  ss,
+		})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleCreateAdvEcoPower(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	if !s.requireEntitlement(w, r, claims.WorkspaceID, "eco-power-cec:schedule_and_dimming") {
+		return
+	}
+	var req db.AdvEcoPowerConfig
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if strings.TrimSpace(req.Name) == "" {
+		writeError(w, http.StatusBadRequest, "name required")
+		return
+	}
+	req.WorkspaceID = claims.WorkspaceID
+	req.PanelWattage = estimatePanelWatts(req.ScreenInches, req.PanelWattage)
+	if !req.Enabled {
+		req.Enabled = true
+	}
+	if err := s.repo.CreateAdvEcoPowerConfig(r.Context(), &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	sr, ss := ComputeNOAAAstronomicalSun(req.Latitude, req.Longitude, time.Now().UTC())
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"config":      req,
+		"sunrise_utc": sr,
+		"sunset_utc":  ss,
+	})
+}
+
+func (s *Server) handleUpdateAdvEcoPower(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	if !s.requireEntitlement(w, r, claims.WorkspaceID, "eco-power-cec:schedule_and_dimming") {
+		return
+	}
+	cur, err := s.repo.GetAdvEcoPowerConfig(r.Context(), claims.WorkspaceID, r.PathValue("id"))
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "eco power config not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var req db.AdvEcoPowerConfig
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if req.Name != "" {
+		cur.Name = req.Name
+	}
+	if req.DeviceID != "" {
+		cur.DeviceID = req.DeviceID
+	}
+	if req.OpenTime != "" {
+		cur.OpenTime = req.OpenTime
+	}
+	if req.CloseTime != "" {
+		cur.CloseTime = req.CloseTime
+	}
+	if req.NightDimPct > 0 {
+		cur.NightDimPct = req.NightDimPct
+	}
+	if req.ScreenInches > 0 {
+		cur.ScreenInches = req.ScreenInches
+	}
+	if req.PanelWattage > 0 {
+		cur.PanelWattage = req.PanelWattage
+	} else {
+		cur.PanelWattage = estimatePanelWatts(cur.ScreenInches, 0)
+	}
+	if req.Protocol != "" {
+		cur.Protocol = req.Protocol
+	}
+	if req.KwhTariffEUR > 0 {
+		cur.KwhTariffEUR = req.KwhTariffEUR
+	}
+	if req.CO2KgPerKwh > 0 {
+		cur.CO2KgPerKwh = req.CO2KgPerKwh
+	}
+	cur.AutoSunsetDim = req.AutoSunsetDim
+	cur.BlackoutFallback = req.BlackoutFallback
+	cur.Enabled = req.Enabled
+	if err := s.repo.UpdateAdvEcoPowerConfig(r.Context(), cur); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, cur)
+}
+
+func (s *Server) handleDeleteAdvEcoPower(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	if err := s.repo.DeleteAdvEcoPowerConfig(r.Context(), claims.WorkspaceID, r.PathValue("id")); errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "eco power config not found")
+		return
+	} else if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
+}
+
+func (s *Server) handleApplyAdvEcoPower(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	if !s.requireEntitlement(w, r, claims.WorkspaceID, "eco-power-cec:schedule_and_dimming") {
+		return
+	}
+	cfg, err := s.repo.GetAdvEcoPowerConfig(r.Context(), claims.WorkspaceID, r.PathValue("id"))
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "eco power config not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var req struct {
+		Action        string `json:"action"` // power_off | power_on | dim
+		BrightnessPct int    `json:"brightness_pct"`
+		DeviceID      string `json:"device_id"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	if req.Action == "" {
+		req.Action = "dim"
+	}
+	if req.BrightnessPct <= 0 && req.Action == "dim" {
+		req.BrightnessPct = cfg.NightDimPct
+	}
+	if req.Action == "power_on" {
+		req.BrightnessPct = 100
+	}
+	targetDevice := req.DeviceID
+	if targetDevice == "" {
+		targetDevice = cfg.DeviceID
+	}
+
+	// Inspect capability-aware fallback
+	protoUsed := cfg.Protocol
+	if protoUsed == "" || protoUsed == "auto" {
+		protoUsed = "hdmi_cec"
+	}
+	fallback := false
+	if targetDevice != "" && targetDevice != "*" {
+		if dev, err := s.repo.GetDevice(r.Context(), targetDevice); err == nil && dev != nil && dev.WorkspaceID == claims.WorkspaceID {
+			env := protocol.DefaultCapabilitiesForPlatform(dev.OSType)
+			if dev.DeviceCapabilities != nil {
+				env = *dev.DeviceCapabilities
+			}
+			if (req.Action == "power_off" || req.Action == "power_on") && !env.Capabilities.HDMICEC {
+				protoUsed = "blackout_fallback"
+				fallback = true
+			} else if req.Action == "dim" && !env.Capabilities.DDCCI {
+				protoUsed = "blackout_fallback"
+				fallback = true
+			}
+		}
+	}
+
+	s.hub.BroadcastWorkspace(claims.WorkspaceID, "power_control", map[string]any{
+		"config_id":      cfg.ID,
+		"device_id":      targetDevice,
+		"action":         req.Action,
+		"protocol":       protoUsed,
+		"brightness_pct": req.BrightnessPct,
+		"fallback":       fallback,
+	})
+	_ = s.repo.InsertAdvEcoPowerLog(r.Context(), &db.AdvEcoPowerLog{
+		WorkspaceID:     claims.WorkspaceID,
+		ConfigID:        cfg.ID,
+		DeviceID:        targetDevice,
+		Action:          req.Action,
+		ProtocolUsed:    protoUsed,
+		BrightnessPct:   req.BrightnessPct,
+		FallbackApplied: fallback,
+		Notes:           "dispatched via dashboard",
+	})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"dispatched":    true,
+		"protocol_used": protoUsed,
+		"fallback":      fallback,
+		"brightness":    req.BrightnessPct,
+	})
+}
+
+func (s *Server) handleRecordAdvEcoPower(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	cfg, err := s.repo.GetAdvEcoPowerConfig(r.Context(), claims.WorkspaceID, r.PathValue("id"))
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "eco power config not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var req struct {
+		DeviceID      string  `json:"device_id"`
+		Action        string  `json:"action"`
+		ProtocolUsed  string  `json:"protocol_used"`
+		BrightnessPct int     `json:"brightness_pct"`
+		DurationHours float64 `json:"duration_hours"`
+		Fallback      bool    `json:"fallback_applied"`
+		Notes         string  `json:"notes"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if req.DurationHours <= 0 {
+		writeError(w, http.StatusBadRequest, "duration_hours must be > 0")
+		return
+	}
+	reductionFactor := 1.0
+	if req.Action == "dim" {
+		if req.BrightnessPct < 0 {
+			req.BrightnessPct = 0
+		}
+		if req.BrightnessPct > 100 {
+			req.BrightnessPct = 100
+		}
+		reductionFactor = float64(100-req.BrightnessPct) / 100.0
+	}
+	kwhSaved := (cfg.PanelWattage / 1000.0) * req.DurationHours * reductionFactor
+	eurSaved := kwhSaved * cfg.KwhTariffEUR
+	co2Saved := kwhSaved * cfg.CO2KgPerKwh
+
+	logRec := &db.AdvEcoPowerLog{
+		WorkspaceID:     claims.WorkspaceID,
+		ConfigID:        cfg.ID,
+		DeviceID:        req.DeviceID,
+		Action:          req.Action,
+		ProtocolUsed:    req.ProtocolUsed,
+		BrightnessPct:   req.BrightnessPct,
+		DurationHours:   req.DurationHours,
+		KwhSaved:        math.Round(kwhSaved*10000) / 10000,
+		EurSaved:        math.Round(eurSaved*10000) / 10000,
+		CO2KgSaved:      math.Round(co2Saved*10000) / 10000,
+		FallbackApplied: req.Fallback,
+		Notes:           req.Notes,
+	}
+	if err := s.repo.InsertAdvEcoPowerLog(r.Context(), logRec); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, logRec)
+}
+
+func (s *Server) handleGetAdvEcoESGReport(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	if !s.requireEntitlement(w, r, claims.WorkspaceID, "eco-power-cec:esg_carbon_report") {
+		return
+	}
+	sum, err := s.repo.GetAdvEcoESGSummary(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	logs, _ := s.repo.ListAdvEcoPowerLogs(r.Context(), claims.WorkspaceID, "", 100)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"summary": sum,
+		"logs":    logs,
+	})
+}
+
+func (s *Server) handleGetAdvEcoESGCSV(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	if !s.requireEntitlement(w, r, claims.WorkspaceID, "eco-power-cec:esg_carbon_report") {
+		return
+	}
+	logs, err := s.repo.ListAdvEcoPowerLogs(r.Context(), claims.WorkspaceID, "", 200)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="whysignage-esg-report.csv"`)
+	cw := csv.NewWriter(w)
+	_ = cw.Write([]string{"created_at", "config_id", "device_id", "action", "protocol_used", "brightness_pct", "duration_hours", "kwh_saved", "eur_saved", "co2_kg_saved"})
+	for _, l := range logs {
+		_ = cw.Write([]string{
+			l.CreatedAt, l.ConfigID, l.DeviceID, l.Action, l.ProtocolUsed,
+			fmt.Sprintf("%d", l.BrightnessPct),
+			fmt.Sprintf("%.2f", l.DurationHours),
+			fmt.Sprintf("%.4f", l.KwhSaved),
+			fmt.Sprintf("%.4f", l.EurSaved),
+			fmt.Sprintf("%.4f", l.CO2KgSaved),
+		})
+	}
+	cw.Flush()
+}

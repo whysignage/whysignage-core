@@ -2345,3 +2345,274 @@ export interface QueueEmbedTokenResponse {
   iframe_snippet: string;
   app_headers: Record<string, string>;
 }
+
+// ---------- Suite 8 Plugin Avanzati — Blocco 2 (v2.41) ----------
+
+export interface AdvCapabilityWarning {
+  device_id: string;
+  device_name: string;
+  code: string;
+  severity: string;
+  message: string;
+}
+
+export interface AdvCapabilitiesCheckResponse {
+  plugin: string;
+  devices_checked: number;
+  compatible: boolean;
+  warnings: AdvCapabilityWarning[];
+}
+
+export interface AdvEcoPowerConfig {
+  id: string;
+  workspace_id: string;
+  name: string;
+  slug: string;
+  device_id: string;
+  open_time: string;
+  close_time: string;
+  auto_sunset_dim: boolean;
+  night_dim_pct: number;
+  screen_inches: number;
+  panel_wattage: number;
+  protocol: string;
+  latitude: number;
+  longitude: number;
+  kwh_tariff_eur: number;
+  co2_kg_per_kwh: number;
+  blackout_fallback: boolean;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdvEcoPowerListItem {
+  config: AdvEcoPowerConfig;
+  sunrise_utc: string;
+  sunset_utc: string;
+}
+
+export interface AdvEcoESGSummary {
+  workspace_id: string;
+  config_count: number;
+  log_count: number;
+  total_hours: number;
+  total_kwh_saved: number;
+  total_eur_saved: number;
+  total_co2_kg_saved: number;
+}
+
+export interface AdvEcoPowerLog {
+  id: string;
+  config_id: string;
+  device_id: string;
+  action: string;
+  protocol_used: string;
+  brightness_pct: number;
+  duration_hours: number;
+  kwh_saved: number;
+  eur_saved: number;
+  co2_kg_saved: number;
+  fallback_applied: boolean;
+  created_at: string;
+}
+
+export interface AdvCommsBridge {
+  id: string;
+  workspace_id: string;
+  name: string;
+  slug: string;
+  provider: string;
+  channel_name: string;
+  feed_url: string;
+  has_webhook_secret: boolean;
+  has_auth_token: boolean;
+  emoji_trigger: string;
+  require_moderation: boolean;
+  hashtag_routes: Record<string, string>;
+  theme_preset: string;
+  default_duration_sec: number;
+  auto_expire_days: number;
+  last_synced_at: string;
+  last_error: string;
+}
+
+export interface AdvCommsMessage {
+  id: string;
+  bridge_id: string;
+  author_name: string;
+  channel_name: string;
+  title: string;
+  body_text: string;
+  hashtags: string[];
+  target_group: string;
+  status: 'pending' | 'approved' | 'rejected' | string;
+  created_at: string;
+}
+
+export interface AdvLocalizerTranslation {
+  locale: string;
+  title: string;
+  body: string;
+  cta?: string;
+}
+
+export interface AdvLocalizerSlide {
+  id: string;
+  workspace_id: string;
+  name: string;
+  slug: string;
+  provider: string;
+  has_api_key: boolean;
+  source_locale: string;
+  target_locales: string[];
+  source_title: string;
+  source_body: string;
+  source_cta: string;
+  glossary: string[];
+  translations: Record<string, AdvLocalizerTranslation>;
+  rotation_sec: number;
+  qr_switcher_enabled: boolean;
+  qr_override_sec: number;
+  active_override_locale: string;
+  active_override_until: string;
+  payload_sha256: string;
+}
+
+export interface AdvTransitDeparture {
+  stop_id: string;
+  stop_name: string;
+  route_short: string;
+  route_color: string;
+  headsign: string;
+  departure: string;
+  minutes_away: number;
+  delay_minutes: number;
+  realtime: boolean;
+}
+
+export interface AdvTransitBoard {
+  id: string;
+  workspace_id: string;
+  name: string;
+  slug: string;
+  gtfs_static_url: string;
+  gtfs_rt_url: string;
+  latitude: number;
+  longitude: number;
+  radius_meters: number;
+  min_walk_minutes: number;
+  max_lines: number;
+  multi_stop: boolean;
+  line_filter: string[];
+  route_colors: Record<string, string>;
+  theme: string;
+  cached_board?: {
+    mode: string;
+    stops_matched: number;
+    alerts: string[];
+    departures: AdvTransitDeparture[];
+    fetched_at: string;
+    payload_sha256: string;
+  };
+  last_synced_at: string;
+  last_error: string;
+}
+
+export interface AdvWebClipper {
+  id: string;
+  workspace_id: string;
+  name: string;
+  slug: string;
+  target_url: string;
+  hide_cookie_banners: boolean;
+  custom_hide_selectors: string[];
+  clip_selector: string;
+  custom_css: string;
+  refresh_interval_min: number;
+  user_agent_mode: string;
+  failure_threshold: number;
+  consecutive_failures: number;
+  last_http_status: number;
+  last_error: string;
+  snapshot_mime: string;
+  snapshot_b64: string;
+  snapshot_sha256: string;
+  snapshot_at: string;
+}
+
+export interface AdvScanKiosk {
+  id: string;
+  workspace_id: string;
+  name: string;
+  slug: string;
+  catalog_source_url: string;
+  erp_webhook_url: string;
+  has_erp_auth: boolean;
+  display_timeout_sec: number;
+  theme: string;
+  currency: string;
+  play_scan_beep: boolean;
+  enable_cross_sell: boolean;
+  payload_sha256: string;
+}
+
+export interface AdvDOOHVastConfig {
+  id: string;
+  workspace_id: string;
+  name: string;
+  slug: string;
+  vast_tag_url: string;
+  loop_every_n: number;
+  max_duration_sec: number;
+  floor_cpm: number;
+  blocked_iab_categories: string[];
+  blocked_competitors: string[];
+  custom_macros: Record<string, string>;
+  enabled: boolean;
+  cached_creative?: {
+    creative_id: string;
+    ad_title: string;
+    iab_category: string;
+    duration_sec: number;
+    cpm: number;
+    blocked: boolean;
+    block_reason?: string;
+    fetched_at: string;
+  };
+  last_fetched_at: string;
+  last_error: string;
+}
+
+export interface AdvDOOHReconciliation {
+  total_impressions: number;
+  verified_reconciled: number;
+  estimated_revenue: number;
+}
+
+export interface AdvHoursDaySlot {
+  open: string;
+  close: string;
+  closed?: boolean;
+}
+
+export interface AdvHoursDutyConfig {
+  id: string;
+  workspace_id: string;
+  name: string;
+  slug: string;
+  country_code: string;
+  timezone: string;
+  weekly_hours: Record<string, AdvHoursDaySlot>;
+  holidays: string[];
+  closures: string[];
+  open_playlist_id: string;
+  closed_playlist_id: string;
+  fallback_venue_name: string;
+  fallback_address: string;
+  fallback_lat: number;
+  fallback_lon: number;
+  duty_roster_url: string;
+  closed_headline: string;
+  payload_sha256: string;
+}
