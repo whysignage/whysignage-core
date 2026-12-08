@@ -43,6 +43,7 @@ type Scheduler struct {
 	mqttLoops        map[string]context.CancelFunc
 	transcoder       TranscodeExecFunc
 	tenantResolver   hooks.TenantResolver
+	advSyncHook      func(ctx context.Context) int
 	httpClient       *http.Client
 	logger           *slog.Logger
 }
@@ -90,6 +91,19 @@ func (s *Scheduler) SetTenantResolver(r hooks.TenantResolver) {
 	s.tenantResolver = r
 }
 
+// SetAdvancedSyncHook registers the Block-2 enterprise plugin background sync/schedule callback.
+func (s *Scheduler) SetAdvancedSyncHook(fn func(ctx context.Context) int) {
+	s.advSyncHook = fn
+}
+
+// SyncAdvancedSuiteAll executes one background synchronization and automation pass for Block-2 plugins.
+func (s *Scheduler) SyncAdvancedSuiteAll(ctx context.Context) int {
+	if s.advSyncHook == nil {
+		return 0
+	}
+	return s.advSyncHook(ctx)
+}
+
 // Start launches background polling and MQTT listener goroutines until ctx is cancelled.
 func (s *Scheduler) Start(ctx context.Context) {
 	_, _ = s.repo.ResetStaleRunningTranscodeJobs(ctx)
@@ -115,6 +129,7 @@ func (s *Scheduler) Start(ctx context.Context) {
 				s.ProcessMediaLifecycleAll(ctx)
 				s.ProcessTranscodeJobs(ctx)
 				s.reconcileMQTTIntegrations(ctx)
+				s.SyncAdvancedSuiteAll(ctx)
 			}
 		}
 	}()

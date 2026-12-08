@@ -15,7 +15,146 @@ import (
 	"github.com/whysignage/whysignage-core/server/internal/db"
 )
 
-func evaluateVenueOpenState(cfg *db.AdvHoursDutyConfig, at time.Time) (isOpen bool, dayKey string, slot db.AdvHoursDaySlot, reason string) {
+func gregorianEaster(year int) time.Time {
+	a := year % 19
+	b := year / 100
+	c := year % 100
+	d := b / 4
+	e := b % 4
+	f := (b + 8) / 25
+	g := (b - f + 1) / 3
+	h := (19*a + b - d - g + 15) % 30
+	i := c / 4
+	k := c % 4
+	l := (32 + 2*e + 2*i - h - k) % 7
+	m := (a + 11*h + 22*l) / 451
+	month := (h + l - 7*m + 114) / 31
+	day := ((h + l - 7*m + 114) % 31) + 1
+	return time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.UTC)
+}
+
+func nthWeekdayOfMonth(year int, month time.Month, wd time.Weekday, nth int) time.Time {
+	d := time.Date(year, month, 1, 0, 0, 0, 0, time.UTC)
+	offset := (int(wd) - int(d.Weekday()) + 7) % 7
+	day := 1 + offset + (nth-1)*7
+	return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+}
+
+func lastWeekdayOfMonth(year int, month time.Month, wd time.Weekday) time.Time {
+	d := time.Date(year, month+1, 0, 0, 0, 0, 0, time.UTC)
+	offset := (int(d.Weekday()) - int(wd) + 7) % 7
+	return d.AddDate(0, 0, -offset)
+}
+
+// ComputeNationalHolidays computes fixed and movable national public holidays (YYYY-MM-DD -> name) for supported countries.
+func ComputeNationalHolidays(countryCode string, year int) map[string]string {
+	cc := strings.ToUpper(strings.TrimSpace(countryCode))
+	if cc == "" {
+		cc = "IT"
+	}
+	holidays := map[string]string{
+		fmt.Sprintf("%04d-01-01", year): "New Year's Day",
+		fmt.Sprintf("%04d-12-25", year): "Christmas Day",
+	}
+	easter := gregorianEaster(year)
+	easterMon := easter.AddDate(0, 0, 1).Format("2006-01-02")
+	goodFri := easter.AddDate(0, 0, -2).Format("2006-01-02")
+	ascension := easter.AddDate(0, 0, 39).Format("2006-01-02")
+	whitMon := easter.AddDate(0, 0, 50).Format("2006-01-02")
+
+	switch cc {
+	case "IT":
+		holidays[fmt.Sprintf("%04d-01-01", year)] = "Capodanno"
+		holidays[fmt.Sprintf("%04d-01-06", year)] = "Epifania"
+		holidays[easter.Format("2006-01-02")] = "Pasqua"
+		holidays[easterMon] = "Lunedì dell'Angelo"
+		holidays[fmt.Sprintf("%04d-04-25", year)] = "Festa della Liberazione"
+		holidays[fmt.Sprintf("%04d-05-01", year)] = "Festa del Lavoro"
+		holidays[fmt.Sprintf("%04d-06-02", year)] = "Festa della Repubblica"
+		holidays[fmt.Sprintf("%04d-08-15", year)] = "Ferragosto"
+		holidays[fmt.Sprintf("%04d-11-01", year)] = "Ognissanti"
+		holidays[fmt.Sprintf("%04d-12-08", year)] = "Immacolata Concezione"
+		holidays[fmt.Sprintf("%04d-12-25", year)] = "Natale"
+		holidays[fmt.Sprintf("%04d-12-26", year)] = "Santo Stefano"
+	case "US":
+		holidays[nthWeekdayOfMonth(year, time.January, time.Monday, 3).Format("2006-01-02")] = "Martin Luther King Jr. Day"
+		holidays[nthWeekdayOfMonth(year, time.February, time.Monday, 3).Format("2006-01-02")] = "Presidents' Day"
+		holidays[lastWeekdayOfMonth(year, time.May, time.Monday).Format("2006-01-02")] = "Memorial Day"
+		holidays[fmt.Sprintf("%04d-06-19", year)] = "Juneteenth"
+		holidays[fmt.Sprintf("%04d-07-04", year)] = "Independence Day"
+		holidays[nthWeekdayOfMonth(year, time.September, time.Monday, 1).Format("2006-01-02")] = "Labor Day"
+		holidays[fmt.Sprintf("%04d-11-11", year)] = "Veterans Day"
+		holidays[nthWeekdayOfMonth(year, time.November, time.Thursday, 4).Format("2006-01-02")] = "Thanksgiving"
+	case "GB", "UK":
+		holidays[goodFri] = "Good Friday"
+		holidays[easterMon] = "Easter Monday"
+		holidays[nthWeekdayOfMonth(year, time.May, time.Monday, 1).Format("2006-01-02")] = "Early May Bank Holiday"
+		holidays[lastWeekdayOfMonth(year, time.May, time.Monday).Format("2006-01-02")] = "Spring Bank Holiday"
+		holidays[lastWeekdayOfMonth(year, time.August, time.Monday).Format("2006-01-02")] = "Summer Bank Holiday"
+		holidays[fmt.Sprintf("%04d-12-26", year)] = "Boxing Day"
+	case "DE", "AT":
+		holidays[goodFri] = "Karfreitag"
+		holidays[easterMon] = "Ostermontag"
+		holidays[fmt.Sprintf("%04d-05-01", year)] = "Tag der Arbeit"
+		holidays[ascension] = "Christi Himmelfahrt"
+		holidays[whitMon] = "Pfingstmontag"
+		if cc == "DE" {
+			holidays[fmt.Sprintf("%04d-10-03", year)] = "Tag der Deutschen Einheit"
+		} else {
+			holidays[fmt.Sprintf("%04d-10-26", year)] = "Nationalfeiertag"
+		}
+		holidays[fmt.Sprintf("%04d-12-26", year)] = "Zweiter Weihnachtsfeiertag"
+	case "FR":
+		holidays[easterMon] = "Lundi de Pâques"
+		holidays[fmt.Sprintf("%04d-05-01", year)] = "Fête du Travail"
+		holidays[fmt.Sprintf("%04d-05-08", year)] = "Victoire 1945"
+		holidays[ascension] = "Ascension"
+		holidays[whitMon] = "Lundi de Pentecôte"
+		holidays[fmt.Sprintf("%04d-07-14", year)] = "Fête Nationale"
+		holidays[fmt.Sprintf("%04d-08-15", year)] = "Assomption"
+		holidays[fmt.Sprintf("%04d-11-01", year)] = "Toussaint"
+		holidays[fmt.Sprintf("%04d-11-11", year)] = "Armistice"
+	case "ES":
+		holidays[fmt.Sprintf("%04d-01-06", year)] = "Epifanía del Señor"
+		holidays[goodFri] = "Viernes Santo"
+		holidays[fmt.Sprintf("%04d-05-01", year)] = "Día del Trabajo"
+		holidays[fmt.Sprintf("%04d-08-15", year)] = "Asunción de la Virgen"
+		holidays[fmt.Sprintf("%04d-10-12", year)] = "Fiesta Nacional"
+		holidays[fmt.Sprintf("%04d-11-01", year)] = "Todos los Santos"
+		holidays[fmt.Sprintf("%04d-12-06", year)] = "Día de la Constitución"
+		holidays[fmt.Sprintf("%04d-12-08", year)] = "Inmaculada Concepción"
+	case "PT", "BR":
+		holidays[goodFri] = "Sexta-feira Santa"
+		holidays[fmt.Sprintf("%04d-05-01", year)] = "Dia do Trabalhador"
+		if cc == "PT" {
+			holidays[fmt.Sprintf("%04d-04-25", year)] = "Dia da Liberdade"
+			holidays[fmt.Sprintf("%04d-06-10", year)] = "Dia de Portugal"
+			holidays[fmt.Sprintf("%04d-08-15", year)] = "Assunção de Nossa Senhora"
+			holidays[fmt.Sprintf("%04d-12-08", year)] = "Imaculada Conceição"
+		} else {
+			holidays[fmt.Sprintf("%04d-09-07", year)] = "Independência do Brasil"
+			holidays[fmt.Sprintf("%04d-10-12", year)] = "Nossa Senhora Aparecida"
+			holidays[fmt.Sprintf("%04d-11-02", year)] = "Finados"
+			holidays[fmt.Sprintf("%04d-11-15", year)] = "Proclamação da República"
+		}
+	case "CH", "NL", "BE", "PL":
+		holidays[easterMon] = "Easter Monday"
+		holidays[ascension] = "Ascension Day"
+		holidays[whitMon] = "Whit Monday"
+		holidays[fmt.Sprintf("%04d-05-01", year)] = "Labour Day"
+		if cc == "PL" {
+			holidays[fmt.Sprintf("%04d-01-06", year)] = "Święto Trzech Króli"
+			holidays[fmt.Sprintf("%04d-05-03", year)] = "Święto Konstytucji 3 Maja"
+			holidays[fmt.Sprintf("%04d-08-15", year)] = "Wniebowzięcie NMP"
+			holidays[fmt.Sprintf("%04d-11-01", year)] = "Wszystkich Świętych"
+			holidays[fmt.Sprintf("%04d-11-11", year)] = "Narodowe Święto Niepodległości"
+			holidays[fmt.Sprintf("%04d-12-26", year)] = "Drugi dzień Bożego Narodzenia"
+		}
+	}
+	return holidays
+}
+
+func evaluateVenueOpenState(cfg *db.AdvHoursDutyConfig, at time.Time) (isOpen bool, dayKey string, slot db.AdvHoursDaySlot, reason string, holidayName string) {
 	loc, err := time.LoadLocation(cfg.Timezone)
 	if err != nil {
 		loc = time.UTC
@@ -23,26 +162,34 @@ func evaluateVenueOpenState(cfg *db.AdvHoursDutyConfig, at time.Time) (isOpen bo
 	local := at.In(loc)
 	dateStr := local.Format("2006-01-02")
 	hhmm := local.Format("15:04")
+	dayKey = strings.ToLower(local.Weekday().String()[:3])
 
 	for _, c := range cfg.Closures {
 		if strings.TrimSpace(c) == dateStr {
-			return false, strings.ToLower(local.Weekday().String()[:3]), db.AdvHoursDaySlot{Closed: true}, "extraordinary_closure"
+			return false, dayKey, db.AdvHoursDaySlot{Closed: true}, "extraordinary_closure", "Special Closure"
 		}
 	}
+	autoHolidays := ComputeNationalHolidays(cfg.CountryCode, local.Year())
 	for _, h := range cfg.Holidays {
 		if strings.TrimSpace(h) == dateStr {
-			return false, strings.ToLower(local.Weekday().String()[:3]), db.AdvHoursDaySlot{Closed: true}, "public_holiday"
+			name := autoHolidays[dateStr]
+			if name == "" {
+				name = "Public Holiday"
+			}
+			return false, dayKey, db.AdvHoursDaySlot{Closed: true}, "public_holiday", name
 		}
 	}
-	dayKey = strings.ToLower(local.Weekday().String()[:3])
+	if autoName, ok := autoHolidays[dateStr]; ok {
+		return false, dayKey, db.AdvHoursDaySlot{Closed: true}, "public_holiday", autoName
+	}
 	slot, ok := cfg.WeeklyHours[dayKey]
 	if !ok || slot.Closed || slot.Open == "" || slot.Close == "" {
-		return false, dayKey, slot, "weekly_closed"
+		return false, dayKey, slot, "weekly_closed", ""
 	}
 	if hhmm >= slot.Open && hhmm < slot.Close {
-		return true, dayKey, slot, "open_regular_hours"
+		return true, dayKey, slot, "open_regular_hours", ""
 	}
-	return false, dayKey, slot, "outside_opening_hours"
+	return false, dayKey, slot, "outside_opening_hours", ""
 }
 
 func (s *Server) handleListAdvHoursDuty(w http.ResponseWriter, r *http.Request) {
@@ -232,6 +379,52 @@ func resolveDutyNavLinks(lat, lon float64, addr string) map[string]string {
 	}
 }
 
+func buildOfflineDutyQRPayload(venueName, address, phone, openHours string, lat, lon float64) (string, string) {
+	cleanName := strings.TrimSpace(venueName)
+	if cleanName == "" {
+		cleanName = "On-Duty Location"
+	}
+	geoURI := ""
+	if lat != 0 || lon != 0 {
+		geoURI = fmt.Sprintf("geo:%.6f,%.6f?q=%.6f,%.6f(%s)", lat, lon, lat, lon, strings.ReplaceAll(cleanName, ")", ""))
+	}
+	var b strings.Builder
+	b.WriteString("BEGIN:VCARD\nVERSION:3.0\n")
+	b.WriteString("FN:" + cleanName + "\n")
+	if strings.TrimSpace(phone) != "" {
+		b.WriteString("TEL:" + strings.TrimSpace(phone) + "\n")
+	}
+	if strings.TrimSpace(address) != "" {
+		b.WriteString("ADR:;;" + strings.TrimSpace(address) + ";;;;\n")
+	}
+	if lat != 0 || lon != 0 {
+		b.WriteString(fmt.Sprintf("GEO:%.6f;%.6f\n", lat, lon))
+	}
+	if strings.TrimSpace(openHours) != "" {
+		b.WriteString("NOTE:Hours " + strings.TrimSpace(openHours) + "\n")
+	}
+	b.WriteString("END:VCARD")
+	return b.String(), geoURI
+}
+
+func (s *Server) handleListAdvHoursNationalHolidays(w http.ResponseWriter, r *http.Request) {
+	country := strings.TrimSpace(r.URL.Query().Get("country"))
+	if country == "" {
+		country = "IT"
+	}
+	year := time.Now().UTC().Year()
+	if yRaw := strings.TrimSpace(r.URL.Query().Get("year")); yRaw != "" {
+		if y, err := strconv.Atoi(yRaw); err == nil && y >= 1970 && y <= 2100 {
+			year = y
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"country_code": strings.ToUpper(country),
+		"year":         year,
+		"holidays":     ComputeNationalHolidays(country, year),
+	})
+}
+
 func (s *Server) handlePublicAdvHoursDutyState(w http.ResponseWriter, r *http.Request) {
 	cfg, err := s.repo.GetAdvHoursDutyConfigBySlug(r.Context(), r.PathValue("slug"))
 	if err != nil || cfg == nil {
@@ -244,26 +437,37 @@ func (s *Server) handlePublicAdvHoursDutyState(w http.ResponseWriter, r *http.Re
 			now = parsed
 		}
 	}
-	isOpen, dayKey, slot, reason := evaluateVenueOpenState(cfg, now)
+	isOpen, dayKey, slot, reason, holidayName := evaluateVenueOpenState(cfg, now)
 	loc, err := time.LoadLocation(cfg.Timezone)
 	if err != nil {
 		loc = time.UTC
 	}
-	dateStr := now.In(loc).Format("2006-01-02")
+	localNow := now.In(loc)
+	dateStr := localNow.Format("2006-01-02")
 
+	allRosters, _ := s.repo.ListAdvHoursDutyRosters(r.Context(), cfg.ID)
 	var activeDuty *db.AdvHoursDutyRosterEntry
-	if d, _ := s.repo.GetAdvHoursDutyForDate(r.Context(), cfg.ID, dateStr); d != nil {
-		activeDuty = d
-	} else if cfg.FallbackVenueName != "" {
+	upcomingShifts := []db.AdvHoursDutyRosterEntry{}
+	for _, entry := range allRosters {
+		if entry.DutyDate == dateStr && activeDuty == nil {
+			cp := entry
+			activeDuty = &cp
+		}
+		if entry.DutyDate >= dateStr && len(upcomingShifts) < 14 {
+			upcomingShifts = append(upcomingShifts, entry)
+		}
+	}
+	if activeDuty == nil && cfg.FallbackVenueName != "" {
 		activeDuty = &db.AdvHoursDutyRosterEntry{
 			DutyDate:  dateStr,
 			VenueName: cfg.FallbackVenueName,
 			Address:   cfg.FallbackAddress,
 			Latitude:  cfg.FallbackLat,
 			Longitude: cfg.FallbackLon,
+			OpenHours: "24h",
 		}
 	}
-	navLat, navLon, navAddr := cfg.FallbackLat, cfg.FallbackLon, cfg.FallbackAddress
+	navLat, navLon, navAddr, navName, navPhone, navHours := cfg.FallbackLat, cfg.FallbackLon, cfg.FallbackAddress, cfg.FallbackVenueName, "", ""
 	if activeDuty != nil {
 		if activeDuty.Latitude != 0 || activeDuty.Longitude != 0 {
 			navLat = activeDuty.Latitude
@@ -272,9 +476,17 @@ func (s *Server) handlePublicAdvHoursDutyState(w http.ResponseWriter, r *http.Re
 		if activeDuty.Address != "" {
 			navAddr = activeDuty.Address
 		}
+		if activeDuty.VenueName != "" {
+			navName = activeDuty.VenueName
+		}
+		navPhone = activeDuty.Phone
+		navHours = activeDuty.OpenHours
 	}
 	navLinks := resolveDutyNavLinks(navLat, navLon, navAddr)
 	qrSVG, _ := qrcode.RenderSVG(navLinks["google_maps"], 3)
+	offlinePayload, geoURI := buildOfflineDutyQRPayload(navName, navAddr, navPhone, navHours, navLat, navLon)
+	offlineQRSVG, _ := qrcode.RenderSVG(offlinePayload, 3)
+
 	activePlaylistID := cfg.OpenPlaylistID
 	if !isOpen {
 		activePlaylistID = cfg.ClosedPlaylistID
@@ -283,16 +495,25 @@ func (s *Server) handlePublicAdvHoursDutyState(w http.ResponseWriter, r *http.Re
 	writeJSON(w, http.StatusOK, map[string]any{
 		"name":               cfg.Name,
 		"slug":               cfg.Slug,
+		"country_code":       cfg.CountryCode,
+		"local_time":         localNow.Format("15:04"),
+		"local_date":         dateStr,
 		"is_open":            isOpen,
 		"mode":               map[bool]string{true: "open", false: "closed"}[isOpen],
 		"reason":             reason,
+		"holiday_name":       holidayName,
+		"auto_holidays":      ComputeNationalHolidays(cfg.CountryCode, localNow.Year()),
 		"day_key":            dayKey,
 		"today_slot":         slot,
 		"active_playlist_id": activePlaylistID,
 		"closed_headline":    cfg.ClosedHeadline,
 		"duty_venue":         activeDuty,
+		"upcoming_shifts":    upcomingShifts,
 		"navigation_urls":    navLinks,
+		"geo_uri":            geoURI,
 		"qr_svg":             qrSVG,
+		"offline_qr_payload": offlinePayload,
+		"offline_qr_svg":     offlineQRSVG,
 		"payload_sha256":     cfg.PayloadSHA256,
 	})
 }
@@ -303,8 +524,12 @@ func (s *Server) handlePublicAdvHoursDutyQR(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusNotFound, "hours duty config not found")
 		return
 	}
-	dateStr := time.Now().UTC().Format("2006-01-02")
-	lat, lon, addr := cfg.FallbackLat, cfg.FallbackLon, cfg.FallbackAddress
+	loc, lErr := time.LoadLocation(cfg.Timezone)
+	if lErr != nil {
+		loc = time.UTC
+	}
+	dateStr := time.Now().In(loc).Format("2006-01-02")
+	lat, lon, addr, name, phone, hours := cfg.FallbackLat, cfg.FallbackLon, cfg.FallbackAddress, cfg.FallbackVenueName, "", ""
 	if d, _ := s.repo.GetAdvHoursDutyForDate(r.Context(), cfg.ID, dateStr); d != nil {
 		if d.Latitude != 0 || d.Longitude != 0 {
 			lat, lon = d.Latitude, d.Longitude
@@ -312,9 +537,17 @@ func (s *Server) handlePublicAdvHoursDutyQR(w http.ResponseWriter, r *http.Reque
 		if d.Address != "" {
 			addr = d.Address
 		}
+		if d.VenueName != "" {
+			name = d.VenueName
+		}
+		phone = d.Phone
+		hours = d.OpenHours
 	}
-	links := resolveDutyNavLinks(lat, lon, addr)
-	svg, err := qrcode.RenderSVG(links["google_maps"], 3)
+	payload := resolveDutyNavLinks(lat, lon, addr)["google_maps"]
+	if r.URL.Query().Get("offline") == "1" {
+		payload, _ = buildOfflineDutyQRPayload(name, addr, phone, hours, lat, lon)
+	}
+	svg, err := qrcode.RenderSVG(payload, 3)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

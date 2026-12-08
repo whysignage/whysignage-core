@@ -79,10 +79,13 @@ type Server struct {
 	pluginLoader      hooks.PluginLoader
 	commercialModules []hooks.CommercialModule
 	onWorkspaceProv   func(*db.Workspace)
-	logger            *slog.Logger
-	upgrader          websocket.Upgrader
-	agentRuntime      *agenticRuntime
-	tlsStats          *pqc.TLSStats
+	logger                *slog.Logger
+	upgrader              websocket.Upgrader
+	agentRuntime          *agenticRuntime
+	tlsStats              *pqc.TLSStats
+	advSchedMu            sync.Mutex
+	ecoPowerLastState     map[string]string
+	hoursDutyLastPlaylist map[string]string
 }
 
 // TLSStats returns live TLS KEM telemetry counters for instrumentation middleware.
@@ -136,8 +139,10 @@ func NewServer(repo *db.Repository, cas storage.CASStore, jwtSecret []byte, logg
 		upgrader: websocket.Upgrader{
 			CheckOrigin: func(r *http.Request) bool { return true },
 		},
-		agentRuntime: newAgenticRuntime(),
-		tlsStats:     pqc.NewTLSStats(),
+		agentRuntime:          newAgenticRuntime(),
+		tlsStats:              pqc.NewTLSStats(),
+		ecoPowerLastState:     make(map[string]string),
+		hoursDutyLastPlaylist: make(map[string]string),
 	}
 	s.pairing.SetKEK(pqc.DeriveKEK(jwtSecret))
 	s.hub.SetOnTamperAlert(func(workspaceID, deviceID, deviceName string, alert protocol.TamperAlertPayload) {
@@ -3136,7 +3141,30 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	hoursSwitchMap := map[string]string{}
+	if hoursCfgs, hErr := s.repo.ListAdvHoursDutyConfigs(r.Context(), wsModel.ID); hErr == nil && len(hoursCfgs) > 0 {
+		nowUTC := time.Now().UTC()
+		for i := range hoursCfgs {
+			hc := &hoursCfgs[i]
+			if hc.OpenPlaylistID == "" || hc.ClosedPlaylistID == "" {
+				continue
+			}
+			isOpen, _, _, _, _ := evaluateVenueOpenState(hc, nowUTC)
+			desired := hc.OpenPlaylistID
+			if !isOpen {
+				desired = hc.ClosedPlaylistID
+			}
+			hoursSwitchMap[hc.OpenPlaylistID] = desired
+			hoursSwitchMap[hc.ClosedPlaylistID] = desired
+		}
+	}
+
 	collectTemplateAssets := func(zones []protocol.ZoneSpec) {
+		for i := range zones {
+			if nextID, ok := hoursSwitchMap[zones[i].PlaylistID]; ok && nextID != "" {
+				zones[i].PlaylistID = nextID
+			}
+		}
 		for _, z := range zones {
 			if z.PlaylistID != "" && !plSeen[z.PlaylistID] {
 				plSeen[z.PlaylistID] = true

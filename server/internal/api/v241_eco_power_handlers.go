@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -400,4 +401,181 @@ func (s *Server) handleGetAdvEcoESGCSV(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	cw.Flush()
+}
+
+func evaluateEcoPowerDesiredState(cfg *db.AdvEcoPowerConfig, now time.Time) (action string, brightnessPct int, reason string) {
+	if cfg == nil {
+		return "power_on", 100, "default_active"
+	}
+	hhmm := now.UTC().Format("15:04")
+	openT := strings.TrimSpace(cfg.OpenTime)
+	closeT := strings.TrimSpace(cfg.CloseTime)
+	inOpenWindow := true
+	if openT != "" && closeT != "" {
+		if openT <= closeT {
+			inOpenWindow = hhmm >= openT && hhmm < closeT
+		} else {
+			inOpenWindow = hhmm >= openT || hhmm < closeT
+		}
+	}
+	if !inOpenWindow {
+		return "power_off", 0, "outside_operating_schedule"
+	}
+	if cfg.AutoSunsetDim {
+		sunrise, sunset := ComputeNOAAAstronomicalSun(cfg.Latitude, cfg.Longitude, now.UTC())
+		if hhmm < sunrise || hhmm >= sunset {
+			dim := cfg.NightDimPct
+			if dim <= 0 || dim >= 100 {
+				dim = 30
+			}
+			return "dim", dim, "after_astronomical_sunset"
+		}
+	}
+	return "power_on", 100, "daylight_open"
+}
+
+func (s *Server) handlePublicAdvEcoPowerStatus(w http.ResponseWriter, r *http.Request) {
+	slug := strings.TrimSpace(r.PathValue("slug"))
+	cfg, err := s.repo.GetAdvEcoPowerConfigBySlug(r.Context(), slug)
+	if err != nil || cfg == nil {
+		writeError(w, http.StatusNotFound, "eco power config not found")
+		return
+	}
+	now := time.Now().UTC()
+	action, bright, reason := evaluateEcoPowerDesiredState(cfg, now)
+	sunrise, sunset := ComputeNOAAAstronomicalSun(cfg.Latitude, cfg.Longitude, now)
+	mode := "active"
+	if action == "power_off" {
+		mode = "standby"
+	} else if action == "dim" {
+		mode = "dimmed"
+	}
+	sum, _ := s.repo.GetAdvEcoESGSummary(r.Context(), cfg.WorkspaceID)
+	var kwh, eur, co2 float64
+	if sum != nil {
+		kwh = sum.TotalKwhSaved
+		eur = sum.TotalEurSaved
+		co2 = sum.TotalCO2Kg
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"name":                  cfg.Name,
+		"slug":                  cfg.Slug,
+		"device_id":             cfg.DeviceID,
+		"mode":                  mode,
+		"action":                action,
+		"reason":                reason,
+		"target_brightness_pct": bright,
+		"open_time":             cfg.OpenTime,
+		"close_time":            cfg.CloseTime,
+		"auto_sunset_dim":       cfg.AutoSunsetDim,
+		"night_dim_pct":         cfg.NightDimPct,
+		"panel_wattage":         cfg.PanelWattage,
+		"protocol":              cfg.Protocol,
+		"sunrise_utc":           sunrise,
+		"sunset_utc":            sunset,
+		"total_kwh_saved":       kwh,
+		"total_eur_saved":       eur,
+		"total_co2_kg_saved":    co2,
+		"trees_equivalent":      math.Round((co2/21.77)*100) / 100,
+	})
+}
+
+func pdfEscapeString(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r < 32 || r > 126 {
+			b.WriteByte(' ')
+			continue
+		}
+		if r == '\\' || r == '(' || r == ')' {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func buildEcoESGPDF(sum *db.AdvEcoESGSummary, configs []db.AdvEcoPowerConfig, logs []db.AdvEcoPowerLog, generatedAt time.Time) []byte {
+	lines := []string{
+		"WhySignage Green Signage & ESG Carbon Savings Report",
+		"Generated UTC: " + generatedAt.UTC().Format(time.RFC3339),
+		"------------------------------------------------------------------------",
+		fmt.Sprintf("Active Eco Profiles: %d | Logged Power Events: %d", sum.ConfigCount, sum.LogCount),
+		fmt.Sprintf("Total Hours Reduced: %.2f h", sum.TotalHours),
+		fmt.Sprintf("Total Energy Saved:  %.4f kWh", sum.TotalKwhSaved),
+		fmt.Sprintf("Total Cost Avoided:  EUR %.2f", sum.TotalEurSaved),
+		fmt.Sprintf("Total CO2 Avoided:   %.4f kg CO2 (~%.2f trees/yr)", sum.TotalCO2Kg, sum.TotalCO2Kg/21.77),
+		"",
+		"Configured Screen Profiles:",
+	}
+	for i, c := range configs {
+		if i >= 12 {
+			break
+		}
+		lines = append(lines, fmt.Sprintf("- %s (dev=%s, %.0fW, proto=%s, %s-%s, dim=%d%%)",
+			c.Name, c.DeviceID, c.PanelWattage, c.Protocol, c.OpenTime, c.CloseTime, c.NightDimPct))
+	}
+	lines = append(lines, "", "Recent ESG Power Control Events:")
+	for i, l := range logs {
+		if i >= 22 {
+			break
+		}
+		lines = append(lines, fmt.Sprintf("- %s | %s | dev=%s | %s | %.2fh | %.3fkWh | EUR %.2f",
+			l.CreatedAt, l.Action, l.DeviceID, l.ProtocolUsed, l.DurationHours, l.KwhSaved, l.EurSaved))
+	}
+
+	var stream bytes.Buffer
+	stream.WriteString("BT\n/F1 14 Tf\n50 760 Td\n")
+	for idx, line := range lines {
+		if idx == 1 {
+			stream.WriteString("/F1 10 Tf\n")
+		}
+		if idx > 0 {
+			stream.WriteString("0 -16 Td\n")
+		}
+		stream.WriteString("(" + pdfEscapeString(line) + ") Tj\n")
+	}
+	stream.WriteString("ET\n")
+
+	contentBytes := stream.Bytes()
+	objs := []string{
+		"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+		"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+		"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n",
+		"4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+		fmt.Sprintf("5 0 obj\n<< /Length %d >>\nstream\n%sendstream\nendobj\n", len(contentBytes), contentBytes),
+	}
+
+	var pdf bytes.Buffer
+	pdf.WriteString("%PDF-1.4\n")
+	offsets := make([]int, len(objs)+1)
+	for i, o := range objs {
+		offsets[i+1] = pdf.Len()
+		pdf.WriteString(o)
+	}
+	xrefOffset := pdf.Len()
+	pdf.WriteString(fmt.Sprintf("xref\n0 %d\n0000000000 65535 f \n", len(objs)+1))
+	for i := 1; i <= len(objs); i++ {
+		pdf.WriteString(fmt.Sprintf("%010d 00000 n \n", offsets[i]))
+	}
+	pdf.WriteString(fmt.Sprintf("trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objs)+1, xrefOffset))
+	return pdf.Bytes()
+}
+
+func (s *Server) handleGetAdvEcoESGPDF(w http.ResponseWriter, r *http.Request) {
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	if !s.requireEntitlement(w, r, claims.WorkspaceID, "eco-power-cec:esg_carbon_report") {
+		return
+	}
+	sum, err := s.repo.GetAdvEcoESGSummary(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	configs, _ := s.repo.ListAdvEcoPowerConfigs(r.Context(), claims.WorkspaceID)
+	logs, _ := s.repo.ListAdvEcoPowerLogs(r.Context(), claims.WorkspaceID, "", 100)
+	pdfBytes := buildEcoESGPDF(sum, configs, logs, time.Now().UTC())
+	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("Content-Disposition", `attachment; filename="whysignage-esg-report.pdf"`)
+	_, _ = w.Write(pdfBytes)
 }

@@ -178,6 +178,18 @@ func (r *Repository) GetAdvEcoPowerConfig(ctx context.Context, workspaceID, id s
 	return item, err
 }
 
+func (r *Repository) GetAdvEcoPowerConfigBySlug(ctx context.Context, slug string) (*AdvEcoPowerConfig, error) {
+	row := r.db.QueryRow(ctx, `SELECT id, workspace_id, name, slug, device_id, open_time, close_time,
+		auto_sunset_dim, night_dim_pct, screen_inches, panel_wattage, protocol, latitude, longitude,
+		kwh_tariff_eur, co2_kg_per_kwh, blackout_fallback, enabled, created_at, updated_at
+		FROM adv_eco_power_configs WHERE slug = ?`, slug)
+	item, err := scanAdvEcoPowerRow(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return item, err
+}
+
 func (r *Repository) UpdateAdvEcoPowerConfig(ctx context.Context, c *AdvEcoPowerConfig) error {
 	c.UpdatedAt = opsNowUTC()
 	res, err := r.db.Exec(ctx, `UPDATE adv_eco_power_configs SET
@@ -703,15 +715,16 @@ func (r *Repository) DeleteAdvLocalizerSlide(ctx context.Context, workspaceID, i
 // =====================================================================
 
 type AdvTransitDeparture struct {
-	StopID       string `json:"stop_id"`
-	StopName     string `json:"stop_name"`
-	RouteShort   string `json:"route_short"`
-	RouteColor   string `json:"route_color"`
-	Headsign     string `json:"headsign"`
-	Departure    string `json:"departure"`
-	MinutesAway  int    `json:"minutes_away"`
-	DelayMinutes int    `json:"delay_minutes"`
-	Realtime     bool   `json:"realtime"`
+	StopID         string `json:"stop_id"`
+	StopName       string `json:"stop_name"`
+	RouteShort     string `json:"route_short"`
+	RouteColor     string `json:"route_color"`
+	Headsign       string `json:"headsign"`
+	Departure      string `json:"departure"`
+	DepartureEpoch int64  `json:"departure_epoch,omitempty"`
+	MinutesAway    int    `json:"minutes_away"`
+	DelayMinutes   int    `json:"delay_minutes"`
+	Realtime       bool   `json:"realtime"`
 }
 
 type AdvTransitSnapshot struct {
@@ -1428,9 +1441,9 @@ func scanAdvDOOHVastConfig(scanner interface{ Scan(...any) error }) (*AdvDOOHVas
 	_ = json.Unmarshal([]byte(compRaw), &c.BlockedCompetitors)
 	c.CustomMacros = map[string]string{}
 	_ = json.Unmarshal([]byte(macrosRaw), &c.CustomMacros)
-	if creativeRaw != "" && creativeRaw != "{}" {
+	if creativeRaw != "" && creativeRaw != "{}" && creativeRaw != "null" {
 		var snap AdvDOOHCreativeSnapshot
-		if json.Unmarshal([]byte(creativeRaw), &snap) == nil {
+		if json.Unmarshal([]byte(creativeRaw), &snap) == nil && (snap.MediaURL != "" || snap.AdTitle != "" || snap.Blocked) {
 			c.CachedCreative = &snap
 		}
 	}

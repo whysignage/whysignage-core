@@ -3,12 +3,15 @@ package api
 import (
 	"archive/zip"
 	"bytes"
+	"context"
+	"encoding/binary"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"io"
 	"math"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -59,8 +62,51 @@ func readGTFSCSVFromZip(zr *zip.Reader, target string) ([]map[string]string, err
 	return nil, nil
 }
 
-// ParseGTFSStaticZIP parses stops.txt, routes.txt, trips.txt, stop_times.txt inside a GTFS ZIP archive
-// and filters departures within board radius & walk time.
+func activeGTFSServices(calRows, calDateRows []map[string]string, now time.Time) (hasCalendar bool, active map[string]bool) {
+	if len(calRows) == 0 && len(calDateRows) == 0 {
+		return false, nil
+	}
+	active = map[string]bool{}
+	ymd := now.Format("20060102")
+	weekdayCol := strings.ToLower(now.Weekday().String())
+
+	for _, row := range calRows {
+		sid := strings.TrimSpace(row["service_id"])
+		if sid == "" {
+			continue
+		}
+		startDate := strings.TrimSpace(row["start_date"])
+		endDate := strings.TrimSpace(row["end_date"])
+		if startDate != "" && ymd < startDate {
+			continue
+		}
+		if endDate != "" && ymd > endDate {
+			continue
+		}
+		if row[weekdayCol] == "1" {
+			active[sid] = true
+		}
+	}
+	for _, row := range calDateRows {
+		if strings.TrimSpace(row["date"]) != ymd {
+			continue
+		}
+		sid := strings.TrimSpace(row["service_id"])
+		if sid == "" {
+			continue
+		}
+		switch strings.TrimSpace(row["exception_type"]) {
+		case "1":
+			active[sid] = true
+		case "2":
+			delete(active, sid)
+		}
+	}
+	return true, active
+}
+
+// ParseGTFSStaticZIP parses stops.txt, routes.txt, trips.txt, stop_times.txt, calendar.txt, and calendar_dates.txt
+// inside a GTFS ZIP archive and filters active departures within board radius & walk time.
 func ParseGTFSStaticZIP(rawZip []byte, b *db.AdvTransitBoard, now time.Time) ([]db.AdvTransitDeparture, int, error) {
 	zr, err := zip.NewReader(bytes.NewReader(rawZip), int64(len(rawZip)))
 	if err != nil {
@@ -70,6 +116,9 @@ func ParseGTFSStaticZIP(rawZip []byte, b *db.AdvTransitBoard, now time.Time) ([]
 	routesRows, _ := readGTFSCSVFromZip(zr, "routes.txt")
 	tripsRows, _ := readGTFSCSVFromZip(zr, "trips.txt")
 	timesRows, _ := readGTFSCSVFromZip(zr, "stop_times.txt")
+	calRows, _ := readGTFSCSVFromZip(zr, "calendar.txt")
+	calDateRows, _ := readGTFSCSVFromZip(zr, "calendar_dates.txt")
+	hasCalendar, activeServices := activeGTFSServices(calRows, calDateRows, now)
 
 	matchedStops := map[string]string{}
 	for _, s := range stopsRows {
@@ -98,6 +147,7 @@ func ParseGTFSStaticZIP(rawZip []byte, b *db.AdvTransitBoard, now time.Time) ([]
 	}
 
 	nowMin := now.Hour()*60 + now.Minute()
+	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	out := []db.AdvTransitDeparture{}
 	for _, st := range timesRows {
 		stopName, ok := matchedStops[st["stop_id"]]
@@ -108,6 +158,11 @@ func ParseGTFSStaticZIP(rawZip []byte, b *db.AdvTransitBoard, now time.Time) ([]
 			stopName = st["stop_id"]
 		}
 		tr := tripByID[st["trip_id"]]
+		if hasCalendar {
+			if sid := strings.TrimSpace(tr["service_id"]); sid != "" && !activeServices[sid] {
+				continue
+			}
+		}
 		rt := routeByID[tr["route_id"]]
 		short := rt["route_short_name"]
 		if short == "" {
@@ -126,31 +181,45 @@ func ParseGTFSStaticZIP(rawZip []byte, b *db.AdvTransitBoard, now time.Time) ([]
 		dep := st["departure_time"]
 		parts := strings.Split(dep, ":")
 		minsAway := 5
+		var depEpoch int64
 		if len(parts) >= 2 {
 			hh, _ := strconv.Atoi(parts[0])
 			mm, _ := strconv.Atoi(parts[1])
+			ss := 0
+			if len(parts) >= 3 {
+				ss, _ = strconv.Atoi(parts[2])
+			}
 			depMin := (hh%24)*60 + mm
 			minsAway = depMin - nowMin
+			depAt := dayStart.Add(time.Duration(hh)*time.Hour + time.Duration(mm)*time.Minute + time.Duration(ss)*time.Second)
 			if minsAway < -60 {
 				minsAway += 24 * 60
+				if hh < 24 {
+					depAt = depAt.Add(24 * time.Hour)
+				}
 			}
+			depEpoch = depAt.UTC().Unix()
 		}
 		if minsAway < b.MinWalkMinutes {
 			continue
 		}
 		out = append(out, db.AdvTransitDeparture{
-			StopID:      st["stop_id"],
-			StopName:    stopName,
-			RouteShort:  short,
-			RouteColor:  color,
-			Headsign:    tr["trip_headsign"],
-			Departure:   dep,
-			MinutesAway: minsAway,
-			Realtime:    false,
+			StopID:         st["stop_id"],
+			StopName:       stopName,
+			RouteShort:     short,
+			RouteColor:     color,
+			Headsign:       tr["trip_headsign"],
+			Departure:      dep,
+			DepartureEpoch: depEpoch,
+			MinutesAway:    minsAway,
+			Realtime:       false,
 		})
-		if b.MaxLines > 0 && len(out) >= b.MaxLines {
-			break
-		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].MinutesAway < out[j].MinutesAway
+	})
+	if b.MaxLines > 0 && len(out) > b.MaxLines {
+		out = out[:b.MaxLines]
 	}
 	return out, len(matchedStops), nil
 }
@@ -263,6 +332,396 @@ func (s *Server) handleDeleteAdvTransit(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
 }
 
+type gtfsRTStopUpdate struct {
+	StopID       string `json:"stop_id"`
+	RouteShort   string `json:"route_short"`
+	RouteID      string `json:"route_id"`
+	DelayMinutes int    `json:"delay_minutes"`
+	MinutesAway  int    `json:"minutes_away"`
+	TimeEpoch    int64  `json:"time_epoch,omitempty"`
+}
+
+type gtfsRTDecoded struct {
+	Alerts  []string
+	Updates []gtfsRTStopUpdate
+}
+
+func pbReadVarint(buf []byte, off int) (uint64, int, bool) {
+	v, n := binary.Uvarint(buf[off:])
+	if n <= 0 {
+		return 0, off, false
+	}
+	return v, off + n, true
+}
+
+func pbSkipField(buf []byte, off int, wireType uint64) (int, bool) {
+	switch wireType {
+	case 0:
+		_, next, ok := pbReadVarint(buf, off)
+		return next, ok
+	case 1:
+		if off+8 > len(buf) {
+			return off, false
+		}
+		return off + 8, true
+	case 2:
+		l, p, ok := pbReadVarint(buf, off)
+		if !ok || l > uint64(len(buf)-p) {
+			return off, false
+		}
+		return p + int(l), true
+	case 5:
+		if off+4 > len(buf) {
+			return off, false
+		}
+		return off + 4, true
+	default:
+		return off, false
+	}
+}
+
+func pbReadBytes(buf []byte, off int) ([]byte, int, bool) {
+	l, p, ok := pbReadVarint(buf, off)
+	if !ok || l > uint64(len(buf)-p) {
+		return nil, off, false
+	}
+	return buf[p : p+int(l)], p + int(l), true
+}
+
+func pbIterFields(msg []byte, fn func(fieldNum uint64, wireType uint64, off int) (next int, ok bool)) error {
+	off := 0
+	for off < len(msg) {
+		tag, next, ok := pbReadVarint(msg, off)
+		if !ok {
+			return errors.New("invalid protobuf tag")
+		}
+		fieldNum := tag >> 3
+		wireType := tag & 0x07
+		if fieldNum == 0 {
+			return errors.New("zero protobuf field number")
+		}
+		afterVal, handled := fn(fieldNum, wireType, next)
+		if !handled {
+			skipped, okSkip := pbSkipField(msg, next, wireType)
+			if !okSkip {
+				return errors.New("invalid protobuf field")
+			}
+			off = skipped
+		} else {
+			off = afterVal
+		}
+	}
+	return nil
+}
+
+func pbExtractTranslatedText(msg []byte) string {
+	var firstText string
+	_ = pbIterFields(msg, func(fieldNum, wireType uint64, off int) (int, bool) {
+		if fieldNum == 1 && wireType == 2 {
+			trBytes, next, ok := pbReadBytes(msg, off)
+			if !ok {
+				return off, false
+			}
+			_ = pbIterFields(trBytes, func(fn2, wt2 uint64, o2 int) (int, bool) {
+				if fn2 == 1 && wt2 == 2 {
+					txt, n2, ok2 := pbReadBytes(trBytes, o2)
+					if ok2 && firstText == "" {
+						firstText = strings.TrimSpace(string(txt))
+					}
+					return n2, ok2
+				}
+				return o2, false
+			})
+			return next, true
+		}
+		return off, false
+	})
+	return firstText
+}
+
+// ParseGTFSRTFeedMessage decodes a binary GTFS-Realtime Protobuf FeedMessage payload (TripUpdate + Alert).
+func ParseGTFSRTFeedMessage(raw []byte) (*gtfsRTDecoded, error) {
+	if len(raw) == 0 {
+		return nil, errors.New("empty protobuf payload")
+	}
+	out := &gtfsRTDecoded{Alerts: []string{}, Updates: []gtfsRTStopUpdate{}}
+	seenAlerts := map[string]bool{}
+	var hasHeader bool
+	err := pbIterFields(raw, func(fieldNum, wireType uint64, off int) (int, bool) {
+		if fieldNum == 1 && wireType == 2 {
+			_, next, ok := pbReadBytes(raw, off)
+			if ok {
+				hasHeader = true
+			}
+			return next, ok
+		}
+		if fieldNum == 2 && wireType == 2 {
+			entBytes, next, ok := pbReadBytes(raw, off)
+			if !ok {
+				return off, false
+			}
+			_ = pbIterFields(entBytes, func(efn, ewt uint64, eoff int) (int, bool) {
+				switch efn {
+				case 3: // TripUpdate
+					if ewt != 2 {
+						return eoff, false
+					}
+					tuBytes, nTu, okTu := pbReadBytes(entBytes, eoff)
+					if !okTu {
+						return eoff, false
+					}
+					var routeID string
+					var tripDelaySec int64
+					var stopUpdates []gtfsRTStopUpdate
+					_ = pbIterFields(tuBytes, func(tfn, twt uint64, toff int) (int, bool) {
+						switch tfn {
+						case 1: // TripDescriptor
+							tdBytes, nTd, okTd := pbReadBytes(tuBytes, toff)
+							if !okTd {
+								return toff, false
+							}
+							_ = pbIterFields(tdBytes, func(dfn, dwt uint64, doff int) (int, bool) {
+								if dfn == 5 && dwt == 2 { // route_id
+									rb, nR, okR := pbReadBytes(tdBytes, doff)
+									if okR {
+										routeID = string(rb)
+									}
+									return nR, okR
+								}
+								return doff, false
+							})
+							return nTd, true
+						case 2: // StopTimeUpdate
+							stuBytes, nStu, okStu := pbReadBytes(tuBytes, toff)
+							if !okStu {
+								return toff, false
+							}
+							var u gtfsRTStopUpdate
+							var delaySec int64
+							hasDelay := false
+							_ = pbIterFields(stuBytes, func(sfn, swt uint64, soff int) (int, bool) {
+								switch sfn {
+								case 4: // stop_id
+									sb, nS, okS := pbReadBytes(stuBytes, soff)
+									if okS {
+										u.StopID = string(sb)
+									}
+									return nS, okS
+								case 2, 3: // arrival / departure StopTimeEvent
+									evBytes, nE, okE := pbReadBytes(stuBytes, soff)
+									if !okE {
+										return soff, false
+									}
+									_ = pbIterFields(evBytes, func(evfn, evwt uint64, evoff int) (int, bool) {
+										if evfn == 1 && evwt == 0 {
+											d, nD, okD := pbReadVarint(evBytes, evoff)
+											if okD {
+												delaySec = int64(int32(d))
+												hasDelay = true
+											}
+											return nD, okD
+										}
+										if evfn == 2 && evwt == 0 {
+											ts, nT, okT := pbReadVarint(evBytes, evoff)
+											if okT && u.TimeEpoch == 0 {
+												u.TimeEpoch = int64(ts)
+											}
+											return nT, okT
+										}
+										return evoff, false
+									})
+									return nE, true
+								}
+								return soff, false
+							})
+							if hasDelay {
+								u.DelayMinutes = int(math.Round(float64(delaySec) / 60.0))
+							}
+							stopUpdates = append(stopUpdates, u)
+							return nStu, true
+						case 4: // delay (int32)
+							if twt == 0 {
+								d, nD, okD := pbReadVarint(tuBytes, toff)
+								if okD {
+									tripDelaySec = int64(int32(d))
+								}
+								return nD, okD
+							}
+						}
+						return toff, false
+					})
+					if len(stopUpdates) == 0 && routeID != "" {
+						out.Updates = append(out.Updates, gtfsRTStopUpdate{
+							RouteID:      routeID,
+							RouteShort:   routeID,
+							DelayMinutes: int(math.Round(float64(tripDelaySec) / 60.0)),
+						})
+					} else {
+						for i := range stopUpdates {
+							stopUpdates[i].RouteID = routeID
+							stopUpdates[i].RouteShort = routeID
+							if stopUpdates[i].DelayMinutes == 0 && tripDelaySec != 0 {
+								stopUpdates[i].DelayMinutes = int(math.Round(float64(tripDelaySec) / 60.0))
+							}
+							out.Updates = append(out.Updates, stopUpdates[i])
+						}
+					}
+					return nTu, true
+				case 5: // Alert
+					if ewt != 2 {
+						return eoff, false
+					}
+					alBytes, nAl, okAl := pbReadBytes(entBytes, eoff)
+					if !okAl {
+						return eoff, false
+					}
+					var hdr, desc string
+					_ = pbIterFields(alBytes, func(afn, awt uint64, aoff int) (int, bool) {
+						if afn == 10 && awt == 2 {
+							hb, nH, okH := pbReadBytes(alBytes, aoff)
+							if okH {
+								hdr = pbExtractTranslatedText(hb)
+							}
+							return nH, okH
+						}
+						if afn == 11 && awt == 2 {
+							dbBytes, nD, okD := pbReadBytes(alBytes, aoff)
+							if okD {
+								desc = pbExtractTranslatedText(dbBytes)
+							}
+							return nD, okD
+						}
+						return aoff, false
+					})
+					msg := strings.TrimSpace(hdr)
+					if desc != "" && desc != msg {
+						if msg != "" {
+							msg += ": " + desc
+						} else {
+							msg = desc
+						}
+					}
+					if msg != "" && !seenAlerts[msg] {
+						seenAlerts[msg] = true
+						out.Alerts = append(out.Alerts, msg)
+					}
+					return nAl, true
+				}
+				return eoff, false
+			})
+			return next, true
+		}
+		return off, false
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !hasHeader && len(out.Updates) == 0 && len(out.Alerts) == 0 {
+		return nil, errors.New("unrecognized GTFS-RT protobuf FeedMessage")
+	}
+	return out, nil
+}
+
+func (s *Server) syncSingleTransitBoard(ctx context.Context, b *db.AdvTransitBoard, now time.Time) error {
+	stopsMatched := 0
+
+	// 1. GTFS Static ZIP import if configured
+	if strings.TrimSpace(b.GTFSStaticURL) != "" {
+		rawZip, code, _, err := s.safeFetchURL(ctx, b.GTFSStaticURL, nil)
+		if err != nil || code >= 400 {
+			b.LastError = "static feed: " + fmtErrOrStatus(err, code)
+		} else if deps, matched, err := ParseGTFSStaticZIP(rawZip, b, now); err == nil {
+			b.StaticFallback = deps
+			stopsMatched = matched
+		} else {
+			b.LastError = "gtfs zip parse: " + err.Error()
+		}
+	}
+
+	// 2. GTFS-RT Protobuf (binary FeedMessage) or JSON updates polling with automatic fallback to static timetable
+	snap := db.AdvTransitSnapshot{
+		Mode:         "static_fallback",
+		StopsMatched: stopsMatched,
+		Alerts:       []string{},
+		Departures:   append([]db.AdvTransitDeparture(nil), b.StaticFallback...),
+		FetchedAt:    now.Format(time.RFC3339),
+	}
+	if strings.TrimSpace(b.GTFSRTURL) != "" {
+		rawRT, code, _, err := s.safeFetchURL(ctx, b.GTFSRTURL, map[string]string{
+			"Accept": "application/x-protobuf, application/octet-stream, application/json",
+		})
+		if err == nil && code < 400 {
+			var decoded *gtfsRTDecoded
+			trimmed := bytes.TrimSpace(rawRT)
+			if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') {
+				var rtPayload struct {
+					Alerts  []string           `json:"alerts"`
+					Updates []gtfsRTStopUpdate `json:"updates"`
+				}
+				if json.Unmarshal(rawRT, &rtPayload) == nil {
+					decoded = &gtfsRTDecoded{Alerts: rtPayload.Alerts, Updates: rtPayload.Updates}
+				}
+			} else if pbDec, pbErr := ParseGTFSRTFeedMessage(rawRT); pbErr == nil {
+				decoded = pbDec
+			}
+
+			if decoded != nil {
+				snap.Mode = "realtime"
+				if len(decoded.Alerts) > 0 {
+					snap.Alerts = decoded.Alerts
+				}
+				delayByStopRoute := map[string]gtfsRTStopUpdate{}
+				delayByRoute := map[string]gtfsRTStopUpdate{}
+				delayByStop := map[string]gtfsRTStopUpdate{}
+				for _, u := range decoded.Updates {
+					if u.StopID != "" && u.RouteShort != "" {
+						delayByStopRoute[u.StopID+"|"+strings.ToUpper(u.RouteShort)] = u
+					}
+					if u.RouteShort != "" {
+						delayByRoute[strings.ToUpper(u.RouteShort)] = u
+					}
+					if u.StopID != "" {
+						delayByStop[u.StopID] = u
+					}
+				}
+				for i := range snap.Departures {
+					d := &snap.Departures[i]
+					d.Realtime = true
+					var matched *gtfsRTStopUpdate
+					if u, ok := delayByStopRoute[d.StopID+"|"+strings.ToUpper(d.RouteShort)]; ok {
+						matched = &u
+					} else if u, ok := delayByRoute[strings.ToUpper(d.RouteShort)]; ok {
+						matched = &u
+					} else if u, ok := delayByStop[d.StopID]; ok {
+						matched = &u
+					}
+					if matched != nil {
+						d.DelayMinutes = matched.DelayMinutes
+						if matched.TimeEpoch > 0 {
+							d.DepartureEpoch = matched.TimeEpoch
+							d.MinutesAway = int(math.Round(time.Until(time.Unix(matched.TimeEpoch, 0)).Minutes()))
+						} else if d.DepartureEpoch > 0 && matched.DelayMinutes != 0 {
+							d.DepartureEpoch += int64(matched.DelayMinutes * 60)
+							d.MinutesAway += matched.DelayMinutes
+						}
+					}
+				}
+				sort.Slice(snap.Departures, func(i, j int) bool {
+					return snap.Departures[i].MinutesAway < snap.Departures[j].MinutesAway
+				})
+				b.LastError = ""
+			}
+		} else {
+			b.LastError = "realtime offline, serving cached GTFS static timetable"
+		}
+	}
+	snap.PayloadSHA256 = sha256JSON(snap.Departures)
+	b.CachedBoard = &snap
+	b.PayloadSHA256 = snap.PayloadSHA256
+	b.LastSyncedAt = snap.FetchedAt
+	return s.repo.UpdateAdvTransitBoard(ctx, b)
+}
+
 func (s *Server) handleSyncAdvTransit(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	if !s.requireEntitlement(w, r, claims.WorkspaceID, "transit-departures:gtfs_standard") {
@@ -277,69 +736,7 @@ func (s *Server) handleSyncAdvTransit(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	now := time.Now().UTC()
-	stopsMatched := 0
-
-	// 1. GTFS Static ZIP import if configured
-	if strings.TrimSpace(b.GTFSStaticURL) != "" {
-		rawZip, code, _, err := s.safeFetchURL(r.Context(), b.GTFSStaticURL, nil)
-		if err != nil || code >= 400 {
-			b.LastError = "static feed: " + fmtErrOrStatus(err, code)
-		} else if deps, matched, err := ParseGTFSStaticZIP(rawZip, b, now); err == nil {
-			b.StaticFallback = deps
-			stopsMatched = matched
-		} else {
-			b.LastError = "gtfs zip parse: " + err.Error()
-		}
-	}
-
-	// 2. GTFS-RT lightweight JSON/updates polling with automatic fallback to static timetable when RT fails
-	snap := db.AdvTransitSnapshot{
-		Mode:         "static_fallback",
-		StopsMatched: stopsMatched,
-		Alerts:       []string{},
-		Departures:   append([]db.AdvTransitDeparture(nil), b.StaticFallback...),
-		FetchedAt:    now.Format(time.RFC3339),
-	}
-	if strings.TrimSpace(b.GTFSRTURL) != "" {
-		rawRT, code, _, err := s.safeFetchURL(r.Context(), b.GTFSRTURL, nil)
-		if err == nil && code < 400 {
-			var rtPayload struct {
-				Alerts  []string `json:"alerts"`
-				Updates []struct {
-					StopID       string `json:"stop_id"`
-					RouteShort   string `json:"route_short"`
-					DelayMinutes int    `json:"delay_minutes"`
-					MinutesAway  int    `json:"minutes_away"`
-				} `json:"updates"`
-			}
-			if json.Unmarshal(rawRT, &rtPayload) == nil {
-				snap.Mode = "realtime"
-				if len(rtPayload.Alerts) > 0 {
-					snap.Alerts = rtPayload.Alerts
-				}
-				delayMap := map[string]int{}
-				for _, u := range rtPayload.Updates {
-					delayMap[u.StopID+"|"+u.RouteShort] = u.DelayMinutes
-				}
-				for i := range snap.Departures {
-					d := &snap.Departures[i]
-					d.Realtime = true
-					if dl, ok := delayMap[d.StopID+"|"+d.RouteShort]; ok {
-						d.DelayMinutes = dl
-					}
-				}
-				b.LastError = ""
-			}
-		} else {
-			b.LastError = "realtime offline, serving cached GTFS static timetable"
-		}
-	}
-	snap.PayloadSHA256 = sha256JSON(snap.Departures)
-	b.CachedBoard = &snap
-	b.PayloadSHA256 = snap.PayloadSHA256
-	b.LastSyncedAt = snap.FetchedAt
-	if err := s.repo.UpdateAdvTransitBoard(r.Context(), b); err != nil {
+	if err := s.syncSingleTransitBoard(r.Context(), b, time.Now().UTC()); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -362,11 +759,30 @@ func (s *Server) handlePublicAdvTransitBoard(w http.ResponseWriter, r *http.Requ
 			PayloadSHA256: b.PayloadSHA256,
 		}
 	}
+	now := time.Now().UTC()
+	var fetchedAt time.Time
+	if snap.FetchedAt != "" {
+		fetchedAt, _ = time.Parse(time.RFC3339, snap.FetchedAt)
+	}
+	liveDeps := make([]db.AdvTransitDeparture, 0, len(snap.Departures))
+	for _, dep := range snap.Departures {
+		if dep.DepartureEpoch > 0 {
+			dep.MinutesAway = int(math.Round(time.Unix(dep.DepartureEpoch, 0).Sub(now).Minutes()))
+		} else if !fetchedAt.IsZero() {
+			elapsed := int(math.Floor(now.Sub(fetchedAt).Minutes()))
+			dep.MinutesAway -= elapsed
+		}
+		if dep.MinutesAway >= -1 {
+			liveDeps = append(liveDeps, dep)
+		}
+	}
+	liveSnap := *snap
+	liveSnap.Departures = liveDeps
 	writeJSON(w, http.StatusOK, map[string]any{
 		"name":           b.Name,
 		"slug":           b.Slug,
 		"theme":          b.Theme,
-		"snapshot":       snap,
+		"snapshot":       &liveSnap,
 		"payload_sha256": b.PayloadSHA256,
 	})
 }

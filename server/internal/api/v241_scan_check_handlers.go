@@ -170,15 +170,24 @@ func (s *Server) handleImportAdvScanCatalog(w http.ResponseWriter, r *http.Reque
 			pc, _ := strconv.Atoi(get("price_cents"))
 			ppc, _ := strconv.Atoi(get("promo_price_cents"))
 			stk, _ := strconv.Atoi(get("stock_qty"))
+			var csBarcodes []string
+			if rawCS := get("cross_sell_barcodes"); rawCS != "" {
+				for _, part := range strings.FieldsFunc(rawCS, func(r rune) bool { return r == '|' || r == ';' || r == ',' }) {
+					if trimmed := strings.TrimSpace(part); trimmed != "" {
+						csBarcodes = append(csBarcodes, trimmed)
+					}
+				}
+			}
 			items = append(items, db.AdvScanProduct{
-				Barcode:         get("barcode"),
-				SKU:             get("sku"),
-				Name:            get("name"),
-				Description:     get("description"),
-				PriceCents:      pc,
-				PromoPriceCents: ppc,
-				StockQty:        stk,
-				ImageURL:        get("image_url"),
+				Barcode:           get("barcode"),
+				SKU:               get("sku"),
+				Name:              get("name"),
+				Description:       get("description"),
+				PriceCents:        pc,
+				PromoPriceCents:   ppc,
+				StockQty:          stk,
+				ImageURL:          get("image_url"),
+				CrossSellBarcodes: csBarcodes,
 			})
 		}
 	}
@@ -212,6 +221,9 @@ func (s *Server) handlePublicAdvScanCatalog(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
+		"currency":            k.Currency,
+		"display_timeout_sec": k.DisplayTimeoutSec,
+		"enable_cross_sell":   k.EnableCrossSell,
 		"kiosk": map[string]any{
 			"name":                k.Name,
 			"slug":                k.Slug,
@@ -224,6 +236,75 @@ func (s *Server) handlePublicAdvScanCatalog(w http.ResponseWriter, r *http.Reque
 		"products":       prods,
 		"payload_sha256": k.PayloadSHA256,
 	})
+}
+
+func computeRelatedScanProducts(target *db.AdvScanProduct, catalog []db.AdvScanProduct, limit int) []db.AdvScanProduct {
+	if target == nil || len(catalog) == 0 || limit <= 0 {
+		return []db.AdvScanProduct{}
+	}
+	byCode := make(map[string]db.AdvScanProduct, len(catalog))
+	for _, p := range catalog {
+		byCode[p.Barcode] = p
+	}
+	seen := map[string]bool{target.Barcode: true}
+	out := make([]db.AdvScanProduct, 0, limit)
+
+	// 1. Explicit cross-sell links configured on the product
+	for _, code := range target.CrossSellBarcodes {
+		if len(out) >= limit {
+			break
+		}
+		if p, ok := byCode[strings.TrimSpace(code)]; ok && !seen[p.Barcode] {
+			seen[p.Barcode] = true
+			out = append(out, p)
+		}
+	}
+
+	// 2. Shared SKU prefix or shared name keywords
+	targetSKU := strings.ToUpper(strings.TrimSpace(target.SKU))
+	skuPrefix := ""
+	if len(targetSKU) >= 3 {
+		skuPrefix = targetSKU[:3]
+	}
+	targetWords := map[string]bool{}
+	for _, w := range strings.Fields(strings.ToLower(target.Name)) {
+		if len(w) >= 3 {
+			targetWords[w] = true
+		}
+	}
+	for _, p := range catalog {
+		if len(out) >= limit {
+			break
+		}
+		if seen[p.Barcode] {
+			continue
+		}
+		matched := skuPrefix != "" && strings.HasPrefix(strings.ToUpper(p.SKU), skuPrefix)
+		if !matched {
+			for _, w := range strings.Fields(strings.ToLower(p.Name)) {
+				if targetWords[w] {
+					matched = true
+					break
+				}
+			}
+		}
+		if matched {
+			seen[p.Barcode] = true
+			out = append(out, p)
+		}
+	}
+
+	// 3. Fallback to promotional / in-stock items from the same kiosk
+	for _, p := range catalog {
+		if len(out) >= limit {
+			break
+		}
+		if !seen[p.Barcode] && p.StockQty > 0 {
+			seen[p.Barcode] = true
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func (s *Server) handlePublicAdvScanLookup(w http.ResponseWriter, r *http.Request) {
@@ -298,6 +379,12 @@ func (s *Server) handlePublicAdvScanLookup(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusNotFound, map[string]any{"found": false, "barcode": code})
 		return
 	}
+	related := []db.AdvScanProduct{}
+	if k.EnableCrossSell || len(prod.CrossSellBarcodes) > 0 {
+		if allProds, lErr := s.repo.ListAdvScanProducts(r.Context(), k.ID, 500); lErr == nil {
+			related = computeRelatedScanProducts(prod, allProds, 3)
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"found":               true,
 		"source_mode":         sourceMode,
@@ -305,6 +392,7 @@ func (s *Server) handlePublicAdvScanLookup(w http.ResponseWriter, r *http.Reques
 		"currency":            k.Currency,
 		"display_timeout_sec": k.DisplayTimeoutSec,
 		"product":             prod,
+		"related_products":    related,
 	})
 }
 
