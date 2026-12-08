@@ -18,16 +18,20 @@ import {
   QrCode,
   Radio,
   Shield,
+  SlidersHorizontal,
   Sparkles,
   CloudSun,
   Ticket,
+  TrainFront,
   User as UserIcon,
   UtensilsCrossed,
+  Wand2,
   Wrench,
   Zap,
 } from 'lucide-react';
 import { api, getStoredToken, setStoredToken } from './api';
 import { AgentsView } from './components/AgentsView';
+import { AIStudioView } from './components/AIStudioView';
 import { AirportFidsView } from './components/AirportFidsView';
 import { AnalyticsOtaView } from './components/AnalyticsOtaView';
 import { AuthView } from './components/AuthView';
@@ -39,6 +43,7 @@ import { FleetMapView } from './components/FleetMapView';
 import { GovernanceView } from './components/GovernanceView';
 import { MediaView } from './components/MediaView';
 import { MenuView } from './components/MenuView';
+import { OperationalSuiteView } from './components/OperationalSuiteView';
 import { OverridesView } from './components/OverridesView';
 import { OverviewView } from './components/OverviewView';
 import { PlaylistsView } from './components/PlaylistsView';
@@ -47,6 +52,7 @@ import { ProfileModal } from './components/ProfileModal';
 import { QRHubView } from './components/QRHubView';
 import { QueueView } from './components/QueueView';
 import { TemplateEditorView } from './components/TemplateEditorView';
+import { TrainFidsView } from './components/TrainFidsView';
 import { TriggersIntegrationsView } from './components/TriggersIntegrationsView';
 import { VideowallView } from './components/VideowallView';
 import { WayfinderEditorView } from './components/WayfinderEditorView';
@@ -105,6 +111,9 @@ type Tab =
   | 'qrhub'
   | 'weather'
   | 'airport'
+  | 'train'
+  | 'aistudio'
+  | 'opssuite'
   | 'agents';
 
 const AppInner: React.FC = () => {
@@ -175,6 +184,9 @@ const AppInner: React.FC = () => {
   const [qrRevision, setQrRevision] = useState(0);
   const [weatherRevision, setWeatherRevision] = useState(0);
   const [airportRevision, setAirportRevision] = useState(0);
+  const [trainRevision, setTrainRevision] = useState(0);
+  const [aiRevision, setAiRevision] = useState(0);
+  const [opsRevision, setOpsRevision] = useState(0);
 
   const [tab, setTab] = useState<Tab>('easy');
   const initializedTabRef = useRef(false);
@@ -499,6 +511,24 @@ const AppInner: React.FC = () => {
             setAirportRevision((prev) => prev + 1);
             return;
           }
+          if (msg.type === 'train_updated') {
+            setTrainRevision((prev) => prev + 1);
+            return;
+          }
+          if (msg.type === 'ai_updated') {
+            setAiRevision((prev) => prev + 1);
+            return;
+          }
+          if (
+            msg.type === 'ops_sheets_updated' ||
+            msg.type === 'ops_room_updated' ||
+            msg.type === 'ops_reviews_updated' ||
+            msg.type === 'emergency_alert' ||
+            msg.type === 'emergency_cleared'
+          ) {
+            setOpsRevision((prev) => prev + 1);
+            return;
+          }
           scheduleSliceRefresh('all');
         } catch {
           // Ignore malformed frame
@@ -630,6 +660,24 @@ const AppInner: React.FC = () => {
               icon: <Plane className="w-4 h-4" />,
               visible: can('airport.read') || can('devices.read'),
             },
+            {
+              id: 'train',
+              label: t('nav.train'),
+              icon: <TrainFront className="w-4 h-4" />,
+              visible: can('train.read') || can('devices.read'),
+            },
+            {
+              id: 'aistudio',
+              label: t('nav.aistudio'),
+              icon: <Wand2 className="w-4 h-4" />,
+              visible: can('ai.use') || can('media.write') || can('devices.read'),
+            },
+            {
+              id: 'opssuite',
+              label: t('nav.opssuite'),
+              icon: <SlidersHorizontal className="w-4 h-4" />,
+              visible: can('ops.read') || can('devices.read'),
+            },
           ],
         },
       ]
@@ -748,6 +796,24 @@ const AppInner: React.FC = () => {
               label: t('nav.airport'),
               icon: <Plane className="w-4 h-4" />,
               visible: can('airport.read') || can('devices.read'),
+            },
+            {
+              id: 'train',
+              label: t('nav.train'),
+              icon: <TrainFront className="w-4 h-4" />,
+              visible: can('train.read') || can('devices.read'),
+            },
+            {
+              id: 'aistudio',
+              label: t('nav.aistudio'),
+              icon: <Wand2 className="w-4 h-4" />,
+              visible: can('ai.use') || can('media.write') || can('devices.read'),
+            },
+            {
+              id: 'opssuite',
+              label: t('nav.opssuite'),
+              icon: <SlidersHorizontal className="w-4 h-4" />,
+              visible: can('ops.read') || can('devices.read'),
             },
             {
               id: 'plugins',
@@ -1154,6 +1220,36 @@ const AppInner: React.FC = () => {
           {effectiveTab === 'airport' && (
             <AirportFidsView
               refreshSignal={airportRevision}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
+          )}
+          {effectiveTab === 'train' && (
+            <TrainFidsView
+              uiMode={effectiveUIMode}
+              refreshSignal={trainRevision}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
+          )}
+          {effectiveTab === 'aistudio' && (
+            <AIStudioView
+              media={media}
+              playlists={playlists}
+              uiMode={effectiveUIMode}
+              canManage={can('ai.manage') || can('workspace.manage')}
+              refreshSignal={aiRevision}
+              onRefresh={refreshAll}
+              onNotify={notify}
+            />
+          )}
+          {effectiveTab === 'opssuite' && (
+            <OperationalSuiteView
+              devices={devices}
+              playlists={playlists}
+              uiMode={effectiveUIMode}
+              canManage={can('workspace.manage')}
+              refreshSignal={opsRevision}
               onRefresh={refreshAll}
               onNotify={notify}
             />

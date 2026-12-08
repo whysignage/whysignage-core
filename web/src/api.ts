@@ -1469,4 +1469,291 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload || {}),
     }),
+
+  // AI Creative Studio (v2.37)
+  getAICatalog: () =>
+    request<import('./types').AICatalog>('/api/v1/ai/catalog'),
+  listAIProviders: () =>
+    request<import('./types').AIProviderConnection[]>('/api/v1/ai/providers'),
+  createAIProvider: (payload: Record<string, unknown>) =>
+    request<import('./types').AIProviderConnection>('/api/v1/ai/providers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateAIProvider: (id: string, payload: Record<string, unknown>) =>
+    request<import('./types').AIProviderConnection>(`/api/v1/ai/providers/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteAIProvider: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/ai/providers/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  testAIProvider: (id: string) =>
+    request<{ ok: boolean; provider_type: string; auth_mode: string }>(
+      `/api/v1/ai/providers/${encodeURIComponent(id)}/test`,
+      { method: 'POST' }
+    ),
+  startAIOAuth: (id: string) =>
+    request<{ authorize_url: string; redirect_uri: string; state: string }>(
+      `/api/v1/ai/providers/${encodeURIComponent(id)}/oauth/start`,
+      { method: 'POST' }
+    ),
+  generateAIImage: (payload: {
+    connection_id?: string;
+    model?: string;
+    prompt: string;
+    negative_prompt?: string;
+    style_preset?: string;
+    aspect_ratio?: import('./types').AIAspectRatio;
+    target_width?: number;
+    target_height?: number;
+    fit_exact_canvas?: boolean;
+    strength?: number;
+    source_media_id?: string;
+    source_image_base64?: string;
+    save_to_media?: boolean;
+  }) =>
+    request<{ generation: import('./types').AIGeneration; media_asset?: import('./types').MediaAsset | null }>(
+      '/api/v1/ai/generate',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  listAIGenerations: (limit = 60) =>
+    request<import('./types').AIGeneration[]>(`/api/v1/ai/generations?limit=${limit}`),
+  saveAIGenerationToMedia: (id: string) =>
+    request<import('./types').MediaAsset>(`/api/v1/ai/generations/${encodeURIComponent(id)}/save-media`, {
+      method: 'POST',
+    }),
+  addAIGenerationToPlaylist: (
+    id: string,
+    payload: { playlist_id?: string; create_playlist_name?: string; duration_ms?: number }
+  ) =>
+    request<{ playlist: import('./types').Playlist; media_asset: import('./types').MediaAsset }>(
+      `/api/v1/ai/generations/${encodeURIComponent(id)}/add-to-playlist`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  deleteAIGeneration: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/ai/generations/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  getAIGenerationImageUrl: (id: string): string =>
+    `/api/v1/ai/generations/${encodeURIComponent(id)}/image`,
+
+  // Operational 8-Plugin Suite & Central Entitlements (v2.38)
+  getEntitlements: () =>
+    request<import('./types').EntitlementsResponse>('/api/v1/entitlements'),
+  updateEntitlements: (payload: Partial<import('./types').EntitlementContext>) =>
+    request<import('./types').EntitlementsResponse>('/api/v1/entitlements', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  listOpsSheets: () => request<import('./types').OpsSheetsFeed[]>('/api/v1/ops/sheets'),
+  createOpsSheet: (payload: Record<string, unknown>) =>
+    request<import('./types').OpsSheetsFeed>('/api/v1/ops/sheets', { method: 'POST', body: JSON.stringify(payload) }),
+  syncOpsSheet: (id: string) =>
+    request<{ feed: import('./types').OpsSheetsFeed; changed: boolean; row_count: number }>(`/api/v1/ops/sheets/${encodeURIComponent(id)}/sync`, { method: 'POST' }),
+  deleteOpsSheet: (id: string) =>
+    request<void>(`/api/v1/ops/sheets/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  listOpsAuthProxies: () => request<import('./types').OpsAuthProxy[]>('/api/v1/ops/auth-proxies'),
+  createOpsAuthProxy: (payload: Record<string, unknown>) =>
+    request<import('./types').OpsAuthProxy>('/api/v1/ops/auth-proxies', { method: 'POST', body: JSON.stringify(payload) }),
+  issueOpsProxyToken: (id: string) =>
+    request<{ token: string; expires_at: string; proxy_path: string }>(`/api/v1/ops/auth-proxies/${encodeURIComponent(id)}/token`, { method: 'POST' }),
+  deleteOpsAuthProxy: (id: string) =>
+    request<void>(`/api/v1/ops/auth-proxies/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  listOpsRooms: () => request<import('./types').OpsMeetingRoom[]>('/api/v1/ops/rooms'),
+  createOpsRoom: (payload: Record<string, unknown>) =>
+    request<import('./types').OpsMeetingRoom>('/api/v1/ops/rooms', { method: 'POST', body: JSON.stringify(payload) }),
+  syncOpsRoom: (id: string) =>
+    request<{ room: import('./types').OpsMeetingRoom; events_count: number }>(`/api/v1/ops/rooms/${encodeURIComponent(id)}/sync`, { method: 'POST' }),
+  deleteOpsRoom: (id: string) =>
+    request<void>(`/api/v1/ops/rooms/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  listEmergencyPresets: () => request<import('./types').OpsEmergencyPreset[]>('/api/v1/ops/emergency/presets'),
+  createEmergencyPreset: (payload: Record<string, unknown>) =>
+    request<import('./types').OpsEmergencyPreset>('/api/v1/ops/emergency/presets', { method: 'POST', body: JSON.stringify(payload) }),
+  triggerEmergency: (payload: Record<string, unknown>) =>
+    request<{ effective_priority: number; log: import('./types').OpsEmergencyLog }>('/api/v1/ops/emergency/trigger', { method: 'POST', body: JSON.stringify(payload) }),
+  clearEmergency: () =>
+    request<{ status: string }>('/api/v1/ops/emergency/clear', { method: 'POST', body: '{}' }),
+  listEmergencyLogs: () => request<import('./types').OpsEmergencyLog[]>('/api/v1/ops/emergency/logs'),
+
+  listStoreRemotes: () => request<import('./types').OpsStoreRemote[]>('/api/v1/ops/remotes'),
+  createStoreRemote: (payload: Record<string, unknown>) =>
+    request<{ remote: import('./types').OpsStoreRemote; mobile_url: string }>('/api/v1/ops/remotes', { method: 'POST', body: JSON.stringify(payload) }),
+  addStoreRemotePin: (id: string, payload: { label: string; pin: string; role_tag?: string }) =>
+    request<import('./types').OpsRemotePin>(`/api/v1/ops/remotes/${encodeURIComponent(id)}/pins`, { method: 'POST', body: JSON.stringify(payload) }),
+  deleteStoreRemote: (id: string) =>
+    request<void>(`/api/v1/ops/remotes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  listReviewSources: () => request<import('./types').OpsReviewSource[]>('/api/v1/ops/reviews/sources'),
+  createReviewSource: (payload: Record<string, unknown>) =>
+    request<import('./types').OpsReviewSource>('/api/v1/ops/reviews/sources', { method: 'POST', body: JSON.stringify(payload) }),
+  syncReviewSource: (id: string) =>
+    request<{ imported: number; source: import('./types').OpsReviewSource }>(`/api/v1/ops/reviews/sources/${encodeURIComponent(id)}/sync`, { method: 'POST' }),
+  listSourceReviews: (id: string) =>
+    request<import('./types').OpsReview[]>(`/api/v1/ops/reviews/sources/${encodeURIComponent(id)}/items`),
+  addManualReview: (id: string, payload: { author_name: string; rating: number; comment: string }) =>
+    request<import('./types').OpsReview>(`/api/v1/ops/reviews/sources/${encodeURIComponent(id)}/items`, { method: 'POST', body: JSON.stringify(payload) }),
+  moderateReview: (itemId: string, status: 'approved' | 'hidden') =>
+    request<{ status: string }>(`/api/v1/ops/reviews/items/${encodeURIComponent(itemId)}`, { method: 'PATCH', body: JSON.stringify({ status }) }),
+  deleteReviewSource: (id: string) =>
+    request<void>(`/api/v1/ops/reviews/sources/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  listSponsorCampaigns: () => request<import('./types').OpsSponsorCampaign[]>('/api/v1/ops/sponsors/campaigns'),
+  createSponsorCampaign: (payload: Record<string, unknown>) =>
+    request<{ campaign: import('./types').OpsSponsorCampaign; report_url: string }>('/api/v1/ops/sponsors/campaigns', { method: 'POST', body: JSON.stringify(payload) }),
+  getSponsorStats: (id: string) =>
+    request<import('./types').OpsSponsorStats>(`/api/v1/ops/sponsors/campaigns/${encodeURIComponent(id)}/stats`),
+  deleteSponsorCampaign: (id: string) =>
+    request<void>(`/api/v1/ops/sponsors/campaigns/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  listWeatherTriggers: () => request<import('./types').OpsWeatherTrigger[]>('/api/v1/ops/weather-triggers'),
+  createWeatherTrigger: (payload: Record<string, unknown>) =>
+    request<import('./types').OpsWeatherTrigger>('/api/v1/ops/weather-triggers', { method: 'POST', body: JSON.stringify(payload) }),
+  evaluateWeatherTriggers: (payload?: Record<string, unknown>) =>
+    request<{ evaluated: number; results: Array<Record<string, unknown>> }>('/api/v1/ops/weather-triggers/evaluate', { method: 'POST', body: JSON.stringify(payload || {}) }),
+  listWeatherTriggerLogs: (id: string) =>
+    request<import('./types').OpsWeatherTriggerLog[]>(`/api/v1/ops/weather-triggers/${encodeURIComponent(id)}/logs`),
+  deleteWeatherTrigger: (id: string) =>
+    request<void>(`/api/v1/ops/weather-triggers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // Train Station FIDS (v2.39)
+  searchTrainDirectory: (q = '') =>
+    request<import('./types').TrainStationDirectoryEntry[]>(
+      `/api/v1/train/directory${q ? `?q=${encodeURIComponent(q)}` : ''}`
+    ),
+  listTrainBoards: () => request<import('./types').TrainBoard[]>('/api/v1/train/boards'),
+  createTrainBoard: (payload: Record<string, unknown>) =>
+    request<import('./types').TrainBoard>('/api/v1/train/boards', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateTrainBoard: (id: string, payload: Record<string, unknown>) =>
+    request<import('./types').TrainBoard>(`/api/v1/train/boards/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteTrainBoard: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/train/boards/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  refreshTrainBoard: (id: string) =>
+    request<import('./types').TrainBoard>(`/api/v1/train/boards/${encodeURIComponent(id)}/refresh`, {
+      method: 'POST',
+      body: '{}',
+    }),
+  listTrainManualEntries: (boardId: string) =>
+    request<import('./types').TrainDepartureRow[]>(
+      `/api/v1/train/boards/${encodeURIComponent(boardId)}/entries`
+    ),
+  createTrainManualEntry: (boardId: string, payload: Partial<import('./types').TrainDepartureRow>) =>
+    request<import('./types').TrainDepartureRow>(
+      `/api/v1/train/boards/${encodeURIComponent(boardId)}/entries`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  deleteTrainManualEntry: (entryId: string, boardId?: string) =>
+    request<{ deleted: boolean }>(
+      `/api/v1/train/entries/${encodeURIComponent(entryId)}${boardId ? `?board_id=${encodeURIComponent(boardId)}` : ''}`,
+      { method: 'DELETE' }
+    ),
+  createTrainQuickPlaylist: (boardId: string, payload?: { locale?: string; display_style?: string }) =>
+    request<Playlist>(`/api/v1/train/boards/${encodeURIComponent(boardId)}/quick-playlist`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+
+  // Smart Queue Web & App Advance Booking (v2.40)
+  getQueueBookingConfig: (locationId: string) =>
+    request<import('./types').QueueBookingConfig>(
+      `/api/v1/queue/locations/${encodeURIComponent(locationId)}/booking-config`
+    ),
+  updateQueueBookingConfig: (
+    locationId: string,
+    payload: Partial<import('./types').QueueBookingConfig> & { rotate_embed_secret?: boolean }
+  ) =>
+    request<import('./types').QueueBookingConfig>(
+      `/api/v1/queue/locations/${encodeURIComponent(locationId)}/booking-config`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    ),
+  createQueueEmbedToken: (locationId: string, payload?: { ttl_minutes?: number; external_ref?: string }) =>
+    request<import('./types').QueueEmbedTokenResponse>(
+      `/api/v1/queue/locations/${encodeURIComponent(locationId)}/booking-embed-token`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload || {}),
+      }
+    ),
+  listQueueCalendarExceptions: (locationId: string) =>
+    request<import('./types').QueueCalendarException[]>(
+      `/api/v1/queue/locations/${encodeURIComponent(locationId)}/booking-exceptions`
+    ),
+  upsertQueueCalendarException: (
+    locationId: string,
+    payload: {
+      exception_date: string;
+      is_closed: boolean;
+      custom_ranges?: import('./types').BookingTimeRange[];
+      note?: string;
+    }
+  ) =>
+    request<import('./types').QueueCalendarException>(
+      `/api/v1/queue/locations/${encodeURIComponent(locationId)}/booking-exceptions`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  deleteQueueCalendarException: (exceptionId: string) =>
+    request<{ deleted: boolean }>(
+      `/api/v1/queue/booking-exceptions/${encodeURIComponent(exceptionId)}`,
+      { method: 'DELETE' }
+    ),
+  listQueueAppointments: (
+    locationId: string,
+    opts?: { from?: string; to?: string; status?: string; service_id?: string }
+  ) => {
+    const params = new URLSearchParams();
+    if (opts?.from) params.set('from', opts.from);
+    if (opts?.to) params.set('to', opts.to);
+    if (opts?.status && opts.status !== 'all') params.set('status', opts.status);
+    if (opts?.service_id) params.set('service_id', opts.service_id);
+    const qs = params.toString();
+    return request<import('./types').QueueAppointment[]>(
+      `/api/v1/queue/locations/${encodeURIComponent(locationId)}/appointments${qs ? `?${qs}` : ''}`
+    );
+  },
+  checkInQueueAppointment: (appointmentId: string) =>
+    request<{ appointment: import('./types').QueueAppointment; ticket: import('./types').QueueTicketStatus }>(
+      `/api/v1/queue/appointments/${encodeURIComponent(appointmentId)}/checkin`,
+      { method: 'POST', body: '{}' }
+    ),
+  updateQueueAppointmentStatus: (appointmentId: string, status: string) =>
+    request<import('./types').QueueAppointment>(
+      `/api/v1/queue/appointments/${encodeURIComponent(appointmentId)}/status`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      }
+    ),
+  downloadQueueAppointmentsCSV: async (locationId: string): Promise<Blob> => {
+    const token = getStoredToken();
+    const res = await fetch(
+      `/api/v1/queue/locations/${encodeURIComponent(locationId)}/appointments.csv`,
+      {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      }
+    );
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.blob();
+  },
 };
