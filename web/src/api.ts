@@ -1756,4 +1756,161 @@ export const api = {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.blob();
   },
+
+  // Suite 8 Plugin Avanzati — Blocco 2 (v2.41)
+  checkAdvCapabilities: (plugin: string, deviceId?: string) =>
+    request<import('./types').AdvCapabilitiesCheckResponse>(
+      `/api/v1/adv/capabilities/check?plugin=${encodeURIComponent(plugin)}${deviceId ? `&device_id=${encodeURIComponent(deviceId)}` : ''}`
+    ),
+
+  // Plugin 9: eco-power-cec
+  listAdvEcoPower: () => request<import('./types').AdvEcoPowerListItem[]>('/api/v1/adv/eco-power'),
+  createAdvEcoPower: (payload: Partial<import('./types').AdvEcoPowerConfig>) =>
+    request<{ config: import('./types').AdvEcoPowerConfig; sunrise_utc: string; sunset_utc: string }>(
+      '/api/v1/adv/eco-power',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  applyAdvEcoPower: (id: string, payload: { action: string; brightness_pct?: number; device_id?: string }) =>
+    request<{ dispatched: boolean; protocol_used: string; fallback: boolean; brightness: number }>(
+      `/api/v1/adv/eco-power/${encodeURIComponent(id)}/apply`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  recordAdvEcoPower: (
+    id: string,
+    payload: { device_id?: string; action: string; protocol_used?: string; brightness_pct?: number; duration_hours: number }
+  ) =>
+    request<import('./types').AdvEcoPowerLog>(
+      `/api/v1/adv/eco-power/${encodeURIComponent(id)}/record`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  getAdvEcoESGReport: () =>
+    request<{ summary: import('./types').AdvEcoESGSummary; logs: import('./types').AdvEcoPowerLog[] }>(
+      '/api/v1/adv/eco-power/esg-report'
+    ),
+  deleteAdvEcoPower: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/adv/eco-power/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // Plugin 10: internal-comms-bridge
+  listAdvCommsBridges: () => request<import('./types').AdvCommsBridge[]>('/api/v1/adv/comms-bridges'),
+  createAdvCommsBridge: (
+    payload: Partial<import('./types').AdvCommsBridge> & { webhook_secret?: string; auth_token?: string }
+  ) =>
+    request<import('./types').AdvCommsBridge>('/api/v1/adv/comms-bridges', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  syncAdvCommsBridge: (id: string) =>
+    request<{ ingested: number; synced_at: string }>(
+      `/api/v1/adv/comms-bridges/${encodeURIComponent(id)}/sync`,
+      { method: 'POST', body: '{}' }
+    ),
+  listAdvCommsMessages: (id: string, status?: string) =>
+    request<import('./types').AdvCommsMessage[]>(
+      `/api/v1/adv/comms-bridges/${encodeURIComponent(id)}/messages${status ? `?status=${encodeURIComponent(status)}` : ''}`
+    ),
+  moderateAdvCommsMessage: (msgId: string, status: 'approved' | 'rejected') =>
+    request<{ status: string }>(`/api/v1/adv/comms-messages/${encodeURIComponent(msgId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    }),
+  deleteAdvCommsBridge: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/adv/comms-bridges/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // Plugin 11: auto-localizer
+  listAdvLocalizers: () => request<import('./types').AdvLocalizerSlide[]>('/api/v1/adv/localizer'),
+  createAdvLocalizer: (payload: Partial<import('./types').AdvLocalizerSlide> & { api_key?: string }) =>
+    request<import('./types').AdvLocalizerSlide>('/api/v1/adv/localizer', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  translateAdvLocalizer: (id: string) =>
+    request<import('./types').AdvLocalizerSlide>(
+      `/api/v1/adv/localizer/${encodeURIComponent(id)}/translate`,
+      { method: 'POST', body: '{}' }
+    ),
+  deleteAdvLocalizer: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/adv/localizer/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // Plugin 12: transit-departures
+  listAdvTransit: () => request<import('./types').AdvTransitBoard[]>('/api/v1/adv/transit'),
+  createAdvTransit: (payload: Partial<import('./types').AdvTransitBoard>) =>
+    request<import('./types').AdvTransitBoard>('/api/v1/adv/transit', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  syncAdvTransit: (id: string) =>
+    request<import('./types').AdvTransitBoard>(
+      `/api/v1/adv/transit/${encodeURIComponent(id)}/sync`,
+      { method: 'POST', body: '{}' }
+    ),
+  deleteAdvTransit: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/adv/transit/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // Plugin 13: smart-web-clipper
+  listAdvClippers: () => request<import('./types').AdvWebClipper[]>('/api/v1/adv/clippers'),
+  createAdvClipper: (payload: Partial<import('./types').AdvWebClipper>) =>
+    request<import('./types').AdvWebClipper>('/api/v1/adv/clippers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  captureAdvClipper: (id: string) =>
+    request<{ updated: boolean; watchdog_kept_last_good?: boolean; warning?: string; skip_slide?: boolean; clipper: import('./types').AdvWebClipper }>(
+      `/api/v1/adv/clippers/${encodeURIComponent(id)}/capture`,
+      { method: 'POST', body: '{}' }
+    ),
+  deleteAdvClipper: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/adv/clippers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // Plugin 14: scan-and-check
+  listAdvScanKiosks: () => request<import('./types').AdvScanKiosk[]>('/api/v1/adv/scan-kiosks'),
+  createAdvScanKiosk: (payload: Partial<import('./types').AdvScanKiosk> & { erp_auth?: string }) =>
+    request<import('./types').AdvScanKiosk>('/api/v1/adv/scan-kiosks', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  importAdvScanCatalog: (id: string, payload: { csv_text?: string; products?: Array<Record<string, unknown>> }) =>
+    request<{ imported: number; total_skus: number; payload_sha256: string }>(
+      `/api/v1/adv/scan-kiosks/${encodeURIComponent(id)}/import`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  getAdvScanAnalytics: (id: string) =>
+    request<{ total_scans: number; top_codes: Record<string, number> }>(
+      `/api/v1/adv/scan-kiosks/${encodeURIComponent(id)}/analytics`
+    ),
+  deleteAdvScanKiosk: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/adv/scan-kiosks/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // Plugin 15: programmatic-dooh
+  listAdvDOOHVast: () => request<import('./types').AdvDOOHVastConfig[]>('/api/v1/adv/dooh-vast'),
+  createAdvDOOHVast: (payload: Partial<import('./types').AdvDOOHVastConfig>) =>
+    request<import('./types').AdvDOOHVastConfig>('/api/v1/adv/dooh-vast', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  fetchAdvDOOHVast: (id: string) =>
+    request<{ expanded_url: string; blocked: boolean; block_reason?: string }>(
+      `/api/v1/adv/dooh-vast/${encodeURIComponent(id)}/fetch`,
+      { method: 'POST', body: '{}' }
+    ),
+  getAdvDOOHReconciliation: (id: string) =>
+    request<import('./types').AdvDOOHReconciliation>(
+      `/api/v1/adv/dooh-vast/${encodeURIComponent(id)}/reconciliation`
+    ),
+  deleteAdvDOOHVast: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/adv/dooh-vast/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // Plugin 16: smart-hours-duty
+  listAdvHoursDuty: () => request<import('./types').AdvHoursDutyConfig[]>('/api/v1/adv/hours-duty'),
+  createAdvHoursDuty: (payload: Partial<import('./types').AdvHoursDutyConfig>) =>
+    request<import('./types').AdvHoursDutyConfig>('/api/v1/adv/hours-duty', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  importAdvHoursDutyRoster: (id: string, payload: { csv_text?: string }) =>
+    request<{ imported: number }>(
+      `/api/v1/adv/hours-duty/${encodeURIComponent(id)}/roster/import`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  deleteAdvHoursDuty: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/adv/hours-duty/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };
