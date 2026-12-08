@@ -102,6 +102,7 @@ export const AdvancedSuiteView: React.FC<Props> = ({
   const [commsProvider, setCommsProvider] = useState('slack');
   const [commsFeedUrl, setCommsFeedUrl] = useState('');
   const [commsSecret, setCommsSecret] = useState('');
+  const [commsAuthToken, setCommsAuthToken] = useState('');
   const [commsModeration, setCommsModeration] = useState(false);
   const [commsHashtag, setCommsHashtag] = useState('#lobby');
 
@@ -111,6 +112,8 @@ export const AdvancedSuiteView: React.FC<Props> = ({
   const [locBody, setLocBody] = useState('');
   const [locTargets, setLocTargets] = useState('it,es,fr,de');
   const [locGlossary, setLocGlossary] = useState('WhySignage,Radio Granellìk');
+  const [locProvider, setLocProvider] = useState('deepl');
+  const [locApiKey, setLocApiKey] = useState('');
   const [locQrSwitcher, setLocQrSwitcher] = useState(true);
 
   // Plugin 12: transit-departures form
@@ -347,7 +350,47 @@ export const AdvancedSuiteView: React.FC<Props> = ({
         <section className="rounded-2xl border border-slate-800 bg-slate-900/50 p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-semibold text-slate-100">{t('adv.eco.title')}</h2>
-            <EntitlementGateBadge decision={feature('eco-power-cec:esg_carbon_report')} onSelectLocked={setUpgradeBanner} />
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const blob = await api.downloadAdvEcoESGReport('csv');
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = 'whysignage-esg-report.csv';
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  } catch (e) {
+                    handleError(e);
+                  }
+                }}
+                className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700"
+              >
+                Export ESG CSV
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const blob = await api.downloadAdvEcoESGReport('pdf');
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = 'whysignage-esg-report.pdf';
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  } catch (e) {
+                    handleError(e);
+                  }
+                }}
+                className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-500"
+              >
+                Export ESG PDF
+              </button>
+              <EntitlementGateBadge decision={feature('eco-power-cec:esg_carbon_report')} onSelectLocked={setUpgradeBanner} />
+            </div>
           </div>
 
           {esgSummary && (
@@ -574,6 +617,14 @@ export const AdvancedSuiteView: React.FC<Props> = ({
                 />
                 {t('adv.comms.requireModeration')}
               </label>
+              <input
+                type="password"
+                aria-label="OAuth / Microsoft Graph Bearer Token"
+                value={commsAuthToken}
+                onChange={(e) => setCommsAuthToken(e.target.value)}
+                placeholder="Graph / SharePoint Bearer Token"
+                className="md:col-span-3 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+              />
             </div>
           )}
 
@@ -587,11 +638,13 @@ export const AdvancedSuiteView: React.FC<Props> = ({
                   provider: commsProvider,
                   feed_url: commsFeedUrl.trim(),
                   webhook_secret: commsSecret,
+                  auth_token: mode === 'pro' ? commsAuthToken.trim() : '',
                   require_moderation: commsModeration,
                   hashtag_routes: commsHashtag.trim() ? { [commsHashtag.trim()]: 'TargetGroup' } : {},
                 });
                 setCommsName('');
                 setCommsSecret('');
+                setCommsAuthToken('');
                 onNotify(t('ops.saved'));
                 await loadAll();
               } catch (e) {
@@ -731,6 +784,25 @@ export const AdvancedSuiteView: React.FC<Props> = ({
                 />
                 {t('adv.localizer.qrSwitcher')}
               </label>
+              <select
+                aria-label="Translation Provider"
+                value={locProvider}
+                onChange={(e) => setLocProvider(e.target.value)}
+                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+              >
+                <option value="deepl">DeepL API</option>
+                <option value="openai">OpenAI (BYOK)</option>
+                <option value="anthropic">Anthropic Claude (BYOK)</option>
+                <option value="gemini">Google Gemini (BYOK)</option>
+              </select>
+              <input
+                type="password"
+                aria-label="Translation API Key (BYOK)"
+                value={locApiKey}
+                onChange={(e) => setLocApiKey(e.target.value)}
+                placeholder="DeepL / OpenAI / Anthropic / Gemini API Key"
+                className="md:col-span-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+              />
             </div>
           )}
 
@@ -746,9 +818,12 @@ export const AdvancedSuiteView: React.FC<Props> = ({
                   target_locales: locTargets.split(',').map((s) => s.trim()).filter(Boolean),
                   glossary: mode === 'pro' ? locGlossary.split(',').map((s) => s.trim()).filter(Boolean) : [],
                   qr_switcher_enabled: mode === 'pro' ? locQrSwitcher : false,
+                  provider: mode === 'pro' ? locProvider : 'deepl',
+                  api_key: mode === 'pro' ? locApiKey.trim() : '',
                 });
                 setLocName('');
                 setLocTitle('');
+                setLocApiKey('');
                 onNotify(t('ops.saved'));
                 await loadAll();
               } catch (e) {

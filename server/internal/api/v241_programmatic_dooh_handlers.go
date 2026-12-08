@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -233,6 +234,41 @@ func (s *Server) handleDeleteAdvDOOHVast(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
 }
 
+func (s *Server) fetchAndCacheDOOHVast(ctx context.Context, cfg *db.AdvDOOHVastConfig, deviceID string) (string, *db.AdvDOOHCreativeSnapshot, error) {
+	macros := map[string]string{}
+	for k, v := range cfg.CustomMacros {
+		macros[k] = v
+	}
+	if deviceID != "" {
+		macros["[DEVICE_ID]"] = deviceID
+	}
+	target := expandVastMacros(cfg.VastTagURL, macros)
+	raw, code, _, err := s.safeFetchURL(ctx, target, nil)
+	if err != nil || code >= 400 {
+		cfg.LastError = fmtErrOrStatus(err, code)
+		_ = s.repo.UpdateAdvDOOHVastConfig(ctx, cfg)
+		return target, nil, errors.New(cfg.LastError)
+	}
+	snap, err := ParseAndFilterVASTXML(raw, cfg)
+	if err != nil {
+		cfg.LastError = err.Error()
+		_ = s.repo.UpdateAdvDOOHVastConfig(ctx, cfg)
+		return target, nil, err
+	}
+	cfg.CachedCreative = snap
+	cfg.PayloadSHA256 = snap.PayloadSHA256
+	cfg.LastFetchedAt = snap.FetchedAt
+	if snap.Blocked {
+		cfg.LastError = snap.BlockReason
+	} else {
+		cfg.LastError = ""
+	}
+	if err := s.repo.UpdateAdvDOOHVastConfig(ctx, cfg); err != nil {
+		return target, nil, err
+	}
+	return target, snap, nil
+}
+
 func (s *Server) handleFetchAdvDOOHVast(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	if !s.requireEntitlement(w, r, claims.WorkspaceID, "programmatic-dooh:vast_tag") {
@@ -247,31 +283,9 @@ func (s *Server) handleFetchAdvDOOHVast(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	target := expandVastMacros(cfg.VastTagURL, cfg.CustomMacros)
-	raw, code, _, err := s.safeFetchURL(r.Context(), target, nil)
-	if err != nil || code >= 400 {
-		cfg.LastError = fmtErrOrStatus(err, code)
-		_ = s.repo.UpdateAdvDOOHVastConfig(r.Context(), cfg)
-		writeError(w, http.StatusBadGateway, cfg.LastError)
-		return
-	}
-	snap, err := ParseAndFilterVASTXML(raw, cfg)
+	target, snap, err := s.fetchAndCacheDOOHVast(r.Context(), cfg, "")
 	if err != nil {
-		cfg.LastError = err.Error()
-		_ = s.repo.UpdateAdvDOOHVastConfig(r.Context(), cfg)
 		writeError(w, http.StatusBadGateway, err.Error())
-		return
-	}
-	cfg.CachedCreative = snap
-	cfg.PayloadSHA256 = snap.PayloadSHA256
-	cfg.LastFetchedAt = snap.FetchedAt
-	if snap.Blocked {
-		cfg.LastError = snap.BlockReason
-	} else {
-		cfg.LastError = ""
-	}
-	if err := s.repo.UpdateAdvDOOHVastConfig(r.Context(), cfg); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -279,6 +293,48 @@ func (s *Server) handleFetchAdvDOOHVast(w http.ResponseWriter, r *http.Request) 
 		"blocked":      snap.Blocked,
 		"block_reason": snap.BlockReason,
 		"creative":     snap,
+	})
+}
+
+func (s *Server) handlePublicAdvDOOHCreative(w http.ResponseWriter, r *http.Request) {
+	cfg, err := s.repo.GetAdvDOOHVastConfigBySlug(r.Context(), r.PathValue("slug"))
+	if err != nil || cfg == nil {
+		writeError(w, http.StatusNotFound, "dooh vast config not found")
+		return
+	}
+	if !cfg.Enabled {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"filled":    false,
+			"slot_slug": cfg.Slug,
+			"reason":    "slot disabled",
+		})
+		return
+	}
+	deviceID := strings.TrimSpace(r.URL.Query().Get("device_id"))
+	if (cfg.CachedCreative == nil || strings.TrimSpace(cfg.CachedCreative.MediaURL) == "" || r.URL.Query().Get("refresh") == "1") && strings.TrimSpace(cfg.VastTagURL) != "" {
+		_, _, _ = s.fetchAndCacheDOOHVast(r.Context(), cfg, deviceID)
+	}
+	cr := cfg.CachedCreative
+	if cr == nil || cr.Blocked || strings.TrimSpace(cr.MediaURL) == "" {
+		reason := "no_fill"
+		if cr != nil && cr.BlockReason != "" {
+			reason = cr.BlockReason
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"filled":    false,
+			"slot_slug": cfg.Slug,
+			"reason":    reason,
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"filled":              true,
+		"slot_slug":           cfg.Slug,
+		"name":                cfg.Name,
+		"floor_cpm":           cfg.FloorCPM,
+		"max_duration_sec":    cfg.MaxDurationSec,
+		"creative":            cr,
+		"impression_endpoint": "/api/v1/public/adv/dooh/" + cfg.Slug + "/impression",
 	})
 }
 

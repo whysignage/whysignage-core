@@ -1799,6 +1799,14 @@ export const api = {
     request<{ summary: import('./types').AdvEcoESGSummary; logs: import('./types').AdvEcoPowerLog[] }>(
       '/api/v1/adv/eco-power/esg-report'
     ),
+  downloadAdvEcoESGReport: async (format: 'csv' | 'pdf'): Promise<Blob> => {
+    const token = getStoredToken();
+    const res = await fetch(`/api/v1/adv/eco-power/esg-report.${format}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.blob();
+  },
   deleteAdvEcoPower: (id: string) =>
     request<{ deleted: boolean }>(`/api/v1/adv/eco-power/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 

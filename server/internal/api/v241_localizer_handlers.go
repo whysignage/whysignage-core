@@ -1,6 +1,8 @@
 package api
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -155,6 +158,9 @@ func (s *Server) handleUpdateAdvLocalizer(w http.ResponseWriter, r *http.Request
 	if req.RotationSec > 0 {
 		cur.RotationSec = req.RotationSec
 	}
+	if req.Provider != "" {
+		cur.Provider = req.Provider
+	}
 	cur.QRSwitcherEnabled = req.QRSwitcherEnabled
 	if req.QROverrideSec > 0 {
 		cur.QROverrideSec = req.QROverrideSec
@@ -188,6 +194,190 @@ func (s *Server) handleDeleteAdvLocalizer(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
 }
 
+func (s *Server) translateViaProvider(ctx context.Context, provider, apiKey, sourceLocale, targetLocale, text string) (string, error) {
+	if strings.TrimSpace(text) == "" {
+		return "", nil
+	}
+	client := s.opsHTTP
+	if client == nil {
+		client = &http.Client{Timeout: 15 * time.Second}
+	}
+	prov := strings.ToLower(strings.TrimSpace(provider))
+	if prov == "" || prov == "byok_ai" {
+		if strings.HasSuffix(apiKey, ":fx") {
+			prov = "deepl"
+		} else if strings.HasPrefix(apiKey, "sk-ant-") {
+			prov = "anthropic"
+		} else if strings.HasPrefix(apiKey, "AIza") {
+			prov = "gemini"
+		} else {
+			prov = "openai"
+		}
+	}
+
+	switch prov {
+	case "deepl":
+		base := strings.TrimRight(os.Getenv("DEEPL_API_BASE_URL"), "/")
+		if base == "" {
+			if strings.HasSuffix(apiKey, ":fx") {
+				base = "https://api-free.deepl.com"
+			} else {
+				base = "https://api.deepl.com"
+			}
+		}
+		targetCode := strings.ToUpper(targetLocale)
+		if targetCode == "EN" {
+			targetCode = "EN-US"
+		}
+		reqBody, _ := json.Marshal(map[string]any{
+			"text":        []string{text},
+			"target_lang": targetCode,
+			"source_lang": strings.ToUpper(strings.Split(sourceLocale, "-")[0]),
+		})
+		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v2/translate", bytes.NewReader(reqBody))
+		if err != nil {
+			return "", err
+		}
+		httpReq.Header.Set("Authorization", "DeepL-Auth-Key "+apiKey)
+		httpReq.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(httpReq)
+		if err != nil {
+			return "", err
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if resp.StatusCode >= 400 {
+			return "", fmt.Errorf("DeepL HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		}
+		var dlResp struct {
+			Translations []struct {
+				Text string `json:"text"`
+			} `json:"translations"`
+		}
+		if err := json.Unmarshal(raw, &dlResp); err != nil || len(dlResp.Translations) == 0 {
+			return "", errors.New("invalid DeepL translation response")
+		}
+		return strings.TrimSpace(dlResp.Translations[0].Text), nil
+
+	case "anthropic":
+		base := strings.TrimRight(os.Getenv("ANTHROPIC_API_BASE_URL"), "/")
+		if base == "" {
+			base = "https://api.anthropic.com"
+		}
+		prompt := fmt.Sprintf("Translate the following digital signage text from %s to %s. Preserve any placeholder tokens like __WS_GLOSS_0__ verbatim. Return only the translated text:\n\n%s", sourceLocale, targetLocale, text)
+		reqBody, _ := json.Marshal(map[string]any{
+			"model":      "claude-3-5-haiku-latest",
+			"max_tokens": 512,
+			"messages":   []map[string]string{{"role": "user", "content": prompt}},
+		})
+		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v1/messages", bytes.NewReader(reqBody))
+		if err != nil {
+			return "", err
+		}
+		httpReq.Header.Set("x-api-key", apiKey)
+		httpReq.Header.Set("anthropic-version", "2023-06-01")
+		httpReq.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(httpReq)
+		if err != nil {
+			return "", err
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if resp.StatusCode >= 400 {
+			return "", fmt.Errorf("Anthropic HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		}
+		var antResp struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		}
+		if err := json.Unmarshal(raw, &antResp); err != nil || len(antResp.Content) == 0 {
+			return "", errors.New("invalid Anthropic translation response")
+		}
+		return strings.TrimSpace(antResp.Content[0].Text), nil
+
+	case "gemini":
+		base := strings.TrimRight(os.Getenv("GEMINI_API_BASE_URL"), "/")
+		if base == "" {
+			base = "https://generativelanguage.googleapis.com"
+		}
+		prompt := fmt.Sprintf("Translate the following digital signage text from %s to %s. Preserve any placeholder tokens like __WS_GLOSS_0__ verbatim. Return only the translated text:\n\n%s", sourceLocale, targetLocale, text)
+		reqBody, _ := json.Marshal(map[string]any{
+			"contents": []map[string]any{
+				{"parts": []map[string]string{{"text": prompt}}},
+			},
+		})
+		endpoint := base + "/v1beta/models/gemini-2.0-flash:generateContent?key=" + url.QueryEscape(apiKey)
+		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(reqBody))
+		if err != nil {
+			return "", err
+		}
+		httpReq.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(httpReq)
+		if err != nil {
+			return "", err
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if resp.StatusCode >= 400 {
+			return "", fmt.Errorf("Gemini HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		}
+		var gemResp struct {
+			Candidates []struct {
+				Content struct {
+					Parts []struct {
+						Text string `json:"text"`
+					} `json:"parts"`
+				} `json:"content"`
+			} `json:"candidates"`
+		}
+		if err := json.Unmarshal(raw, &gemResp); err != nil || len(gemResp.Candidates) == 0 || len(gemResp.Candidates[0].Content.Parts) == 0 {
+			return "", errors.New("invalid Gemini translation response")
+		}
+		return strings.TrimSpace(gemResp.Candidates[0].Content.Parts[0].Text), nil
+
+	default: // openai / openai-compatible
+		base := strings.TrimRight(os.Getenv("OPENAI_API_BASE_URL"), "/")
+		if base == "" {
+			base = "https://api.openai.com"
+		}
+		reqBody, _ := json.Marshal(map[string]any{
+			"model": "gpt-4o-mini",
+			"messages": []map[string]string{
+				{"role": "system", "content": "You translate digital signage copy accurately. Preserve any placeholder tokens like __WS_GLOSS_0__ verbatim. Return only the translated text without quotes."},
+				{"role": "user", "content": fmt.Sprintf("Translate from %s to %s:\n%s", sourceLocale, targetLocale, text)},
+			},
+			"temperature": 0.2,
+		})
+		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v1/chat/completions", bytes.NewReader(reqBody))
+		if err != nil {
+			return "", err
+		}
+		httpReq.Header.Set("Authorization", "Bearer "+apiKey)
+		httpReq.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(httpReq)
+		if err != nil {
+			return "", err
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if resp.StatusCode >= 400 {
+			return "", fmt.Errorf("OpenAI HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		}
+		var oaResp struct {
+			Choices []struct {
+				Message struct {
+					Content string `json:"content"`
+				} `json:"message"`
+			} `json:"choices"`
+		}
+		if err := json.Unmarshal(raw, &oaResp); err != nil || len(oaResp.Choices) == 0 {
+			return "", errors.New("invalid OpenAI translation response")
+		}
+		return strings.TrimSpace(oaResp.Choices[0].Message.Content), nil
+	}
+}
+
 func (s *Server) handleTranslateAdvLocalizer(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	if !s.requireEntitlement(w, r, claims.WorkspaceID, "auto-localizer:static_rotation") {
@@ -217,16 +407,40 @@ func (s *Server) handleTranslateAdvLocalizer(w http.ResponseWriter, r *http.Requ
 		Body:   slide.SourceBody,
 		CTA:    slide.SourceCTA,
 	}
+	apiKey := s.decryptAdvSecret(slide.WorkspaceID, "loc:api", slide.APIKeyEnc)
+	var translateErr error
+	translateFn := func(text, locale string) string {
+		if strings.TrimSpace(text) == "" || translateErr != nil {
+			return ""
+		}
+		if apiKey == "" {
+			return defaultBuiltInTranslate(text, locale)
+		}
+		out, tErr := s.translateViaProvider(r.Context(), slide.Provider, apiKey, slide.SourceLocale, locale, text)
+		if tErr != nil {
+			translateErr = tErr
+			return ""
+		}
+		return out
+	}
+
 	for _, target := range slide.TargetLocales {
 		t := strings.TrimSpace(target)
 		if t == "" || t == slide.SourceLocale {
 			continue
 		}
+		title := applyProtectedGlossaryTranslation(slide.SourceTitle, t, slide.Glossary, translateFn)
+		body := applyProtectedGlossaryTranslation(slide.SourceBody, t, slide.Glossary, translateFn)
+		cta := applyProtectedGlossaryTranslation(slide.SourceCTA, t, slide.Glossary, translateFn)
+		if translateErr != nil {
+			writeError(w, http.StatusBadGateway, "translation provider error: "+translateErr.Error())
+			return
+		}
 		slide.Translations[t] = db.AdvLocalizerTranslation{
 			Locale: t,
-			Title:  applyProtectedGlossaryTranslation(slide.SourceTitle, t, slide.Glossary, defaultBuiltInTranslate),
-			Body:   applyProtectedGlossaryTranslation(slide.SourceBody, t, slide.Glossary, defaultBuiltInTranslate),
-			CTA:    applyProtectedGlossaryTranslation(slide.SourceCTA, t, slide.Glossary, defaultBuiltInTranslate),
+			Title:  title,
+			Body:   body,
+			CTA:    cta,
 		}
 	}
 	slide.PayloadSHA256 = sha256JSON(slide.Translations)

@@ -24,6 +24,8 @@ func (s *Server) registerV241AdvancedRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/adv/eco-power/{id}/record", s.requireAnyPermission(s.handleRecordAdvEcoPower, rbac.PermOpsManage, rbac.PermDevicesWrite))
 	mux.HandleFunc("GET /api/v1/adv/eco-power/esg-report", s.requireAnyPermission(s.handleGetAdvEcoESGReport, rbac.PermOpsRead, rbac.PermAnalyticsRead))
 	mux.HandleFunc("GET /api/v1/adv/eco-power/esg-report.csv", s.requireAnyPermission(s.handleGetAdvEcoESGCSV, rbac.PermOpsRead, rbac.PermAnalyticsRead))
+	mux.HandleFunc("GET /api/v1/adv/eco-power/esg-report.pdf", s.requireAnyPermission(s.handleGetAdvEcoESGPDF, rbac.PermOpsRead, rbac.PermAnalyticsRead))
+	mux.HandleFunc("GET /api/v1/public/adv/eco-power/{slug}/status", s.handlePublicAdvEcoPowerStatus)
 
 	// Plugin 10: internal-comms-bridge
 	mux.HandleFunc("GET /api/v1/adv/comms-bridges", s.requireAnyPermission(s.handleListAdvCommsBridges, rbac.PermOpsRead, rbac.PermTemplatesRead))
@@ -81,10 +83,12 @@ func (s *Server) registerV241AdvancedRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v1/adv/dooh-vast/{id}", s.requireAnyPermission(s.handleDeleteAdvDOOHVast, rbac.PermOpsManage, rbac.PermWorkspaceManage))
 	mux.HandleFunc("POST /api/v1/adv/dooh-vast/{id}/fetch", s.requireAnyPermission(s.handleFetchAdvDOOHVast, rbac.PermOpsManage, rbac.PermPlaylistsWrite))
 	mux.HandleFunc("GET /api/v1/adv/dooh-vast/{id}/reconciliation", s.requireAnyPermission(s.handleGetAdvDOOHReconciliation, rbac.PermOpsRead, rbac.PermAnalyticsRead))
+	mux.HandleFunc("GET /api/v1/public/adv/dooh/{slug}/creative", s.handlePublicAdvDOOHCreative)
 	mux.HandleFunc("POST /api/v1/public/adv/dooh/{slug}/impression", s.handlePublicAdvDOOHImpression)
 
 	// Plugin 16: smart-hours-duty
 	mux.HandleFunc("GET /api/v1/adv/hours-duty", s.requireAnyPermission(s.handleListAdvHoursDuty, rbac.PermOpsRead, rbac.PermPlaylistsRead))
+	mux.HandleFunc("GET /api/v1/adv/hours-duty/holidays", s.requireAnyPermission(s.handleListAdvHoursNationalHolidays, rbac.PermOpsRead, rbac.PermPlaylistsRead))
 	mux.HandleFunc("POST /api/v1/adv/hours-duty", s.requireAnyPermission(s.handleCreateAdvHoursDuty, rbac.PermOpsManage, rbac.PermPlaylistsWrite))
 	mux.HandleFunc("PUT /api/v1/adv/hours-duty/{id}", s.requireAnyPermission(s.handleUpdateAdvHoursDuty, rbac.PermOpsManage, rbac.PermPlaylistsWrite))
 	mux.HandleFunc("DELETE /api/v1/adv/hours-duty/{id}", s.requireAnyPermission(s.handleDeleteAdvHoursDuty, rbac.PermOpsManage, rbac.PermWorkspaceManage))

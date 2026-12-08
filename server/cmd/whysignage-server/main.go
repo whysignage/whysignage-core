@@ -109,6 +109,7 @@ func main() {
 	sched.SetStorage(cas)
 	sched.SetNotifier(srv.Notifier())
 	sched.SetTenantResolver(srv.TenantResolver())
+	sched.SetAdvancedSyncHook(srv.RunAdvancedSuiteBackgroundTick)
 	sched.Start(ctx)
 	handler := srv.Handler()
 
