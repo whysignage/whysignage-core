@@ -53,6 +53,7 @@ type Server struct {
 	notifier       *notify.Dispatcher
 	jwtSecret      []byte
 	loginLimiter      *ipRateLimiter
+	otpLimiter        *ipRateLimiter
 	pairLimiter       *ipRateLimiter
 	queueLimiter      *ipRateLimiter
 	queueSSE          *queueSSEBroker
@@ -114,6 +115,7 @@ func NewServer(repo *db.Repository, cas storage.CASStore, jwtSecret []byte, logg
 		notifier:         notify.NewDispatcher(logger),
 		jwtSecret:        jwtSecret,
 		loginLimiter:     newIPRateLimiter(15, time.Minute),
+		otpLimiter:       newIPRateLimiter(10, time.Minute),
 		pairLimiter:      newIPRateLimiter(20, time.Minute),
 		queueLimiter:     newIPRateLimiter(25, time.Minute),
 		queueSSE:         newQueueSSEBroker(),
@@ -148,6 +150,9 @@ func NewServer(repo *db.Repository, cas storage.CASStore, jwtSecret []byte, logg
 		hoursDutyLastPlaylist: make(map[string]string),
 	}
 	s.pairing.SetKEK(pqc.DeriveKEK(jwtSecret))
+	if repo != nil {
+		repo.SetKEK(pqc.DeriveKEK(jwtSecret))
+	}
 	s.hub.SetOnTamperAlert(func(workspaceID, deviceID, deviceName string, alert protocol.TamperAlertPayload) {
 		s.dispatchNotifications(workspaceID, "tamper", map[string]any{
 			"device_id":       deviceID,
@@ -456,6 +461,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerV240QueueBookingRoutes(mux)
 	s.registerV241AdvancedRoutes(mux)
 	s.registerV242QRSecurityRoutes(mux)
+	s.registerV249AuthMFARoutes(mux)
 
 	// Authenticated Device endpoints
 	mux.HandleFunc("GET /api/v1/device/manifest", s.requireDevice(false, s.handleDeviceManifest))
@@ -741,6 +747,9 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 			DetailsJSON: fmt.Sprintf(`{"ip":%q}`, clientIP(r)),
 		})
 		writeError(w, http.StatusUnauthorized, "invalid credentials")
+		return
+	}
+	if handled := s.maybeRespondLoginMFA(w, r, u); handled {
 		return
 	}
 	token, err := s.signJWT(u)

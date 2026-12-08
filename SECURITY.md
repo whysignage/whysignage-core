@@ -24,6 +24,7 @@ Please report security issues privately using one of the following channels:
 ### Scope of Particular Interest
 
 - Bypass of Zero-Trust Ed25519 pairing or SAS confirmation
+- Bypass of portal Passkeys (WebAuthn / FIDO2), SMTP Email OTP 2FA, recovery codes, or intermediate MFA challenge token isolation
 - Bypass of manifest Ed25519 signature verification or Pre-Playback Integrity Gate
 - SSRF (`pkg/netguard`) or Authenticated Dashboard (`AuthWeb`) sandbox escapes
 - Wazero WASM plugin sandbox escapes or host-import abuse

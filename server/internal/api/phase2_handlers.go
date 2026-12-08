@@ -231,6 +231,7 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	_ = s.repo.EnrichUsersMFAStatus(r.Context(), users)
 	writeJSON(w, http.StatusOK, users)
 }
 

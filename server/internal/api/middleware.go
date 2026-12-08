@@ -38,6 +38,7 @@ type UserClaims struct {
 	Email       string `json:"email"`
 	Role        string `json:"role"`
 	RoleID      string `json:"rid,omitempty"`
+	TokenUse    string `json:"use,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -274,6 +275,9 @@ func (s *Server) parseJWT(tokenStr string) (*UserClaims, error) {
 	}
 	claims, ok := tok.Claims.(*UserClaims)
 	if !ok || !tok.Valid {
+		return nil, jwt.ErrTokenInvalidClaims
+	}
+	if claims.TokenUse != "" && claims.TokenUse != "session" {
 		return nil, jwt.ErrTokenInvalidClaims
 	}
 	return claims, nil
