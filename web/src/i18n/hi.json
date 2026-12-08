@@ -936,5 +936,10 @@
   "qrSecurity.cancelBtn": "रद्द करें",
   "qrSecurity.rotatedNotice": "पुराना QR रद्द — नया QR कोड सक्रिय",
   "adv.eco.exportCsv": "ESG CSV निर्यात करें",
-  "adv.eco.exportPdf": "ESG PDF निर्यात करें"
+  "adv.eco.exportPdf": "ESG PDF निर्यात करें",
+  "adv.eco.timezone": "समय क्षेत्र (IANA)",
+  "adv.comms.oauthHint": "Microsoft Graph / SharePoint OAuth2 (Client Credentials)",
+  "adv.localizer.apiKeyRequired": "स्वचालित अनुवाद के लिए API कुंजी आवश्यक है",
+  "adv.clipper.alertBanner": "Watchdog चेतावनी: एक या अधिक वेब क्लिपर विफलता सीमा पर पहुँच गए",
+  "adv.clipper.alertBadge": "अलर्ट"
 }

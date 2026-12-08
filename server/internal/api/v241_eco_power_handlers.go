@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/whysignage/whysignage-core/pkg/protocol"
 	"github.com/whysignage/whysignage-core/server/internal/db"
@@ -36,14 +37,26 @@ func estimatePanelWatts(inches int, custom float64) float64 {
 	}
 }
 
-// ComputeNOAAAstronomicalSun calculates approximate UTC sunrise & sunset ("HH:MM") for lat/lon on date.
-func ComputeNOAAAstronomicalSun(lat, lon float64, day time.Time) (sunriseUTC string, sunsetUTC string) {
-	_, offset := day.Zone()
-	_ = offset
-	n := float64(day.UTC().YearDay())
-	lngHour := lon / 15.0
+func loadEcoTimezone(tz string) *time.Location {
+	tz = strings.TrimSpace(tz)
+	if tz != "" {
+		if loc, err := time.LoadLocation(tz); err == nil {
+			return loc
+		}
+	}
+	return time.UTC
+}
 
-	calcEvent := func(isRise bool) string {
+// ComputeNOAAAstronomicalSunTimes calculates UTC sunrise/sunset instants around at's solar local date.
+func ComputeNOAAAstronomicalSunTimes(lat, lon float64, at time.Time) (sunrise, sunset time.Time, polarDay, polarNight bool) {
+	approxOffset := time.Duration(math.Round((lon/15.0)*3600.0)) * time.Second
+	solarLocal := at.UTC().Add(approxOffset)
+	baseMidnightUTC := time.Date(solarLocal.Year(), solarLocal.Month(), solarLocal.Day(), 0, 0, 0, 0, time.UTC)
+	n := float64(solarLocal.YearDay())
+	lngHour := lon / 15.0
+	rad := math.Pi / 180.0
+
+	calcEvent := func(isRise bool) (time.Time, bool, bool) {
 		var t float64
 		if isRise {
 			t = n + ((6.0 - lngHour) / 24.0)
@@ -51,7 +64,6 @@ func ComputeNOAAAstronomicalSun(lat, lon float64, day time.Time) (sunriseUTC str
 			t = n + ((18.0 - lngHour) / 24.0)
 		}
 		M := (0.9856 * t) - 3.289
-		rad := math.Pi / 180.0
 		L := M + (1.916 * math.Sin(M*rad)) + (0.020 * math.Sin(2*M*rad)) + 282.634
 		L = math.Mod(L+360.0, 360.0)
 		RA := (180.0 / math.Pi) * math.Atan(0.91764*math.Tan(L*rad))
@@ -65,10 +77,10 @@ func ComputeNOAAAstronomicalSun(lat, lon float64, day time.Time) (sunriseUTC str
 		zenith := 90.833
 		cosH := (math.Cos(zenith*rad) - (sinDec * math.Sin(lat*rad))) / (cosDec * math.Cos(lat*rad))
 		if cosH > 1 {
-			return "07:00"
+			return baseMidnightUTC, false, true
 		}
 		if cosH < -1 {
-			return "21:00"
+			return baseMidnightUTC, true, false
 		}
 		var H float64
 		if isRise {
@@ -78,16 +90,39 @@ func ComputeNOAAAstronomicalSun(lat, lon float64, day time.Time) (sunriseUTC str
 		}
 		H /= 15.0
 		T := H + RA - (0.06571 * t) - 6.622
-		UT := math.Mod(T-lngHour+48.0, 24.0)
-		h := int(math.Floor(UT))
-		min := int(math.Round((UT - float64(h)) * 60.0))
-		if min == 60 {
-			h = (h + 1) % 24
-			min = 0
-		}
-		return fmt.Sprintf("%02d:%02d", h, min)
+		T = math.Mod(T+48.0, 24.0)
+		utHours := T - lngHour
+		ev := baseMidnightUTC.Add(time.Duration(math.Round(utHours*3600.0)) * time.Second)
+		return ev, false, false
 	}
-	return calcEvent(true), calcEvent(false)
+	sr, pd1, pn1 := calcEvent(true)
+	ss, pd2, pn2 := calcEvent(false)
+	return sr, ss, pd1 || pd2, pn1 || pn2
+}
+
+func ecoSunDisplay(cfg db.AdvEcoPowerConfig, at time.Time) (srUTC, ssUTC, srLocal, ssLocal, tzName string) {
+	loc := loadEcoTimezone(cfg.Timezone)
+	tzName = loc.String()
+	sr, ss, polarDay, polarNight := ComputeNOAAAstronomicalSunTimes(cfg.Latitude, cfg.Longitude, at)
+	if polarNight {
+		return "07:00", "07:00", "07:00", "07:00", tzName
+	}
+	if polarDay {
+		return "00:00", "23:59", "00:00", "23:59", tzName
+	}
+	return sr.UTC().Format("15:04"), ss.UTC().Format("15:04"), sr.In(loc).Format("15:04"), ss.In(loc).Format("15:04"), tzName
+}
+
+// ComputeNOAAAstronomicalSun calculates approximate UTC sunrise & sunset ("HH:MM") for lat/lon on date.
+func ComputeNOAAAstronomicalSun(lat, lon float64, day time.Time) (sunriseUTC string, sunsetUTC string) {
+	sr, ss, polarDay, polarNight := ComputeNOAAAstronomicalSunTimes(lat, lon, day)
+	if polarNight {
+		return "07:00", "07:00"
+	}
+	if polarDay {
+		return "00:00", "23:59"
+	}
+	return sr.UTC().Format("15:04"), ss.UTC().Format("15:04")
 }
 
 func (s *Server) handleListAdvEcoPower(w http.ResponseWriter, r *http.Request) {
@@ -100,11 +135,14 @@ func (s *Server) handleListAdvEcoPower(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	out := make([]map[string]any, 0, len(list))
 	for _, cfg := range list {
-		sr, ss := ComputeNOAAAstronomicalSun(cfg.Latitude, cfg.Longitude, now)
+		sr, ss, srLoc, ssLoc, tz := ecoSunDisplay(cfg, now)
 		out = append(out, map[string]any{
-			"config":      cfg,
-			"sunrise_utc": sr,
-			"sunset_utc":  ss,
+			"config":        cfg,
+			"timezone":      tz,
+			"sunrise_utc":   sr,
+			"sunset_utc":    ss,
+			"sunrise_local": srLoc,
+			"sunset_local":  ssLoc,
 		})
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -124,6 +162,15 @@ func (s *Server) handleCreateAdvEcoPower(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "name required")
 		return
 	}
+	if tz := strings.TrimSpace(req.Timezone); tz != "" {
+		if _, err := time.LoadLocation(tz); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid IANA timezone")
+			return
+		}
+		req.Timezone = tz
+	} else {
+		req.Timezone = "UTC"
+	}
 	req.WorkspaceID = claims.WorkspaceID
 	req.PanelWattage = estimatePanelWatts(req.ScreenInches, req.PanelWattage)
 	if !req.Enabled {
@@ -133,11 +180,14 @@ func (s *Server) handleCreateAdvEcoPower(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	sr, ss := ComputeNOAAAstronomicalSun(req.Latitude, req.Longitude, time.Now().UTC())
+	sr, ss, srLoc, ssLoc, tz := ecoSunDisplay(req, time.Now().UTC())
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"config":      req,
-		"sunrise_utc": sr,
-		"sunset_utc":  ss,
+		"config":        req,
+		"timezone":      tz,
+		"sunrise_utc":   sr,
+		"sunset_utc":    ss,
+		"sunrise_local": srLoc,
+		"sunset_local":  ssLoc,
 	})
 }
 
@@ -171,6 +221,13 @@ func (s *Server) handleUpdateAdvEcoPower(w http.ResponseWriter, r *http.Request)
 	}
 	if req.CloseTime != "" {
 		cur.CloseTime = req.CloseTime
+	}
+	if tz := strings.TrimSpace(req.Timezone); tz != "" {
+		if _, err := time.LoadLocation(tz); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid IANA timezone")
+			return
+		}
+		cur.Timezone = tz
 	}
 	if req.NightDimPct > 0 {
 		cur.NightDimPct = req.NightDimPct
@@ -407,7 +464,8 @@ func evaluateEcoPowerDesiredState(cfg *db.AdvEcoPowerConfig, now time.Time) (act
 	if cfg == nil {
 		return "power_on", 100, "default_active"
 	}
-	hhmm := now.UTC().Format("15:04")
+	loc := loadEcoTimezone(cfg.Timezone)
+	hhmm := now.In(loc).Format("15:04")
 	openT := strings.TrimSpace(cfg.OpenTime)
 	closeT := strings.TrimSpace(cfg.CloseTime)
 	inOpenWindow := true
@@ -422,8 +480,8 @@ func evaluateEcoPowerDesiredState(cfg *db.AdvEcoPowerConfig, now time.Time) (act
 		return "power_off", 0, "outside_operating_schedule"
 	}
 	if cfg.AutoSunsetDim {
-		sunrise, sunset := ComputeNOAAAstronomicalSun(cfg.Latitude, cfg.Longitude, now.UTC())
-		if hhmm < sunrise || hhmm >= sunset {
+		sunrise, sunset, polarDay, polarNight := ComputeNOAAAstronomicalSunTimes(cfg.Latitude, cfg.Longitude, now)
+		if polarNight || (!polarDay && (now.Before(sunrise) || !now.Before(sunset))) {
 			dim := cfg.NightDimPct
 			if dim <= 0 || dim >= 100 {
 				dim = 30
@@ -443,7 +501,7 @@ func (s *Server) handlePublicAdvEcoPowerStatus(w http.ResponseWriter, r *http.Re
 	}
 	now := time.Now().UTC()
 	action, bright, reason := evaluateEcoPowerDesiredState(cfg, now)
-	sunrise, sunset := ComputeNOAAAstronomicalSun(cfg.Latitude, cfg.Longitude, now)
+	sunrise, sunset, srLocal, ssLocal, tzName := ecoSunDisplay(*cfg, now)
 	mode := "active"
 	if action == "power_off" {
 		mode = "standby"
@@ -461,6 +519,7 @@ func (s *Server) handlePublicAdvEcoPowerStatus(w http.ResponseWriter, r *http.Re
 		"name":                  cfg.Name,
 		"slug":                  cfg.Slug,
 		"device_id":             cfg.DeviceID,
+		"timezone":              tzName,
 		"mode":                  mode,
 		"action":                action,
 		"reason":                reason,
@@ -473,6 +532,8 @@ func (s *Server) handlePublicAdvEcoPowerStatus(w http.ResponseWriter, r *http.Re
 		"protocol":              cfg.Protocol,
 		"sunrise_utc":           sunrise,
 		"sunset_utc":            sunset,
+		"sunrise_local":         srLocal,
+		"sunset_local":          ssLocal,
 		"total_kwh_saved":       kwh,
 		"total_eur_saved":       eur,
 		"total_co2_kg_saved":    co2,

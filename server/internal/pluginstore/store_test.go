@@ -44,5 +44,47 @@ func TestBlock2PluginsInOfficialCatalogAndWidgetAssets(t *testing.T) {
 		if !strings.Contains(widgetHTML, mustContain) {
 			t.Fatalf("expected widget HTML for %s to contain %q", id, mustContain)
 		}
+		// Ensure all 8 Block-2 widgets & catalog manifests include 14-language i18n, RTL, and locale sync
+		hasLocaleField := false
+		hasTimezoneField := false
+		for _, field := range entry.Manifest.SettingsSchema {
+			if field.Key == "locale" {
+				hasLocaleField = true
+				for _, needOpt := range []string{"it", "en", "ja", "ar", "he"} {
+					if !containsStr(field.Options, needOpt) {
+						t.Fatalf("plugin %s locale field missing option %q", id, needOpt)
+					}
+				}
+			}
+			if field.Key == "timezone" {
+				hasTimezoneField = true
+			}
+		}
+		if !hasLocaleField {
+			t.Fatalf("expected plugin %s SettingsSchema to include locale selector", id)
+		}
+		if id == "com.whysignage.eco-power-cec" && !hasTimezoneField {
+			t.Fatalf("expected eco-power-cec SettingsSchema to include timezone")
+		}
+		if !containsStr(entry.Manifest.Permissions, "locale.set") {
+			t.Fatalf("expected plugin %s Permissions to include locale.set", id)
+		}
+		for _, tok := range []string{"locale.changed", "ja:", "ar:", "he:", "applyDir", "T("} {
+			if !strings.Contains(widgetHTML, tok) {
+				t.Fatalf("expected localized widget HTML for %s to contain %q", id, tok)
+			}
+		}
+		if strings.Contains(widgetHTML, ">OPEN<") || strings.Contains(widgetHTML, ">CLOSED<") || strings.Contains(widgetHTML, ">No approved announcements<") {
+			t.Fatalf("widget HTML for %s still contains hardcoded unlocalized English DOM literal", id)
+		}
 	}
+}
+
+func containsStr(list []string, target string) bool {
+	for _, s := range list {
+		if s == target {
+			return true
+		}
+	}
+	return false
 }

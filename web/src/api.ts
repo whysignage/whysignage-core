@@ -1778,7 +1778,7 @@ export const api = {
   // Plugin 9: eco-power-cec
   listAdvEcoPower: () => request<import('./types').AdvEcoPowerListItem[]>('/api/v1/adv/eco-power'),
   createAdvEcoPower: (payload: Partial<import('./types').AdvEcoPowerConfig>) =>
-    request<{ config: import('./types').AdvEcoPowerConfig; sunrise_utc: string; sunset_utc: string }>(
+    request<{ config: import('./types').AdvEcoPowerConfig; timezone?: string; sunrise_utc: string; sunset_utc: string; sunrise_local?: string; sunset_local?: string }>(
       '/api/v1/adv/eco-power',
       { method: 'POST', body: JSON.stringify(payload) }
     ),
@@ -1813,7 +1813,7 @@ export const api = {
   // Plugin 10: internal-comms-bridge
   listAdvCommsBridges: () => request<import('./types').AdvCommsBridge[]>('/api/v1/adv/comms-bridges'),
   createAdvCommsBridge: (
-    payload: Partial<import('./types').AdvCommsBridge> & { webhook_secret?: string; auth_token?: string }
+    payload: Partial<import('./types').AdvCommsBridge> & { webhook_secret?: string; auth_token?: string; oauth_client_secret?: string }
   ) =>
     request<import('./types').AdvCommsBridge>('/api/v1/adv/comms-bridges', {
       method: 'POST',

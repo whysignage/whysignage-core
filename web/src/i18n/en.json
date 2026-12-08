@@ -936,5 +936,10 @@
   "qrSecurity.cancelBtn": "Cancel",
   "qrSecurity.rotatedNotice": "Previous QR revoked — new QR code issued",
   "adv.eco.exportCsv": "Export ESG CSV",
-  "adv.eco.exportPdf": "Export ESG PDF"
+  "adv.eco.exportPdf": "Export ESG PDF",
+  "adv.eco.timezone": "Timezone (IANA)",
+  "adv.comms.oauthHint": "Microsoft Graph / SharePoint OAuth2 (Client Credentials)",
+  "adv.localizer.apiKeyRequired": "API key required for automatic translation",
+  "adv.clipper.alertBanner": "Watchdog alert: one or more web clippers reached the failure threshold",
+  "adv.clipper.alertBadge": "ALERT"
 }

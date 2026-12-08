@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/whysignage/whysignage-core/server/internal/db"
 )
@@ -105,20 +106,75 @@ func activeGTFSServices(calRows, calDateRows []map[string]string, now time.Time)
 	return true, active
 }
 
-// ParseGTFSStaticZIP parses stops.txt, routes.txt, trips.txt, stop_times.txt, calendar.txt, and calendar_dates.txt
-// inside a GTFS ZIP archive and filters active departures within board radius & walk time.
+func loadGTFSLocation(tzName string, fallback *time.Location) *time.Location {
+	tzName = strings.TrimSpace(tzName)
+	if tzName != "" {
+		if loc, err := time.LoadLocation(tzName); err == nil {
+			return loc
+		}
+	}
+	if fallback != nil {
+		return fallback
+	}
+	return time.UTC
+}
+
+func gtfsServiceOrigin(day time.Time, loc *time.Location) time.Time {
+	return time.Date(day.Year(), day.Month(), day.Day(), 12, 0, 0, 0, loc).Add(-12 * time.Hour)
+}
+
+// ParseGTFSStaticZIP parses agency.txt, stops.txt, routes.txt, trips.txt, stop_times.txt, calendar.txt, and calendar_dates.txt
+// inside a GTFS ZIP archive and filters active departures within board radius & walk time using the agency's local timezone.
 func ParseGTFSStaticZIP(rawZip []byte, b *db.AdvTransitBoard, now time.Time) ([]db.AdvTransitDeparture, int, error) {
 	zr, err := zip.NewReader(bytes.NewReader(rawZip), int64(len(rawZip)))
 	if err != nil {
 		return nil, 0, err
 	}
+	agencyRows, _ := readGTFSCSVFromZip(zr, "agency.txt")
 	stopsRows, _ := readGTFSCSVFromZip(zr, "stops.txt")
 	routesRows, _ := readGTFSCSVFromZip(zr, "routes.txt")
 	tripsRows, _ := readGTFSCSVFromZip(zr, "trips.txt")
 	timesRows, _ := readGTFSCSVFromZip(zr, "stop_times.txt")
 	calRows, _ := readGTFSCSVFromZip(zr, "calendar.txt")
 	calDateRows, _ := readGTFSCSVFromZip(zr, "calendar_dates.txt")
-	hasCalendar, activeServices := activeGTFSServices(calRows, calDateRows, now)
+
+	agencyLocByID := map[string]*time.Location{}
+	defaultBoardLoc := now.Location()
+	if defaultBoardLoc == nil {
+		defaultBoardLoc = time.UTC
+	}
+	foundDefaultAgencyTZ := false
+	for _, row := range agencyRows {
+		tz := strings.TrimSpace(row["agency_timezone"])
+		if tz == "" {
+			continue
+		}
+		loc := loadGTFSLocation(tz, defaultBoardLoc)
+		if !foundDefaultAgencyTZ {
+			defaultBoardLoc = loc
+			foundDefaultAgencyTZ = true
+		}
+		if aid := strings.TrimSpace(row["agency_id"]); aid != "" {
+			agencyLocByID[aid] = loc
+		}
+	}
+
+	calCache := map[string]struct {
+		hasCalendar bool
+		active      map[string]bool
+	}{}
+	activeForLocalDate := func(dayLocal time.Time) (bool, map[string]bool) {
+		key := dayLocal.Format("20060102")
+		if cached, ok := calCache[key]; ok {
+			return cached.hasCalendar, cached.active
+		}
+		hasCal, act := activeGTFSServices(calRows, calDateRows, dayLocal)
+		calCache[key] = struct {
+			hasCalendar bool
+			active      map[string]bool
+		}{hasCalendar: hasCal, active: act}
+		return hasCal, act
+	}
 
 	matchedStops := map[string]string{}
 	for _, s := range stopsRows {
@@ -146,9 +202,8 @@ func ParseGTFSStaticZIP(rawZip []byte, b *db.AdvTransitBoard, now time.Time) ([]
 		}
 	}
 
-	nowMin := now.Hour()*60 + now.Minute()
-	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	out := []db.AdvTransitDeparture{}
+	offsetDays := []int{-1, 0, 1}
 	for _, st := range timesRows {
 		stopName, ok := matchedStops[st["stop_id"]]
 		if !ok && len(matchedStops) > 0 {
@@ -158,11 +213,6 @@ func ParseGTFSStaticZIP(rawZip []byte, b *db.AdvTransitBoard, now time.Time) ([]
 			stopName = st["stop_id"]
 		}
 		tr := tripByID[st["trip_id"]]
-		if hasCalendar {
-			if sid := strings.TrimSpace(tr["service_id"]); sid != "" && !activeServices[sid] {
-				continue
-			}
-		}
 		rt := routeByID[tr["route_id"]]
 		short := rt["route_short_name"]
 		if short == "" {
@@ -178,27 +228,56 @@ func ParseGTFSStaticZIP(rawZip []byte, b *db.AdvTransitBoard, now time.Time) ([]
 		if color == "" {
 			color = "#2563eb"
 		}
-		dep := st["departure_time"]
+
+		loc := defaultBoardLoc
+		if aid := strings.TrimSpace(rt["agency_id"]); aid != "" {
+			if al, ok := agencyLocByID[aid]; ok && al != nil {
+				loc = al
+			}
+		}
+		localNow := now.In(loc)
+		todayLocal := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, loc)
+
+		dep := strings.TrimSpace(st["departure_time"])
+		if dep == "" {
+			dep = strings.TrimSpace(st["arrival_time"])
+		}
 		parts := strings.Split(dep, ":")
 		minsAway := 5
 		var depEpoch int64
 		if len(parts) >= 2 {
-			hh, _ := strconv.Atoi(parts[0])
-			mm, _ := strconv.Atoi(parts[1])
+			hh, errH := strconv.Atoi(parts[0])
+			mm, errM := strconv.Atoi(parts[1])
 			ss := 0
 			if len(parts) >= 3 {
 				ss, _ = strconv.Atoi(parts[2])
 			}
-			depMin := (hh%24)*60 + mm
-			minsAway = depMin - nowMin
-			depAt := dayStart.Add(time.Duration(hh)*time.Hour + time.Duration(mm)*time.Minute + time.Duration(ss)*time.Second)
-			if minsAway < -60 {
-				minsAway += 24 * 60
-				if hh < 24 {
-					depAt = depAt.Add(24 * time.Hour)
+			if errH != nil || errM != nil {
+				continue
+			}
+			sid := strings.TrimSpace(tr["service_id"])
+			matched := false
+			for _, off := range offsetDays {
+				candDay := todayLocal.AddDate(0, 0, off)
+				hasCal, activeServices := activeForLocalDate(candDay)
+				if hasCal && sid != "" && !activeServices[sid] {
+					continue
+				}
+				origin := gtfsServiceOrigin(candDay, loc)
+				depAt := origin.Add(time.Duration(hh)*time.Hour + time.Duration(mm)*time.Minute + time.Duration(ss)*time.Second)
+				deltaMins := int(math.Round(depAt.Sub(localNow).Minutes()))
+				if deltaMins >= -60 && deltaMins < 24*60 {
+					minsAway = deltaMins
+					depEpoch = depAt.UTC().Unix()
+					matched = true
+					break
 				}
 			}
-			depEpoch = depAt.UTC().Unix()
+			if !matched {
+				continue
+			}
+		} else {
+			continue
 		}
 		if minsAway < b.MinWalkMinutes {
 			continue

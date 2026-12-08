@@ -43,38 +43,6 @@ func applyProtectedGlossaryTranslation(text string, locale string, glossary []st
 	return translated
 }
 
-var advBuiltInGlossaryDict = map[string]map[string]string{
-	"it": {"Welcome": "Benvenuto", "Open": "Aperto", "Closed": "Chiuso"},
-	"es": {"Welcome": "Bienvenido", "Open": "Abierto", "Closed": "Cerrado"},
-	"fr": {"Welcome": "Bienvenue", "Open": "Ouvert", "Closed": "Fermé"},
-	"de": {"Welcome": "Willkommen", "Open": "Geöffnet", "Closed": "Geschlossen"},
-	"pt": {"Welcome": "Bem-vindo", "Open": "Aberto", "Closed": "Fechado"},
-	"pl": {"Welcome": "Witamy", "Open": "Otwarte", "Closed": "Zamknięte"},
-	"ru": {"Welcome": "Добро пожаловать", "Open": "Открыто", "Closed": "Закрыто"},
-	"zh": {"Welcome": "欢迎", "Open": "营业中", "Closed": "已休息"},
-	"hi": {"Welcome": "स्वागत है", "Open": "खुला", "Closed": "बंद"},
-	"ja": {"Welcome": "ようこそ", "Open": "営業中", "Closed": "閉店"},
-	"ar": {"Welcome": "أهلاً بكم", "Open": "مفتوح", "Closed": "مغلق"},
-	"he": {"Welcome": "ברוכים הבאים", "Open": "פתוח", "Closed": "סגור"},
-}
-
-func defaultBuiltInTranslate(text, targetLocale string) string {
-	base := strings.ToLower(strings.Split(targetLocale, "-")[0])
-	if base == "en" {
-		return text
-	}
-	out := text
-	if dict, ok := advBuiltInGlossaryDict[base]; ok {
-		for k, v := range dict {
-			out = strings.ReplaceAll(out, k, v)
-		}
-	}
-	if out == text {
-		return fmt.Sprintf("[%s] %s", strings.ToUpper(targetLocale), text)
-	}
-	return out
-}
-
 func (s *Server) handleListAdvLocalizer(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	list, err := s.repo.ListAdvLocalizerSlides(r.Context(), claims.WorkspaceID)
@@ -422,13 +390,17 @@ func (s *Server) handleTranslateAdvLocalizer(w http.ResponseWriter, r *http.Requ
 		CTA:    slide.SourceCTA,
 	}
 	apiKey := s.decryptAdvSecret(slide.WorkspaceID, "loc:api", slide.APIKeyEnc)
+	if strings.TrimSpace(apiKey) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"error": "translation API key required for automatic translation; configure DeepL or BYOK AI key, or save manual translations",
+			"code":  "translation_api_key_required",
+		})
+		return
+	}
 	var translateErr error
 	translateFn := func(text, locale string) string {
 		if strings.TrimSpace(text) == "" || translateErr != nil {
 			return ""
-		}
-		if apiKey == "" {
-			return defaultBuiltInTranslate(text, locale)
 		}
 		out, tErr := s.translateViaProvider(r.Context(), slide.Provider, apiKey, slide.SourceLocale, locale, text)
 		if tErr != nil {

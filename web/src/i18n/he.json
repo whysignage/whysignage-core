@@ -936,5 +936,10 @@
   "qrSecurity.cancelBtn": "ביטול",
   "qrSecurity.rotatedNotice": "ה-QR הקודם בוטל — קוד QR חדש פעיל",
   "adv.eco.exportCsv": "ייצוא ESG CSV",
-  "adv.eco.exportPdf": "ייצוא ESG PDF"
+  "adv.eco.exportPdf": "ייצוא ESG PDF",
+  "adv.eco.timezone": "אזור זמן (IANA)",
+  "adv.comms.oauthHint": "Microsoft Graph / SharePoint OAuth2 (Client Credentials)",
+  "adv.localizer.apiKeyRequired": "נדרש מפתח API לתרגום אוטומטי",
+  "adv.clipper.alertBanner": "התראת Watchdog: לוכד אתרים אחד או יותר הגיע לסף השגיאות",
+  "adv.clipper.alertBadge": "התראה"
 }

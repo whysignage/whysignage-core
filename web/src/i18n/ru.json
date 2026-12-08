@@ -936,5 +936,10 @@
   "qrSecurity.cancelBtn": "Отмена",
   "qrSecurity.rotatedNotice": "Старый QR отозван — создан новый QR-код",
   "adv.eco.exportCsv": "Экспорт ESG CSV",
-  "adv.eco.exportPdf": "Экспорт ESG PDF"
+  "adv.eco.exportPdf": "Экспорт ESG PDF",
+  "adv.eco.timezone": "Часовой пояс (IANA)",
+  "adv.comms.oauthHint": "OAuth2 Microsoft Graph / SharePoint (Client Credentials)",
+  "adv.localizer.apiKeyRequired": "Для автоперевода требуется API-ключ",
+  "adv.clipper.alertBanner": "Оповещение Watchdog: один или несколько веб-клипперов достигли порога ошибок",
+  "adv.clipper.alertBadge": "ТРЕВОГА"
 }
