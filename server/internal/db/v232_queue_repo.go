@@ -773,13 +773,24 @@ func (r *Repository) GetQueueTicket(ctx context.Context, workspaceID, id string)
 
 func (r *Repository) IssueQueueTicket(ctx context.Context, in IssueQueueTicketInput) (*QueueTicketStatus, error) {
 	now := time.Now().UTC()
-	nowStr := now.Format(time.RFC3339Nano)
-
 	tx, err := r.db.SQL.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	status, err := r.issueQueueTicketInTx(ctx, tx, now, in)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return status, nil
+}
+
+func (r *Repository) issueQueueTicketInTx(ctx context.Context, tx *sql.Tx, now time.Time, in IssueQueueTicketInput) (*QueueTicketStatus, error) {
+	nowStr := now.UTC().Format(time.RFC3339Nano)
 
 	locRow := tx.QueryRowContext(ctx, r.db.Rebind(`SELECT `+queueLocationCols+` FROM queue_locations WHERE id = ?`), in.LocationID)
 	loc, err := scanQueueLocation(locRow)
@@ -894,10 +905,6 @@ func (r *Repository) IssueQueueTicket(ctx context.Context, in IssueQueueTicketIn
 		SELECT COUNT(*) FROM queue_counters WHERE location_id = ? AND status = 'open'`), loc.ID).Scan(&openCounters)
 	if openCounters < 1 {
 		openCounters = 1
-	}
-
-	if err := tx.Commit(); err != nil {
-		return nil, err
 	}
 
 	perTicketSec := svc.EstimatedServiceSec

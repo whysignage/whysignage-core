@@ -11,19 +11,44 @@ import (
 
 var pluginIDRe = regexp.MustCompile(`^[a-z0-9]+(\.[a-z0-9-]+)+$`)
 
+// FeatureDeclaration describes a plugin feature gate for Central Entitlements.
+type FeatureDeclaration struct {
+	Key               string `json:"key"`
+	DefaultSelfHosted bool   `json:"default_self_hosted"`
+	MinCloudTier      string `json:"min_cloud_tier"`
+	AddonKey          string `json:"addon_key,omitempty"`
+	Description       string `json:"description,omitempty"`
+}
+
+// SettingFieldSchema declares an Easy Mode or Pro Mode configuration field for a plugin.
+type SettingFieldSchema struct {
+	Key        string   `json:"key"`
+	Type       string   `json:"type"`
+	TierUI     string   `json:"tier_ui"` // "easy" | "pro"
+	Label      string   `json:"label,omitempty"`
+	Required   bool     `json:"required,omitempty"`
+	Default    any      `json:"default,omitempty"`
+	Min        *float64 `json:"min,omitempty"`
+	Max        *float64 `json:"max,omitempty"`
+	Options    []string `json:"options,omitempty"`
+	FeatureKey string   `json:"feature_key,omitempty"`
+}
+
 // Manifest mirrors whysignage-sdk/schemas/plugin.schema.json.
 type Manifest struct {
-	ID             string            `json:"id"`
-	Name           string            `json:"name"`
-	Version        string            `json:"version"`
-	Description    string            `json:"description"`
-	Author         string            `json:"author"`
-	License        string            `json:"license"`
-	MinCoreVersion string            `json:"min_core_version"`
-	Categories     []string          `json:"categories,omitempty"`
-	Permissions    []string          `json:"permissions"`
-	Layers         Layers            `json:"layers"`
-	Signature      *PackageSignature `json:"signature,omitempty"`
+	ID             string               `json:"id"`
+	Name           string               `json:"name"`
+	Version        string               `json:"version"`
+	Description    string               `json:"description"`
+	Author         string               `json:"author"`
+	License        string               `json:"license"`
+	MinCoreVersion string               `json:"min_core_version"`
+	Categories     []string             `json:"categories,omitempty"`
+	Permissions    []string             `json:"permissions"`
+	Layers         Layers               `json:"layers"`
+	Features       []FeatureDeclaration `json:"features,omitempty"`
+	SettingsSchema []SettingFieldSchema `json:"settings_schema,omitempty"`
+	Signature      *PackageSignature    `json:"signature,omitempty"`
 }
 
 // Layers declares the optional backend WASM, dashboard UI, and client HTML5 widget components.

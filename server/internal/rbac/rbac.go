@@ -39,10 +39,15 @@ const (
 	PermQRManage        = "qr.manage"
 	PermWeatherRead     = "weather.read"
 	PermWeatherManage   = "weather.manage"
-	PermAirportRead     = "airport.read"
-	PermAirportManage   = "airport.manage"
-	PermAIUse           = "ai.use"
-	PermAIManage        = "ai.manage"
+	PermAirportRead      = "airport.read"
+	PermAirportManage    = "airport.manage"
+	PermTrainRead        = "train.read"
+	PermTrainManage      = "train.manage"
+	PermAIUse            = "ai.use"
+	PermAIManage         = "ai.manage"
+	PermOpsRead          = "ops.read"
+	PermOpsManage        = "ops.manage"
+	PermEmergencyTrigger = "emergency.trigger"
 )
 
 // AllPermissions returns all assignable granular permissions in stable order.
@@ -80,8 +85,13 @@ func AllPermissions() []string {
 		PermWeatherManage,
 		PermAirportRead,
 		PermAirportManage,
+		PermTrainRead,
+		PermTrainManage,
 		PermAIUse,
 		PermAIManage,
+		PermOpsRead,
+		PermOpsManage,
+		PermEmergencyTrigger,
 	}
 }
 
@@ -119,7 +129,9 @@ func DefaultRoles() []RoleSeed {
 				PermQRRead, PermQROperate, PermQRManage,
 				PermWeatherRead, PermWeatherManage,
 				PermAirportRead, PermAirportManage,
+				PermTrainRead, PermTrainManage,
 				PermAIUse, PermAIManage,
+				PermOpsRead, PermOpsManage, PermEmergencyTrigger,
 			},
 		},
 		{
@@ -135,7 +147,9 @@ func DefaultRoles() []RoleSeed {
 				PermQRRead, PermQROperate, PermQRManage,
 				PermWeatherRead, PermWeatherManage,
 				PermAirportRead, PermAirportManage,
+				PermTrainRead, PermTrainManage,
 				PermAIUse,
+				PermOpsRead, PermOpsManage,
 			},
 		},
 		{
@@ -146,7 +160,7 @@ func DefaultRoles() []RoleSeed {
 				PermDevicesRead, PermDevicesPreview, PermMediaRead, PermTemplatesRead,
 				PermPlaylistsRead, PermApprovalsReview, PermAnalyticsRead, PermQueueRead,
 				PermMenuRead,
-				PermQRRead, PermWeatherRead, PermAirportRead,
+				PermQRRead, PermWeatherRead, PermAirportRead, PermTrainRead, PermOpsRead,
 			},
 		},
 		{
@@ -158,7 +172,8 @@ func DefaultRoles() []RoleSeed {
 				PermDevicesPreview, PermDevicesStream, PermDevicesShell,
 				PermOTAManage, PermAnalyticsRead, PermQueueRead, PermQueueOperate,
 				PermMenuRead, PermMenuOperate,
-				PermQRRead, PermQROperate, PermWeatherRead, PermAirportRead,
+				PermQRRead, PermQROperate, PermWeatherRead, PermAirportRead, PermTrainRead,
+				PermOpsRead, PermOpsManage, PermEmergencyTrigger,
 			},
 		},
 		{
@@ -169,7 +184,7 @@ func DefaultRoles() []RoleSeed {
 				PermDevicesRead, PermMediaRead, PermTemplatesRead,
 				PermPlaylistsRead, PermAnalyticsRead, PermQueueRead,
 				PermMenuRead,
-				PermQRRead, PermWeatherRead, PermAirportRead,
+				PermQRRead, PermWeatherRead, PermAirportRead, PermTrainRead, PermOpsRead,
 			},
 		},
 	}
