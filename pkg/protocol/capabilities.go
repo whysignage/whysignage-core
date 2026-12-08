@@ -22,8 +22,10 @@ type DeviceCapabilitiesSpec struct {
 	AudioLayerSupported         bool     `json:"audio_layer_supported"`
 	AudioICYTimeshift           bool     `json:"audio_icy_timeshift"`
 	AudioAutoplayRequiresGesture bool    `json:"audio_autoplay_requires_gesture"`
-	TouchInteractive            bool     `json:"touch_interactive"`
-	RemoteDPad                  bool     `json:"remote_dpad"`
+	TouchInteractive             bool     `json:"touch_interactive"`
+	RemoteDPad                   bool     `json:"remote_dpad"`
+	DDCCI                        bool     `json:"ddc_ci,omitempty"`
+	USBHIDScanner                bool     `json:"usb_hid_scanner,omitempty"`
 }
 
 // DeviceCapabilitiesEnvelope wraps platform + runtime engine metadata with detailed capabilities.
@@ -50,6 +52,8 @@ type TemplateCompatibilityInput struct {
 	VideoZoneCount   int
 	HasRTSP          bool
 	HasHDMIAutoPower bool
+	HasDDCCI         bool
+	HasUSBHIDScanner bool
 	HasICYTimeshift  bool
 	HasAudioLayer    bool
 	TotalMediaBytes  int64
@@ -140,6 +144,7 @@ func DefaultCapabilitiesForPlatform(osType string) DeviceCapabilitiesEnvelope {
 				AudioLayerSupported:    true,
 				AudioICYTimeshift:      true,
 				RemoteDPad:             true,
+				USBHIDScanner:          true,
 			},
 		}
 	case strings.Contains(norm, "android_tv"):
@@ -160,6 +165,7 @@ func DefaultCapabilitiesForPlatform(osType string) DeviceCapabilitiesEnvelope {
 				AudioLayerSupported:    true,
 				AudioICYTimeshift:      true,
 				RemoteDPad:             true,
+				USBHIDScanner:          true,
 			},
 		}
 	default:
@@ -184,6 +190,8 @@ func DefaultCapabilitiesForPlatform(osType string) DeviceCapabilitiesEnvelope {
 				AudioLayerSupported:    true,
 				AudioICYTimeshift:      true,
 				TouchInteractive:       true,
+				DDCCI:                  platform == "linux" || platform == "windows",
+				USBHIDScanner:          true,
 			},
 		}
 	}
@@ -282,6 +290,30 @@ func EvaluateTemplateCompatibility(
 			Severity:         "warning",
 			Message:          "Interactive/Wayfinder touch workflow assigned to non-touch Smart TV display",
 			FallbackBehavior: "Kiosk navigates with TV remote D-Pad focus highlights",
+			DeviceID:         deviceID,
+			DeviceName:       deviceName,
+			Platform:         platform,
+		})
+	}
+
+	if input.HasDDCCI && !env.Capabilities.DDCCI {
+		warnings = append(warnings, CompatibilityWarning{
+			Code:             "DDC_CI_UNAVAILABLE",
+			Severity:         "warning",
+			Message:          "Display lacks hardware DDC/CI backlight dimming support",
+			FallbackBehavior: "Software dimming / blackout overlay applied; physical monitor backlight stays unchanged",
+			DeviceID:         deviceID,
+			DeviceName:       deviceName,
+			Platform:         platform,
+		})
+	}
+
+	if input.HasUSBHIDScanner && !env.Capabilities.USBHIDScanner {
+		warnings = append(warnings, CompatibilityWarning{
+			Code:             "USB_HID_UNAVAILABLE",
+			Severity:         "warning",
+			Message:          "Display sandbox does not expose raw USB/Bluetooth HID barcode or NFC wedge input",
+			FallbackBehavior: "Kiosk falls back to on-screen barcode input / touch search",
 			DeviceID:         deviceID,
 			DeviceName:       deviceName,
 			Platform:         platform,

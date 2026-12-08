@@ -1168,3 +1168,1451 @@ export interface PQCStatusResponse {
   };
   key_rotation_cert_live?: boolean;
 }
+
+export type QueueLocationStatus = 'open' | 'paused' | 'closed';
+export type QueueTicketState =
+  | 'waiting'
+  | 'called'
+  | 'serving'
+  | 'completed'
+  | 'no_show'
+  | 'cancelled';
+
+export interface QueueLocation {
+  id: string;
+  workspace_id: string;
+  slug: string;
+  name: string;
+  description: string;
+  timezone: string;
+  default_locale: string;
+  status: QueueLocationStatus;
+  max_waiting: number;
+  avg_service_sec: number;
+  require_qr_token: boolean;
+  qr_rotation_sec: number;
+  enable_sound: boolean;
+  enable_tts: boolean;
+  voice_locale: string;
+  accent_color: string;
+  welcome_message: string;
+  board_footer: string;
+  auto_reset_daily: boolean;
+  public_base_url: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QueueService {
+  id: string;
+  location_id: string;
+  workspace_id: string;
+  code: string;
+  name: string;
+  description: string;
+  color: string;
+  priority_weight: number;
+  estimated_service_sec: number;
+  active: boolean;
+  sort_order: number;
+  next_seq: number;
+  last_reset_date: string;
+  waiting_count?: number;
+  estimated_wait_sec?: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QueueTicket {
+  id: string;
+  location_id: string;
+  service_id: string;
+  workspace_id: string;
+  service_date: string;
+  seq_number: number;
+  ticket_code: string;
+  public_token: string;
+  status: QueueTicketState;
+  priority: number;
+  customer_name: string;
+  customer_note: string;
+  locale: string;
+  counter_id: string;
+  counter_name: string;
+  called_by_user_id: string;
+  recall_count: number;
+  service_code?: string;
+  service_name?: string;
+  service_color?: string;
+  created_at: string;
+  called_at?: string;
+  serving_at?: string;
+  completed_at?: string;
+  updated_at: string;
+}
+
+export interface QueueCounter {
+  id: string;
+  location_id: string;
+  workspace_id: string;
+  code: string;
+  name: string;
+  service_ids: string[];
+  status: QueueLocationStatus;
+  operator_user_id: string;
+  current_ticket_id: string;
+  current_ticket?: QueueTicket;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QueueLocationStats {
+  service_date: string;
+  waiting_count: number;
+  active_count: number;
+  completed_count: number;
+  no_show_count: number;
+  cancelled_count: number;
+  total_issued: number;
+  avg_wait_sec: number;
+  avg_service_sec: number;
+}
+
+export interface QueueLocationDetail {
+  location: QueueLocation;
+  services: QueueService[];
+  counters: QueueCounter[];
+  waiting_tickets: QueueTicket[];
+  active_tickets: QueueTicket[];
+  recent_tickets: QueueTicket[];
+  stats: QueueLocationStats;
+}
+
+export interface QueueTicketStatus {
+  ticket: QueueTicket;
+  location: QueueLocation;
+  service: QueueService;
+  position_ahead: number;
+  estimated_wait_sec: number;
+  updated_at: string;
+}
+
+export interface QueueAnalytics {
+  location_id: string;
+  date_from: string;
+  date_to: string;
+  total_issued: number;
+  waiting_now: number;
+  served_count: number;
+  no_show_count: number;
+  cancelled_count: number;
+  avg_wait_sec: number;
+  avg_service_sec: number;
+  by_service: Array<{
+    service_id: string;
+    code: string;
+    name: string;
+    color: string;
+    total_issued: number;
+    waiting_count: number;
+    served_count: number;
+    no_show_count: number;
+    cancelled_count: number;
+    avg_wait_sec: number;
+    avg_service_sec: number;
+  }>;
+  by_counter: Array<{
+    counter_id: string;
+    code: string;
+    name: string;
+    served_count: number;
+    no_show_count: number;
+    avg_service_sec: number;
+  }>;
+  by_hour: Array<{
+    hour: string;
+    issued: number;
+    served: number;
+  }>;
+  tickets: QueueTicket[];
+}
+
+export type MenuVenueStatus = 'open' | 'paused' | 'closed';
+export type MenuTheme = 'dark' | 'light';
+export type MenuOrderStatus =
+  | 'pending'
+  | 'confirmed'
+  | 'preparing'
+  | 'ready'
+  | 'served'
+  | 'paid'
+  | 'cancelled';
+export type MenuBoardMode = 'featured' | 'board' | 'split';
+
+export interface MenuLocalizedText {
+  name?: string;
+  description?: string;
+}
+
+export interface MenuVenue {
+  id: string;
+  workspace_id: string;
+  slug: string;
+  name: string;
+  tagline: string;
+  description: string;
+  timezone: string;
+  currency: string;
+  default_locale: string;
+  status: MenuVenueStatus;
+  ordering_enabled: boolean;
+  require_table_code: boolean;
+  public_base_url: string;
+  website_url: string;
+  theme: MenuTheme;
+  accent_color: string;
+  logo_media_id: string;
+  cover_media_id: string;
+  service_charge_cents: number;
+  tax_included: boolean;
+  welcome_message: string;
+  board_footer: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MenuCategory {
+  id: string;
+  venue_id: string;
+  workspace_id: string;
+  name: string;
+  description: string;
+  icon: string;
+  sort_order: number;
+  visible: boolean;
+  translations: Record<string, MenuLocalizedText>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MenuItem {
+  id: string;
+  venue_id: string;
+  category_id: string;
+  workspace_id: string;
+  sku: string;
+  name: string;
+  description: string;
+  price_cents: number;
+  promo_price_cents: number;
+  promo_label: string;
+  image_media_id: string;
+  image_url: string;
+  featured: boolean;
+  available: boolean;
+  calories: number;
+  prep_minutes: number;
+  allergens: string[];
+  dietary_tags: string[];
+  translations: Record<string, MenuLocalizedText>;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MenuTable {
+  id: string;
+  venue_id: string;
+  workspace_id: string;
+  code: string;
+  name: string;
+  area: string;
+  seats: number;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MenuPromotion {
+  id: string;
+  venue_id: string;
+  workspace_id: string;
+  name: string;
+  description: string;
+  badge_text: string;
+  promo_code: string;
+  discount_type: 'percent' | 'fixed';
+  discount_value: number;
+  applies_to: 'all' | 'category' | 'item';
+  target_ids: string[];
+  min_order_cents: number;
+  highlight_on_board: boolean;
+  active: boolean;
+  starts_at: string;
+  ends_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MenuOrderItem {
+  id: string;
+  order_id: string;
+  venue_id: string;
+  workspace_id: string;
+  item_id: string;
+  item_name: string;
+  unit_price_cents: number;
+  original_price_cents: number;
+  quantity: number;
+  delivered_qty: number;
+  notes: string;
+  delivered_at?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MenuOrder {
+  id: string;
+  venue_id: string;
+  workspace_id: string;
+  order_date: string;
+  seq_number: number;
+  order_code: string;
+  public_token: string;
+  table_id: string;
+  table_code: string;
+  customer_name: string;
+  customer_notes: string;
+  locale: string;
+  status: MenuOrderStatus;
+  promo_code_used: string;
+  discount_id: string;
+  discount_label: string;
+  subtotal_cents: number;
+  discount_cents: number;
+  service_charge_cents: number;
+  total_cents: number;
+  payment_status: 'unpaid' | 'paid';
+  items: MenuOrderItem[];
+  created_at: string;
+  updated_at: string;
+  served_at?: string;
+  paid_at?: string;
+}
+
+export interface MenuVenueStats {
+  order_date: string;
+  pending_count: number;
+  preparing_count: number;
+  ready_count: number;
+  served_count: number;
+  paid_count: number;
+  total_orders: number;
+  net_revenue_cents: number;
+  featured_count: number;
+  active_promos: number;
+}
+
+export interface MenuVenueDetail {
+  venue: MenuVenue;
+  categories: MenuCategory[];
+  items: MenuItem[];
+  tables: MenuTable[];
+  promotions: MenuPromotion[];
+  orders: MenuOrder[];
+  stats: MenuVenueStats;
+}
+
+export interface MenuAnalytics {
+  venue_id: string;
+  currency: string;
+  date_from: string;
+  date_to: string;
+  total_orders: number;
+  cancelled_count: number;
+  gross_cents: number;
+  discount_cents: number;
+  net_cents: number;
+  avg_ticket_cents: number;
+  items_ordered: number;
+  items_delivered: number;
+  top_items: Array<{
+    item_id: string;
+    item_name: string;
+    qty_ordered: number;
+    qty_delivered: number;
+    revenue_cents: number;
+  }>;
+  orders: MenuOrder[];
+}
+
+export type QRTargetType = 'url' | 'content' | 'form' | 'wifi' | 'vcard';
+
+export interface QRVCard {
+  full_name: string;
+  org: string;
+  title: string;
+  phone: string;
+  email: string;
+  website: string;
+  address: string;
+}
+
+export interface QRFormSchema {
+  heading: string;
+  subheading: string;
+  ask_name: boolean;
+  ask_email: boolean;
+  ask_phone: boolean;
+  ask_company: boolean;
+  ask_notes: boolean;
+  consent_label: string;
+  submit_label: string;
+  success_copy: string;
+  redirect_after: string;
+}
+
+export interface QRCampaign {
+  id: string;
+  workspace_id: string;
+  short_code: string;
+  name: string;
+  description: string;
+  target_type: QRTargetType;
+  target_url: string;
+  content_kind: string;
+  content_ref: string;
+  wifi_ssid: string;
+  wifi_password: string;
+  wifi_encryption: 'WPA' | 'WEP' | 'nopass';
+  wifi_hidden: boolean;
+  vcard: QRVCard;
+  form_schema: QRFormSchema;
+  utm_source: string;
+  utm_medium: string;
+  utm_campaign: string;
+  active: boolean;
+  expires_at: string;
+  foreground_color: string;
+  background_color: string;
+  display_title: string;
+  display_subtitle: string;
+  default_locale: string;
+  public_base_url: string;
+  total_scans: number;
+  last_scanned_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QRFormSubmission {
+  id: string;
+  campaign_id: string;
+  workspace_id: string;
+  name: string;
+  email: string;
+  phone: string;
+  company: string;
+  notes: string;
+  consent: boolean;
+  extra: Record<string, string>;
+  locale: string;
+  created_at: string;
+}
+
+export interface QRAnalytics {
+  campaign_id: string;
+  short_code: string;
+  date_from: string;
+  date_to: string;
+  total_scans: number;
+  unique_scans: number;
+  submissions_count: number;
+  conversion_rate_pct: number;
+  by_os: Record<string, number>;
+  by_day: Array<{ date: string; scans: number }>;
+  by_hour: Array<{ hour: string; scans: number }>;
+}
+
+export type WeatherProvider =
+  | 'met_norway'
+  | 'bright_sky'
+  | 'noaa'
+  | 'openweathermap'
+  | 'weatherapi'
+  | 'tomorrow_io'
+  | 'open_meteo_commercial'
+  | 'accuweather'
+  | 'visual_crossing';
+
+export type WeatherLayout = 'fullscreen' | 'card' | 'sidebar' | 'ticker' | 'forecast-wall';
+export type WeatherTheme = 'glass-dark' | 'broadcast-navy' | 'daylight' | 'minimal-mono';
+
+export interface WeatherHourlyPoint {
+  time: string;
+  temp_c: number;
+  condition: string;
+  precip_prob: number;
+  wind_kmh: number;
+}
+
+export interface WeatherDailyPoint {
+  date: string;
+  temp_min_c: number;
+  temp_max_c: number;
+  condition: string;
+  precip_mm: number;
+  wind_max_kmh: number;
+}
+
+export interface WeatherSnapshot {
+  provider: string;
+  attribution: string;
+  fetched_at: string;
+  condition: string;
+  temp_c: number;
+  feels_like_c: number;
+  humidity_pct: number;
+  wind_kmh: number;
+  wind_deg: number;
+  pressure_hpa: number;
+  uv_index: number;
+  hourly: WeatherHourlyPoint[];
+  daily: WeatherDailyPoint[];
+}
+
+export interface WeatherConfig {
+  id: string;
+  workspace_id: string;
+  slug: string;
+  name: string;
+  city: string;
+  country: string;
+  latitude: number;
+  longitude: number;
+  timezone: string;
+  provider: WeatherProvider;
+  api_key?: string;
+  custom_endpoint: string;
+  units: 'metric' | 'imperial';
+  clock_format: '24h' | '12h';
+  default_locale: string;
+  layout: WeatherLayout;
+  theme: WeatherTheme;
+  accent_color: string;
+  background_color: string;
+  show_hourly: boolean;
+  show_daily: boolean;
+  show_wind: boolean;
+  show_humidity: boolean;
+  show_pressure: boolean;
+  show_uv: boolean;
+  show_feels_like: boolean;
+  cache_ttl_sec: number;
+  cached_snapshot?: WeatherSnapshot | null;
+  last_fetched_at: string;
+  last_error: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AirportDirectoryEntry {
+  iata: string;
+  icao: string;
+  name: string;
+  city: string;
+  country: string;
+  timezone: string;
+  avinor_free?: boolean;
+}
+
+export type AirportProvider =
+  | 'demo'
+  | 'avinor'
+  | 'custom_feed'
+  | 'aerodatabox'
+  | 'aviationstack'
+  | 'flightaware'
+  | 'airlabs'
+  | 'schiphol';
+
+export type AirportDisplayStyle = 'splitflap' | 'modern-fids' | 'hotel-concierge' | 'compact';
+export type AirportTheme = 'solari-classic' | 'solari-amber' | 'midnight-terminal' | 'daylight-concierge';
+
+export interface AirportFlight {
+  id: string;
+  board_id?: string;
+  direction: 'departures' | 'arrivals';
+  flight_number: string;
+  airline: string;
+  city: string;
+  airport_code: string;
+  scheduled_time: string;
+  estimated_time: string;
+  terminal: string;
+  gate: string;
+  status: string;
+  delay_minutes: number;
+  notes: string;
+  manual: boolean;
+  active: boolean;
+}
+
+export interface AirportSnapshot {
+  provider: string;
+  attribution: string;
+  fetched_at: string;
+  flights: AirportFlight[];
+}
+
+export interface AirportBoard {
+  id: string;
+  workspace_id: string;
+  slug: string;
+  name: string;
+  airport_iata: string;
+  airport_icao: string;
+  airport_name: string;
+  timezone: string;
+  direction: 'both' | 'departures' | 'arrivals';
+  provider: AirportProvider;
+  api_key?: string;
+  custom_feed_url: string;
+  display_style: AirportDisplayStyle;
+  theme: AirportTheme;
+  accent_color: string;
+  background_color: string;
+  hotel_name: string;
+  hotel_transfer_note: string;
+  default_locale: string;
+  max_rows: number;
+  rotation_sec: number;
+  enable_flap_sound: boolean;
+  columns: string[];
+  cache_ttl_sec: number;
+  cached_snapshot?: AirportSnapshot | null;
+  last_fetched_at: string;
+  last_error: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export type AIProviderType =
+  | 'openai'
+  | 'google_gemini'
+  | 'google_vertex'
+  | 'azure_openai'
+  | 'bfl_flux'
+  | 'stability'
+  | 'ideogram'
+  | 'recraft'
+  | 'openrouter'
+  | 'local_openai';
+
+export type AIAuthMode = 'api_key' | 'oauth2' | 'service_account' | 'entra_oauth' | 'local';
+
+export type AIAspectRatio = '16:9' | '9:16' | '1:1' | '4:3' | '3:4' | '21:9' | '32:9';
+
+export interface AICatalogProvider {
+  id: AIProviderType;
+  name: string;
+  auth_modes: AIAuthMode[];
+  supports_img2img: boolean;
+  supports_oauth: boolean;
+  default_model: string;
+  models: string[];
+  legal_badge: string;
+  legal_note: string;
+  docs_url: string;
+}
+
+export interface AICatalogAspect {
+  id: AIAspectRatio;
+  label: string;
+  width: number;
+  height: number;
+  orientation: string;
+}
+
+export interface AICatalogStyle {
+  id: string;
+  name: string;
+  prompt_suffix: string;
+}
+
+export interface AICatalog {
+  providers: AICatalogProvider[];
+  aspects: AICatalogAspect[];
+  styles: AICatalogStyle[];
+}
+
+export interface AIProviderConnection {
+  id: string;
+  workspace_id: string;
+  name: string;
+  provider_type: AIProviderType;
+  auth_mode: AIAuthMode;
+  oauth_client_id: string;
+  oauth_token_expires_at: string;
+  oauth_auth_url: string;
+  oauth_token_url: string;
+  oauth_scope: string;
+  project_id: string;
+  region: string;
+  endpoint_url: string;
+  default_model: string;
+  org_id: string;
+  daily_limit: number;
+  monthly_limit: number;
+  enabled: boolean;
+  is_default: boolean;
+  last_tested_at: string;
+  last_error: string;
+  created_at: string;
+  updated_at: string;
+  has_api_key: boolean;
+  has_oauth_secret: boolean;
+  has_oauth_token: boolean;
+  has_service_account: boolean;
+  used_today: number;
+  used_month: number;
+}
+
+export interface AIGeneration {
+  id: string;
+  workspace_id: string;
+  connection_id: string;
+  provider_type: AIProviderType;
+  model: string;
+  mode: 'text2img' | 'img2img';
+  prompt: string;
+  negative_prompt: string;
+  style_preset: string;
+  aspect_ratio: AIAspectRatio;
+  target_width: number;
+  target_height: number;
+  fit_exact_canvas: boolean;
+  strength: number;
+  source_media_id: string;
+  output_media_id: string;
+  output_sha256: string;
+  output_mime_type: string;
+  output_bytes: number;
+  status: 'completed' | 'failed';
+  error_message: string;
+  created_by: string;
+  created_at: string;
+}
+
+// v2.38 Operational Suite + Central Entitlements
+export type EntitlementDeploymentMode = 'self_hosted' | 'cloud' | 'enterprise_license';
+export type EntitlementPlanTier = 'free_selfhosted' | 'starter' | 'business' | 'enterprise' | 'addon';
+
+export interface EntitlementContext {
+  deployment_mode: EntitlementDeploymentMode;
+  plan_tier: EntitlementPlanTier;
+  active_addons: string[];
+  override_flags: Record<string, boolean>;
+}
+
+export interface FeatureDecision {
+  plugin_id: string;
+  key: string;
+  allowed: boolean;
+  required_tier: string;
+  addon_key?: string;
+  default_self_hosted: boolean;
+  description?: string;
+}
+
+export interface EntitlementsResponse {
+  context: EntitlementContext;
+  features: Record<string, FeatureDecision>;
+}
+
+export interface OpsSheetsFeed {
+  id: string;
+  workspace_id: string;
+  name: string;
+  slug: string;
+  source_url: string;
+  source_format: 'csv' | 'xlsx' | 'gsheets' | string;
+  has_auth_header: boolean;
+  theme_preset: string;
+  hide_out_of_stock: boolean;
+  stock_column: string;
+  refresh_interval_sec: number;
+  pagination_sec: number;
+  column_mapping: Record<string, unknown>;
+  conditional_rules: Array<Record<string, unknown>>;
+  custom_css: string;
+  cached_rows: Array<Record<string, unknown>>;
+  payload_sha256: string;
+  last_synced_at: string;
+  last_error: string;
+}
+
+export interface OpsAuthProxy {
+  id: string;
+  workspace_id: string;
+  name: string;
+  slug: string;
+  target_url: string;
+  auth_type: 'bearer' | 'api_key' | 'basic' | 'cookie' | 'sso_snapshot' | string;
+  header_name: string;
+  has_secret: boolean;
+  has_extra_headers: boolean;
+  crop_rect_selector: string;
+  refresh_interval_sec: number;
+  strip_frame_headers: boolean;
+  fallback_media_id: string;
+  snapshot_sha256: string;
+  snapshot_at: string;
+  alert_on_error: boolean;
+  last_status_code: number;
+  last_error: string;
+}
+
+export interface OpsRoomEvent {
+  uid: string;
+  title: string;
+  organizer?: string;
+  start_utc: string;
+  end_utc: string;
+  source: string;
+}
+
+export interface OpsMeetingRoom {
+  id: string;
+  workspace_id: string;
+  name: string;
+  slug: string;
+  room_code: string;
+  ics_url: string;
+  has_auth_header: boolean;
+  theme: string;
+  privacy_mode: boolean;
+  qr_instant_book: boolean;
+  auto_release_min: number;
+  work_hours_start: string;
+  work_hours_end: string;
+  logo_url: string;
+  cached_events: OpsRoomEvent[];
+  payload_sha256: string;
+  last_synced_at: string;
+  last_error: string;
+}
+
+export interface OpsEmergencyPreset {
+  id: string;
+  workspace_id: string;
+  name: string;
+  headline: string;
+  message: string;
+  severity: 'Extreme' | 'Severe' | 'Moderate' | string;
+  bg_color: string;
+  audio_asset_id: string;
+  mute_radio: boolean;
+  auto_expire_min: number;
+  target_group_ids: string[];
+  has_webhook_secret: boolean;
+  cap_feed_url: string;
+  cap_min_severity: string;
+  mqtt_topic: string;
+}
+
+export interface OpsEmergencyLog {
+  id: string;
+  preset_id: string;
+  override_id: string;
+  trigger_source: string;
+  triggered_by: string;
+  severity: string;
+  headline: string;
+  message: string;
+  target_scope: string;
+  mute_radio: boolean;
+  status: 'active' | 'cleared' | string;
+  activated_at: string;
+  cleared_at: string;
+  cleared_by: string;
+}
+
+export interface OpsRemotePresetCard {
+  id: string;
+  label: string;
+  message: string;
+  bg_color: string;
+  text_color: string;
+  duration_min: number;
+}
+
+export interface OpsRemotePin {
+  id: string;
+  label: string;
+  role_tag: string;
+  enabled: boolean;
+  created_at: string;
+}
+
+export interface OpsStoreRemote {
+  id: string;
+  workspace_id: string;
+  name: string;
+  short_token: string;
+  target_type: string;
+  target_id: string;
+  presets: OpsRemotePresetCard[];
+  allow_custom_text: boolean;
+  active_hours_start: string;
+  active_hours_end: string;
+  pins?: OpsRemotePin[];
+}
+
+export interface OpsReviewSource {
+  id: string;
+  workspace_id: string;
+  name: string;
+  slug: string;
+  provider: string;
+  place_id: string;
+  feed_url: string;
+  has_api_key: boolean;
+  min_stars: number;
+  exclude_keywords: string;
+  max_items: number;
+  dwell_sec: number;
+  layout: string;
+  review_cta_url: string;
+  auto_sync_daily: boolean;
+  show_avg_badge: boolean;
+  last_synced_at: string;
+  last_error: string;
+}
+
+export interface OpsReview {
+  id: string;
+  source_id: string;
+  author_name: string;
+  rating: number;
+  comment: string;
+  published_at: string;
+  status: 'approved' | 'pending' | 'hidden' | string;
+}
+
+export interface OpsSponsorCampaign {
+  id: string;
+  workspace_id: string;
+  name: string;
+  sponsor_name: string;
+  campaign_tag: string;
+  media_id: string;
+  guaranteed_plays_per_hour: number;
+  sov_weight_pct: number;
+  loop_every_n: number;
+  start_date: string;
+  end_date: string;
+  report_token: string;
+  white_label_brand: string;
+  alert_under_delivery: boolean;
+  enabled: boolean;
+}
+
+export interface OpsSponsorStats {
+  campaign: OpsSponsorCampaign;
+  total_plays: number;
+  total_played_ms: number;
+  active_screens: number;
+  actual_plays_per_hour: number;
+  fulfillment_pct: number;
+  under_delivery: boolean;
+  certified_digest_sha256: string;
+}
+
+export interface OpsWeatherCondition {
+  metric: 'temp_c' | 'precip_mm' | 'wind_kmh' | 'uv_index' | 'condition' | string;
+  operator: 'gte' | 'lte' | 'gt' | 'lt' | 'eq' | string;
+  value: number;
+  text?: string;
+}
+
+export interface OpsWeatherTrigger {
+  id: string;
+  workspace_id: string;
+  name: string;
+  weather_config_id: string;
+  device_id: string;
+  playlist_id: string;
+  media_id: string;
+  logic_op: 'AND' | 'OR' | string;
+  activate_conditions: OpsWeatherCondition[];
+  deactivate_conditions: OpsWeatherCondition[];
+  hysteresis_hold_min: number;
+  valid_hours_start: string;
+  valid_hours_end: string;
+  priority: number;
+  enabled: boolean;
+  is_active: boolean;
+  last_activated_at: string;
+  last_evaluated_at: string;
+}
+
+export interface OpsWeatherTriggerLog {
+  id: string;
+  trigger_id: string;
+  event: string;
+  temp_c: number;
+  condition: string;
+  details: string;
+  created_at: string;
+}
+
+// ---------- Train Station FIDS (v2.39) ----------
+
+export type TrainProvider =
+  | 'demo'
+  | 'swiss_opendata'
+  | 'digitraffic_fi'
+  | 'irail_be'
+  | 'entur_no'
+  | 'sncf_byo'
+  | 'db_byo'
+  | 'ns_byo'
+  | 'custom_feed';
+
+export type TrainDisplayStyle = 'splitflap' | 'modern-rail' | 'hotel-concierge' | 'compact';
+export type TrainTheme = 'solari-classic' | 'solari-blue' | 'dark-modern' | 'light-minimal' | 'high-contrast';
+
+export interface TrainStationDirectoryEntry {
+  code: string;
+  name: string;
+  city: string;
+  country: string;
+  operator: string;
+  timezone: string;
+  recommended_provider: TrainProvider | string;
+  license_badge: string;
+}
+
+export interface TrainDepartureRow {
+  id: string;
+  board_id?: string;
+  direction: 'departures' | 'arrivals' | string;
+  train_number: string;
+  train_category: string;
+  operator: string;
+  destination: string;
+  station_code: string;
+  scheduled_time: string;
+  estimated_time: string;
+  platform: string;
+  status: string;
+  delay_minutes: number;
+  notes: string;
+  manual: boolean;
+  active: boolean;
+}
+
+export interface TrainSnapshot {
+  provider: string;
+  attribution: string;
+  fetched_at: string;
+  payload_sha256: string;
+  departures: TrainDepartureRow[];
+}
+
+export interface TrainBoard {
+  id: string;
+  workspace_id: string;
+  slug: string;
+  name: string;
+  station_code: string;
+  station_name: string;
+  country: string;
+  operator_name: string;
+  timezone: string;
+  direction: 'departures' | 'arrivals' | 'both' | string;
+  provider: TrainProvider | string;
+  api_key_masked?: string;
+  api_client_id?: string;
+  custom_feed_url: string;
+  display_style: TrainDisplayStyle | string;
+  theme: TrainTheme | string;
+  accent_color: string;
+  background_color: string;
+  hotel_name: string;
+  hotel_transfer_note: string;
+  default_locale: string;
+  max_rows: number;
+  rotation_sec: number;
+  enable_flap_sound: boolean;
+  columns: string[];
+  cache_ttl_sec: number;
+  cached_snapshot?: TrainSnapshot;
+  payload_sha256: string;
+  last_fetched_at: string;
+  last_error: string;
+  created_at: string;
+  updated_at: string;
+}
+
+// ---------- Smart Queue Web & App Advance Booking (v2.40) ----------
+
+export interface BookingTimeRange {
+  start: string;
+  end: string;
+}
+
+export interface WeeklyDaySchedule {
+  day_of_week: number;
+  open: boolean;
+  ranges: BookingTimeRange[];
+}
+
+export interface QueueBookingConfig {
+  location_id: string;
+  workspace_id: string;
+  enabled: boolean;
+  booking_mode: 'time_window' | 'exact_time' | string;
+  slot_duration_min: number;
+  buffer_min: number;
+  max_bookings_per_slot: number;
+  min_notice_min: number;
+  max_advance_days: number;
+  checkin_window_before_min: number;
+  checkin_window_after_min: number;
+  weekly_schedule: WeeklyDaySchedule[];
+  allowed_embed_origins: string;
+  require_app_signature: boolean;
+  has_embed_secret: boolean;
+  auto_confirm: boolean;
+  require_email: boolean;
+  require_phone: boolean;
+  privacy_notice_url: string;
+  welcome_note: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QueueCalendarException {
+  id: string;
+  location_id: string;
+  workspace_id: string;
+  exception_date: string;
+  is_closed: boolean;
+  custom_ranges: BookingTimeRange[];
+  note: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QueueAppointment {
+  id: string;
+  location_id: string;
+  service_id: string;
+  service_code?: string;
+  service_name?: string;
+  service_color?: string;
+  workspace_id: string;
+  reference_code: string;
+  manage_token?: string;
+  appointment_date: string;
+  slot_start: string;
+  slot_end: string;
+  booking_mode: string;
+  status: 'confirmed' | 'pending' | 'checked_in' | 'cancelled' | 'no_show' | string;
+  customer_name: string;
+  customer_email: string;
+  customer_phone: string;
+  customer_note: string;
+  locale: string;
+  source: string;
+  external_ref: string;
+  ticket_id: string;
+  ticket_code?: string;
+  ticket_token?: string;
+  checked_in_at: string;
+  cancelled_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QueueEmbedTokenResponse {
+  embed_token: string;
+  expires_at: string;
+  direct_url: string;
+  embed_url: string;
+  iframe_snippet: string;
+  app_headers: Record<string, string>;
+}
+
+// ---------- Suite 8 Plugin Avanzati — Blocco 2 (v2.41) ----------
+
+export interface AdvCapabilityWarning {
+  device_id: string;
+  device_name: string;
+  code: string;
+  severity: string;
+  message: string;
+}
+
+export interface AdvCapabilitiesCheckResponse {
+  plugin: string;
+  devices_checked: number;
+  compatible: boolean;
+  warnings: AdvCapabilityWarning[];
+}
+
+export interface AdvEcoPowerConfig {
+  id: string;
+  workspace_id: string;
+  name: string;
+  slug: string;
+  device_id: string;
+  open_time: string;
+  close_time: string;
+  auto_sunset_dim: boolean;
+  night_dim_pct: number;
+  screen_inches: number;
+  panel_wattage: number;
+  protocol: string;
+  latitude: number;
+  longitude: number;
+  kwh_tariff_eur: number;
+  co2_kg_per_kwh: number;
+  blackout_fallback: boolean;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdvEcoPowerListItem {
+  config: AdvEcoPowerConfig;
+  sunrise_utc: string;
+  sunset_utc: string;
+}
+
+export interface AdvEcoESGSummary {
+  workspace_id: string;
+  config_count: number;
+  log_count: number;
+  total_hours: number;
+  total_kwh_saved: number;
+  total_eur_saved: number;
+  total_co2_kg_saved: number;
+}
+
+export interface AdvEcoPowerLog {
+  id: string;
+  config_id: string;
+  device_id: string;
+  action: string;
+  protocol_used: string;
+  brightness_pct: number;
+  duration_hours: number;
+  kwh_saved: number;
+  eur_saved: number;
+  co2_kg_saved: number;
+  fallback_applied: boolean;
+  created_at: string;
+}
+
+export interface AdvCommsBridge {
+  id: string;
+  workspace_id: string;
+  name: string;
+  slug: string;
+  provider: string;
+  channel_name: string;
+  feed_url: string;
+  has_webhook_secret: boolean;
+  has_auth_token: boolean;
+  emoji_trigger: string;
+  require_moderation: boolean;
+  hashtag_routes: Record<string, string>;
+  theme_preset: string;
+  default_duration_sec: number;
+  auto_expire_days: number;
+  last_synced_at: string;
+  last_error: string;
+}
+
+export interface AdvCommsMessage {
+  id: string;
+  bridge_id: string;
+  author_name: string;
+  channel_name: string;
+  title: string;
+  body_text: string;
+  hashtags: string[];
+  target_group: string;
+  status: 'pending' | 'approved' | 'rejected' | string;
+  created_at: string;
+}
+
+export interface AdvLocalizerTranslation {
+  locale: string;
+  title: string;
+  body: string;
+  cta?: string;
+}
+
+export interface AdvLocalizerSlide {
+  id: string;
+  workspace_id: string;
+  name: string;
+  slug: string;
+  provider: string;
+  has_api_key: boolean;
+  source_locale: string;
+  target_locales: string[];
+  source_title: string;
+  source_body: string;
+  source_cta: string;
+  glossary: string[];
+  translations: Record<string, AdvLocalizerTranslation>;
+  rotation_sec: number;
+  qr_switcher_enabled: boolean;
+  qr_override_sec: number;
+  active_override_locale: string;
+  active_override_until: string;
+  payload_sha256: string;
+}
+
+export interface AdvTransitDeparture {
+  stop_id: string;
+  stop_name: string;
+  route_short: string;
+  route_color: string;
+  headsign: string;
+  departure: string;
+  minutes_away: number;
+  delay_minutes: number;
+  realtime: boolean;
+}
+
+export interface AdvTransitBoard {
+  id: string;
+  workspace_id: string;
+  name: string;
+  slug: string;
+  gtfs_static_url: string;
+  gtfs_rt_url: string;
+  latitude: number;
+  longitude: number;
+  radius_meters: number;
+  min_walk_minutes: number;
+  max_lines: number;
+  multi_stop: boolean;
+  line_filter: string[];
+  route_colors: Record<string, string>;
+  theme: string;
+  cached_board?: {
+    mode: string;
+    stops_matched: number;
+    alerts: string[];
+    departures: AdvTransitDeparture[];
+    fetched_at: string;
+    payload_sha256: string;
+  };
+  last_synced_at: string;
+  last_error: string;
+}
+
+export interface AdvWebClipper {
+  id: string;
+  workspace_id: string;
+  name: string;
+  slug: string;
+  target_url: string;
+  hide_cookie_banners: boolean;
+  custom_hide_selectors: string[];
+  clip_selector: string;
+  custom_css: string;
+  refresh_interval_min: number;
+  user_agent_mode: string;
+  failure_threshold: number;
+  consecutive_failures: number;
+  last_http_status: number;
+  last_error: string;
+  snapshot_mime: string;
+  snapshot_b64: string;
+  snapshot_sha256: string;
+  snapshot_at: string;
+}
+
+export interface AdvScanKiosk {
+  id: string;
+  workspace_id: string;
+  name: string;
+  slug: string;
+  catalog_source_url: string;
+  erp_webhook_url: string;
+  has_erp_auth: boolean;
+  display_timeout_sec: number;
+  theme: string;
+  currency: string;
+  play_scan_beep: boolean;
+  enable_cross_sell: boolean;
+  payload_sha256: string;
+}
+
+export interface AdvDOOHVastConfig {
+  id: string;
+  workspace_id: string;
+  name: string;
+  slug: string;
+  vast_tag_url: string;
+  loop_every_n: number;
+  max_duration_sec: number;
+  floor_cpm: number;
+  blocked_iab_categories: string[];
+  blocked_competitors: string[];
+  custom_macros: Record<string, string>;
+  enabled: boolean;
+  cached_creative?: {
+    creative_id: string;
+    ad_title: string;
+    iab_category: string;
+    duration_sec: number;
+    cpm: number;
+    blocked: boolean;
+    block_reason?: string;
+    fetched_at: string;
+  };
+  last_fetched_at: string;
+  last_error: string;
+}
+
+export interface AdvDOOHReconciliation {
+  total_impressions: number;
+  verified_reconciled: number;
+  estimated_revenue: number;
+}
+
+export interface AdvHoursDaySlot {
+  open: string;
+  close: string;
+  closed?: boolean;
+}
+
+export interface AdvHoursDutyConfig {
+  id: string;
+  workspace_id: string;
+  name: string;
+  slug: string;
+  country_code: string;
+  timezone: string;
+  weekly_hours: Record<string, AdvHoursDaySlot>;
+  holidays: string[];
+  closures: string[];
+  open_playlist_id: string;
+  closed_playlist_id: string;
+  fallback_venue_name: string;
+  fallback_address: string;
+  fallback_lat: number;
+  fallback_lon: number;
+  duty_roster_url: string;
+  closed_headline: string;
+  payload_sha256: string;
+}

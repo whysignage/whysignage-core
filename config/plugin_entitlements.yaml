@@ -1,0 +1,203 @@
+# WhySignage v2.38 — Declarative Plugin & Feature Entitlements Configuration
+# Self-Hosted installations unlock all features unconditionally (default_self_hosted: true).
+# Cloud installations (cloud.whysignage.com) enforce min_cloud_tier / addon_key per feature_key.
+
+plugins:
+  sheets-sync:
+    features:
+      - key: sheets-sync:base
+        default_self_hosted: true
+        min_cloud_tier: starter
+        description: Public CSV / Google Sheets sync up to 200 rows with out-of-stock filtering.
+      - key: sheets-sync:private_oauth_and_rules
+        default_self_hosted: true
+        min_cloud_tier: business
+        description: Private OAuth/token feeds, unlimited rows, conditional rules, and auto-pagination.
+
+  auth-dashboard-proxy:
+    features:
+      - key: auth-dashboard-proxy:header_token
+        default_self_hosted: true
+        min_cloud_tier: business
+        description: Encrypted secret vault and signed reverse proxy injecting Bearer, API Key, or Basic headers.
+      - key: auth-dashboard-proxy:headless_snapshot_sso
+        default_self_hosted: true
+        min_cloud_tier: enterprise
+        addon_key: addon_auth_proxy
+        description: Server-side snapshot fallback and SSO form/cookie proxy mode for legacy Smart TVs.
+
+  room-signage:
+    features:
+      - key: room-signage:ics_standard
+        default_self_hosted: true
+        min_cloud_tier: starter
+        description: Standard ICS/CalDAV 24h timeline sync with offline local-clock Free/Busy display.
+      - key: room-signage:qr_instant_book
+        default_self_hosted: true
+        min_cloud_tier: business
+        description: Dynamic QR instant booking (15/30/60 min) and privacy mode masking meeting titles.
+
+  emergency-override:
+    features:
+      - key: emergency-override:manual_and_webhook
+        default_self_hosted: true
+        min_cloud_tier: starter
+        description: Double-confirm manual emergency trigger and single HMAC-SHA256 webhook endpoint.
+      - key: emergency-override:cap_mqtt_multizone
+        default_self_hosted: true
+        min_cloud_tier: business
+        description: Institutional CAP XML feeds, MQTT topic ingestion, multi-zone routing, and certified audit log.
+
+  quick-store-remote:
+    features:
+      - key: quick-store-remote:basic_presets
+        default_self_hosted: true
+        min_cloud_tier: starter
+        description: Mobile PIN-protected storefront PWA with up to 3 quick presets and auto-return timer.
+      - key: quick-store-remote:custom_cards_and_multi_pin
+        default_self_hosted: true
+        min_cloud_tier: business
+        description: Unlimited custom cards, free-text instant messages, and multi-PIN staff audit trail.
+
+  social-reviews:
+    features:
+      - key: social-reviews:manual_and_feed
+        default_self_hosted: true
+        min_cloud_tier: starter
+        description: Places/JSON/CSV review import filtered to 4-5 stars (up to 20 reviews) with offline CTA QR.
+      - key: social-reviews:auto_sync_and_moderation
+        default_self_hosted: true
+        min_cloud_tier: business
+        description: Scheduled multi-location sync, manual moderation queue, and aggregate star rating badge.
+
+  sponsor-sov:
+    features:
+      - key: sponsor-sov:basic_tagging
+        default_self_hosted: true
+        min_cloud_tier: business
+        description: Sponsor campaign tagging and internal Proof-of-Play Share-of-Voice analytics.
+      - key: sponsor-sov:client_portal_and_pdf
+        default_self_hosted: true
+        min_cloud_tier: enterprise
+        addon_key: addon_dooh_sponsor
+        description: White-label tokenized public advertiser portal, CSV/PDF reports, and under-delivery alerts.
+
+  weather-triggers:
+    features:
+      - key: weather-triggers:single_rule
+        default_self_hosted: true
+        min_cloud_tier: starter
+        description: Up to 2 active weather trigger rules per device linked to weather_configs.
+      - key: weather-triggers:advanced_matrix
+        default_self_hosted: true
+        min_cloud_tier: business
+        description: Unlimited AND/OR weather matrix rules with configurable hysteresis and activation logs.
+
+  train-fids:
+    features:
+      - key: train-fids:base
+        default_self_hosted: true
+        min_cloud_tier: starter
+        description: Free commercial Swiss/FI/BE/NO open-data rail boards, manual station shuttles, and modern rail themes.
+      - key: train-fids:pro_connectors_and_solari
+        default_self_hosted: true
+        min_cloud_tier: business
+        description: Authentic Solari Split-Flap 3D animations with audio click and vaulted BYO SNCF/DB/NS/GTFS-RT-JSON connectors.
+
+  queue:
+    features:
+      - key: queue:web_booking_basic
+        default_self_hosted: true
+        min_cloud_tier: starter
+        description: Standalone advance web booking link with day/slot picker and self-service check-in QR pass.
+      - key: queue:secure_app_embed_and_calendar
+        default_self_hosted: true
+        min_cloud_tier: business
+        description: Strict CSP frame-ancestors website embed, HMAC-signed app API tokens, holiday overrides, and CSV export.
+
+  eco-power-cec:
+    features:
+      - key: eco-power-cec:schedule_and_dimming
+        default_self_hosted: true
+        min_cloud_tier: starter
+        description: Scheduled power ON/OFF via HDMI-CEC / DDC-CI or blackout fallback plus astronomical sunset dimming.
+      - key: eco-power-cec:esg_carbon_report
+        default_self_hosted: true
+        min_cloud_tier: business
+        description: Fleet-wide ESG energy savings dashboard with kWh, cost, and CO2 avoided CSV/report export.
+
+  internal-comms-bridge:
+    features:
+      - key: internal-comms-bridge:webhook_single_channel
+        default_self_hosted: true
+        min_cloud_tier: business
+        description: Single Slack/Teams webhook channel or RSS intranet feed publishing offline-verified HTML5 slides.
+      - key: internal-comms-bridge:moderation_and_sharepoint
+        default_self_hosted: true
+        min_cloud_tier: enterprise
+        description: Moderation approval queue, vaulted SharePoint/Graph API polling, and hashtag screen-group routing.
+
+  auto-localizer:
+    features:
+      - key: auto-localizer:static_rotation
+        default_self_hosted: true
+        min_cloud_tier: business
+        description: BYOK AI/DeepL automatic slide translation up to 4 target languages with timed loop rotation.
+      - key: auto-localizer:qr_interactive_and_glossary
+        default_self_hosted: true
+        min_cloud_tier: enterprise
+        addon_key: addon_auto_localizer
+        description: Unlimited target languages, protected corporate glossary, and visitor smartphone QR language switcher.
+
+  transit-departures:
+    features:
+      - key: transit-departures:gtfs_standard
+        default_self_hosted: true
+        min_cloud_tier: starter
+        description: GTFS Static + GTFS-RT transit board filtered by device coordinates and radius up to 8 lines.
+      - key: transit-departures:multi_stop_and_alerts
+        default_self_hosted: true
+        min_cloud_tier: business
+        description: Multi-stop transit aggregation, official route color badges, walking-time cutoff, and disruption alerts.
+
+  smart-web-clipper:
+    features:
+      - key: smart-web-clipper:basic_snapshot
+        default_self_hosted: true
+        min_cloud_tier: starter
+        description: SSRF-safe web snapshotter with cookie-banner removal and anti-404/blank watchdog every 15 minutes.
+      - key: smart-web-clipper:css_crop_and_scripts
+        default_self_hosted: true
+        min_cloud_tier: business
+        description: Precision CSS selector cropping, custom CSS cleanup injection, and 1-minute refresh intervals.
+
+  scan-and-check:
+    features:
+      - key: scan-and-check:offline_catalog
+        default_self_hosted: true
+        min_cloud_tier: business
+        description: USB HID barcode & NFC price checker with sub-20ms offline catalog lookup up to 25,000 SKUs.
+      - key: scan-and-check:erp_webhook_and_analytics
+        default_self_hosted: true
+        min_cloud_tier: enterprise
+        addon_key: addon_scan_and_check
+        description: Vaulted live ERP/POS stock webhook proxy, cross-sell suggestions, and unpurchased scan analytics.
+
+  programmatic-dooh:
+    features:
+      - key: programmatic-dooh:vast_tag
+        default_self_hosted: true
+        min_cloud_tier: enterprise
+        addon_key: addon_programmatic_dooh
+        description: Opportunistic VAST 4.x / OpenRTB backfill for unsold slots with IAB brand-safety filtering and Proof-of-Play reconciliation.
+
+  smart-hours-duty:
+    features:
+      - key: smart-hours-duty:weekly_and_holidays
+        default_self_hosted: true
+        min_cloud_tier: starter
+        description: Dynamic open/closed storefront switching with holiday calendars and offline QR walking navigation.
+      - key: smart-hours-duty:duty_roster_sync
+        default_self_hosted: true
+        min_cloud_tier: business
+        description: CSV/JSON pharmacy and medical duty-roster import automatically routing visitors to the nearest open venue.

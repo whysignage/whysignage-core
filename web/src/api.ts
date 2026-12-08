@@ -1076,4 +1076,841 @@ export const api = {
       server_pub_ed25519: string;
       server_pub_mldsa65: string;
     }>('/api/v1/workspace/rotate-keys', { method: 'POST', body: '{}' }),
+
+  // Smart Queue Management (v2.32)
+  listQueueLocations: () =>
+    request<import('./types').QueueLocation[]>('/api/v1/queue/locations'),
+  createQueueLocation: (payload: Partial<import('./types').QueueLocation> & { name: string; seed_defaults?: boolean }) =>
+    request<import('./types').QueueLocationDetail>('/api/v1/queue/locations', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getQueueLocation: (id: string) =>
+    request<import('./types').QueueLocationDetail>(`/api/v1/queue/locations/${encodeURIComponent(id)}`),
+  updateQueueLocation: (id: string, payload: Partial<import('./types').QueueLocation>) =>
+    request<import('./types').QueueLocationDetail>(`/api/v1/queue/locations/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteQueueLocation: (id: string) =>
+    request<{ status: string }>(`/api/v1/queue/locations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  createQueueService: (locationId: string, payload: Partial<import('./types').QueueService>) =>
+    request<import('./types').QueueService>(`/api/v1/queue/locations/${encodeURIComponent(locationId)}/services`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateQueueService: (id: string, payload: Partial<import('./types').QueueService>) =>
+    request<import('./types').QueueService>(`/api/v1/queue/services/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteQueueService: (id: string) =>
+    request<{ status: string }>(`/api/v1/queue/services/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  createQueueCounter: (locationId: string, payload: Partial<import('./types').QueueCounter>) =>
+    request<import('./types').QueueCounter>(`/api/v1/queue/locations/${encodeURIComponent(locationId)}/counters`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateQueueCounter: (id: string, payload: Partial<import('./types').QueueCounter>) =>
+    request<import('./types').QueueCounter>(`/api/v1/queue/counters/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteQueueCounter: (id: string) =>
+    request<{ status: string }>(`/api/v1/queue/counters/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  issueQueueTicket: (
+    locationId: string,
+    payload: { service_id: string; customer_name?: string; customer_note?: string; locale?: string; priority?: number }
+  ) =>
+    request<import('./types').QueueTicketStatus>(`/api/v1/queue/locations/${encodeURIComponent(locationId)}/tickets`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  callNextQueueTicket: (counterId: string, serviceId?: string) =>
+    request<import('./types').QueueTicket>(`/api/v1/queue/counters/${encodeURIComponent(counterId)}/call-next`, {
+      method: 'POST',
+      body: JSON.stringify(serviceId ? { service_id: serviceId } : {}),
+    }),
+  callQueueTicket: (ticketId: string, counterId: string) =>
+    request<import('./types').QueueTicket>(`/api/v1/queue/tickets/${encodeURIComponent(ticketId)}/call`, {
+      method: 'POST',
+      body: JSON.stringify({ counter_id: counterId }),
+    }),
+  recallQueueTicket: (ticketId: string) =>
+    request<import('./types').QueueTicket>(`/api/v1/queue/tickets/${encodeURIComponent(ticketId)}/recall`, {
+      method: 'POST',
+      body: '{}',
+    }),
+  serveQueueTicket: (ticketId: string) =>
+    request<import('./types').QueueTicket>(`/api/v1/queue/tickets/${encodeURIComponent(ticketId)}/serve`, {
+      method: 'POST',
+      body: '{}',
+    }),
+  completeQueueTicket: (ticketId: string) =>
+    request<import('./types').QueueTicket>(`/api/v1/queue/tickets/${encodeURIComponent(ticketId)}/complete`, {
+      method: 'POST',
+      body: '{}',
+    }),
+  noShowQueueTicket: (ticketId: string) =>
+    request<import('./types').QueueTicket>(`/api/v1/queue/tickets/${encodeURIComponent(ticketId)}/no-show`, {
+      method: 'POST',
+      body: '{}',
+    }),
+  cancelQueueTicket: (ticketId: string) =>
+    request<import('./types').QueueTicket>(`/api/v1/queue/tickets/${encodeURIComponent(ticketId)}/cancel`, {
+      method: 'POST',
+      body: '{}',
+    }),
+  transferQueueTicket: (ticketId: string, targetServiceId: string, priorityBoost = 0) =>
+    request<import('./types').QueueTicket>(`/api/v1/queue/tickets/${encodeURIComponent(ticketId)}/transfer`, {
+      method: 'POST',
+      body: JSON.stringify({ target_service_id: targetServiceId, priority_boost: priorityBoost }),
+    }),
+  resetQueueLocation: (locationId: string) =>
+    request<{ status: string }>(`/api/v1/queue/locations/${encodeURIComponent(locationId)}/reset`, {
+      method: 'POST',
+      body: '{}',
+    }),
+  getQueueAnalytics: (locationId: string, opts?: { from?: string; to?: string }) => {
+    const params = new URLSearchParams();
+    if (opts?.from) params.set('from', opts.from);
+    if (opts?.to) params.set('to', opts.to);
+    const qs = params.toString();
+    return request<import('./types').QueueAnalytics>(
+      `/api/v1/queue/locations/${encodeURIComponent(locationId)}/analytics${qs ? `?${qs}` : ''}`
+    );
+  },
+  downloadQueueCsv: async (locationId: string, opts?: { from?: string; to?: string }): Promise<Blob> => {
+    const token = getStoredToken();
+    const params = new URLSearchParams();
+    if (opts?.from) params.set('from', opts.from);
+    if (opts?.to) params.set('to', opts.to);
+    const qs = params.toString();
+    const res = await fetch(
+      `/api/v1/queue/locations/${encodeURIComponent(locationId)}/export.csv${qs ? `?${qs}` : ''}`,
+      { headers: token ? { Authorization: `Bearer ${token}` } : undefined }
+    );
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.blob();
+  },
+  createQueueQuickPlaylist: (locationId: string, payload?: { layout?: 'fullscreen' | 'compact'; locale?: string }) =>
+    request<import('./types').Playlist>(`/api/v1/queue/locations/${encodeURIComponent(locationId)}/quick-playlist`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+
+  // Smart Digital Menu, Featured Monitor Board & Table Ordering (v2.33)
+  listMenuVenues: () => request<import('./types').MenuVenue[]>('/api/v1/menu/venues'),
+  createMenuVenue: (payload: Partial<import('./types').MenuVenue> & { name: string; seed_defaults?: boolean }) =>
+    request<import('./types').MenuVenueDetail>('/api/v1/menu/venues', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getMenuVenue: (id: string) =>
+    request<import('./types').MenuVenueDetail>(`/api/v1/menu/venues/${encodeURIComponent(id)}`),
+  updateMenuVenue: (id: string, payload: Partial<import('./types').MenuVenue>) =>
+    request<import('./types').MenuVenue>(`/api/v1/menu/venues/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteMenuVenue: (id: string) =>
+    request<{ deleted: string }>(`/api/v1/menu/venues/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  createMenuCategory: (venueId: string, payload: Partial<import('./types').MenuCategory> & { name: string }) =>
+    request<import('./types').MenuCategory>(`/api/v1/menu/venues/${encodeURIComponent(venueId)}/categories`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateMenuCategory: (id: string, payload: Partial<import('./types').MenuCategory>) =>
+    request<import('./types').MenuCategory>(`/api/v1/menu/categories/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteMenuCategory: (id: string) =>
+    request<{ deleted: string }>(`/api/v1/menu/categories/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  createMenuItem: (venueId: string, payload: Partial<import('./types').MenuItem> & { category_id: string; name: string }) =>
+    request<import('./types').MenuItem>(`/api/v1/menu/venues/${encodeURIComponent(venueId)}/items`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateMenuItem: (id: string, payload: Partial<import('./types').MenuItem>) =>
+    request<import('./types').MenuItem>(`/api/v1/menu/items/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteMenuItem: (id: string) =>
+    request<{ deleted: string }>(`/api/v1/menu/items/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  createMenuTable: (venueId: string, payload: Partial<import('./types').MenuTable> & { code: string }) =>
+    request<import('./types').MenuTable>(`/api/v1/menu/venues/${encodeURIComponent(venueId)}/tables`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateMenuTable: (id: string, payload: Partial<import('./types').MenuTable>) =>
+    request<import('./types').MenuTable>(`/api/v1/menu/tables/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteMenuTable: (id: string) =>
+    request<{ deleted: string }>(`/api/v1/menu/tables/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  createMenuPromotion: (venueId: string, payload: Partial<import('./types').MenuPromotion> & { name: string }) =>
+    request<import('./types').MenuPromotion>(`/api/v1/menu/venues/${encodeURIComponent(venueId)}/promotions`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateMenuPromotion: (id: string, payload: Partial<import('./types').MenuPromotion>) =>
+    request<import('./types').MenuPromotion>(`/api/v1/menu/promotions/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteMenuPromotion: (id: string) =>
+    request<{ deleted: string }>(`/api/v1/menu/promotions/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  createMenuOrder: (
+    venueId: string,
+    payload: {
+      table_code?: string;
+      customer_name?: string;
+      customer_notes?: string;
+      promo_code?: string;
+      locale?: string;
+      items: Array<{ item_id: string; quantity: number; notes?: string }>;
+    }
+  ) =>
+    request<import('./types').MenuOrder>(`/api/v1/menu/venues/${encodeURIComponent(venueId)}/orders`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateMenuOrderStatus: (orderId: string, status: import('./types').MenuOrderStatus) =>
+    request<import('./types').MenuOrder>(`/api/v1/menu/orders/${encodeURIComponent(orderId)}/status`, {
+      method: 'POST',
+      body: JSON.stringify({ status }),
+    }),
+  applyMenuOrderDiscount: (orderId: string, discountCents: number, label = '') =>
+    request<import('./types').MenuOrder>(`/api/v1/menu/orders/${encodeURIComponent(orderId)}/discount`, {
+      method: 'POST',
+      body: JSON.stringify({ discount_cents: discountCents, label }),
+    }),
+  updateMenuOrderItemDelivery: (
+    orderItemId: string,
+    payload: { delta?: number; delivered_qty?: number; deliver_all?: boolean }
+  ) =>
+    request<import('./types').MenuOrder>(`/api/v1/menu/order-items/${encodeURIComponent(orderItemId)}/deliver`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getMenuAnalytics: (venueId: string, opts?: { date_from?: string; date_to?: string }) => {
+    const params = new URLSearchParams();
+    if (opts?.date_from) params.set('date_from', opts.date_from);
+    if (opts?.date_to) params.set('date_to', opts.date_to);
+    const qs = params.toString();
+    return request<import('./types').MenuAnalytics>(
+      `/api/v1/menu/venues/${encodeURIComponent(venueId)}/analytics${qs ? `?${qs}` : ''}`
+    );
+  },
+  downloadMenuCsv: async (venueId: string, opts?: { date_from?: string; date_to?: string }): Promise<Blob> => {
+    const token = getStoredToken();
+    const params = new URLSearchParams();
+    if (opts?.date_from) params.set('date_from', opts.date_from);
+    if (opts?.date_to) params.set('date_to', opts.date_to);
+    const qs = params.toString();
+    const res = await fetch(
+      `/api/v1/menu/venues/${encodeURIComponent(venueId)}/export.csv${qs ? `?${qs}` : ''}`,
+      { headers: token ? { Authorization: `Bearer ${token}` } : undefined }
+    );
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.blob();
+  },
+  createMenuQuickPlaylist: (
+    venueId: string,
+    payload?: { mode?: import('./types').MenuBoardMode; layout?: 'fullscreen' | 'compact'; locale?: string }
+  ) =>
+    request<import('./types').Playlist>(`/api/v1/menu/venues/${encodeURIComponent(venueId)}/quick-playlist`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+  getMenuQrSvgUrl: (
+    slug: string,
+    opts?: { table?: string; locale?: string; download?: boolean }
+  ): string => {
+    const params = new URLSearchParams();
+    if (opts?.table) params.set('table', opts.table);
+    if (opts?.locale) params.set('locale', opts.locale);
+    if (opts?.download) params.set('download', '1');
+    const qs = params.toString();
+    return `/api/v1/public/menu/${encodeURIComponent(slug)}/qr.svg${qs ? `?${qs}` : ''}`;
+  },
+
+  // Dynamic QR Hub (v2.34)
+  listQRCampaigns: () =>
+    request<import('./types').QRCampaign[]>('/api/v1/qr/campaigns'),
+  createQRCampaign: (payload: Partial<import('./types').QRCampaign>) =>
+    request<import('./types').QRCampaign>('/api/v1/qr/campaigns', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateQRCampaign: (id: string, payload: Partial<import('./types').QRCampaign>) =>
+    request<import('./types').QRCampaign>(`/api/v1/qr/campaigns/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteQRCampaign: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/qr/campaigns/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  getQRAnalytics: (id: string, opts?: { date_from?: string; date_to?: string }) => {
+    const params = new URLSearchParams();
+    if (opts?.date_from) params.set('date_from', opts.date_from);
+    if (opts?.date_to) params.set('date_to', opts.date_to);
+    const qs = params.toString();
+    return request<import('./types').QRAnalytics>(
+      `/api/v1/qr/campaigns/${encodeURIComponent(id)}/analytics${qs ? `?${qs}` : ''}`
+    );
+  },
+  listQRSubmissions: (id: string, limit = 100) =>
+    request<import('./types').QRFormSubmission[]>(
+      `/api/v1/qr/campaigns/${encodeURIComponent(id)}/submissions?limit=${limit}`
+    ),
+  downloadQRSubmissionsCsv: async (id: string): Promise<Blob> => {
+    const token = getStoredToken();
+    const res = await fetch(
+      `/api/v1/qr/campaigns/${encodeURIComponent(id)}/submissions.csv`,
+      { headers: token ? { Authorization: `Bearer ${token}` } : undefined }
+    );
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.blob();
+  },
+  createQRQuickPlaylist: (id: string, payload?: { locale?: string }) =>
+    request<import('./types').Playlist>(`/api/v1/qr/campaigns/${encodeURIComponent(id)}/quick-playlist`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+  getQRSvgUrl: (shortCode: string, opts?: { kind?: 'wifi'; download?: boolean }): string => {
+    const params = new URLSearchParams();
+    if (opts?.kind) params.set('kind', opts.kind);
+    if (opts?.download) params.set('download', '1');
+    const qs = params.toString();
+    return `/api/v1/public/qr/${encodeURIComponent(shortCode)}/qr.svg${qs ? `?${qs}` : ''}`;
+  },
+
+  // Weather Pro (v2.35)
+  listWeatherConfigs: () =>
+    request<import('./types').WeatherConfig[]>('/api/v1/weather/configs'),
+  createWeatherConfig: (payload: Partial<import('./types').WeatherConfig>) =>
+    request<import('./types').WeatherConfig>('/api/v1/weather/configs', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateWeatherConfig: (id: string, payload: Partial<import('./types').WeatherConfig>) =>
+    request<import('./types').WeatherConfig>(`/api/v1/weather/configs/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteWeatherConfig: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/weather/configs/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  refreshWeatherConfig: (id: string) =>
+    request<import('./types').WeatherConfig>(`/api/v1/weather/configs/${encodeURIComponent(id)}/refresh`, {
+      method: 'POST',
+    }),
+  createWeatherQuickPlaylist: (id: string, payload?: { locale?: string; layout?: string }) =>
+    request<import('./types').Playlist>(`/api/v1/weather/configs/${encodeURIComponent(id)}/quick-playlist`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+
+  // Airport FIDS & Solari Split-Flap (v2.36)
+  searchAirportDirectory: (q = '') =>
+    request<import('./types').AirportDirectoryEntry[]>(
+      `/api/v1/airport/directory${q ? `?q=${encodeURIComponent(q)}` : ''}`
+    ),
+  listAirportBoards: () =>
+    request<import('./types').AirportBoard[]>('/api/v1/airport/boards'),
+  createAirportBoard: (payload: Partial<import('./types').AirportBoard>) =>
+    request<import('./types').AirportBoard>('/api/v1/airport/boards', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateAirportBoard: (id: string, payload: Partial<import('./types').AirportBoard>) =>
+    request<import('./types').AirportBoard>(`/api/v1/airport/boards/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteAirportBoard: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/airport/boards/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  refreshAirportBoard: (id: string) =>
+    request<import('./types').AirportBoard>(`/api/v1/airport/boards/${encodeURIComponent(id)}/refresh`, {
+      method: 'POST',
+    }),
+  listAirportManualFlights: (boardId: string) =>
+    request<import('./types').AirportFlight[]>(`/api/v1/airport/boards/${encodeURIComponent(boardId)}/flights`),
+  createAirportManualFlight: (boardId: string, payload: Partial<import('./types').AirportFlight>) =>
+    request<import('./types').AirportFlight>(`/api/v1/airport/boards/${encodeURIComponent(boardId)}/flights`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteAirportManualFlight: (flightId: string, boardId?: string) =>
+    request<{ deleted: boolean }>(
+      `/api/v1/airport/flights/${encodeURIComponent(flightId)}${boardId ? `?board_id=${encodeURIComponent(boardId)}` : ''}`,
+      { method: 'DELETE' }
+    ),
+  createAirportQuickPlaylist: (id: string, payload?: { locale?: string; display_style?: string }) =>
+    request<import('./types').Playlist>(`/api/v1/airport/boards/${encodeURIComponent(id)}/quick-playlist`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+
+  // AI Creative Studio (v2.37)
+  getAICatalog: () =>
+    request<import('./types').AICatalog>('/api/v1/ai/catalog'),
+  listAIProviders: () =>
+    request<import('./types').AIProviderConnection[]>('/api/v1/ai/providers'),
+  createAIProvider: (payload: Record<string, unknown>) =>
+    request<import('./types').AIProviderConnection>('/api/v1/ai/providers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateAIProvider: (id: string, payload: Record<string, unknown>) =>
+    request<import('./types').AIProviderConnection>(`/api/v1/ai/providers/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteAIProvider: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/ai/providers/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  testAIProvider: (id: string) =>
+    request<{ ok: boolean; provider_type: string; auth_mode: string }>(
+      `/api/v1/ai/providers/${encodeURIComponent(id)}/test`,
+      { method: 'POST' }
+    ),
+  startAIOAuth: (id: string) =>
+    request<{ authorize_url: string; redirect_uri: string; state: string }>(
+      `/api/v1/ai/providers/${encodeURIComponent(id)}/oauth/start`,
+      { method: 'POST' }
+    ),
+  generateAIImage: (payload: {
+    connection_id?: string;
+    model?: string;
+    prompt: string;
+    negative_prompt?: string;
+    style_preset?: string;
+    aspect_ratio?: import('./types').AIAspectRatio;
+    target_width?: number;
+    target_height?: number;
+    fit_exact_canvas?: boolean;
+    strength?: number;
+    source_media_id?: string;
+    source_image_base64?: string;
+    save_to_media?: boolean;
+  }) =>
+    request<{ generation: import('./types').AIGeneration; media_asset?: import('./types').MediaAsset | null }>(
+      '/api/v1/ai/generate',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  listAIGenerations: (limit = 60) =>
+    request<import('./types').AIGeneration[]>(`/api/v1/ai/generations?limit=${limit}`),
+  saveAIGenerationToMedia: (id: string) =>
+    request<import('./types').MediaAsset>(`/api/v1/ai/generations/${encodeURIComponent(id)}/save-media`, {
+      method: 'POST',
+    }),
+  addAIGenerationToPlaylist: (
+    id: string,
+    payload: { playlist_id?: string; create_playlist_name?: string; duration_ms?: number }
+  ) =>
+    request<{ playlist: import('./types').Playlist; media_asset: import('./types').MediaAsset }>(
+      `/api/v1/ai/generations/${encodeURIComponent(id)}/add-to-playlist`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  deleteAIGeneration: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/ai/generations/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  getAIGenerationImageUrl: (id: string): string =>
+    `/api/v1/ai/generations/${encodeURIComponent(id)}/image`,
+
+  // Operational 8-Plugin Suite & Central Entitlements (v2.38)
+  getEntitlements: () =>
+    request<import('./types').EntitlementsResponse>('/api/v1/entitlements'),
+  updateEntitlements: (payload: Partial<import('./types').EntitlementContext>) =>
+    request<import('./types').EntitlementsResponse>('/api/v1/entitlements', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  listOpsSheets: () => request<import('./types').OpsSheetsFeed[]>('/api/v1/ops/sheets'),
+  createOpsSheet: (payload: Record<string, unknown>) =>
+    request<import('./types').OpsSheetsFeed>('/api/v1/ops/sheets', { method: 'POST', body: JSON.stringify(payload) }),
+  syncOpsSheet: (id: string) =>
+    request<{ feed: import('./types').OpsSheetsFeed; changed: boolean; row_count: number }>(`/api/v1/ops/sheets/${encodeURIComponent(id)}/sync`, { method: 'POST' }),
+  deleteOpsSheet: (id: string) =>
+    request<void>(`/api/v1/ops/sheets/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  listOpsAuthProxies: () => request<import('./types').OpsAuthProxy[]>('/api/v1/ops/auth-proxies'),
+  createOpsAuthProxy: (payload: Record<string, unknown>) =>
+    request<import('./types').OpsAuthProxy>('/api/v1/ops/auth-proxies', { method: 'POST', body: JSON.stringify(payload) }),
+  issueOpsProxyToken: (id: string) =>
+    request<{ token: string; expires_at: string; proxy_path: string }>(`/api/v1/ops/auth-proxies/${encodeURIComponent(id)}/token`, { method: 'POST' }),
+  deleteOpsAuthProxy: (id: string) =>
+    request<void>(`/api/v1/ops/auth-proxies/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  listOpsRooms: () => request<import('./types').OpsMeetingRoom[]>('/api/v1/ops/rooms'),
+  createOpsRoom: (payload: Record<string, unknown>) =>
+    request<import('./types').OpsMeetingRoom>('/api/v1/ops/rooms', { method: 'POST', body: JSON.stringify(payload) }),
+  syncOpsRoom: (id: string) =>
+    request<{ room: import('./types').OpsMeetingRoom; events_count: number }>(`/api/v1/ops/rooms/${encodeURIComponent(id)}/sync`, { method: 'POST' }),
+  deleteOpsRoom: (id: string) =>
+    request<void>(`/api/v1/ops/rooms/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  listEmergencyPresets: () => request<import('./types').OpsEmergencyPreset[]>('/api/v1/ops/emergency/presets'),
+  createEmergencyPreset: (payload: Record<string, unknown>) =>
+    request<import('./types').OpsEmergencyPreset>('/api/v1/ops/emergency/presets', { method: 'POST', body: JSON.stringify(payload) }),
+  triggerEmergency: (payload: Record<string, unknown>) =>
+    request<{ effective_priority: number; log: import('./types').OpsEmergencyLog }>('/api/v1/ops/emergency/trigger', { method: 'POST', body: JSON.stringify(payload) }),
+  clearEmergency: () =>
+    request<{ status: string }>('/api/v1/ops/emergency/clear', { method: 'POST', body: '{}' }),
+  listEmergencyLogs: () => request<import('./types').OpsEmergencyLog[]>('/api/v1/ops/emergency/logs'),
+
+  listStoreRemotes: () => request<import('./types').OpsStoreRemote[]>('/api/v1/ops/remotes'),
+  createStoreRemote: (payload: Record<string, unknown>) =>
+    request<{ remote: import('./types').OpsStoreRemote; mobile_url: string }>('/api/v1/ops/remotes', { method: 'POST', body: JSON.stringify(payload) }),
+  addStoreRemotePin: (id: string, payload: { label: string; pin: string; role_tag?: string }) =>
+    request<import('./types').OpsRemotePin>(`/api/v1/ops/remotes/${encodeURIComponent(id)}/pins`, { method: 'POST', body: JSON.stringify(payload) }),
+  deleteStoreRemote: (id: string) =>
+    request<void>(`/api/v1/ops/remotes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  listReviewSources: () => request<import('./types').OpsReviewSource[]>('/api/v1/ops/reviews/sources'),
+  createReviewSource: (payload: Record<string, unknown>) =>
+    request<import('./types').OpsReviewSource>('/api/v1/ops/reviews/sources', { method: 'POST', body: JSON.stringify(payload) }),
+  syncReviewSource: (id: string) =>
+    request<{ imported: number; source: import('./types').OpsReviewSource }>(`/api/v1/ops/reviews/sources/${encodeURIComponent(id)}/sync`, { method: 'POST' }),
+  listSourceReviews: (id: string) =>
+    request<import('./types').OpsReview[]>(`/api/v1/ops/reviews/sources/${encodeURIComponent(id)}/items`),
+  addManualReview: (id: string, payload: { author_name: string; rating: number; comment: string }) =>
+    request<import('./types').OpsReview>(`/api/v1/ops/reviews/sources/${encodeURIComponent(id)}/items`, { method: 'POST', body: JSON.stringify(payload) }),
+  moderateReview: (itemId: string, status: 'approved' | 'hidden') =>
+    request<{ status: string }>(`/api/v1/ops/reviews/items/${encodeURIComponent(itemId)}`, { method: 'PATCH', body: JSON.stringify({ status }) }),
+  deleteReviewSource: (id: string) =>
+    request<void>(`/api/v1/ops/reviews/sources/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  listSponsorCampaigns: () => request<import('./types').OpsSponsorCampaign[]>('/api/v1/ops/sponsors/campaigns'),
+  createSponsorCampaign: (payload: Record<string, unknown>) =>
+    request<{ campaign: import('./types').OpsSponsorCampaign; report_url: string }>('/api/v1/ops/sponsors/campaigns', { method: 'POST', body: JSON.stringify(payload) }),
+  getSponsorStats: (id: string) =>
+    request<import('./types').OpsSponsorStats>(`/api/v1/ops/sponsors/campaigns/${encodeURIComponent(id)}/stats`),
+  deleteSponsorCampaign: (id: string) =>
+    request<void>(`/api/v1/ops/sponsors/campaigns/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  listWeatherTriggers: () => request<import('./types').OpsWeatherTrigger[]>('/api/v1/ops/weather-triggers'),
+  createWeatherTrigger: (payload: Record<string, unknown>) =>
+    request<import('./types').OpsWeatherTrigger>('/api/v1/ops/weather-triggers', { method: 'POST', body: JSON.stringify(payload) }),
+  evaluateWeatherTriggers: (payload?: Record<string, unknown>) =>
+    request<{ evaluated: number; results: Array<Record<string, unknown>> }>('/api/v1/ops/weather-triggers/evaluate', { method: 'POST', body: JSON.stringify(payload || {}) }),
+  listWeatherTriggerLogs: (id: string) =>
+    request<import('./types').OpsWeatherTriggerLog[]>(`/api/v1/ops/weather-triggers/${encodeURIComponent(id)}/logs`),
+  deleteWeatherTrigger: (id: string) =>
+    request<void>(`/api/v1/ops/weather-triggers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // Train Station FIDS (v2.39)
+  searchTrainDirectory: (q = '') =>
+    request<import('./types').TrainStationDirectoryEntry[]>(
+      `/api/v1/train/directory${q ? `?q=${encodeURIComponent(q)}` : ''}`
+    ),
+  listTrainBoards: () => request<import('./types').TrainBoard[]>('/api/v1/train/boards'),
+  createTrainBoard: (payload: Record<string, unknown>) =>
+    request<import('./types').TrainBoard>('/api/v1/train/boards', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateTrainBoard: (id: string, payload: Record<string, unknown>) =>
+    request<import('./types').TrainBoard>(`/api/v1/train/boards/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteTrainBoard: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/train/boards/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  refreshTrainBoard: (id: string) =>
+    request<import('./types').TrainBoard>(`/api/v1/train/boards/${encodeURIComponent(id)}/refresh`, {
+      method: 'POST',
+      body: '{}',
+    }),
+  listTrainManualEntries: (boardId: string) =>
+    request<import('./types').TrainDepartureRow[]>(
+      `/api/v1/train/boards/${encodeURIComponent(boardId)}/entries`
+    ),
+  createTrainManualEntry: (boardId: string, payload: Partial<import('./types').TrainDepartureRow>) =>
+    request<import('./types').TrainDepartureRow>(
+      `/api/v1/train/boards/${encodeURIComponent(boardId)}/entries`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  deleteTrainManualEntry: (entryId: string, boardId?: string) =>
+    request<{ deleted: boolean }>(
+      `/api/v1/train/entries/${encodeURIComponent(entryId)}${boardId ? `?board_id=${encodeURIComponent(boardId)}` : ''}`,
+      { method: 'DELETE' }
+    ),
+  createTrainQuickPlaylist: (boardId: string, payload?: { locale?: string; display_style?: string }) =>
+    request<Playlist>(`/api/v1/train/boards/${encodeURIComponent(boardId)}/quick-playlist`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+
+  // Smart Queue Web & App Advance Booking (v2.40)
+  getQueueBookingConfig: (locationId: string) =>
+    request<import('./types').QueueBookingConfig>(
+      `/api/v1/queue/locations/${encodeURIComponent(locationId)}/booking-config`
+    ),
+  updateQueueBookingConfig: (
+    locationId: string,
+    payload: Partial<import('./types').QueueBookingConfig> & { rotate_embed_secret?: boolean }
+  ) =>
+    request<import('./types').QueueBookingConfig>(
+      `/api/v1/queue/locations/${encodeURIComponent(locationId)}/booking-config`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    ),
+  createQueueEmbedToken: (locationId: string, payload?: { ttl_minutes?: number; external_ref?: string }) =>
+    request<import('./types').QueueEmbedTokenResponse>(
+      `/api/v1/queue/locations/${encodeURIComponent(locationId)}/booking-embed-token`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload || {}),
+      }
+    ),
+  listQueueCalendarExceptions: (locationId: string) =>
+    request<import('./types').QueueCalendarException[]>(
+      `/api/v1/queue/locations/${encodeURIComponent(locationId)}/booking-exceptions`
+    ),
+  upsertQueueCalendarException: (
+    locationId: string,
+    payload: {
+      exception_date: string;
+      is_closed: boolean;
+      custom_ranges?: import('./types').BookingTimeRange[];
+      note?: string;
+    }
+  ) =>
+    request<import('./types').QueueCalendarException>(
+      `/api/v1/queue/locations/${encodeURIComponent(locationId)}/booking-exceptions`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  deleteQueueCalendarException: (exceptionId: string) =>
+    request<{ deleted: boolean }>(
+      `/api/v1/queue/booking-exceptions/${encodeURIComponent(exceptionId)}`,
+      { method: 'DELETE' }
+    ),
+  listQueueAppointments: (
+    locationId: string,
+    opts?: { from?: string; to?: string; status?: string; service_id?: string }
+  ) => {
+    const params = new URLSearchParams();
+    if (opts?.from) params.set('from', opts.from);
+    if (opts?.to) params.set('to', opts.to);
+    if (opts?.status && opts.status !== 'all') params.set('status', opts.status);
+    if (opts?.service_id) params.set('service_id', opts.service_id);
+    const qs = params.toString();
+    return request<import('./types').QueueAppointment[]>(
+      `/api/v1/queue/locations/${encodeURIComponent(locationId)}/appointments${qs ? `?${qs}` : ''}`
+    );
+  },
+  checkInQueueAppointment: (appointmentId: string) =>
+    request<{ appointment: import('./types').QueueAppointment; ticket: import('./types').QueueTicketStatus }>(
+      `/api/v1/queue/appointments/${encodeURIComponent(appointmentId)}/checkin`,
+      { method: 'POST', body: '{}' }
+    ),
+  updateQueueAppointmentStatus: (appointmentId: string, status: string) =>
+    request<import('./types').QueueAppointment>(
+      `/api/v1/queue/appointments/${encodeURIComponent(appointmentId)}/status`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      }
+    ),
+  downloadQueueAppointmentsCSV: async (locationId: string): Promise<Blob> => {
+    const token = getStoredToken();
+    const res = await fetch(
+      `/api/v1/queue/locations/${encodeURIComponent(locationId)}/appointments.csv`,
+      {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      }
+    );
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.blob();
+  },
+
+  // Suite 8 Plugin Avanzati — Blocco 2 (v2.41)
+  checkAdvCapabilities: (plugin: string, deviceId?: string) =>
+    request<import('./types').AdvCapabilitiesCheckResponse>(
+      `/api/v1/adv/capabilities/check?plugin=${encodeURIComponent(plugin)}${deviceId ? `&device_id=${encodeURIComponent(deviceId)}` : ''}`
+    ),
+
+  // Plugin 9: eco-power-cec
+  listAdvEcoPower: () => request<import('./types').AdvEcoPowerListItem[]>('/api/v1/adv/eco-power'),
+  createAdvEcoPower: (payload: Partial<import('./types').AdvEcoPowerConfig>) =>
+    request<{ config: import('./types').AdvEcoPowerConfig; sunrise_utc: string; sunset_utc: string }>(
+      '/api/v1/adv/eco-power',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  applyAdvEcoPower: (id: string, payload: { action: string; brightness_pct?: number; device_id?: string }) =>
+    request<{ dispatched: boolean; protocol_used: string; fallback: boolean; brightness: number }>(
+      `/api/v1/adv/eco-power/${encodeURIComponent(id)}/apply`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  recordAdvEcoPower: (
+    id: string,
+    payload: { device_id?: string; action: string; protocol_used?: string; brightness_pct?: number; duration_hours: number }
+  ) =>
+    request<import('./types').AdvEcoPowerLog>(
+      `/api/v1/adv/eco-power/${encodeURIComponent(id)}/record`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  getAdvEcoESGReport: () =>
+    request<{ summary: import('./types').AdvEcoESGSummary; logs: import('./types').AdvEcoPowerLog[] }>(
+      '/api/v1/adv/eco-power/esg-report'
+    ),
+  deleteAdvEcoPower: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/adv/eco-power/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // Plugin 10: internal-comms-bridge
+  listAdvCommsBridges: () => request<import('./types').AdvCommsBridge[]>('/api/v1/adv/comms-bridges'),
+  createAdvCommsBridge: (
+    payload: Partial<import('./types').AdvCommsBridge> & { webhook_secret?: string; auth_token?: string }
+  ) =>
+    request<import('./types').AdvCommsBridge>('/api/v1/adv/comms-bridges', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  syncAdvCommsBridge: (id: string) =>
+    request<{ ingested: number; synced_at: string }>(
+      `/api/v1/adv/comms-bridges/${encodeURIComponent(id)}/sync`,
+      { method: 'POST', body: '{}' }
+    ),
+  listAdvCommsMessages: (id: string, status?: string) =>
+    request<import('./types').AdvCommsMessage[]>(
+      `/api/v1/adv/comms-bridges/${encodeURIComponent(id)}/messages${status ? `?status=${encodeURIComponent(status)}` : ''}`
+    ),
+  moderateAdvCommsMessage: (msgId: string, status: 'approved' | 'rejected') =>
+    request<{ status: string }>(`/api/v1/adv/comms-messages/${encodeURIComponent(msgId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    }),
+  deleteAdvCommsBridge: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/adv/comms-bridges/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // Plugin 11: auto-localizer
+  listAdvLocalizers: () => request<import('./types').AdvLocalizerSlide[]>('/api/v1/adv/localizer'),
+  createAdvLocalizer: (payload: Partial<import('./types').AdvLocalizerSlide> & { api_key?: string }) =>
+    request<import('./types').AdvLocalizerSlide>('/api/v1/adv/localizer', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  translateAdvLocalizer: (id: string) =>
+    request<import('./types').AdvLocalizerSlide>(
+      `/api/v1/adv/localizer/${encodeURIComponent(id)}/translate`,
+      { method: 'POST', body: '{}' }
+    ),
+  deleteAdvLocalizer: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/adv/localizer/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // Plugin 12: transit-departures
+  listAdvTransit: () => request<import('./types').AdvTransitBoard[]>('/api/v1/adv/transit'),
+  createAdvTransit: (payload: Partial<import('./types').AdvTransitBoard>) =>
+    request<import('./types').AdvTransitBoard>('/api/v1/adv/transit', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  syncAdvTransit: (id: string) =>
+    request<import('./types').AdvTransitBoard>(
+      `/api/v1/adv/transit/${encodeURIComponent(id)}/sync`,
+      { method: 'POST', body: '{}' }
+    ),
+  deleteAdvTransit: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/adv/transit/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // Plugin 13: smart-web-clipper
+  listAdvClippers: () => request<import('./types').AdvWebClipper[]>('/api/v1/adv/clippers'),
+  createAdvClipper: (payload: Partial<import('./types').AdvWebClipper>) =>
+    request<import('./types').AdvWebClipper>('/api/v1/adv/clippers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  captureAdvClipper: (id: string) =>
+    request<{ updated: boolean; watchdog_kept_last_good?: boolean; warning?: string; skip_slide?: boolean; clipper: import('./types').AdvWebClipper }>(
+      `/api/v1/adv/clippers/${encodeURIComponent(id)}/capture`,
+      { method: 'POST', body: '{}' }
+    ),
+  deleteAdvClipper: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/adv/clippers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // Plugin 14: scan-and-check
+  listAdvScanKiosks: () => request<import('./types').AdvScanKiosk[]>('/api/v1/adv/scan-kiosks'),
+  createAdvScanKiosk: (payload: Partial<import('./types').AdvScanKiosk> & { erp_auth?: string }) =>
+    request<import('./types').AdvScanKiosk>('/api/v1/adv/scan-kiosks', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  importAdvScanCatalog: (id: string, payload: { csv_text?: string; products?: Array<Record<string, unknown>> }) =>
+    request<{ imported: number; total_skus: number; payload_sha256: string }>(
+      `/api/v1/adv/scan-kiosks/${encodeURIComponent(id)}/import`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  getAdvScanAnalytics: (id: string) =>
+    request<{ total_scans: number; top_codes: Record<string, number> }>(
+      `/api/v1/adv/scan-kiosks/${encodeURIComponent(id)}/analytics`
+    ),
+  deleteAdvScanKiosk: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/adv/scan-kiosks/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // Plugin 15: programmatic-dooh
+  listAdvDOOHVast: () => request<import('./types').AdvDOOHVastConfig[]>('/api/v1/adv/dooh-vast'),
+  createAdvDOOHVast: (payload: Partial<import('./types').AdvDOOHVastConfig>) =>
+    request<import('./types').AdvDOOHVastConfig>('/api/v1/adv/dooh-vast', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  fetchAdvDOOHVast: (id: string) =>
+    request<{ expanded_url: string; blocked: boolean; block_reason?: string }>(
+      `/api/v1/adv/dooh-vast/${encodeURIComponent(id)}/fetch`,
+      { method: 'POST', body: '{}' }
+    ),
+  getAdvDOOHReconciliation: (id: string) =>
+    request<import('./types').AdvDOOHReconciliation>(
+      `/api/v1/adv/dooh-vast/${encodeURIComponent(id)}/reconciliation`
+    ),
+  deleteAdvDOOHVast: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/adv/dooh-vast/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // Plugin 16: smart-hours-duty
+  listAdvHoursDuty: () => request<import('./types').AdvHoursDutyConfig[]>('/api/v1/adv/hours-duty'),
+  createAdvHoursDuty: (payload: Partial<import('./types').AdvHoursDutyConfig>) =>
+    request<import('./types').AdvHoursDutyConfig>('/api/v1/adv/hours-duty', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  importAdvHoursDutyRoster: (id: string, payload: { csv_text?: string }) =>
+    request<{ imported: number }>(
+      `/api/v1/adv/hours-duty/${encodeURIComponent(id)}/roster/import`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  deleteAdvHoursDuty: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/adv/hours-duty/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };
