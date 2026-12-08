@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"runtime"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/whysignage/whysignage-core/pkg/netguard"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
+	"github.com/whysignage/whysignage-core/pkg/qrcode"
 	"github.com/whysignage/whysignage-core/pkg/storage"
 	"github.com/whysignage/whysignage-core/pkg/tagexpr"
 	"github.com/whysignage/whysignage-core/pkg/wayfinder"
@@ -41,6 +43,9 @@ func (s *Server) registerPhase3Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /wayfinder/pwa/{building_id}/manifest.webmanifest", s.handleWayfinderPWAManifest)
 	mux.HandleFunc("GET /wayfinder/pwa/sw.js", s.handleWayfinderPWASW)
 	mux.HandleFunc("POST /wayfinder/pwa/{building_id}/route", s.handleComputeWayfinderRoute)
+	mux.HandleFunc("GET /api/v1/public/wayfinder/{building_id}", s.handlePublicWayfinderBuilding)
+	mux.HandleFunc("GET /api/v1/public/wayfinder/{building_id}/qr.svg", s.handlePublicWayfinderQR)
+	mux.HandleFunc("GET /api/v1/device/wayfinder/{building_id}", s.requireDevice(false, s.handleDeviceWayfinderBuilding))
 
 	// Scoped Trigger API Keys (v2.16) + public scoped HMAC webhook endpoint
 	s.registerV216Routes(mux)
@@ -298,6 +303,78 @@ func (s *Server) handleComputeWayfinderRoute(w http.ResponseWriter, r *http.Requ
 		}})
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handlePublicWayfinderBuilding(w http.ResponseWriter, r *http.Request) {
+	buildingID := r.PathValue("building_id")
+	rec, err := s.repo.GetWayfinderBuilding(r.Context(), buildingID)
+	if errors.Is(err, db.ErrNotFound) || rec == nil {
+		writeError(w, http.StatusNotFound, "building not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.Header().Set("Cache-Control", "public, max-age=60")
+	writeJSON(w, http.StatusOK, rec.Graph)
+}
+
+func (s *Server) handleDeviceWayfinderBuilding(w http.ResponseWriter, r *http.Request) {
+	dev := r.Context().Value(ctxDevice).(*db.Device)
+	buildingID := r.PathValue("building_id")
+	rec, err := s.repo.GetWayfinderBuilding(r.Context(), buildingID)
+	if errors.Is(err, db.ErrNotFound) || rec == nil {
+		writeError(w, http.StatusNotFound, "building not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if rec.WorkspaceID != dev.WorkspaceID {
+		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	writeJSON(w, http.StatusOK, rec.Graph)
+}
+
+func (s *Server) handlePublicWayfinderQR(w http.ResponseWriter, r *http.Request) {
+	buildingID := r.PathValue("building_id")
+	rec, err := s.repo.GetWayfinderBuilding(r.Context(), buildingID)
+	if errors.Is(err, db.ErrNotFound) || rec == nil {
+		writeError(w, http.StatusNotFound, "building not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	q := url.Values{}
+	if from := strings.TrimSpace(r.URL.Query().Get("from")); from != "" {
+		q.Set("from", from)
+	}
+	if to := strings.TrimSpace(r.URL.Query().Get("to")); to != "" {
+		q.Set("to", to)
+	}
+	if acc := strings.TrimSpace(r.URL.Query().Get("accessible")); acc == "true" || acc == "1" {
+		q.Set("accessible", "true")
+	}
+	if loc, ok := normalizeSupportedLocale(r.URL.Query().Get("locale")); ok {
+		q.Set("locale", loc)
+	}
+	targetURL := "/wayfinder/pwa/" + url.PathEscape(rec.ID)
+	if encoded := q.Encode(); encoded != "" {
+		targetURL += "?" + encoded
+	}
+	svg, err := qrcode.RenderSVG(targetURL, 2)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=60")
+	_, _ = io.WriteString(w, svg)
 }
 
 func (s *Server) handleWayfinderPWA(w http.ResponseWriter, r *http.Request) {

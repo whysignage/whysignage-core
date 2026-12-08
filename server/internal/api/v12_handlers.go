@@ -345,6 +345,50 @@ func (s *Server) handleDeviceTelemetry(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "recorded"})
 }
 
+func sanitizePluginWidgetConfig(raw map[string]any) map[string]any {
+	if raw == nil {
+		return map[string]any{}
+	}
+	redacted := redactSecretConfigMap(raw)
+	out := make(map[string]any, len(redacted))
+	for k, v := range redacted {
+		low := strings.ToLower(strings.TrimSpace(k))
+		if strings.Contains(low, "token") || strings.Contains(low, "secret") || strings.Contains(low, "password") || strings.Contains(low, "api_key") || low == "key" {
+			continue
+		}
+		out[k] = v
+	}
+	return out
+}
+
+func injectPluginContextIntoHTML(htmlBytes []byte, pluginID string, cfg map[string]any) []byte {
+	ctxObj := map[string]any{
+		"pluginId": pluginID,
+		"config":   cfg,
+	}
+	rawJSON, err := json.Marshal(ctxObj)
+	if err != nil {
+		return htmlBytes
+	}
+	safeJSON := strings.ReplaceAll(string(rawJSON), "</", `<\/`)
+	safeJSON = strings.ReplaceAll(safeJSON, "\u2028", `\u2028`)
+	safeJSON = strings.ReplaceAll(safeJSON, "\u2029", `\u2029`)
+	scriptTag := "<script>window.__WHYSIGNAGE_CONTEXT__=Object.assign(window.__WHYSIGNAGE_CONTEXT__||{}," + safeJSON + ");</script>"
+	src := string(htmlBytes)
+	low := strings.ToLower(src)
+	if idx := strings.Index(low, "<head>"); idx >= 0 {
+		pos := idx + len("<head>")
+		return []byte(src[:pos] + scriptTag + src[pos:])
+	}
+	if idx := strings.Index(low, "<head "); idx >= 0 {
+		if end := strings.IndexByte(low[idx:], '>'); end >= 0 {
+			pos := idx + end + 1
+			return []byte(src[:pos] + scriptTag + src[pos:])
+		}
+	}
+	return []byte(scriptTag + src)
+}
+
 func (s *Server) servePluginAsset(w http.ResponseWriter, r *http.Request, workspaceID, pluginID, relPath string, sandboxFrame bool) {
 	cleanPath := strings.TrimPrefix(path.Clean("/"+relPath), "/")
 	if cleanPath == "" || strings.HasPrefix(cleanPath, "..") {
@@ -368,6 +412,27 @@ func (s *Server) servePluginAsset(w http.ResponseWriter, r *http.Request, worksp
 	}
 	if asset.MimeType != "" {
 		w.Header().Set("Content-Type", asset.MimeType)
+	}
+	if !sandboxFrame && strings.Contains(strings.ToLower(asset.MimeType), "text/html") {
+		rawHTML, readErr := io.ReadAll(io.LimitReader(rc, 2<<20))
+		if readErr == nil {
+			cfgMap := map[string]any{}
+			if plugins, lErr := s.repo.ListInstalledPlugins(r.Context(), workspaceID); lErr == nil {
+				for _, p := range plugins {
+					if p.ID == pluginID && strings.TrimSpace(p.ConfigJSON) != "" {
+						var parsed map[string]any
+						if json.Unmarshal([]byte(p.ConfigJSON), &parsed) == nil {
+							cfgMap = sanitizePluginWidgetConfig(parsed)
+						}
+						break
+					}
+				}
+			}
+			out := injectPluginContextIntoHTML(rawHTML, pluginID, cfgMap)
+			w.Header().Set("Cache-Control", "private, no-store")
+			_, _ = w.Write(out)
+			return
+		}
 	}
 	w.Header().Set("Cache-Control", "private, max-age=300")
 	http.ServeContent(w, r, path.Base(cleanPath), time.Time{}, rc)

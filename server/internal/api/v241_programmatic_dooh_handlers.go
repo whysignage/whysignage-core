@@ -1,17 +1,69 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/whysignage/whysignage-core/pkg/netguard"
 	"github.com/whysignage/whysignage-core/server/internal/db"
 )
+
+const doohMaxCreativeBytes = 50 << 20 // 50 MB safety cap for pre-downloaded DOOH spots
+
+func isAllowedDOOHMediaMIME(raw string) (string, bool) {
+	m := strings.ToLower(strings.TrimSpace(strings.Split(raw, ";")[0]))
+	if m == "" || strings.Contains(m, "+xml") || strings.ContainsAny(m, " \t\r\n") {
+		return "", false
+	}
+	if strings.HasPrefix(m, "video/") {
+		sub := strings.TrimPrefix(m, "video/")
+		if sub == "" {
+			return "", false
+		}
+		for i := 0; i < len(sub); i++ {
+			c := sub[i]
+			if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '+') {
+				return "", false
+			}
+		}
+		return m, true
+	}
+	switch m {
+	case "image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif", "image/avif", "image/bmp":
+		return m, true
+	default:
+		return "", false
+	}
+}
+
+func isDisallowedMarkupPayload(head []byte) bool {
+	if len(head) == 0 {
+		return false
+	}
+	n := len(head)
+	if n > 512 {
+		n = 512
+	}
+	detected := strings.ToLower(strings.TrimSpace(strings.Split(http.DetectContentType(head[:n]), ";")[0]))
+	if strings.HasPrefix(detected, "text/html") || strings.HasPrefix(detected, "text/xml") || strings.HasPrefix(detected, "application/xml") || strings.HasPrefix(detected, "image/svg") {
+		return true
+	}
+	trimmed := strings.ToLower(strings.TrimSpace(string(head[:n])))
+	return strings.HasPrefix(trimmed, "<!doctype") ||
+		strings.HasPrefix(trimmed, "<html") ||
+		strings.HasPrefix(trimmed, "<svg") ||
+		strings.HasPrefix(trimmed, "<script") ||
+		strings.HasPrefix(trimmed, "<?xml")
+}
 
 func expandVastMacros(rawURL string, macros map[string]string) string {
 	out := rawURL
@@ -234,6 +286,96 @@ func (s *Server) handleDeleteAdvDOOHVast(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
 }
 
+func (s *Server) prefetchDOOHCreativeMedia(ctx context.Context, cfg *db.AdvDOOHVastConfig, snap *db.AdvDOOHCreativeSnapshot) {
+	if s.cas == nil || snap == nil || snap.Blocked || strings.TrimSpace(snap.MediaURL) == "" {
+		return
+	}
+	if err := netguard.ValidateURL(snap.MediaURL, netguard.AllowPrivateURLs()); err != nil {
+		snap.Warnings = append(snap.Warnings, "creative_media_prefetch_failed: "+err.Error())
+		return
+	}
+	client := s.opsHTTP
+	if client == nil {
+		client = netguard.NewHTTPClient(30*time.Second, netguard.AllowPrivateURLs())
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, snap.MediaURL, nil)
+	if err != nil {
+		snap.Warnings = append(snap.Warnings, "creative_media_prefetch_failed: "+err.Error())
+		return
+	}
+	req.Header.Set("User-Agent", "WhySignage-DOOH-Prefetch/2.45")
+	resp, err := client.Do(req)
+	if err != nil {
+		snap.Warnings = append(snap.Warnings, "creative_media_prefetch_failed: "+err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		snap.Warnings = append(snap.Warnings, fmt.Sprintf("creative_media_prefetch_failed: HTTP %d", resp.StatusCode))
+		return
+	}
+	mediaBytes, err := io.ReadAll(io.LimitReader(resp.Body, doohMaxCreativeBytes+1))
+	if err != nil {
+		snap.Warnings = append(snap.Warnings, "creative_media_prefetch_failed: "+err.Error())
+		return
+	}
+	if len(mediaBytes) == 0 {
+		snap.Warnings = append(snap.Warnings, "creative_media_prefetch_failed: empty creative body")
+		return
+	}
+	if len(mediaBytes) > doohMaxCreativeBytes {
+		snap.Warnings = append(snap.Warnings, "creative_media_prefetch_failed: creative exceeds 50 MB limit")
+		return
+	}
+	if isDisallowedMarkupPayload(mediaBytes) {
+		snap.Warnings = append(snap.Warnings, "creative_media_prefetch_failed: disallowed markup payload")
+		return
+	}
+
+	respCT := strings.ToLower(strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0]))
+	if respCT != "" && respCT != "application/octet-stream" && respCT != "binary/octet-stream" {
+		if _, ok := isAllowedDOOHMediaMIME(respCT); !ok {
+			snap.Warnings = append(snap.Warnings, "creative_media_prefetch_failed: disallowed upstream content-type "+respCT)
+			return
+		}
+	}
+
+	safeMIME := ""
+	if strings.TrimSpace(snap.MimeType) != "" {
+		var ok bool
+		safeMIME, ok = isAllowedDOOHMediaMIME(snap.MimeType)
+		if !ok {
+			snap.Warnings = append(snap.Warnings, "creative_media_prefetch_failed: disallowed vast mime type "+snap.MimeType)
+			return
+		}
+	}
+	if safeMIME == "" && respCT != "" {
+		if m, ok := isAllowedDOOHMediaMIME(respCT); ok {
+			safeMIME = m
+		}
+	}
+	if safeMIME == "" {
+		if m, ok := isAllowedDOOHMediaMIME(http.DetectContentType(mediaBytes)); ok {
+			safeMIME = m
+		}
+	}
+	if safeMIME == "" {
+		snap.Warnings = append(snap.Warnings, "creative_media_prefetch_failed: creative media is neither video/* nor raster image/*")
+		return
+	}
+
+	meta, err := s.cas.Put(ctx, bytes.NewReader(mediaBytes))
+	if err != nil {
+		snap.Warnings = append(snap.Warnings, "creative_media_prefetch_failed: "+err.Error())
+		return
+	}
+	snap.MimeType = safeMIME
+	snap.CachedMediaSHA256 = meta.SHA256
+	snap.CachedMediaSizeBytes = meta.SizeBytes
+	snap.CachedMediaURL = "/api/v1/public/adv/dooh/" + cfg.Slug + "/media?sha=" + meta.SHA256
+	snap.PayloadSHA256 = sha256JSON(snap)
+}
+
 func (s *Server) fetchAndCacheDOOHVast(ctx context.Context, cfg *db.AdvDOOHVastConfig, deviceID string) (string, *db.AdvDOOHCreativeSnapshot, error) {
 	macros := map[string]string{}
 	for k, v := range cfg.CustomMacros {
@@ -255,6 +397,7 @@ func (s *Server) fetchAndCacheDOOHVast(ctx context.Context, cfg *db.AdvDOOHVastC
 		_ = s.repo.UpdateAdvDOOHVastConfig(ctx, cfg)
 		return target, nil, err
 	}
+	s.prefetchDOOHCreativeMedia(ctx, cfg, snap)
 	cfg.CachedCreative = snap
 	cfg.PayloadSHA256 = snap.PayloadSHA256
 	cfg.LastFetchedAt = snap.FetchedAt
@@ -336,6 +479,54 @@ func (s *Server) handlePublicAdvDOOHCreative(w http.ResponseWriter, r *http.Requ
 		"creative":            cr,
 		"impression_endpoint": "/api/v1/public/adv/dooh/" + cfg.Slug + "/impression",
 	})
+}
+
+func (s *Server) handlePublicAdvDOOHMedia(w http.ResponseWriter, r *http.Request) {
+	if s.cas == nil {
+		writeError(w, http.StatusNotFound, "cas unavailable")
+		return
+	}
+	cfg, err := s.repo.GetAdvDOOHVastConfigBySlug(r.Context(), r.PathValue("slug"))
+	if err != nil || cfg == nil || !cfg.Enabled || cfg.CachedCreative == nil || cfg.CachedCreative.Blocked || cfg.CachedCreative.CachedMediaSHA256 == "" {
+		writeError(w, http.StatusNotFound, "cached dooh media not found")
+		return
+	}
+	cr := cfg.CachedCreative
+	safeMIME, ok := isAllowedDOOHMediaMIME(cr.MimeType)
+	if !ok {
+		writeError(w, http.StatusUnsupportedMediaType, "disallowed dooh media content type")
+		return
+	}
+	if reqSHA := strings.TrimSpace(r.URL.Query().Get("sha")); reqSHA != "" && !strings.EqualFold(reqSHA, cr.CachedMediaSHA256) {
+		writeError(w, http.StatusNotFound, "cached dooh media sha mismatch")
+		return
+	}
+	rc, meta, err := s.cas.Open(r.Context(), cr.CachedMediaSHA256)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "cached dooh media blob missing")
+		return
+	}
+	defer rc.Close()
+
+	var head [512]byte
+	if n, readErr := io.ReadFull(rc, head[:]); (readErr == nil || errors.Is(readErr, io.EOF) || errors.Is(readErr, io.ErrUnexpectedEOF)) && n > 0 {
+		if isDisallowedMarkupPayload(head[:n]) {
+			writeError(w, http.StatusUnsupportedMediaType, "disallowed dooh markup payload")
+			return
+		}
+	}
+	if _, seekErr := rc.Seek(0, io.SeekStart); seekErr != nil {
+		writeError(w, http.StatusInternalServerError, "failed seeking cached dooh media")
+		return
+	}
+
+	w.Header().Del("X-Frame-Options")
+	w.Header().Set("Content-Type", safeMIME)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox; "+webPlayerFrameAncestorsDirective())
+	w.Header().Set("X-Content-SHA256", meta.SHA256)
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	http.ServeContent(w, r, meta.SHA256, time.Time{}, rc)
 }
 
 func (s *Server) handlePublicAdvDOOHImpression(w http.ResponseWriter, r *http.Request) {
