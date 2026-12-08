@@ -1037,13 +1037,15 @@ func OfficialCatalog() []CatalogEntry {
 				License:        "MIT",
 				MinCoreVersion: "0.4.0",
 				Categories:     []string{"utilities", "operations"},
-				Permissions:    []string{"events.emit", "storage.kv", "network.http", "sensors.read"},
+				Permissions:    []string{"events.emit", "storage.kv", "network.http", "sensors.read", "locale.set"},
 				Features: []plugin.FeatureDeclaration{
 					{Key: "eco-power-cec:schedule_and_dimming", DefaultSelfHosted: true, MinCloudTier: "starter"},
 					{Key: "eco-power-cec:esg_carbon_report", DefaultSelfHosted: true, MinCloudTier: "business"},
 				},
 				SettingsSchema: []plugin.SettingFieldSchema{
 					{Key: "eco_slug", Type: "text", TierUI: "easy", Default: "default"},
+					{Key: "timezone", Type: "text", TierUI: "easy", Default: "Europe/Rome"},
+					{Key: "locale", Type: "select", TierUI: "easy", Default: "auto", Options: []string{"auto", "it", "en", "es", "fr", "de", "pt-PT", "pt-BR", "pl", "ru", "zh", "hi", "ja", "ar", "he"}},
 					{Key: "open_time", Type: "text", TierUI: "easy", Default: "08:30"},
 					{Key: "close_time", Type: "text", TierUI: "easy", Default: "20:30"},
 					{Key: "auto_sunset_dim", Type: "boolean", TierUI: "easy", Default: true},
@@ -1076,7 +1078,7 @@ func OfficialCatalog() []CatalogEntry {
 				License:        "MIT",
 				MinCoreVersion: "0.4.0",
 				Categories:     []string{"integrations", "operations"},
-				Permissions:    []string{"events.emit", "storage.kv", "network.http"},
+				Permissions:    []string{"events.emit", "storage.kv", "network.http", "locale.set"},
 				Features: []plugin.FeatureDeclaration{
 					{Key: "internal-comms-bridge:webhook_single_channel", DefaultSelfHosted: true, MinCloudTier: "business"},
 					{Key: "internal-comms-bridge:moderation_and_sharepoint", DefaultSelfHosted: true, MinCloudTier: "enterprise"},
@@ -1084,6 +1086,7 @@ func OfficialCatalog() []CatalogEntry {
 				SettingsSchema: []plugin.SettingFieldSchema{
 					{Key: "bridge_slug", Type: "text", TierUI: "easy", Default: "ops-slack", Required: true},
 					{Key: "provider", Type: "select", TierUI: "easy", Default: "slack", Options: []string{"slack", "teams", "sharepoint", "rss"}},
+					{Key: "locale", Type: "select", TierUI: "easy", Default: "auto", Options: []string{"auto", "it", "en", "es", "fr", "de", "pt-PT", "pt-BR", "pl", "ru", "zh", "hi", "ja", "ar", "he"}},
 					{Key: "emoji_trigger", Type: "text", TierUI: "easy", Default: ":tv:"},
 					{Key: "require_moderation", Type: "boolean", TierUI: "pro", Default: false},
 				},
@@ -1119,6 +1122,7 @@ func OfficialCatalog() []CatalogEntry {
 				},
 				SettingsSchema: []plugin.SettingFieldSchema{
 					{Key: "slide_slug", Type: "text", TierUI: "easy", Default: "lobby-welcome", Required: true},
+					{Key: "locale", Type: "select", TierUI: "easy", Default: "auto", Options: []string{"auto", "it", "en", "es", "fr", "de", "pt-PT", "pt-BR", "pl", "ru", "zh", "hi", "ja", "ar", "he"}},
 					{Key: "rotation_sec", Type: "number", TierUI: "easy", Default: 8},
 					{Key: "qr_switcher_enabled", Type: "boolean", TierUI: "pro", Default: true},
 					{Key: "qr_override_sec", Type: "number", TierUI: "pro", Default: 45},
@@ -1155,6 +1159,7 @@ func OfficialCatalog() []CatalogEntry {
 				},
 				SettingsSchema: []plugin.SettingFieldSchema{
 					{Key: "board_slug", Type: "text", TierUI: "easy", Default: "hotel-duomo-transit", Required: true},
+					{Key: "locale", Type: "select", TierUI: "easy", Default: "auto", Options: []string{"auto", "it", "en", "es", "fr", "de", "pt-PT", "pt-BR", "pl", "ru", "zh", "hi", "ja", "ar", "he"}},
 					{Key: "radius_meters", Type: "number", TierUI: "easy", Default: 500},
 					{Key: "min_walk_minutes", Type: "number", TierUI: "pro", Default: 2},
 					{Key: "multi_stop", Type: "boolean", TierUI: "pro", Default: true},
@@ -1184,13 +1189,14 @@ func OfficialCatalog() []CatalogEntry {
 				License:        "MIT",
 				MinCoreVersion: "0.4.0",
 				Categories:     []string{"utilities", "widgets", "integrations"},
-				Permissions:    []string{"events.emit", "storage.kv", "network.http"},
+				Permissions:    []string{"events.emit", "storage.kv", "network.http", "locale.set"},
 				Features: []plugin.FeatureDeclaration{
 					{Key: "smart-web-clipper:cookie_killer", DefaultSelfHosted: true, MinCloudTier: "business"},
 					{Key: "smart-web-clipper:selector_crop_and_watchdog", DefaultSelfHosted: true, MinCloudTier: "enterprise"},
 				},
 				SettingsSchema: []plugin.SettingFieldSchema{
 					{Key: "clipper_slug", Type: "text", TierUI: "easy", Default: "shopify-kpi", Required: true},
+					{Key: "locale", Type: "select", TierUI: "easy", Default: "auto", Options: []string{"auto", "it", "en", "es", "fr", "de", "pt-PT", "pt-BR", "pl", "ru", "zh", "hi", "ja", "ar", "he"}},
 					{Key: "hide_cookie_banners", Type: "boolean", TierUI: "easy", Default: true},
 					{Key: "clip_selector", Type: "text", TierUI: "pro", Default: "#kpi-board"},
 					{Key: "failure_threshold", Type: "number", TierUI: "pro", Default: 3},
@@ -1220,13 +1226,14 @@ func OfficialCatalog() []CatalogEntry {
 				License:        "MIT",
 				MinCoreVersion: "0.4.0",
 				Categories:     []string{"retail", "interactive", "utilities"},
-				Permissions:    []string{"events.emit", "storage.kv", "network.http", "sensors.read"},
+				Permissions:    []string{"events.emit", "storage.kv", "network.http", "sensors.read", "locale.set"},
 				Features: []plugin.FeatureDeclaration{
 					{Key: "scan-and-check:offline_catalog", DefaultSelfHosted: true, MinCloudTier: "starter"},
 					{Key: "scan-and-check:erp_webhook_and_analytics", DefaultSelfHosted: true, MinCloudTier: "business"},
 				},
 				SettingsSchema: []plugin.SettingFieldSchema{
 					{Key: "kiosk_slug", Type: "text", TierUI: "easy", Default: "grocery-1", Required: true},
+					{Key: "locale", Type: "select", TierUI: "easy", Default: "auto", Options: []string{"auto", "it", "en", "es", "fr", "de", "pt-PT", "pt-BR", "pl", "ru", "zh", "hi", "ja", "ar", "he"}},
 					{Key: "currency", Type: "select", TierUI: "easy", Default: "EUR", Options: []string{"EUR", "USD", "GBP", "CHF", "JPY"}},
 					{Key: "display_timeout_sec", Type: "number", TierUI: "pro", Default: 12},
 					{Key: "enable_cross_sell", Type: "boolean", TierUI: "pro", Default: true},
@@ -1256,12 +1263,13 @@ func OfficialCatalog() []CatalogEntry {
 				License:        "MIT",
 				MinCoreVersion: "0.4.0",
 				Categories:     []string{"marketing", "integrations"},
-				Permissions:    []string{"events.emit", "storage.kv", "network.http"},
+				Permissions:    []string{"events.emit", "storage.kv", "network.http", "locale.set"},
 				Features: []plugin.FeatureDeclaration{
 					{Key: "programmatic-dooh:vast_tag", DefaultSelfHosted: true, MinCloudTier: "enterprise", AddonKey: "addon_programmatic_dooh"},
 				},
 				SettingsSchema: []plugin.SettingFieldSchema{
 					{Key: "slot_slug", Type: "text", TierUI: "easy", Default: "galleria-vast", Required: true},
+					{Key: "locale", Type: "select", TierUI: "easy", Default: "auto", Options: []string{"auto", "it", "en", "es", "fr", "de", "pt-PT", "pt-BR", "pl", "ru", "zh", "hi", "ja", "ar", "he"}},
 					{Key: "floor_cpm", Type: "number", TierUI: "easy", Default: 8},
 					{Key: "blocked_iab_categories", Type: "text", TierUI: "pro", Default: "IAB25,IAB26-1"},
 					{Key: "max_duration_sec", Type: "number", TierUI: "pro", Default: 30},
@@ -1291,7 +1299,7 @@ func OfficialCatalog() []CatalogEntry {
 				License:        "MIT",
 				MinCoreVersion: "0.4.0",
 				Categories:     []string{"hospitality", "operations", "widgets"},
-				Permissions:    []string{"events.emit", "storage.kv", "network.http", "playlist.switch"},
+				Permissions:    []string{"events.emit", "storage.kv", "network.http", "playlist.switch", "locale.set"},
 				Features: []plugin.FeatureDeclaration{
 					{Key: "smart-hours-duty:weekly_and_holidays", DefaultSelfHosted: true, MinCloudTier: "starter"},
 					{Key: "smart-hours-duty:duty_roster_sync", DefaultSelfHosted: true, MinCloudTier: "business"},
@@ -1299,6 +1307,7 @@ func OfficialCatalog() []CatalogEntry {
 				SettingsSchema: []plugin.SettingFieldSchema{
 					{Key: "hours_slug", Type: "text", TierUI: "easy", Default: "farmacia-centrale", Required: true},
 					{Key: "timezone", Type: "text", TierUI: "easy", Default: "Europe/Rome"},
+					{Key: "locale", Type: "select", TierUI: "easy", Default: "auto", Options: []string{"auto", "it", "en", "es", "fr", "de", "pt-PT", "pt-BR", "pl", "ru", "zh", "hi", "ja", "ar", "he"}},
 					{Key: "closed_headline", Type: "text", TierUI: "easy", Default: "Closed — Nearest Open On-Duty Location:"},
 					{Key: "duty_roster_url", Type: "url", TierUI: "pro"},
 				},

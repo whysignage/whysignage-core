@@ -2387,6 +2387,7 @@ export interface AdvEcoPowerConfig {
   protocol: string;
   latitude: number;
   longitude: number;
+  timezone?: string;
   kwh_tariff_eur: number;
   co2_kg_per_kwh: number;
   blackout_fallback: boolean;
@@ -2397,8 +2398,11 @@ export interface AdvEcoPowerConfig {
 
 export interface AdvEcoPowerListItem {
   config: AdvEcoPowerConfig;
+  timezone?: string;
   sunrise_utc: string;
   sunset_utc: string;
+  sunrise_local?: string;
+  sunset_local?: string;
 }
 
 export interface AdvEcoESGSummary {
@@ -2436,6 +2440,11 @@ export interface AdvCommsBridge {
   feed_url: string;
   has_webhook_secret: boolean;
   has_auth_token: boolean;
+  oauth_tenant_id?: string;
+  oauth_client_id?: string;
+  has_oauth_client_secret?: boolean;
+  oauth_scope?: string;
+  oauth_token_expires_at?: string;
   emoji_trigger: string;
   require_moderation: boolean;
   hashtag_routes: Record<string, string>;

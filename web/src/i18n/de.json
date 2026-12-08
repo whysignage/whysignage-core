@@ -936,5 +936,10 @@
   "qrSecurity.cancelBtn": "Abbrechen",
   "qrSecurity.rotatedNotice": "Alter QR-Code widerrufen — neuer QR-Code aktiv",
   "adv.eco.exportCsv": "ESG CSV exportieren",
-  "adv.eco.exportPdf": "ESG PDF exportieren"
+  "adv.eco.exportPdf": "ESG PDF exportieren",
+  "adv.eco.timezone": "Zeitzone (IANA)",
+  "adv.comms.oauthHint": "Microsoft Graph / SharePoint OAuth2 (Client Credentials)",
+  "adv.localizer.apiKeyRequired": "API-Schlüssel für automatische Übersetzung erforderlich",
+  "adv.clipper.alertBanner": "Watchdog-Warnung: Mindestens ein Web-Clipper hat die Fehlerschwelle erreicht",
+  "adv.clipper.alertBadge": "ALARM"
 }

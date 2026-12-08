@@ -936,5 +936,10 @@
   "qrSecurity.cancelBtn": "取消",
   "qrSecurity.rotatedNotice": "旧二维码已吊销 — 新二维码已生效",
   "adv.eco.exportCsv": "导出 ESG CSV",
-  "adv.eco.exportPdf": "导出 ESG PDF"
+  "adv.eco.exportPdf": "导出 ESG PDF",
+  "adv.eco.timezone": "时区 (IANA)",
+  "adv.comms.oauthHint": "Microsoft Graph / SharePoint OAuth2（客户端凭据）",
+  "adv.localizer.apiKeyRequired": "自动翻译需要配置 API 密钥",
+  "adv.clipper.alertBanner": "监控警报：一个或多个网页抓取已达到失败阈值",
+  "adv.clipper.alertBadge": "警报"
 }

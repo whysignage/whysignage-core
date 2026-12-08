@@ -433,13 +433,44 @@ func (s *Server) captureSingleWebClipper(ctx context.Context, c *db.AdvWebClippe
 	} else {
 		healthy, reason = checkWebClipperHealth(code, raw)
 	}
+	thr := c.FailureThreshold
+	if thr <= 0 {
+		thr = 3
+	}
 	if !healthy {
 		// Anti-404 Watchdog: DO NOT overwrite last valid snapshot!
 		c.ConsecutiveFailures++
 		c.LastError = reason
 		_ = s.repo.UpdateAdvWebClipper(ctx, c)
+		if c.ConsecutiveFailures == thr {
+			_ = s.repo.AddAuditLog(ctx, &db.AuditLog{
+				WorkspaceID: c.WorkspaceID,
+				ActorID:     "system:web-clipper",
+				Action:      "WEB_CLIPPER_FAILURE",
+				TargetType:  "adv_web_clipper",
+				TargetID:    c.ID,
+				Severity:    "warning",
+				DetailsJSON: fmt.Sprintf(`{"name":%q,"slug":%q,"target_url":%q,"http_status":%d,"failures":%d,"threshold":%d,"error":%q}`,
+					c.Name, c.Slug, c.TargetURL, code, c.ConsecutiveFailures, thr, reason),
+			})
+			alertPayload := map[string]any{
+				"clipper_id":           c.ID,
+				"name":                 c.Name,
+				"slug":                 c.Slug,
+				"target_url":           c.TargetURL,
+				"http_status":          code,
+				"consecutive_failures": c.ConsecutiveFailures,
+				"failure_threshold":    thr,
+				"error":                reason,
+			}
+			if s.hub != nil {
+				s.hub.BroadcastWorkspace(c.WorkspaceID, "clipper_alert", alertPayload)
+			}
+			s.dispatchNotifications(c.WorkspaceID, "web_clipper_failure", alertPayload)
+		}
 		return false, reason, nil
 	}
+	prevFailures := c.ConsecutiveFailures
 
 	ct := strings.ToLower(hdr.Get("Content-Type"))
 	if strings.HasPrefix(ct, "image/") && !strings.Contains(ct, "svg") {
@@ -469,6 +500,30 @@ func (s *Server) captureSingleWebClipper(ctx context.Context, c *db.AdvWebClippe
 	c.SnapshotAt = time.Now().UTC().Format(time.RFC3339)
 	if uErr := s.repo.UpdateAdvWebClipper(ctx, c); uErr != nil {
 		return false, "", uErr
+	}
+	if prevFailures >= thr {
+		_ = s.repo.AddAuditLog(ctx, &db.AuditLog{
+			WorkspaceID: c.WorkspaceID,
+			ActorID:     "system:web-clipper",
+			Action:      "WEB_CLIPPER_RECOVERED",
+			TargetType:  "adv_web_clipper",
+			TargetID:    c.ID,
+			Severity:    "info",
+			DetailsJSON: fmt.Sprintf(`{"name":%q,"slug":%q,"target_url":%q,"http_status":%d,"previous_failures":%d}`,
+				c.Name, c.Slug, c.TargetURL, code, prevFailures),
+		})
+		recPayload := map[string]any{
+			"clipper_id":        c.ID,
+			"name":              c.Name,
+			"slug":              c.Slug,
+			"target_url":        c.TargetURL,
+			"http_status":       code,
+			"previous_failures": prevFailures,
+		}
+		if s.hub != nil {
+			s.hub.BroadcastWorkspace(c.WorkspaceID, "clipper_recovered", recPayload)
+		}
+		s.dispatchNotifications(c.WorkspaceID, "web_clipper_recovered", recPayload)
 	}
 	return true, "", nil
 }

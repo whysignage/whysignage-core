@@ -936,5 +936,10 @@
   "qrSecurity.cancelBtn": "إلغاء",
   "qrSecurity.rotatedNotice": "تم إلغاء رمز QR السابق — رمز QR جديد جاهز",
   "adv.eco.exportCsv": "تصدير ESG CSV",
-  "adv.eco.exportPdf": "تصدير ESG PDF"
+  "adv.eco.exportPdf": "تصدير ESG PDF",
+  "adv.eco.timezone": "المنطقة الزمنية (IANA)",
+  "adv.comms.oauthHint": "Microsoft Graph / SharePoint OAuth2 (بيانات اعتماد العميل)",
+  "adv.localizer.apiKeyRequired": "مفتاح API مطلوب للترجمة التلقائية",
+  "adv.clipper.alertBanner": "تنبيه Watchdog: وصل مقتطع ويب واحد أو أكثر إلى حد الأخطاء",
+  "adv.clipper.alertBadge": "تنبيه"
 }

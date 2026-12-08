@@ -12,11 +12,16 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"math"
 	"net/http"
+	"net/url"
+	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/whysignage/whysignage-core/pkg/netguard"
 	"github.com/whysignage/whysignage-core/server/internal/db"
 )
 
@@ -65,8 +70,9 @@ func (s *Server) handleCreateAdvCommsBridge(w http.ResponseWriter, r *http.Reque
 	}
 	var req struct {
 		db.AdvCommsBridge
-		WebhookSecret string `json:"webhook_secret"`
-		AuthToken     string `json:"auth_token"`
+		WebhookSecret     string `json:"webhook_secret"`
+		AuthToken         string `json:"auth_token"`
+		OAuthClientSecret string `json:"oauth_client_secret"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -82,6 +88,9 @@ func (s *Server) handleCreateAdvCommsBridge(w http.ResponseWriter, r *http.Reque
 		}
 	}
 	req.AdvCommsBridge.WorkspaceID = claims.WorkspaceID
+	req.OAuthTenantID = strings.TrimSpace(req.OAuthTenantID)
+	req.OAuthClientID = strings.TrimSpace(req.OAuthClientID)
+	req.OAuthScope = strings.TrimSpace(req.OAuthScope)
 	if req.WebhookSecret != "" {
 		enc, err := s.encryptAdvSecret(claims.WorkspaceID, "comms:secret", req.WebhookSecret)
 		if err != nil {
@@ -99,6 +108,15 @@ func (s *Server) handleCreateAdvCommsBridge(w http.ResponseWriter, r *http.Reque
 		}
 		req.AuthTokenEnc = enc
 		req.HasAuthToken = true
+	}
+	if req.OAuthClientSecret != "" {
+		enc, err := s.encryptAdvSecret(claims.WorkspaceID, "comms:oauth_secret", req.OAuthClientSecret)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		req.OAuthClientSecretEnc = enc
+		req.HasOAuthClientSecret = true
 	}
 	if err := s.repo.CreateAdvCommsBridge(r.Context(), &req.AdvCommsBridge); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -120,8 +138,9 @@ func (s *Server) handleUpdateAdvCommsBridge(w http.ResponseWriter, r *http.Reque
 	}
 	var req struct {
 		db.AdvCommsBridge
-		WebhookSecret string `json:"webhook_secret"`
-		AuthToken     string `json:"auth_token"`
+		WebhookSecret     string `json:"webhook_secret"`
+		AuthToken         string `json:"auth_token"`
+		OAuthClientSecret string `json:"oauth_client_secret"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -139,6 +158,21 @@ func (s *Server) handleUpdateAdvCommsBridge(w http.ResponseWriter, r *http.Reque
 		cur.Provider = req.Provider
 	}
 	cur.FeedURL = req.FeedURL
+	if strings.TrimSpace(req.OAuthTenantID) != "" {
+		if cur.OAuthTenantID != strings.TrimSpace(req.OAuthTenantID) {
+			cur.OAuthTokenExpiresAt = ""
+		}
+		cur.OAuthTenantID = strings.TrimSpace(req.OAuthTenantID)
+	}
+	if strings.TrimSpace(req.OAuthClientID) != "" {
+		if cur.OAuthClientID != strings.TrimSpace(req.OAuthClientID) {
+			cur.OAuthTokenExpiresAt = ""
+		}
+		cur.OAuthClientID = strings.TrimSpace(req.OAuthClientID)
+	}
+	if strings.TrimSpace(req.OAuthScope) != "" {
+		cur.OAuthScope = strings.TrimSpace(req.OAuthScope)
+	}
 	if req.EmojiTrigger != "" {
 		cur.EmojiTrigger = req.EmojiTrigger
 	}
@@ -165,6 +199,14 @@ func (s *Server) handleUpdateAdvCommsBridge(w http.ResponseWriter, r *http.Reque
 		if enc, err := s.encryptAdvSecret(claims.WorkspaceID, "comms:token", req.AuthToken); err == nil {
 			cur.AuthTokenEnc = enc
 			cur.HasAuthToken = true
+			cur.OAuthTokenExpiresAt = ""
+		}
+	}
+	if req.OAuthClientSecret != "" && req.OAuthClientSecret != "••••••••" {
+		if enc, err := s.encryptAdvSecret(claims.WorkspaceID, "comms:oauth_secret", req.OAuthClientSecret); err == nil {
+			cur.OAuthClientSecretEnc = enc
+			cur.HasOAuthClientSecret = true
+			cur.OAuthTokenExpiresAt = ""
 		}
 	}
 	if err := s.repo.UpdateAdvCommsBridge(r.Context(), cur); err != nil {
@@ -223,6 +265,264 @@ func (s *Server) handleModerateAdvCommsMessage(w http.ResponseWriter, r *http.Re
 	writeJSON(w, http.StatusOK, map[string]any{"status": req.Status})
 }
 
+func normalizeCommsEmoji(raw string) string {
+	return strings.ToLower(strings.Trim(strings.TrimSpace(raw), ":"))
+}
+
+func containsCommsEmoji(text, trigger string) bool {
+	if strings.TrimSpace(trigger) == "" {
+		return true
+	}
+	if strings.Contains(strings.ToLower(text), strings.ToLower(strings.TrimSpace(trigger))) {
+		return true
+	}
+	norm := normalizeCommsEmoji(trigger)
+	if norm == "" {
+		return true
+	}
+	return strings.Contains(strings.ToLower(text), ":"+norm+":")
+}
+
+func deriveCommsTitle(explicit, body string) string {
+	if t := strings.TrimSpace(explicit); t != "" {
+		return t
+	}
+	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		runes := []rune(line)
+		if len(runes) > 80 {
+			return strings.TrimSpace(string(runes[:77])) + "..."
+		}
+		return line
+	}
+	return "Announcement"
+}
+
+func verifyCommsWebhookSignature(secret string, r *http.Request, rawBody []byte) bool {
+	if sigWhy := strings.TrimSpace(r.Header.Get("X-WhySignage-Signature")); sigWhy != "" {
+		mac := hmac.New(sha256.New, []byte(secret))
+		_, _ = mac.Write(rawBody)
+		expected := hex.EncodeToString(mac.Sum(nil))
+		sigClean := strings.TrimPrefix(sigWhy, "sha256=")
+		return subtle.ConstantTimeCompare([]byte(sigClean), []byte(expected)) == 1
+	}
+	if sigSlack := strings.TrimSpace(r.Header.Get("X-Slack-Signature")); sigSlack != "" {
+		tsStr := strings.TrimSpace(r.Header.Get("X-Slack-Request-Timestamp"))
+		ts, err := strconv.ParseInt(tsStr, 10, 64)
+		if err != nil {
+			return false
+		}
+		if math.Abs(float64(time.Now().Unix()-ts)) > 300 {
+			return false
+		}
+		base := "v0:" + tsStr + ":" + string(rawBody)
+		mac := hmac.New(sha256.New, []byte(secret))
+		_, _ = mac.Write([]byte(base))
+		expected := "v0=" + hex.EncodeToString(mac.Sum(nil))
+		return subtle.ConstantTimeCompare([]byte(sigSlack), []byte(expected)) == 1
+	}
+	return false
+}
+
+func slackAPIBaseURL() string {
+	if v := strings.TrimSpace(os.Getenv("SLACK_API_BASE_URL")); v != "" {
+		return strings.TrimRight(v, "/")
+	}
+	return "https://slack.com/api"
+}
+
+func msOAuthBaseURL() string {
+	if v := strings.TrimSpace(os.Getenv("MS_OAUTH_BASE_URL")); v != "" {
+		return strings.TrimRight(v, "/")
+	}
+	return "https://login.microsoftonline.com"
+}
+
+func isSlackUserID(v string) bool {
+	v = strings.TrimSpace(v)
+	if len(v) < 6 || (v[0] != 'U' && v[0] != 'W') {
+		return false
+	}
+	for i := 1; i < len(v); i++ {
+		c := v[i]
+		if !((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) resolveSlackUserName(ctx context.Context, token, userID string, cache map[string]string) string {
+	userID = strings.TrimSpace(userID)
+	if !isSlackUserID(userID) {
+		return userID
+	}
+	if cache != nil {
+		if name, ok := cache[userID]; ok && name != "" {
+			return name
+		}
+	}
+	if strings.TrimSpace(token) == "" {
+		return userID
+	}
+	raw, code, _, err := s.safeFetchURL(ctx, slackAPIBaseURL()+"/users.info?user="+url.QueryEscape(userID), map[string]string{
+		"Authorization": "Bearer " + token,
+		"Accept":        "application/json",
+	})
+	if err != nil || code >= 400 {
+		return userID
+	}
+	var resp struct {
+		OK   bool `json:"ok"`
+		User struct {
+			Name     string `json:"name"`
+			RealName string `json:"real_name"`
+			Profile  struct {
+				DisplayName string `json:"display_name"`
+				RealName    string `json:"real_name"`
+			} `json:"profile"`
+		} `json:"user"`
+	}
+	if json.Unmarshal(raw, &resp) == nil && resp.OK {
+		for _, cand := range []string{
+			resp.User.Profile.DisplayName,
+			resp.User.Profile.RealName,
+			resp.User.RealName,
+			resp.User.Name,
+		} {
+			if c := strings.TrimSpace(cand); c != "" {
+				if cache != nil {
+					cache[userID] = c
+				}
+				return c
+			}
+		}
+	}
+	return userID
+}
+
+func (s *Server) fetchSlackReactionTargetMessage(ctx context.Context, token, channelID, ts string) (text string, authorID string, ok bool) {
+	if strings.TrimSpace(token) == "" || strings.TrimSpace(channelID) == "" || strings.TrimSpace(ts) == "" {
+		return "", "", false
+	}
+	u := fmt.Sprintf("%s/conversations.history?channel=%s&latest=%s&inclusive=true&limit=1",
+		slackAPIBaseURL(), url.QueryEscape(channelID), url.QueryEscape(ts))
+	raw, code, _, err := s.safeFetchURL(ctx, u, map[string]string{
+		"Authorization": "Bearer " + token,
+		"Accept":        "application/json",
+	})
+	if err != nil || code >= 400 {
+		return "", "", false
+	}
+	var resp struct {
+		OK       bool `json:"ok"`
+		Messages []struct {
+			TS          string `json:"ts"`
+			User        string `json:"user"`
+			Text        string `json:"text"`
+			UserProfile struct {
+				DisplayName string `json:"display_name"`
+				RealName    string `json:"real_name"`
+				Name        string `json:"name"`
+			} `json:"user_profile"`
+		} `json:"messages"`
+	}
+	if json.Unmarshal(raw, &resp) != nil || len(resp.Messages) == 0 {
+		return "", "", false
+	}
+	chosen := resp.Messages[0]
+	for _, m := range resp.Messages {
+		if m.TS == ts {
+			chosen = m
+			break
+		}
+	}
+	author := strings.TrimSpace(chosen.UserProfile.DisplayName)
+	if author == "" {
+		author = strings.TrimSpace(chosen.UserProfile.RealName)
+	}
+	if author == "" {
+		author = strings.TrimSpace(chosen.User)
+	}
+	return strings.TrimSpace(chosen.Text), author, strings.TrimSpace(chosen.Text) != ""
+}
+
+func (s *Server) resolveCommsBearerToken(ctx context.Context, bridge *db.AdvCommsBridge, forceRefresh bool) (string, error) {
+	if bridge == nil {
+		return "", nil
+	}
+	if strings.TrimSpace(bridge.OAuthTenantID) != "" &&
+		strings.TrimSpace(bridge.OAuthClientID) != "" &&
+		bridge.OAuthClientSecretEnc != "" {
+		if !forceRefresh && bridge.AuthTokenEnc != "" && strings.TrimSpace(bridge.OAuthTokenExpiresAt) != "" {
+			if exp, err := time.Parse(time.RFC3339, bridge.OAuthTokenExpiresAt); err == nil {
+				if time.Now().UTC().Add(2 * time.Minute).Before(exp) {
+					return s.decryptAdvSecret(bridge.WorkspaceID, "comms:token", bridge.AuthTokenEnc), nil
+				}
+			}
+		}
+		clientSecret := s.decryptAdvSecret(bridge.WorkspaceID, "comms:oauth_secret", bridge.OAuthClientSecretEnc)
+		if clientSecret == "" {
+			return "", errors.New("oauth_client_secret unavailable")
+		}
+		scope := strings.TrimSpace(bridge.OAuthScope)
+		if scope == "" {
+			scope = "https://graph.microsoft.com/.default"
+		}
+		tokenURL := fmt.Sprintf("%s/%s/oauth2/v2.0/token", msOAuthBaseURL(), url.PathEscape(bridge.OAuthTenantID))
+		if err := netguard.ValidateURL(tokenURL, netguard.AllowPrivateURLs()); err != nil {
+			return "", err
+		}
+		form := url.Values{}
+		form.Set("grant_type", "client_credentials")
+		form.Set("client_id", bridge.OAuthClientID)
+		form.Set("client_secret", clientSecret)
+		form.Set("scope", scope)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
+		if err != nil {
+			return "", err
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Accept", "application/json")
+		c := s.opsHTTP
+		if c == nil {
+			c = netguard.NewHTTPClient(10*time.Second, netguard.AllowPrivateURLs())
+		}
+		resp, err := c.Do(req)
+		if err != nil {
+			return "", err
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+		if resp.StatusCode >= 400 {
+			return "", fmt.Errorf("oauth token refresh HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		}
+		var tokResp struct {
+			AccessToken string `json:"access_token"`
+			ExpiresIn   int64  `json:"expires_in"`
+		}
+		if err := json.Unmarshal(body, &tokResp); err != nil || strings.TrimSpace(tokResp.AccessToken) == "" {
+			return "", errors.New("oauth token response missing access_token")
+		}
+		if tokResp.ExpiresIn <= 0 {
+			tokResp.ExpiresIn = 3600
+		}
+		enc, err := s.encryptAdvSecret(bridge.WorkspaceID, "comms:token", tokResp.AccessToken)
+		if err != nil {
+			return "", err
+		}
+		bridge.AuthTokenEnc = enc
+		bridge.HasAuthToken = true
+		bridge.OAuthTokenExpiresAt = time.Now().UTC().Add(time.Duration(tokResp.ExpiresIn) * time.Second).Format(time.RFC3339)
+		_ = s.repo.UpdateAdvCommsBridge(ctx, bridge)
+		return tokResp.AccessToken, nil
+	}
+	return s.decryptAdvSecret(bridge.WorkspaceID, "comms:token", bridge.AuthTokenEnc), nil
+}
+
 func (s *Server) handlePublicAdvCommsWebhook(w http.ResponseWriter, r *http.Request) {
 	bridge, err := s.repo.GetAdvCommsBridgeBySlug(r.Context(), r.PathValue("slug"))
 	if err != nil || bridge == nil {
@@ -234,47 +534,145 @@ func (s *Server) handlePublicAdvCommsWebhook(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "read failed")
 		return
 	}
-	// Optional HMAC verification (Slack/Teams signed webhook secret in vault)
+	// Optional HMAC verification (WhySignage HMAC or Slack Signing Secret v0)
 	if secret := s.decryptAdvSecret(bridge.WorkspaceID, "comms:secret", bridge.WebhookSecretEnc); secret != "" {
-		sig := strings.TrimSpace(r.Header.Get("X-WhySignage-Signature"))
-		mac := hmac.New(sha256.New, []byte(secret))
-		_, _ = mac.Write(rawBody)
-		expected := hex.EncodeToString(mac.Sum(nil))
-		sigClean := strings.TrimPrefix(sig, "sha256=")
-		if sig == "" || subtle.ConstantTimeCompare([]byte(sigClean), []byte(expected)) != 1 {
+		if !verifyCommsWebhookSignature(secret, r, rawBody) {
 			writeError(w, http.StatusUnauthorized, "invalid webhook signature")
 			return
 		}
 	}
 	var payload struct {
-		Title       string `json:"title"`
-		Text        string `json:"text"`
-		Body        string `json:"body"`
-		Author      string `json:"author"`
-		Channel     string `json:"channel"`
-		ImageURL    string `json:"image_url"`
-		Emoji       string `json:"emoji"`
-		ExternalID  string `json:"external_id"`
-		Token       string `json:"token"`
+		Type       string `json:"type"`
+		Challenge  string `json:"challenge"`
+		Event      *struct {
+			Type     string `json:"type"`
+			Reaction string `json:"reaction"`
+			User     string `json:"user"`
+			ItemUser string `json:"item_user"`
+			Channel  string `json:"channel"`
+			Text     string `json:"text"`
+			Subtype  string `json:"subtype"`
+			TS       string `json:"ts"`
+			EventTS  string `json:"event_ts"`
+			Item     struct {
+				Type    string `json:"type"`
+				Channel string `json:"channel"`
+				TS      string `json:"ts"`
+			} `json:"item"`
+		} `json:"event"`
+		Title      string `json:"title"`
+		Text       string `json:"text"`
+		Body       string `json:"body"`
+		Author     string `json:"author"`
+		Channel    string `json:"channel"`
+		ImageURL   string `json:"image_url"`
+		Emoji      string `json:"emoji"`
+		ExternalID string `json:"external_id"`
+		Token      string `json:"token"`
 	}
 	if err := json.Unmarshal(rawBody, &payload); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid webhook json")
 		return
 	}
-	bodyText := strings.TrimSpace(payload.Text)
-	if bodyText == "" {
-		bodyText = strings.TrimSpace(payload.Body)
-	}
-	if bodyText == "" {
-		writeError(w, http.StatusBadRequest, "text required")
+	if payload.Type == "url_verification" {
+		writeJSON(w, http.StatusOK, map[string]any{"challenge": payload.Challenge})
 		return
 	}
-	// Optional emoji trigger filter when event carries emoji field
-	if payload.Emoji != "" && bridge.EmojiTrigger != "" && payload.Emoji != bridge.EmojiTrigger && !strings.Contains(bodyText, bridge.EmojiTrigger) {
-		writeJSON(w, http.StatusAccepted, map[string]any{"ignored": true, "reason": "emoji filter mismatch"})
-		return
+
+	slackTok := s.decryptAdvSecret(bridge.WorkspaceID, "comms:token", bridge.AuthTokenEnc)
+	userCache := map[string]string{}
+	bodyText := ""
+	titleText := strings.TrimSpace(payload.Title)
+	authorName := strings.TrimSpace(payload.Author)
+	channelName := strings.TrimSpace(payload.Channel)
+	externalID := strings.TrimSpace(payload.ExternalID)
+
+	if payload.Type == "event_callback" && payload.Event != nil {
+		ev := payload.Event
+		normTrig := normalizeCommsEmoji(bridge.EmojiTrigger)
+		switch ev.Type {
+		case "reaction_added":
+			if normTrig != "" && normalizeCommsEmoji(ev.Reaction) != normTrig {
+				writeJSON(w, http.StatusAccepted, map[string]any{"ignored": true, "reason": "emoji filter mismatch"})
+				return
+			}
+			ch := strings.TrimSpace(ev.Item.Channel)
+			if ch == "" {
+				ch = strings.TrimSpace(ev.Channel)
+			}
+			msgTS := strings.TrimSpace(ev.Item.TS)
+			if msgTS == "" {
+				msgTS = strings.TrimSpace(ev.TS)
+			}
+			channelName = ch
+			externalID = msgTS
+			if externalID == "" {
+				externalID = strings.TrimSpace(ev.EventTS)
+			}
+			fetchedText, fetchedAuthor, ok := s.fetchSlackReactionTargetMessage(r.Context(), slackTok, ch, msgTS)
+			if ok {
+				bodyText = fetchedText
+				if fetchedAuthor != "" {
+					authorName = fetchedAuthor
+				}
+			} else if strings.TrimSpace(ev.Text) != "" {
+				bodyText = strings.TrimSpace(ev.Text)
+			}
+			if authorName == "" {
+				authorName = strings.TrimSpace(ev.ItemUser)
+			}
+			if authorName == "" {
+				authorName = strings.TrimSpace(ev.User)
+			}
+			if bodyText == "" {
+				writeJSON(w, http.StatusAccepted, map[string]any{"ignored": true, "reason": "reaction target message unavailable"})
+				return
+			}
+		case "message", "app_mention":
+			if ev.Subtype != "" && ev.Subtype != "thread_broadcast" && ev.Subtype != "file_share" {
+				writeJSON(w, http.StatusAccepted, map[string]any{"ignored": true, "reason": "system subtype ignored"})
+				return
+			}
+			if normTrig != "" && !containsCommsEmoji(ev.Text, bridge.EmojiTrigger) {
+				writeJSON(w, http.StatusAccepted, map[string]any{"ignored": true, "reason": "emoji filter mismatch"})
+				return
+			}
+			bodyText = strings.TrimSpace(ev.Text)
+			channelName = strings.TrimSpace(ev.Channel)
+			externalID = strings.TrimSpace(ev.TS)
+			authorName = strings.TrimSpace(ev.User)
+		default:
+			writeJSON(w, http.StatusAccepted, map[string]any{"ignored": true, "reason": "unsupported slack event type"})
+			return
+		}
+		if titleText == "" {
+			titleText = deriveCommsTitle("", bodyText)
+		}
+		if authorName != "" && bridge.Provider == "slack" {
+			authorName = s.resolveSlackUserName(r.Context(), slackTok, authorName, userCache)
+		}
+	} else {
+		bodyText = strings.TrimSpace(payload.Text)
+		if bodyText == "" {
+			bodyText = strings.TrimSpace(payload.Body)
+		}
+		if bodyText == "" {
+			writeError(w, http.StatusBadRequest, "text required")
+			return
+		}
+		if payload.Emoji != "" && bridge.EmojiTrigger != "" && payload.Emoji != bridge.EmojiTrigger && !containsCommsEmoji(bodyText, bridge.EmojiTrigger) {
+			writeJSON(w, http.StatusAccepted, map[string]any{"ignored": true, "reason": "emoji filter mismatch"})
+			return
+		}
+		if titleText == "" {
+			titleText = deriveCommsTitle("", bodyText)
+		}
 	}
-	hashtags := extractAdvHashtags(bodyText + " " + payload.Title)
+
+	if channelName == "" {
+		channelName = bridge.Provider
+	}
+	hashtags := extractAdvHashtags(bodyText + " " + titleText)
 	targetGroup := resolveHashtagGroup(hashtags, bridge.HashtagRoutes)
 	status := "approved"
 	if bridge.RequireModeration {
@@ -283,16 +681,16 @@ func (s *Server) handlePublicAdvCommsWebhook(w http.ResponseWriter, r *http.Requ
 	msg := &db.AdvCommsMessage{
 		WorkspaceID:   bridge.WorkspaceID,
 		BridgeID:      bridge.ID,
-		ExternalID:    payload.ExternalID,
-		AuthorName:    payload.Author,
-		ChannelName:   payload.Channel,
-		Title:         payload.Title,
+		ExternalID:    externalID,
+		AuthorName:    authorName,
+		ChannelName:   channelName,
+		Title:         titleText,
 		BodyText:      bodyText,
 		ImageURL:      payload.ImageURL,
 		Hashtags:      hashtags,
 		TargetGroup:   targetGroup,
 		Status:        status,
-		PayloadSHA256: sha256HexBytes([]byte(payload.Title + "|" + bodyText + "|" + targetGroup)),
+		PayloadSHA256: sha256HexBytes([]byte(titleText + "|" + bodyText + "|" + targetGroup)),
 		ExpiresAt:     time.Now().UTC().AddDate(0, 0, bridge.AutoExpireDays).Format(time.RFC3339),
 	}
 	if err := s.repo.InsertAdvCommsMessage(r.Context(), msg); err != nil {
@@ -322,7 +720,7 @@ func stripCommsHTML(raw string) string {
 	return strings.TrimSpace(strings.Join(strings.Fields(s), " "))
 }
 
-func parseCommsFeedPayload(provider string, raw []byte) []parsedCommsItem {
+func parseCommsFeedPayload(provider, emojiTrigger string, raw []byte) []parsedCommsItem {
 	var items []parsedCommsItem
 	trimmed := strings.TrimSpace(string(raw))
 	if strings.HasPrefix(trimmed, "<") {
@@ -541,20 +939,59 @@ func parseCommsFeedPayload(provider string, raw []byte) []parsedCommsItem {
 	// 3. Slack `conversations.history`
 	if msgsRaw, ok := obj["messages"]; ok {
 		var slackMsgs []struct {
-			TS   string `json:"ts"`
-			User string `json:"user"`
-			Text string `json:"text"`
+			TS        string `json:"ts"`
+			User      string `json:"user"`
+			Text      string `json:"text"`
+			Subtype   string `json:"subtype"`
+			Reactions []struct {
+				Name  string `json:"name"`
+				Count int    `json:"count"`
+			} `json:"reactions"`
+			UserProfile struct {
+				DisplayName string `json:"display_name"`
+				RealName    string `json:"real_name"`
+				Name        string `json:"name"`
+			} `json:"user_profile"`
 		}
 		if json.Unmarshal(msgsRaw, &slackMsgs) == nil {
+			normTrig := normalizeCommsEmoji(emojiTrigger)
 			for _, sm := range slackMsgs {
-				if strings.TrimSpace(sm.Text) == "" {
+				if sm.Subtype != "" && sm.Subtype != "thread_broadcast" && sm.Subtype != "file_share" {
 					continue
+				}
+				txt := strings.TrimSpace(sm.Text)
+				if txt == "" {
+					continue
+				}
+				if normTrig != "" {
+					matched := containsCommsEmoji(txt, emojiTrigger)
+					if !matched {
+						for _, rx := range sm.Reactions {
+							if normalizeCommsEmoji(rx.Name) == normTrig {
+								matched = true
+								break
+							}
+						}
+					}
+					if !matched {
+						continue
+					}
+				}
+				author := strings.TrimSpace(sm.UserProfile.DisplayName)
+				if author == "" {
+					author = strings.TrimSpace(sm.UserProfile.RealName)
+				}
+				if author == "" {
+					author = strings.TrimSpace(sm.UserProfile.Name)
+				}
+				if author == "" {
+					author = strings.TrimSpace(sm.User)
 				}
 				items = append(items, parsedCommsItem{
 					ID:      sm.TS,
-					Title:   "Slack Update",
-					Body:    strings.TrimSpace(sm.Text),
-					Author:  strings.TrimSpace(sm.User),
+					Title:   deriveCommsTitle("", txt),
+					Body:    txt,
+					Author:  author,
 					Channel: "slack",
 				})
 			}
@@ -570,10 +1007,28 @@ func (s *Server) syncSingleCommsBridge(ctx context.Context, bridge *db.AdvCommsB
 	headers := map[string]string{
 		"Accept": "application/json;odata=verbose, application/json, application/xml, text/xml",
 	}
-	if tok := s.decryptAdvSecret(bridge.WorkspaceID, "comms:token", bridge.AuthTokenEnc); tok != "" {
+	tok, tokErr := s.resolveCommsBearerToken(ctx, bridge, false)
+	if tokErr != nil {
+		bridge.LastError = tokErr.Error()
+		_ = s.repo.UpdateAdvCommsBridge(ctx, bridge)
+		return 0, tokErr
+	}
+	if tok != "" {
 		headers["Authorization"] = "Bearer " + tok
 	}
 	raw, code, _, err := s.safeFetchURL(ctx, bridge.FeedURL, headers)
+	if err == nil && code == http.StatusUnauthorized &&
+		strings.TrimSpace(bridge.OAuthTenantID) != "" &&
+		strings.TrimSpace(bridge.OAuthClientID) != "" &&
+		bridge.OAuthClientSecretEnc != "" {
+		if refreshed, rErr := s.resolveCommsBearerToken(ctx, bridge, true); rErr == nil && refreshed != "" {
+			tok = refreshed
+			headers["Authorization"] = "Bearer " + refreshed
+			raw, code, _, err = s.safeFetchURL(ctx, bridge.FeedURL, headers)
+		} else if rErr != nil {
+			err = rErr
+		}
+	}
 	if err != nil || code >= 400 {
 		bridge.LastError = fmtErrOrStatus(err, code)
 		_ = s.repo.UpdateAdvCommsBridge(ctx, bridge)
@@ -592,7 +1047,8 @@ func (s *Server) syncSingleCommsBridge(ctx context.Context, bridge *db.AdvCommsB
 		}
 	}
 
-	items := parseCommsFeedPayload(bridge.Provider, raw)
+	items := parseCommsFeedPayload(bridge.Provider, bridge.EmojiTrigger, raw)
+	userCache := map[string]string{}
 	ingested := 0
 	for _, it := range items {
 		txt := strings.TrimSpace(it.Body)
@@ -601,6 +1057,12 @@ func (s *Server) syncSingleCommsBridge(ctx context.Context, bridge *db.AdvCommsB
 		}
 		if txt == "" {
 			continue
+		}
+		if bridge.Provider == "slack" && isSlackUserID(it.Author) {
+			it.Author = s.resolveSlackUserName(ctx, tok, it.Author, userCache)
+		}
+		if strings.TrimSpace(it.Title) == "" {
+			it.Title = deriveCommsTitle("", txt)
 		}
 		if it.ID != "" && seenExtIDs[it.ID] {
 			continue

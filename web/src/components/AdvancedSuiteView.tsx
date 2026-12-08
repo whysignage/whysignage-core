@@ -95,6 +95,7 @@ export const AdvancedSuiteView: React.FC<Props> = ({
   const [ecoNightDimPct, setEcoNightDimPct] = useState(30);
   const [ecoLat, setEcoLat] = useState(45.4642);
   const [ecoLon, setEcoLon] = useState(9.19);
+  const [ecoTimezone, setEcoTimezone] = useState('Europe/Rome');
   const [ecoTariff, setEcoTariff] = useState(0.28);
 
   // Plugin 10: internal-comms-bridge form
@@ -103,6 +104,10 @@ export const AdvancedSuiteView: React.FC<Props> = ({
   const [commsFeedUrl, setCommsFeedUrl] = useState('');
   const [commsSecret, setCommsSecret] = useState('');
   const [commsAuthToken, setCommsAuthToken] = useState('');
+  const [commsOAuthTenantId, setCommsOAuthTenantId] = useState('');
+  const [commsOAuthClientId, setCommsOAuthClientId] = useState('');
+  const [commsOAuthClientSecret, setCommsOAuthClientSecret] = useState('');
+  const [commsOAuthScope, setCommsOAuthScope] = useState('https://graph.microsoft.com/.default');
   const [commsModeration, setCommsModeration] = useState(false);
   const [commsHashtag, setCommsHashtag] = useState('#lobby');
 
@@ -477,6 +482,13 @@ export const AdvancedSuiteView: React.FC<Props> = ({
                 className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
               />
               <input
+                aria-label={t('adv.eco.timezone')}
+                value={ecoTimezone}
+                onChange={(e) => setEcoTimezone(e.target.value)}
+                placeholder="Europe/Rome"
+                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+              />
+              <input
                 type="number"
                 step="0.01"
                 aria-label={t('adv.eco.tariff')}
@@ -502,6 +514,7 @@ export const AdvancedSuiteView: React.FC<Props> = ({
                   night_dim_pct: ecoNightDimPct,
                   latitude: ecoLat,
                   longitude: ecoLon,
+                  timezone: ecoTimezone.trim() || 'UTC',
                   kwh_tariff_eur: ecoTariff,
                   blackout_fallback: true,
                 });
@@ -524,7 +537,7 @@ export const AdvancedSuiteView: React.FC<Props> = ({
                 <div>
                   <div className="text-sm font-semibold text-slate-100">{it.config.name}</div>
                   <div className="text-xs text-slate-400">
-                    {it.config.panel_wattage}W · {it.config.protocol} · ☀ {it.sunrise_utc} UTC / 🌙 {it.sunset_utc} UTC
+                    {it.config.panel_wattage}W · {it.config.protocol} · ☀ {it.sunrise_local || it.sunrise_utc} / 🌙 {it.sunset_local || it.sunset_utc} ({it.timezone || it.config.timezone || 'UTC'})
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -628,6 +641,41 @@ export const AdvancedSuiteView: React.FC<Props> = ({
             </div>
           )}
 
+          {(mode === 'pro' || commsProvider === 'teams' || commsProvider === 'sharepoint') && (
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3 pt-2 border-t border-slate-800/80">
+              <div className="md:col-span-4 text-[11px] font-medium text-slate-400">{t('adv.comms.oauthHint')}</div>
+              <input
+                aria-label="Tenant ID"
+                value={commsOAuthTenantId}
+                onChange={(e) => setCommsOAuthTenantId(e.target.value)}
+                placeholder="Tenant ID"
+                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+              />
+              <input
+                aria-label="Client ID"
+                value={commsOAuthClientId}
+                onChange={(e) => setCommsOAuthClientId(e.target.value)}
+                placeholder="Client ID"
+                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+              />
+              <input
+                type="password"
+                aria-label="Client Secret"
+                value={commsOAuthClientSecret}
+                onChange={(e) => setCommsOAuthClientSecret(e.target.value)}
+                placeholder="Client Secret"
+                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+              />
+              <input
+                aria-label="OAuth Scope"
+                value={commsOAuthScope}
+                onChange={(e) => setCommsOAuthScope(e.target.value)}
+                placeholder="https://graph.microsoft.com/.default"
+                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+              />
+            </div>
+          )}
+
           <button
             type="button"
             onClick={async () => {
@@ -639,12 +687,19 @@ export const AdvancedSuiteView: React.FC<Props> = ({
                   feed_url: commsFeedUrl.trim(),
                   webhook_secret: commsSecret,
                   auth_token: mode === 'pro' ? commsAuthToken.trim() : '',
+                  oauth_tenant_id: commsOAuthTenantId.trim(),
+                  oauth_client_id: commsOAuthClientId.trim(),
+                  oauth_client_secret: commsOAuthClientSecret.trim(),
+                  oauth_scope: commsOAuthScope.trim(),
                   require_moderation: commsModeration,
                   hashtag_routes: commsHashtag.trim() ? { [commsHashtag.trim()]: 'TargetGroup' } : {},
                 });
                 setCommsName('');
                 setCommsSecret('');
                 setCommsAuthToken('');
+                setCommsOAuthTenantId('');
+                setCommsOAuthClientId('');
+                setCommsOAuthClientSecret('');
                 onNotify(t('ops.saved'));
                 await loadAll();
               } catch (e) {
@@ -665,6 +720,8 @@ export const AdvancedSuiteView: React.FC<Props> = ({
                     <div className="text-sm font-semibold text-slate-100">{b.name}</div>
                     <div className="text-xs text-slate-400">
                       {b.provider} · {b.slug} · {b.require_moderation ? 'Moderation ON' : 'Auto-Approve'}
+                      {b.has_oauth_client_secret ? ' · OAuth2 Auto-Refresh' : ''}
+                      {b.last_error ? ` · Error: ${b.last_error}` : ''}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
@@ -844,14 +901,23 @@ export const AdvancedSuiteView: React.FC<Props> = ({
                   <div className="text-xs text-slate-400">
                     {s.source_locale} → {(s.target_locales || []).join(', ')} · {Object.keys(s.translations || {}).length} locales
                   </div>
+                  {!s.has_api_key && (
+                    <div className="mt-1 inline-flex items-center rounded bg-amber-950/60 border border-amber-700/50 px-2 py-0.5 text-[11px] text-amber-200">
+                      {t('adv.localizer.apiKeyRequired')}
+                    </div>
+                  )}
                 </div>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={async () => {
-                      await api.translateAdvLocalizer(s.id);
-                      onNotify(t('ops.synced'));
-                      await loadAll();
+                      try {
+                        await api.translateAdvLocalizer(s.id);
+                        onNotify(t('ops.synced'));
+                        await loadAll();
+                      } catch (e) {
+                        handleError(e);
+                      }
                     }}
                     className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white"
                   >
@@ -1010,6 +1076,12 @@ export const AdvancedSuiteView: React.FC<Props> = ({
             <EntitlementGateBadge decision={feature('smart-web-clipper:css_crop_and_scripts')} onSelectLocked={setUpgradeBanner} />
           </div>
 
+          {clippers.some((c) => c.consecutive_failures >= (c.failure_threshold || 3)) && (
+            <div className="rounded-xl border border-rose-500/40 bg-rose-950/50 px-3 py-2 text-xs text-rose-200">
+              {t('adv.clipper.alertBanner')}
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <input
               aria-label={t('adv.clipper.name')}
@@ -1082,40 +1154,63 @@ export const AdvancedSuiteView: React.FC<Props> = ({
           </button>
 
           <div className="space-y-2">
-            {clippers.map((c) => (
-              <div key={c.id} className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/70 p-3">
-                <div>
-                  <div className="text-sm font-semibold text-slate-100">{c.name}</div>
-                  <div className="text-xs text-slate-400">
-                    HTTP {c.last_http_status || '—'} · Watchdog failures: {c.consecutive_failures}/{c.failure_threshold} {c.last_error ? `(${c.last_error})` : ''}
+            {clippers.map((c) => {
+              const alerted = c.consecutive_failures >= (c.failure_threshold || 3);
+              return (
+                <div
+                  key={c.id}
+                  className={`flex items-center justify-between rounded-xl border p-3 ${
+                    alerted ? 'border-rose-500/60 bg-rose-950/20' : 'border-slate-800 bg-slate-950/70'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-semibold text-slate-100">{c.name}</span>
+                      {alerted && (
+                        <span className="rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                          {t('adv.clipper.alertBadge')}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-slate-400">
+                      HTTP {c.last_http_status || '—'} · Watchdog failures: {c.consecutive_failures}/{c.failure_threshold} {c.last_error ? `(${c.last_error})` : ''}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const res = await api.captureAdvClipper(c.id);
+                          if (res && res.updated === false && res.warning) {
+                            onNotify(res.warning);
+                          } else {
+                            onNotify(t('ops.synced'));
+                          }
+                          await loadAll();
+                        } catch (e) {
+                          handleError(e);
+                        }
+                      }}
+                      className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white"
+                    >
+                      {t('adv.clipper.captureNow')}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={t('ops.delete')}
+                      onClick={async () => {
+                        await api.deleteAdvClipper(c.id);
+                        await loadAll();
+                      }}
+                      className="rounded-lg border border-slate-700 p-1.5 text-rose-400"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await api.captureAdvClipper(c.id);
-                      onNotify(t('ops.synced'));
-                      await loadAll();
-                    }}
-                    className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white"
-                  >
-                    {t('adv.clipper.captureNow')}
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={t('ops.delete')}
-                    onClick={async () => {
-                      await api.deleteAdvClipper(c.id);
-                      await loadAll();
-                    }}
-                    className="rounded-lg border border-slate-700 p-1.5 text-rose-400"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
       )}

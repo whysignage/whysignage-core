@@ -40,6 +40,7 @@ type AdvEcoPowerConfig struct {
 	Protocol        string  `json:"protocol"` // auto | hdmi_cec | ddc_ci | rs232 | blackout_fallback
 	Latitude        float64 `json:"latitude"`
 	Longitude       float64 `json:"longitude"`
+	Timezone        string  `json:"timezone"`
 	KwhTariffEUR    float64 `json:"kwh_tariff_eur"`
 	CO2KgPerKwh     float64 `json:"co2_kg_per_kwh"`
 	BlackoutFallback bool   `json:"blackout_fallback"`
@@ -115,14 +116,17 @@ func (r *Repository) CreateAdvEcoPowerConfig(ctx context.Context, c *AdvEcoPower
 	if c.CO2KgPerKwh <= 0 {
 		c.CO2KgPerKwh = 0.256
 	}
+	if strings.TrimSpace(c.Timezone) == "" {
+		c.Timezone = "UTC"
+	}
 	_, err := r.db.Exec(ctx, `INSERT INTO adv_eco_power_configs
 		(id, workspace_id, name, slug, device_id, open_time, close_time, auto_sunset_dim, night_dim_pct,
-		 screen_inches, panel_wattage, protocol, latitude, longitude, kwh_tariff_eur, co2_kg_per_kwh,
+		 screen_inches, panel_wattage, protocol, latitude, longitude, timezone, kwh_tariff_eur, co2_kg_per_kwh,
 		 blackout_fallback, enabled, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.ID, c.WorkspaceID, c.Name, c.Slug, c.DeviceID, c.OpenTime, c.CloseTime,
 		b2i(c.AutoSunsetDim), c.NightDimPct, c.ScreenInches, c.PanelWattage, c.Protocol,
-		c.Latitude, c.Longitude, c.KwhTariffEUR, c.CO2KgPerKwh,
+		c.Latitude, c.Longitude, c.Timezone, c.KwhTariffEUR, c.CO2KgPerKwh,
 		b2i(c.BlackoutFallback), b2i(c.Enabled), c.CreatedAt, c.UpdatedAt,
 	)
 	return err
@@ -134,11 +138,14 @@ func scanAdvEcoPowerRow(scanner interface{ Scan(...any) error }) (*AdvEcoPowerCo
 	err := scanner.Scan(
 		&c.ID, &c.WorkspaceID, &c.Name, &c.Slug, &c.DeviceID, &c.OpenTime, &c.CloseTime,
 		&autoDim, &c.NightDimPct, &c.ScreenInches, &c.PanelWattage, &c.Protocol,
-		&c.Latitude, &c.Longitude, &c.KwhTariffEUR, &c.CO2KgPerKwh,
+		&c.Latitude, &c.Longitude, &c.Timezone, &c.KwhTariffEUR, &c.CO2KgPerKwh,
 		&blk, &en, &c.CreatedAt, &c.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err
+	}
+	if strings.TrimSpace(c.Timezone) == "" {
+		c.Timezone = "UTC"
 	}
 	c.AutoSunsetDim = i2b(autoDim)
 	c.BlackoutFallback = i2b(blk)
@@ -148,7 +155,7 @@ func scanAdvEcoPowerRow(scanner interface{ Scan(...any) error }) (*AdvEcoPowerCo
 
 func (r *Repository) ListAdvEcoPowerConfigs(ctx context.Context, workspaceID string) ([]AdvEcoPowerConfig, error) {
 	rows, err := r.db.Query(ctx, `SELECT id, workspace_id, name, slug, device_id, open_time, close_time,
-		auto_sunset_dim, night_dim_pct, screen_inches, panel_wattage, protocol, latitude, longitude,
+		auto_sunset_dim, night_dim_pct, screen_inches, panel_wattage, protocol, latitude, longitude, timezone,
 		kwh_tariff_eur, co2_kg_per_kwh, blackout_fallback, enabled, created_at, updated_at
 		FROM adv_eco_power_configs WHERE workspace_id = ? ORDER BY created_at DESC`, workspaceID)
 	if err != nil {
@@ -168,7 +175,7 @@ func (r *Repository) ListAdvEcoPowerConfigs(ctx context.Context, workspaceID str
 
 func (r *Repository) GetAdvEcoPowerConfig(ctx context.Context, workspaceID, id string) (*AdvEcoPowerConfig, error) {
 	row := r.db.QueryRow(ctx, `SELECT id, workspace_id, name, slug, device_id, open_time, close_time,
-		auto_sunset_dim, night_dim_pct, screen_inches, panel_wattage, protocol, latitude, longitude,
+		auto_sunset_dim, night_dim_pct, screen_inches, panel_wattage, protocol, latitude, longitude, timezone,
 		kwh_tariff_eur, co2_kg_per_kwh, blackout_fallback, enabled, created_at, updated_at
 		FROM adv_eco_power_configs WHERE workspace_id = ? AND id = ?`, workspaceID, id)
 	item, err := scanAdvEcoPowerRow(row)
@@ -180,7 +187,7 @@ func (r *Repository) GetAdvEcoPowerConfig(ctx context.Context, workspaceID, id s
 
 func (r *Repository) GetAdvEcoPowerConfigBySlug(ctx context.Context, slug string) (*AdvEcoPowerConfig, error) {
 	row := r.db.QueryRow(ctx, `SELECT id, workspace_id, name, slug, device_id, open_time, close_time,
-		auto_sunset_dim, night_dim_pct, screen_inches, panel_wattage, protocol, latitude, longitude,
+		auto_sunset_dim, night_dim_pct, screen_inches, panel_wattage, protocol, latitude, longitude, timezone,
 		kwh_tariff_eur, co2_kg_per_kwh, blackout_fallback, enabled, created_at, updated_at
 		FROM adv_eco_power_configs WHERE slug = ?`, slug)
 	item, err := scanAdvEcoPowerRow(row)
@@ -192,13 +199,16 @@ func (r *Repository) GetAdvEcoPowerConfigBySlug(ctx context.Context, slug string
 
 func (r *Repository) UpdateAdvEcoPowerConfig(ctx context.Context, c *AdvEcoPowerConfig) error {
 	c.UpdatedAt = opsNowUTC()
+	if strings.TrimSpace(c.Timezone) == "" {
+		c.Timezone = "UTC"
+	}
 	res, err := r.db.Exec(ctx, `UPDATE adv_eco_power_configs SET
 		name=?, device_id=?, open_time=?, close_time=?, auto_sunset_dim=?, night_dim_pct=?,
-		screen_inches=?, panel_wattage=?, protocol=?, latitude=?, longitude=?, kwh_tariff_eur=?,
+		screen_inches=?, panel_wattage=?, protocol=?, latitude=?, longitude=?, timezone=?, kwh_tariff_eur=?,
 		co2_kg_per_kwh=?, blackout_fallback=?, enabled=?, updated_at=?
 		WHERE workspace_id=? AND id=?`,
 		c.Name, c.DeviceID, c.OpenTime, c.CloseTime, b2i(c.AutoSunsetDim), c.NightDimPct,
-		c.ScreenInches, c.PanelWattage, c.Protocol, c.Latitude, c.Longitude, c.KwhTariffEUR,
+		c.ScreenInches, c.PanelWattage, c.Protocol, c.Latitude, c.Longitude, c.Timezone, c.KwhTariffEUR,
 		c.CO2KgPerKwh, b2i(c.BlackoutFallback), b2i(c.Enabled), c.UpdatedAt, c.WorkspaceID, c.ID,
 	)
 	if err != nil {
@@ -293,10 +303,16 @@ type AdvCommsBridge struct {
 	Provider           string            `json:"provider"` // slack | teams | sharepoint | rss
 	WebhookSecretEnc   string            `json:"-"`
 	HasWebhookSecret   bool              `json:"has_webhook_secret"`
-	FeedURL            string            `json:"feed_url"`
-	AuthTokenEnc       string            `json:"-"`
-	HasAuthToken       bool              `json:"has_auth_token"`
-	EmojiTrigger       string            `json:"emoji_trigger"`
+	FeedURL              string            `json:"feed_url"`
+	AuthTokenEnc         string            `json:"-"`
+	HasAuthToken         bool              `json:"has_auth_token"`
+	OAuthTenantID        string            `json:"oauth_tenant_id"`
+	OAuthClientID        string            `json:"oauth_client_id"`
+	OAuthClientSecretEnc string            `json:"-"`
+	HasOAuthClientSecret bool              `json:"has_oauth_client_secret"`
+	OAuthScope           string            `json:"oauth_scope"`
+	OAuthTokenExpiresAt  string            `json:"oauth_token_expires_at"`
+	EmojiTrigger         string            `json:"emoji_trigger"`
 	RequireModeration  bool              `json:"require_moderation"`
 	HashtagRoutes      map[string]string `json:"hashtag_routes"`
 	ThemePreset        string            `json:"theme_preset"`
@@ -352,10 +368,12 @@ func (r *Repository) CreateAdvCommsBridge(ctx context.Context, b *AdvCommsBridge
 	b.UpdatedAt = now
 	_, err := r.db.Exec(ctx, `INSERT INTO adv_comms_bridges
 		(id, workspace_id, name, slug, provider, webhook_secret_enc, feed_url, auth_token_enc,
+		 oauth_tenant_id, oauth_client_id, oauth_client_secret_enc, oauth_scope, oauth_token_expires_at,
 		 emoji_trigger, require_moderation, hashtag_routes_json, theme_preset, default_duration_sec,
 		 auto_expire_days, last_synced_at, last_error, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		b.ID, b.WorkspaceID, b.Name, b.Slug, b.Provider, b.WebhookSecretEnc, b.FeedURL, b.AuthTokenEnc,
+		b.OAuthTenantID, b.OAuthClientID, b.OAuthClientSecretEnc, b.OAuthScope, b.OAuthTokenExpiresAt,
 		b.EmojiTrigger, b2i(b.RequireModeration), mustJSON(b.HashtagRoutes, "{}"), b.ThemePreset,
 		b.DefaultDurationSec, b.AutoExpireDays, b.LastSyncedAt, b.LastError, b.CreatedAt, b.UpdatedAt,
 	)
@@ -367,7 +385,8 @@ func scanAdvCommsBridge(scanner interface{ Scan(...any) error }) (*AdvCommsBridg
 	var mod int
 	var routesRaw string
 	err := scanner.Scan(&b.ID, &b.WorkspaceID, &b.Name, &b.Slug, &b.Provider, &b.WebhookSecretEnc,
-		&b.FeedURL, &b.AuthTokenEnc, &b.EmojiTrigger, &mod, &routesRaw, &b.ThemePreset,
+		&b.FeedURL, &b.AuthTokenEnc, &b.OAuthTenantID, &b.OAuthClientID, &b.OAuthClientSecretEnc, &b.OAuthScope, &b.OAuthTokenExpiresAt,
+		&b.EmojiTrigger, &mod, &routesRaw, &b.ThemePreset,
 		&b.DefaultDurationSec, &b.AutoExpireDays, &b.LastSyncedAt, &b.LastError, &b.CreatedAt, &b.UpdatedAt)
 	if err != nil {
 		return nil, err
@@ -375,6 +394,7 @@ func scanAdvCommsBridge(scanner interface{ Scan(...any) error }) (*AdvCommsBridg
 	b.RequireModeration = i2b(mod)
 	b.HasWebhookSecret = b.WebhookSecretEnc != ""
 	b.HasAuthToken = b.AuthTokenEnc != ""
+	b.HasOAuthClientSecret = b.OAuthClientSecretEnc != ""
 	b.HashtagRoutes = map[string]string{}
 	_ = json.Unmarshal([]byte(routesRaw), &b.HashtagRoutes)
 	return &b, nil
@@ -382,7 +402,8 @@ func scanAdvCommsBridge(scanner interface{ Scan(...any) error }) (*AdvCommsBridg
 
 func (r *Repository) ListAdvCommsBridges(ctx context.Context, workspaceID string) ([]AdvCommsBridge, error) {
 	rows, err := r.db.Query(ctx, `SELECT id, workspace_id, name, slug, provider, webhook_secret_enc,
-		feed_url, auth_token_enc, emoji_trigger, require_moderation, hashtag_routes_json, theme_preset,
+		feed_url, auth_token_enc, oauth_tenant_id, oauth_client_id, oauth_client_secret_enc, oauth_scope, oauth_token_expires_at,
+		emoji_trigger, require_moderation, hashtag_routes_json, theme_preset,
 		default_duration_sec, auto_expire_days, last_synced_at, last_error, created_at, updated_at
 		FROM adv_comms_bridges WHERE workspace_id = ? ORDER BY created_at DESC`, workspaceID)
 	if err != nil {
@@ -402,7 +423,8 @@ func (r *Repository) ListAdvCommsBridges(ctx context.Context, workspaceID string
 
 func (r *Repository) GetAdvCommsBridge(ctx context.Context, workspaceID, id string) (*AdvCommsBridge, error) {
 	row := r.db.QueryRow(ctx, `SELECT id, workspace_id, name, slug, provider, webhook_secret_enc,
-		feed_url, auth_token_enc, emoji_trigger, require_moderation, hashtag_routes_json, theme_preset,
+		feed_url, auth_token_enc, oauth_tenant_id, oauth_client_id, oauth_client_secret_enc, oauth_scope, oauth_token_expires_at,
+		emoji_trigger, require_moderation, hashtag_routes_json, theme_preset,
 		default_duration_sec, auto_expire_days, last_synced_at, last_error, created_at, updated_at
 		FROM adv_comms_bridges WHERE workspace_id = ? AND id = ?`, workspaceID, id)
 	item, err := scanAdvCommsBridge(row)
@@ -414,7 +436,8 @@ func (r *Repository) GetAdvCommsBridge(ctx context.Context, workspaceID, id stri
 
 func (r *Repository) GetAdvCommsBridgeBySlug(ctx context.Context, slug string) (*AdvCommsBridge, error) {
 	row := r.db.QueryRow(ctx, `SELECT id, workspace_id, name, slug, provider, webhook_secret_enc,
-		feed_url, auth_token_enc, emoji_trigger, require_moderation, hashtag_routes_json, theme_preset,
+		feed_url, auth_token_enc, oauth_tenant_id, oauth_client_id, oauth_client_secret_enc, oauth_scope, oauth_token_expires_at,
+		emoji_trigger, require_moderation, hashtag_routes_json, theme_preset,
 		default_duration_sec, auto_expire_days, last_synced_at, last_error, created_at, updated_at
 		FROM adv_comms_bridges WHERE slug = ?`, slug)
 	item, err := scanAdvCommsBridge(row)
@@ -427,12 +450,14 @@ func (r *Repository) GetAdvCommsBridgeBySlug(ctx context.Context, slug string) (
 func (r *Repository) UpdateAdvCommsBridge(ctx context.Context, b *AdvCommsBridge) error {
 	b.UpdatedAt = opsNowUTC()
 	res, err := r.db.Exec(ctx, `UPDATE adv_comms_bridges SET
-		name=?, provider=?, webhook_secret_enc=?, feed_url=?, auth_token_enc=?, emoji_trigger=?,
-		require_moderation=?, hashtag_routes_json=?, theme_preset=?, default_duration_sec=?,
+		name=?, provider=?, webhook_secret_enc=?, feed_url=?, auth_token_enc=?,
+		oauth_tenant_id=?, oauth_client_id=?, oauth_client_secret_enc=?, oauth_scope=?, oauth_token_expires_at=?,
+		emoji_trigger=?, require_moderation=?, hashtag_routes_json=?, theme_preset=?, default_duration_sec=?,
 		auto_expire_days=?, last_synced_at=?, last_error=?, updated_at=?
 		WHERE workspace_id=? AND id=?`,
-		b.Name, b.Provider, b.WebhookSecretEnc, b.FeedURL, b.AuthTokenEnc, b.EmojiTrigger,
-		b2i(b.RequireModeration), mustJSON(b.HashtagRoutes, "{}"), b.ThemePreset,
+		b.Name, b.Provider, b.WebhookSecretEnc, b.FeedURL, b.AuthTokenEnc,
+		b.OAuthTenantID, b.OAuthClientID, b.OAuthClientSecretEnc, b.OAuthScope, b.OAuthTokenExpiresAt,
+		b.EmojiTrigger, b2i(b.RequireModeration), mustJSON(b.HashtagRoutes, "{}"), b.ThemePreset,
 		b.DefaultDurationSec, b.AutoExpireDays, b.LastSyncedAt, b.LastError, b.UpdatedAt, b.WorkspaceID, b.ID,
 	)
 	if err != nil {

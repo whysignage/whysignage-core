@@ -136,6 +136,35 @@ func TestV241AdvancedSuiteEndToEnd(t *testing.T) {
 				}
 				vXML := `<VAST version="4.2"><Ad id="ad-ok"><InLine><AdTitle>Coffee Roasters</AdTitle><Category>IAB8</Category><Pricing>18.5</Pricing><Impression>https://dsp.example.com/imp</Impression><Creatives><Creative id="cr-ok"><Linear><Duration>00:00:15</Duration><MediaFiles><MediaFile type="video/mp4">https://cdn.example.com/ok.mp4</MediaFile></MediaFiles></Linear></Creative></Creatives></InLine></Ad></VAST>`
 				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/xml"}}, Body: io.NopCloser(strings.NewReader(vXML))}, nil
+			case strings.Contains(u, "/v2/translate"):
+				rawReq, _ := io.ReadAll(r.Body)
+				var dlReq struct {
+					Text       []string `json:"text"`
+					TargetLang string   `json:"target_lang"`
+				}
+				_ = json.Unmarshal(rawReq, &dlReq)
+				txt := ""
+				if len(dlReq.Text) > 0 {
+					txt = dlReq.Text[0]
+				}
+				switch strings.ToUpper(dlReq.TargetLang) {
+				case "IT":
+					txt = strings.ReplaceAll(txt, "Welcome", "Benvenuto")
+				case "ES":
+					txt = strings.ReplaceAll(txt, "Welcome", "Bienvenido")
+				case "FR":
+					txt = strings.ReplaceAll(txt, "Welcome", "Bienvenue")
+				case "DE":
+					txt = strings.ReplaceAll(txt, "Welcome", "Willkommen")
+				}
+				respJSON, _ := json.Marshal(map[string]any{
+					"translations": []map[string]string{{"text": txt}},
+				})
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(bytes.NewReader(respJSON)),
+				}, nil
 			default:
 				return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("unmocked: " + u))}, nil
 			}
@@ -278,7 +307,25 @@ func TestV241AdvancedSuiteEndToEnd(t *testing.T) {
 		t.Fatalf("expected approved message in public comms feed, got %d %s", cbFeed.Code, cbFeed.Body.String())
 	}
 
-	// 5. Plugin 11: auto-localizer (protected glossary preserving Radio Granellìk & WhySignage + QR switch)
+	// 5. Plugin 11: auto-localizer (requires API key, protected glossary preserving Radio Granellìk & WhySignage + QR switch)
+	locNoKeyCreate := doJSON(t, h, http.MethodPost, "/api/v1/adv/localizer", adminToken, map[string]any{
+		"name":           "Lobby Without Key",
+		"slug":           "lobby-no-key",
+		"source_locale":  "en",
+		"target_locales": []string{"de"},
+		"source_title":   "Daily Specials",
+		"source_body":    "Fresh pastries",
+	})
+	if locNoKeyCreate.Code != http.StatusCreated {
+		t.Fatalf("create keyless localizer failed: %d %s", locNoKeyCreate.Code, locNoKeyCreate.Body.String())
+	}
+	var locNoKeySlide db.AdvLocalizerSlide
+	_ = json.Unmarshal(locNoKeyCreate.Body.Bytes(), &locNoKeySlide)
+	locNoKeyTrans := doJSON(t, h, http.MethodPost, "/api/v1/adv/localizer/"+locNoKeySlide.ID+"/translate", adminToken, nil)
+	if locNoKeyTrans.Code != http.StatusBadRequest || !strings.Contains(locNoKeyTrans.Body.String(), "translation_api_key_required") || strings.Contains(locNoKeyTrans.Body.String(), "[DE] ") {
+		t.Fatalf("expected 400 translation_api_key_required without fake [DE] fallback, got %d %s", locNoKeyTrans.Code, locNoKeyTrans.Body.String())
+	}
+
 	locCreate := doJSON(t, h, http.MethodPost, "/api/v1/adv/localizer", adminToken, map[string]any{
 		"name":                "Lobby Welcome",
 		"slug":                "lobby-welcome",
@@ -288,6 +335,8 @@ func TestV241AdvancedSuiteEndToEnd(t *testing.T) {
 		"source_body":         "Open today with Radio Granellìk live stream",
 		"source_cta":          "Scan QR",
 		"glossary":            []string{"WhySignage", "Radio Granellìk"},
+		"provider":            "deepl",
+		"api_key":             "test-deepl-fx",
 		"qr_switcher_enabled": true,
 		"qr_override_sec":     45,
 	})
@@ -297,7 +346,7 @@ func TestV241AdvancedSuiteEndToEnd(t *testing.T) {
 	var locSlide db.AdvLocalizerSlide
 	_ = json.Unmarshal(locCreate.Body.Bytes(), &locSlide)
 	locTrans := doJSON(t, h, http.MethodPost, "/api/v1/adv/localizer/"+locSlide.ID+"/translate", adminToken, nil)
-	if locTrans.Code != http.StatusOK || !strings.Contains(locTrans.Body.String(), "Benvenuto") || !strings.Contains(locTrans.Body.String(), "Radio Granellìk") {
+	if locTrans.Code != http.StatusOK || !strings.Contains(locTrans.Body.String(), "Benvenuto") || !strings.Contains(locTrans.Body.String(), "Radio Granellìk") || !strings.Contains(locTrans.Body.String(), "WhySignage") {
 		t.Fatalf("localizer translate failed or mangled protected brand terms: %d %s", locTrans.Code, locTrans.Body.String())
 	}
 	locQRInit := doJSON(t, h, http.MethodGet, "/api/v1/public/adv/localizer/lobby-welcome/qr.svg?screen_id=scr-1", "", nil)

@@ -936,5 +936,10 @@
   "qrSecurity.cancelBtn": "キャンセル",
   "qrSecurity.rotatedNotice": "旧QRを無効化しました — 新しいQRコードが有効です",
   "adv.eco.exportCsv": "ESG CSV をエクスポート",
-  "adv.eco.exportPdf": "ESG PDF をエクスポート"
+  "adv.eco.exportPdf": "ESG PDF をエクスポート",
+  "adv.eco.timezone": "タイムゾーン (IANA)",
+  "adv.comms.oauthHint": "Microsoft Graph / SharePoint OAuth2（クライアント資格情報）",
+  "adv.localizer.apiKeyRequired": "自動翻訳には API キーが必要です",
+  "adv.clipper.alertBanner": "Watchdog 警告：Webクリッパーが連続エラーしきい値に達しました",
+  "adv.clipper.alertBadge": "警告"
 }

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/whysignage/whysignage-core/pkg/discovery"
 	"github.com/whysignage/whysignage-core/pkg/hooks"

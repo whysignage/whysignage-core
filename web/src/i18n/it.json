@@ -936,5 +936,10 @@
   "qrSecurity.cancelBtn": "Annulla",
   "qrSecurity.rotatedNotice": "Vecchio QR revocato — nuovo codice QR attivo",
   "adv.eco.exportCsv": "Esporta ESG CSV",
-  "adv.eco.exportPdf": "Esporta ESG PDF"
+  "adv.eco.exportPdf": "Esporta ESG PDF",
+  "adv.eco.timezone": "Fuso orario (IANA)",
+  "adv.comms.oauthHint": "OAuth2 Microsoft Graph / SharePoint (Client Credentials)",
+  "adv.localizer.apiKeyRequired": "Chiave API richiesta per la traduzione automatica",
+  "adv.clipper.alertBanner": "Avviso Watchdog: uno o più ritagli web hanno raggiunto la soglia errori",
+  "adv.clipper.alertBadge": "ALLERTA"
 }
