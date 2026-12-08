@@ -24,6 +24,50 @@ export interface User {
   role_id?: string;
   locale: string;
   ui_mode?: '' | 'easy' | 'pro';
+  passkey_count?: number;
+  email_otp_enabled?: boolean;
+  passkey_mfa_enabled?: boolean;
+}
+
+export type AuthMFAMethod = 'passkey' | 'email_otp' | 'recovery_code';
+
+export interface LoginResponse {
+  token?: string;
+  user?: User;
+  mfa_required?: boolean;
+  mfa_token?: string;
+  methods?: AuthMFAMethod[];
+  email_otp_sent?: boolean;
+  email_otp_notice?: string;
+  masked_email?: string;
+  smtp_unavailable?: boolean;
+  remaining_recovery_codes?: number;
+}
+
+export interface PasskeyCredentialInfo {
+  id: string;
+  user_id: string;
+  workspace_id: string;
+  name: string;
+  credential_id: string;
+  cose_alg: number;
+  sign_count: number;
+  aaguid?: string;
+  transports: string[];
+  backup_eligible: boolean;
+  backup_state: boolean;
+  created_at: string;
+  last_used_at?: string;
+}
+
+export interface AuthSecurityStatus {
+  email_otp_enabled: boolean;
+  passkey_mfa_enabled: boolean;
+  mfa_active: boolean;
+  smtp_configured: boolean;
+  smtp_source?: string;
+  passkeys: PasskeyCredentialInfo[];
+  recovery_codes_remaining: number;
 }
 
 export interface Role {

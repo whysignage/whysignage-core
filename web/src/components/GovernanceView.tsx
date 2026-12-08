@@ -457,11 +457,40 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
                 key={u.id}
                 className="flex items-center justify-between rounded-lg bg-slate-950/70 px-3 py-2 text-xs"
               >
-                <div>
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                   <span className="font-semibold text-white">{u.name || u.email}</span>
-                  <span className="ml-2 text-slate-400">{u.email}</span>
+                  <span className="text-slate-400">{u.email}</span>
+                  {(u.passkey_count ?? 0) > 0 && (
+                    <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                      Passkey ×{u.passkey_count}
+                    </span>
+                  )}
+                  {u.email_otp_enabled && (
+                    <span className="rounded-full border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-300">
+                      OTP Email
+                    </span>
+                  )}
                 </div>
                 <div className="flex items-center gap-2">
+                  {((u.passkey_count ?? 0) > 0 || u.email_otp_enabled) &&
+                    typeof api.adminResetUserMfa === 'function' && (
+                      <button
+                        type="button"
+                        aria-label={`Reset 2FA ${u.email}`}
+                        onClick={async () => {
+                          try {
+                            await api.adminResetUserMfa(u.id);
+                            await onRefresh();
+                            onNotify(`2FA reimpostata per ${u.email}`);
+                          } catch (err) {
+                            onNotify(err instanceof Error ? err.message : 'Reset 2FA fallito');
+                          }
+                        }}
+                        className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-300 hover:bg-amber-500/20"
+                      >
+                        Reset 2FA
+                      </button>
+                    )}
                   {u.role !== 'super_admin' && roles.length > 0 ? (
                     <select
                       aria-label={`Ruolo utente ${u.email}`}
@@ -877,10 +906,23 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
           </div>
 
           <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
-            <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-              <Mail className="w-4 h-4 text-sky-400" />
-              Notifiche Email (SMTP)
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                <Mail className="w-4 h-4 text-sky-400" />
+                Notifiche Email &amp; OTP Sicurezza (SMTP)
+              </h3>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold border ${
+                  smtpCfg.enabled && smtpCfg.host && smtpCfg.from_addr
+                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                    : 'border-slate-700 bg-slate-950 text-slate-400'
+                }`}
+              >
+                {smtpCfg.enabled && smtpCfg.host && smtpCfg.from_addr
+                  ? 'Pronto per OTP Email & Notifiche'
+                  : 'SMTP disattivato'}
+              </span>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
               <input
                 aria-label="Host SMTP"
@@ -934,7 +976,7 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
                 checked={smtpCfg.enabled}
                 onChange={(e) => setSmtpCfg({ ...smtpCfg, enabled: e.target.checked })}
               />
-              Abilita notifiche email SMTP (approvazioni, tamper, offline, CAP)
+              Abilita server SMTP per notifiche (approvazioni, tamper, offline, CAP) e OTP via Email (2FA)
             </label>
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <button

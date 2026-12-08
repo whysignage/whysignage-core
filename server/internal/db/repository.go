@@ -3,9 +3,11 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -75,16 +77,19 @@ type Workspace struct {
 }
 
 type User struct {
-	ID           string `json:"id"`
-	WorkspaceID  string `json:"workspace_id"`
-	Email        string `json:"email"`
-	Name         string `json:"name"`
-	PasswordHash string `json:"-"`
-	Role         string `json:"role"`
-	RoleID       string `json:"role_id"`
-	Locale       string `json:"locale"`
-	UIMode       string `json:"ui_mode,omitempty"`
-	CreatedAt    string `json:"created_at"`
+	ID                string `json:"id"`
+	WorkspaceID       string `json:"workspace_id"`
+	Email             string `json:"email"`
+	Name              string `json:"name"`
+	PasswordHash      string `json:"-"`
+	Role              string `json:"role"`
+	RoleID            string `json:"role_id"`
+	Locale            string `json:"locale"`
+	UIMode            string `json:"ui_mode,omitempty"`
+	PasskeyCount      int    `json:"passkey_count,omitempty"`
+	EmailOTPEnabled   bool   `json:"email_otp_enabled,omitempty"`
+	PasskeyMFAEnabled bool   `json:"passkey_mfa_enabled,omitempty"`
+	CreatedAt         string `json:"created_at"`
 }
 
 type DeviceGroup struct {
@@ -226,11 +231,62 @@ type AuditLog struct {
 }
 
 type Repository struct {
-	db *DB
+	db     *DB
+	kekMu  sync.RWMutex
+	kek    [32]byte
+	hasKEK bool
 }
 
 func NewRepository(database *DB) *Repository {
 	return &Repository{db: database}
+}
+
+// SetKEK configures the 32-byte AES-256-GCM key used to encrypt sensitive repository secrets at rest (e.g. SMTP credentials).
+func (r *Repository) SetKEK(kek [32]byte) {
+	r.kekMu.Lock()
+	r.kek = kek
+	r.hasKEK = true
+	r.kekMu.Unlock()
+}
+
+func (r *Repository) sealSecret(aad, plain string) string {
+	if plain == "" || strings.HasPrefix(plain, "enc:v1:") {
+		return plain
+	}
+	r.kekMu.RLock()
+	has := r.hasKEK
+	kek := r.kek
+	r.kekMu.RUnlock()
+	if !has {
+		return plain
+	}
+	sealed, err := wscrypto.EncryptAES256GCM(kek[:], []byte(plain), []byte(aad))
+	if err != nil {
+		return plain
+	}
+	return "enc:v1:" + base64.StdEncoding.EncodeToString(sealed)
+}
+
+func (r *Repository) openSecret(aad, stored string) string {
+	if !strings.HasPrefix(stored, "enc:v1:") {
+		return stored
+	}
+	r.kekMu.RLock()
+	has := r.hasKEK
+	kek := r.kek
+	r.kekMu.RUnlock()
+	if !has {
+		return stored
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(stored, "enc:v1:"))
+	if err != nil {
+		return ""
+	}
+	plain, err := wscrypto.DecryptAES256GCM(kek[:], raw, []byte(aad))
+	if err != nil {
+		return ""
+	}
+	return string(plain)
 }
 
 func nowRFC3339() string {

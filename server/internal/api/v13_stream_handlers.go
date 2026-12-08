@@ -32,6 +32,9 @@ func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		u.WorkspaceID = claims.WorkspaceID
+		enriched := []db.User{*u}
+		_ = s.repo.EnrichUsersMFAStatus(r.Context(), enriched)
+		*u = enriched[0]
 	}
 	perms := s.resolveUserPermissions(r.Context(), claims)
 	writeJSON(w, http.StatusOK, map[string]any{

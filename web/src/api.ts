@@ -94,10 +94,109 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   login: (payload: { email: string; password: string }) =>
-    request<{ token: string; user: User }>('/api/v1/auth/login', {
+    request<import('./types').LoginResponse>('/api/v1/auth/login', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  // v2.49: Passkeys (WebAuthn) & Email OTP (SMTP) & Recovery Codes
+  beginPasskeyLogin: (payload: { email?: string } = {}) =>
+    request<{ challenge_id: string; publicKey: Record<string, unknown> }>(
+      '/api/v1/auth/passkeys/login/begin',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  finishPasskeyLogin: (payload: {
+    challenge_id: string;
+    credential: import('./utils/webauthn').WebAuthnAssertionJSON;
+  }) =>
+    request<{ token: string; user: User }>('/api/v1/auth/passkeys/login/finish', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  beginMfaPasskey: (payload: { mfa_token: string }) =>
+    request<{ challenge_id: string; publicKey: Record<string, unknown> }>(
+      '/api/v1/auth/mfa/passkey/begin',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  finishMfaPasskey: (payload: {
+    mfa_token: string;
+    challenge_id: string;
+    credential: import('./utils/webauthn').WebAuthnAssertionJSON;
+  }) =>
+    request<{ token: string; user: User }>('/api/v1/auth/mfa/passkey/finish', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  sendMfaEmailOtp: (payload: { mfa_token: string }) =>
+    request<{ sent: boolean; masked_email: string; expires_in_sec: number; cooldown_sec: number }>(
+      '/api/v1/auth/mfa/email-otp/send',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  verifyMfaEmailOtp: (payload: { mfa_token: string; code: string }) =>
+    request<{ token: string; user: User }>('/api/v1/auth/mfa/email-otp/verify', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  verifyMfaRecoveryCode: (payload: { mfa_token: string; recovery_code: string }) =>
+    request<{ token: string; user: User; remaining_recovery_codes: number }>(
+      '/api/v1/auth/mfa/recovery/verify',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  getAuthSecurity: () =>
+    request<import('./types').AuthSecurityStatus>('/api/v1/auth/security'),
+  beginPasskeyRegister: (payload: { name?: string } = {}) =>
+    request<{ challenge_id: string; publicKey: Record<string, unknown> }>(
+      '/api/v1/auth/passkeys/register/begin',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  finishPasskeyRegister: (payload: {
+    challenge_id: string;
+    name?: string;
+    transports?: string[];
+    credential: import('./utils/webauthn').WebAuthnRegistrationJSON;
+  }) =>
+    request<{ passkey: import('./types').PasskeyCredentialInfo; recovery_codes?: string[] }>(
+      '/api/v1/auth/passkeys/register/finish',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  renamePasskey: (id: string, name: string) =>
+    request<import('./types').PasskeyCredentialInfo>(
+      `/api/v1/auth/passkeys/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body: JSON.stringify({ name }) }
+    ),
+  deletePasskey: (id: string) =>
+    request<void>(`/api/v1/auth/passkeys/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  updateMfaSettings: (payload: {
+    passkey_mfa_enabled?: boolean;
+    email_otp_enabled?: boolean;
+    current_password?: string;
+  }) =>
+    request<{ email_otp_enabled: boolean; passkey_mfa_enabled: boolean }>(
+      '/api/v1/auth/mfa/settings',
+      { method: 'PATCH', body: JSON.stringify(payload) }
+    ),
+  beginEnableEmailOtp: (payload: { current_password: string }) =>
+    request<{ sent: boolean; email: string; masked_email: string; expires_in_sec: number; cooldown_sec: number }>(
+      '/api/v1/auth/mfa/email-otp/enable/begin',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  confirmEnableEmailOtp: (payload: { code: string }) =>
+    request<{ email_otp_enabled: boolean; recovery_codes?: string[] }>(
+      '/api/v1/auth/mfa/email-otp/enable/confirm',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  regenerateRecoveryCodes: (payload: { current_password: string }) =>
+    request<{ recovery_codes: string[] }>('/api/v1/auth/mfa/recovery/regenerate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  adminResetUserMfa: (userId: string) =>
+    request<{ reset: boolean; user_id: string }>(
+      `/api/v1/users/${encodeURIComponent(userId)}/mfa/reset`,
+      { method: 'POST' }
+    ),
 
   getWorkspace: () => request<Workspace>('/api/v1/workspace'),
   updateWorkspace: (payload: Partial<Workspace> & { kiosk_unlock_password?: string }) =>

@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
+	"net/mail"
 	"net/smtp"
 	"net/url"
 	"os"
@@ -256,7 +258,28 @@ func stripHeaderCRLF(v string) string {
 	return strings.TrimSpace(v)
 }
 
-// SendEmail delivers a plain-text alert email via stdlib net/smtp honoring ctx timeout and CRLF injection sanitization.
+func extractEnvelopeAddress(raw string) string {
+	clean := stripHeaderCRLF(raw)
+	if clean == "" {
+		return ""
+	}
+	if addr, err := mail.ParseAddress(clean); err == nil && strings.TrimSpace(addr.Address) != "" {
+		return strings.TrimSpace(addr.Address)
+	}
+	return clean
+}
+
+func encodeHeaderSubject(subj string) string {
+	clean := stripHeaderCRLF(subj)
+	for i := 0; i < len(clean); i++ {
+		if clean[i] > 0x7e {
+			return mime.QEncoding.Encode("utf-8", clean)
+		}
+	}
+	return clean
+}
+
+// SendEmail delivers a plain-text email via stdlib net/smtp honoring ctx timeout, RFC 5322 headers, and CRLF sanitization.
 func SendEmail(ctx context.Context, cfg SMTPConfig, subject, body string) error {
 	addr := cfg.Host + ":" + cfg.Port
 	var auth smtp.Auth
@@ -265,19 +288,28 @@ func SendEmail(ctx context.Context, cfg SMTPConfig, subject, body string) error 
 	}
 	rawRecipients := strings.Split(cfg.To, ",")
 	recipients := make([]string, 0, len(rawRecipients))
+	envelopeRecipients := make([]string, 0, len(rawRecipients))
 	for _, r := range rawRecipients {
 		clean := stripHeaderCRLF(r)
 		if clean != "" {
 			recipients = append(recipients, clean)
+			if envAddr := extractEnvelopeAddress(clean); envAddr != "" {
+				envelopeRecipients = append(envelopeRecipients, envAddr)
+			}
 		}
 	}
-	if len(recipients) == 0 {
+	if len(recipients) == 0 || len(envelopeRecipients) == 0 {
 		return fmt.Errorf("smtp recipients required")
 	}
 	from := stripHeaderCRLF(cfg.From)
-	subj := stripHeaderCRLF(subject)
-	msg := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s\r\n",
-		from, strings.Join(recipients, ", "), subj, body)
+	envelopeFrom := extractEnvelopeAddress(from)
+	if envelopeFrom == "" {
+		return fmt.Errorf("smtp sender required")
+	}
+	subj := encodeHeaderSubject(subject)
+	dateHeader := time.Now().UTC().Format(time.RFC1123Z)
+	msg := fmt.Sprintf("From: %s\r\nTo: %s\r\nDate: %s\r\nSubject: %s\r\nAuto-Submitted: auto-generated\r\nX-Auto-Response-Suppress: All\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s\r\n",
+		from, strings.Join(recipients, ", "), dateHeader, subj, body)
 
 	dialer := &net.Dialer{Timeout: 8 * time.Second}
 	tlsCfg := &tls.Config{
@@ -319,10 +351,10 @@ func SendEmail(ctx context.Context, cfg SMTPConfig, subject, body string) error 
 			}
 		}
 	}
-	if err := client.Mail(from); err != nil {
+	if err := client.Mail(envelopeFrom); err != nil {
 		return err
 	}
-	for _, rcpt := range recipients {
+	for _, rcpt := range envelopeRecipients {
 		if err := client.Rcpt(rcpt); err != nil {
 			return err
 		}
