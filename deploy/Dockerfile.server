@@ -20,7 +20,7 @@ COPY --from=web-builder /src/server/webui/dist ./server/webui/dist
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -ldflags="-s -w" -o /out/whysignage-server ./server/cmd/whysignage-server
 
 # Stage 3: Minimal non-root runtime with FFmpeg, LibreOffice & Poppler
-FROM alpine:3.21
+FROM alpine:3.25
 RUN apk add --no-cache ca-certificates ffmpeg tzdata libreoffice poppler-utils font-noto ttf-dejavu \
     && addgroup -S whysignage && adduser -S -G whysignage whysignage \
     && mkdir -p /data/cas && chown -R whysignage:whysignage /data
