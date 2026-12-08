@@ -665,7 +665,18 @@ func TestV247RealChromiumCrossOriginWidgetIframe(t *testing.T) {
 	defer playerSrv.Close()
 	playerURL := strings.Replace(playerSrv.URL, "127.0.0.1", "localhost", 1)
 
-	userDataDir := t.TempDir()
+	userDataDir, err := os.MkdirTemp("", "whysignage-chrome-v247-*")
+	if err != nil {
+		t.Fatalf("mkdir temp chrome profile: %v", err)
+	}
+	t.Cleanup(func() {
+		for range 20 {
+			if os.RemoveAll(userDataDir) == nil {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, chromeBin,
@@ -673,6 +684,8 @@ func TestV247RealChromiumCrossOriginWidgetIframe(t *testing.T) {
 		"--disable-gpu",
 		"--no-sandbox",
 		"--disable-dev-shm-usage",
+		"--disable-crash-reporter",
+		"--disable-breakpad",
 		"--remote-debugging-port=0",
 		"--user-data-dir="+userDataDir,
 		"about:blank",
@@ -937,4 +950,5 @@ func TestV247RealChromiumCrossOriginWidgetIframe(t *testing.T) {
 		t.Fatalf("voice kiosk cross-origin iframe failed widget/Permissions-Policy check: voiceSess=%q voiceCheck=%s iframeSessions=%v consoleErrors=%v",
 			voiceSess, voiceCheck, iframeSessions, consoleErrors)
 	}
+	_, _ = callCDP("Browser.close", nil)
 }

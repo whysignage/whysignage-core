@@ -352,7 +352,18 @@ func TestV248AllCatalogPluginsEndpointsAndRealChromiumNoOverflow(t *testing.T) {
 	defer playerSrv.Close()
 	playerBaseURL := strings.Replace(playerSrv.URL, "127.0.0.1", "localhost", 1)
 
-	userDataDir := t.TempDir()
+	userDataDir, err := os.MkdirTemp("", "whysignage-chrome-v248-*")
+	if err != nil {
+		t.Fatalf("mkdir temp chrome profile: %v", err)
+	}
+	t.Cleanup(func() {
+		for range 20 {
+			if os.RemoveAll(userDataDir) == nil {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, chromeBin,
@@ -360,6 +371,8 @@ func TestV248AllCatalogPluginsEndpointsAndRealChromiumNoOverflow(t *testing.T) {
 		"--disable-gpu",
 		"--no-sandbox",
 		"--disable-dev-shm-usage",
+		"--disable-crash-reporter",
+		"--disable-breakpad",
 		"--remote-debugging-port=0",
 		"--user-data-dir="+userDataDir,
 		"about:blank",
@@ -709,4 +722,5 @@ func TestV248AllCatalogPluginsEndpointsAndRealChromiumNoOverflow(t *testing.T) {
 			}
 		}
 	}
+	_, _ = callCDP("Browser.close", nil)
 }
