@@ -135,6 +135,24 @@ func (s *Server) resolveEntitlementContext(ctx context.Context, workspaceID stri
 			base.OverrideFlags = rec.OverrideFlags
 		}
 	}
+	if policy := s.remoteWorkspacePolicy(); policy != nil {
+		if rem, ok, _ := policy.ResolveEntitlements(ctx, workspaceID); ok {
+			base.DeploymentMode = entitlements.DeploymentCloud
+			base.PlanTier = entitlements.NormalizeTier(rem.PlanTier)
+			base.OverrideFlags = map[string]bool{}
+			seen := make(map[string]struct{}, len(rem.ActiveAddons))
+			merged := make([]string, 0, len(rem.ActiveAddons))
+			for _, a := range rem.ActiveAddons {
+				if clean := strings.TrimSpace(a); clean != "" {
+					if _, dup := seen[clean]; !dup {
+						seen[clean] = struct{}{}
+						merged = append(merged, clean)
+					}
+				}
+			}
+			base.ActiveAddons = merged
+		}
+	}
 	return base
 }
 
@@ -172,10 +190,15 @@ func (s *Server) handleGetEntitlements(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"context":  ectx,
 		"features": decisions,
+		"managed":  s.remoteWorkspacePolicy() != nil,
 	})
 }
 
 func (s *Server) handleUpdateEntitlements(w http.ResponseWriter, r *http.Request) {
+	if s.remoteWorkspacePolicy() != nil {
+		writeError(w, http.StatusForbidden, "entitlements are managed automatically by your WhySignage Cloud subscription")
+		return
+	}
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	var req struct {
 		DeploymentMode string          `json:"deployment_mode"`

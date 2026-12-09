@@ -968,5 +968,7 @@
   "profile.smtpNotReady": "请先在治理 → 邮件通知 (SMTP) 中配置并启用 SMTP 服务器。",
   "profile.recoveryTitle": "一次性恢复代码",
   "profile.recoveryRegenerate": "重新生成代码",
-  "profile.recoveryOnceHint": "请妥善保存这些恢复代码：它们仅显示一次。"
+  "profile.recoveryOnceHint": "请妥善保存这些恢复代码：它们仅显示一次。",
+  "app.cloudBilling": "订阅管理",
+  "app.cloudWhiteLabel": "白标与域名"
 }

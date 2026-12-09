@@ -220,4 +220,29 @@ describe('v2.38 OperationalSuiteView — Easy/Pro Switcher, Entitlements & 8 Plu
       ),
     );
   });
+
+  it('hides Self-Hosted entitlement mode toggle when managed by WhySignage Cloud', async () => {
+    mockApi.getEntitlements.mockResolvedValueOnce({
+      context: { deployment_mode: 'cloud', plan_tier: 'starter', active_addons: [], override_flags: {} },
+      features: {},
+      managed: true,
+    });
+
+    render(
+      <I18nProvider initialLocale="en">
+        <OperationalSuiteView
+          devices={[]}
+          playlists={[]}
+          uiMode="easy"
+          canManage={true}
+          onRefresh={vi.fn()}
+          onNotify={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+
+    await waitFor(() => expect(mockApi.getEntitlements).toHaveBeenCalled());
+    expect(screen.getByText(/Cloud Plan: starter/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Self-Hosted/i })).not.toBeInTheDocument();
+  });
 });

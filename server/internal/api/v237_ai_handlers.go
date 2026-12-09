@@ -686,6 +686,10 @@ func (s *Server) handleAIGenerate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	usedBytes, _ := s.repo.GetWorkspaceStorageBytes(r.Context(), claims.WorkspaceID)
+	if qErr := s.checkWorkspaceQuota(r.Context(), claims.WorkspaceID, "max_file_bytes", int64(len(rawImg))); qErr != nil {
+		writeError(w, http.StatusPaymentRequired, qErr.Error())
+		return
+	}
 	if qErr := s.checkWorkspaceQuota(r.Context(), claims.WorkspaceID, "storage_bytes", usedBytes+int64(len(rawImg))); qErr != nil {
 		writeError(w, http.StatusPaymentRequired, qErr.Error())
 		return

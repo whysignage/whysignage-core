@@ -454,6 +454,10 @@ func (s *Server) handleSyncNextcloudMedia(w http.ResponseWriter, r *http.Request
 			continue
 		}
 
+		if err := s.checkWorkspaceQuota(r.Context(), claims.WorkspaceID, "max_file_bytes", int64(len(data))); err != nil {
+			writeError(w, http.StatusPaymentRequired, err.Error())
+			return
+		}
 		if err := s.checkWorkspaceQuota(r.Context(), claims.WorkspaceID, "storage_bytes", usedBytes+int64(len(data))); err != nil {
 			writeError(w, http.StatusPaymentRequired, err.Error())
 			return

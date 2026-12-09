@@ -1981,6 +1981,7 @@ export interface FeatureDecision {
 export interface EntitlementsResponse {
   context: EntitlementContext;
   features: Record<string, FeatureDecision>;
+  managed?: boolean;
 }
 
 export interface OpsSheetsFeed {

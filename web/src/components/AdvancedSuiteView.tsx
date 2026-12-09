@@ -252,7 +252,7 @@ export const AdvancedSuiteView: React.FC<Props> = ({
             </span>
           </div>
 
-          {canManage && entitlements && (
+          {canManage && entitlements && !entitlements.managed && (
             <button
               type="button"
               onClick={async () => {

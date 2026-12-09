@@ -968,5 +968,7 @@
   "profile.smtpNotReady": "Сначала настройте и включите SMTP-сервер в разделе Управление → Уведомления Email (SMTP).",
   "profile.recoveryTitle": "Одноразовые коды восстановления",
   "profile.recoveryRegenerate": "Пересоздать коды",
-  "profile.recoveryOnceHint": "Сохраните эти коды в надёжном месте: они показываются только один раз."
+  "profile.recoveryOnceHint": "Сохраните эти коды в надёжном месте: они показываются только один раз.",
+  "app.cloudBilling": "Подписка",
+  "app.cloudWhiteLabel": "White-label"
 }

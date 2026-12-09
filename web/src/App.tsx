@@ -928,17 +928,21 @@ const AppInner: React.FC = () => {
           <div className="flex items-center gap-2 shrink-0">
             <ThemeSwitcher />
 
-            {managedBilling && (currentUser?.role === 'admin' || currentUser?.role === 'super_admin') && (
-              <a href="/cloud/billing" className="rounded-lg border border-slate-700 bg-[var(--ws-panel)] px-3 py-1.5 text-xs font-semibold text-slate-100 hover:border-blue-500/60">
-                Abbonamento
-              </a>
-            )}
+            {managedBilling &&
+              !(branding?.domain && typeof window !== 'undefined' && window.location.hostname.toLowerCase() === branding.domain.toLowerCase()) &&
+              (currentUser?.role === 'admin' || currentUser?.role === 'super_admin') && (
+                <a href="/cloud/billing" className="rounded-lg border border-slate-700 bg-[var(--ws-panel)] px-3 py-1.5 text-xs font-semibold text-slate-100 hover:border-blue-500/60">
+                  {t('app.cloudBilling')}
+                </a>
+              )}
 
-            {managedBranding && (currentUser?.role === 'admin' || currentUser?.role === 'super_admin') && (
-              <a href="/cloud/branding" className="rounded-lg border border-slate-700 bg-[var(--ws-panel)] px-3 py-1.5 text-xs font-semibold text-slate-100 hover:border-blue-500/60">
-                White-label
-              </a>
-            )}
+            {managedBranding &&
+              !(branding?.domain && typeof window !== 'undefined' && window.location.hostname.toLowerCase() === branding.domain.toLowerCase()) &&
+              (currentUser?.role === 'admin' || currentUser?.role === 'super_admin') && (
+                <a href="/cloud/branding" className="rounded-lg border border-slate-700 bg-[var(--ws-panel)] px-3 py-1.5 text-xs font-semibold text-slate-100 hover:border-blue-500/60">
+                  {t('app.cloudWhiteLabel')}
+                </a>
+              )}
 
             <select
               aria-label={t('app.language')}

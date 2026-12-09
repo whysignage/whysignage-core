@@ -10,10 +10,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 )
@@ -44,6 +46,20 @@ type remoteWorkspace struct {
 	Branding      BrandingInfo `json:"branding"`
 	Screens       int64        `json:"screens"`
 	BillingActive *bool        `json:"billing_active,omitempty"`
+	Phase         string       `json:"phase,omitempty"`
+	Plan          string       `json:"plan,omitempty"`
+	PlanTier      string       `json:"plan_tier,omitempty"`
+	StorageBytes  *int64       `json:"storage_bytes,omitempty"`
+	MaxFileBytes  *int64       `json:"max_file_bytes,omitempty"`
+	ActiveAddons  []string     `json:"active_addons,omitempty"`
+}
+
+// RemoteEntitlementPolicy describes authoritative Cloud subscription entitlements
+// resolved from the managed billing service.
+type RemoteEntitlementPolicy struct {
+	DeploymentMode string
+	PlanTier       string
+	ActiveAddons   []string
 }
 
 func normalizeRequestHost(host string) string {
@@ -125,16 +141,98 @@ func (p *RemoteWorkspacePolicy) CheckBillingActive(ctx context.Context, workspac
 	return nil
 }
 
-func (p *RemoteWorkspacePolicy) CheckQuota(ctx context.Context, workspace, resource string, active int64) error {
-	if resource != "devices" {
-		return nil
+func normalizeRemotePlanTier(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "agency", "enterprise":
+		return "enterprise"
+	case "business":
+		return "business"
+	case "starter":
+		return "starter"
+	default:
+		return ""
 	}
+}
+
+// ResolveEntitlements resolves the authoritative Cloud plan tier and active add-ons
+// for a managed workspace. When the policy server omits plan fields (legacy mock)
+// and WHYSIGNAGE_DEPLOYMENT_MODE is not "cloud", it reports ok=false so local defaults apply.
+func (p *RemoteWorkspacePolicy) ResolveEntitlements(ctx context.Context, workspace string) (RemoteEntitlementPolicy, bool, error) {
+	cloudEnv := strings.EqualFold(strings.TrimSpace(os.Getenv("WHYSIGNAGE_DEPLOYMENT_MODE")), "cloud")
 	policy, err := p.read(ctx, workspace)
 	if err != nil {
-		return err
+		if cloudEnv {
+			return RemoteEntitlementPolicy{
+				DeploymentMode: "cloud",
+				PlanTier:       "starter",
+			}, true, err
+		}
+		return RemoteEntitlementPolicy{}, false, err
 	}
-	if active >= policy.Screens {
-		return errors.New("workspace does not have capacity for a new screen")
+	rawTier := strings.TrimSpace(policy.PlanTier)
+	if rawTier == "" {
+		rawTier = strings.TrimSpace(policy.Plan)
 	}
-	return nil
+	if rawTier == "" && !cloudEnv {
+		return RemoteEntitlementPolicy{}, false, nil
+	}
+	tier := normalizeRemotePlanTier(rawTier)
+	if tier == "" {
+		tier = "starter"
+	}
+	addons := make([]string, 0, len(policy.ActiveAddons))
+	for _, a := range policy.ActiveAddons {
+		if clean := strings.TrimSpace(a); clean != "" {
+			addons = append(addons, clean)
+		}
+	}
+	return RemoteEntitlementPolicy{
+		DeploymentMode: "cloud",
+		PlanTier:       tier,
+		ActiveAddons:   addons,
+	}, true, nil
+}
+
+func (p *RemoteWorkspacePolicy) CheckQuota(ctx context.Context, workspace, resource string, active int64) error {
+	switch resource {
+	case "devices":
+		policy, err := p.read(ctx, workspace)
+		if err != nil {
+			return err
+		}
+		if active >= policy.Screens {
+			return errors.New("workspace does not have capacity for a new screen")
+		}
+		return nil
+	case "storage_bytes":
+		if active <= 0 {
+			return nil
+		}
+		policy, err := p.read(ctx, workspace)
+		if err != nil {
+			return err
+		}
+		if policy.StorageBytes != nil && active > *policy.StorageBytes {
+			return errors.New("workspace storage quota exceeded")
+		}
+		return nil
+	case "max_file_bytes":
+		if active <= 0 {
+			return nil
+		}
+		policy, err := p.read(ctx, workspace)
+		if err != nil {
+			return err
+		}
+		if policy.MaxFileBytes != nil && *policy.MaxFileBytes > 0 && active > *policy.MaxFileBytes {
+			maxMB := *policy.MaxFileBytes / 1_000_000
+			if maxMB < 1 {
+				return fmt.Errorf("file size exceeds plan limit (%d bytes max)", *policy.MaxFileBytes)
+			}
+			return fmt.Errorf("file size exceeds plan limit (%d MB max)", maxMB)
+		}
+		return nil
+	default:
+		return nil
+	}
 }

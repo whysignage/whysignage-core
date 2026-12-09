@@ -968,5 +968,7 @@
   "profile.smtpNotReady": "先にガバナンス → メール通知 (SMTP) でSMTPサーバーを設定・有効化してください。",
   "profile.recoveryTitle": "使い捨てリカバリーコード",
   "profile.recoveryRegenerate": "コードを再生成",
-  "profile.recoveryOnceHint": "これらのコードは安全に保管してください。表示は一度だけです。"
+  "profile.recoveryOnceHint": "これらのコードは安全に保管してください。表示は一度だけです。",
+  "app.cloudBilling": "サブスクリプション",
+  "app.cloudWhiteLabel": "ホワイトラベル"
 }
