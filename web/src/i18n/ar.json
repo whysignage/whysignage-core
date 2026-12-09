@@ -968,5 +968,7 @@
   "profile.smtpNotReady": "قم أولاً بإعداد وتفعيل خادم SMTP في الحوكمة ← إشعارات البريد (SMTP).",
   "profile.recoveryTitle": "رموز الاسترداد لمرة واحدة",
   "profile.recoveryRegenerate": "إعادة إنشاء الرموز",
-  "profile.recoveryOnceHint": "احفظ هذه الرموز بأمان: يتم عرضها مرة واحدة فقط."
+  "profile.recoveryOnceHint": "احفظ هذه الرموز بأمان: يتم عرضها مرة واحدة فقط.",
+  "app.cloudBilling": "الاشتراك",
+  "app.cloudWhiteLabel": "العلامة البيضاء"
 }

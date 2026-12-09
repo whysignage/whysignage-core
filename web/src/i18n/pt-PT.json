@@ -968,5 +968,7 @@
   "profile.smtpNotReady": "Configure e ative primeiro um servidor SMTP em Governança → Notificações por E-mail (SMTP).",
   "profile.recoveryTitle": "Códigos de recuperação únicos",
   "profile.recoveryRegenerate": "Regenerar códigos",
-  "profile.recoveryOnceHint": "Guarde estes códigos em segurança: são mostrados apenas uma vez."
+  "profile.recoveryOnceHint": "Guarde estes códigos em segurança: são mostrados apenas uma vez.",
+  "app.cloudBilling": "Subscrição",
+  "app.cloudWhiteLabel": "Marca branca"
 }

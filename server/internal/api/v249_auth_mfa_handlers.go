@@ -291,6 +291,27 @@ func formatOTPEmail(locale, workspaceName, purpose, code, ip string) (subject, b
 	return subject, body
 }
 
+func (s *Server) effectiveAuthBrandName(ctx context.Context, r *http.Request, workspaceID string) string {
+	s.hooksMu.RLock()
+	bp := s.brandingProvider
+	s.hooksMu.RUnlock()
+	if bp != nil {
+		host := ""
+		if r != nil {
+			host = r.Host
+		}
+		if b, err := bp.ResolveBranding(ctx, workspaceID, host); err == nil {
+			if name := strings.TrimSpace(b.BrandName); name != "" && name != "WhySignage" {
+				return name
+			}
+		}
+	}
+	if ws, wErr := s.repo.GetWorkspaceByID(ctx, workspaceID); wErr == nil && ws != nil && strings.TrimSpace(ws.Name) != "" {
+		return strings.TrimSpace(ws.Name)
+	}
+	return "WhySignage"
+}
+
 func (s *Server) issueAndSendEmailOTP(ctx context.Context, r *http.Request, u *db.User, purpose string, honorCooldown bool) (int, error) {
 	if honorCooldown {
 		if lastSent, ok, err := s.repo.GetLastOTPSentAt(ctx, u.ID); err == nil && ok {
@@ -324,10 +345,7 @@ func (s *Server) issueAndSendEmailOTP(ctx context.Context, r *http.Request, u *d
 		ExpiresAt:   time.Now().UTC().Add(emailOTPTTL).Format(time.RFC3339),
 	}
 
-	wsName := "WhySignage"
-	if ws, wErr := s.repo.GetWorkspaceByID(ctx, u.WorkspaceID); wErr == nil && ws != nil && strings.TrimSpace(ws.Name) != "" {
-		wsName = ws.Name
-	}
+	wsName := s.effectiveAuthBrandName(ctx, r, u.WorkspaceID)
 	smtpCfg.To = u.Email
 	subject, body := formatOTPEmail(u.Locale, wsName, purpose, code, clientIP(r))
 	if err := notify.SendEmail(ctx, smtpCfg, subject, body); err != nil {
@@ -525,10 +543,7 @@ func (s *Server) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Reque
 		excludeCreds = append(excludeCreds, item)
 	}
 
-	rpName := "WhySignage"
-	if ws, wErr := s.repo.GetWorkspaceByID(ctx, claims.WorkspaceID); wErr == nil && ws != nil && strings.TrimSpace(ws.Name) != "" {
-		rpName = ws.Name
-	}
+	rpName := s.effectiveAuthBrandName(ctx, r, claims.WorkspaceID)
 
 	ch := &db.WebAuthnChallenge{
 		UserID:           u.ID,

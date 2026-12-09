@@ -968,5 +968,7 @@
   "profile.smtpNotReady": "הגדר והפעל תחילה שרת SMTP תחת ממשל ← התראות דוא\"ל (SMTP).",
   "profile.recoveryTitle": "קודי שחזור חד-פעמיים",
   "profile.recoveryRegenerate": "צור קודים חדשים",
-  "profile.recoveryOnceHint": "שמור קודים אלה במקום בטוח: הם מוצגים פעם אחת בלבד."
+  "profile.recoveryOnceHint": "שמור קודים אלה במקום בטוח: הם מוצגים פעם אחת בלבד.",
+  "app.cloudBilling": "מנוי",
+  "app.cloudWhiteLabel": "מיתוג לבן"
 }

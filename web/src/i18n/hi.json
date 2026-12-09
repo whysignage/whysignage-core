@@ -968,5 +968,7 @@
   "profile.smtpNotReady": "पहले Governance → ईमेल सूचनाएँ (SMTP) में SMTP सर्वर कॉन्फ़िगर और सक्षम करें।",
   "profile.recoveryTitle": "एक-बार के रिकवरी कोड",
   "profile.recoveryRegenerate": "कोड पुनः उत्पन्न करें",
-  "profile.recoveryOnceHint": "इन रिकवरी कोड को सुरक्षित रखें: ये केवल एक बार दिखाए जाते हैं।"
+  "profile.recoveryOnceHint": "इन रिकवरी कोड को सुरक्षित रखें: ये केवल एक बार दिखाए जाते हैं।",
+  "app.cloudBilling": "सदस्यता",
+  "app.cloudWhiteLabel": "व्हाइट-लेबल"
 }

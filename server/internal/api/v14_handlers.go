@@ -148,6 +148,14 @@ func (s *Server) handleUploadHTML5Zip(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	usedBytes, _ := s.repo.GetWorkspaceStorageBytes(r.Context(), claims.WorkspaceID)
+	zipSize := int64(len(zipBytes))
+	if header.Size > zipSize {
+		zipSize = header.Size
+	}
+	if err := s.checkWorkspaceQuota(r.Context(), claims.WorkspaceID, "max_file_bytes", zipSize); err != nil {
+		writeError(w, http.StatusPaymentRequired, err.Error())
+		return
+	}
 	if err := s.checkWorkspaceQuota(r.Context(), claims.WorkspaceID, "storage_bytes", usedBytes+int64(len(zipBytes))); err != nil {
 		writeError(w, http.StatusPaymentRequired, err.Error())
 		return

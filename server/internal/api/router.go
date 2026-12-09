@@ -509,7 +509,12 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handleCapabilities(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
+	_, domainBound, domainInvalid := s.verifiedDomainWorkspace(r)
+	if domainInvalid {
+		writeError(w, http.StatusForbidden, "invalid domain workspace signature")
+		return
+	}
 	s.hooksMu.RLock()
 	authP := s.authProvider
 	tenantR := s.tenantResolver
@@ -525,7 +530,7 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, _ *http.Request) {
 		features = append(features, "quotas", "billing")
 		if _, remote := tenantR.(*hooks.RemoteWorkspacePolicy); !remote {
 			features = append(features, "multi_tenant")
-		} else {
+		} else if !domainBound {
 			features = append(features, "managed_billing")
 		}
 	}
@@ -536,7 +541,7 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, _ *http.Request) {
 	if _, ok := brandingP.(hooks.CommunityBrandingProvider); !ok && brandingP != nil {
 		edition = "enterprise"
 		features = append(features, "white_label")
-		if _, remote := brandingP.(*hooks.RemoteWorkspacePolicy); remote {
+		if _, remote := brandingP.(*hooks.RemoteWorkspacePolicy); remote && !domainBound {
 			features = append(features, "managed_branding")
 		}
 	}
@@ -1862,6 +1867,10 @@ func (s *Server) handleUploadMedia(w http.ResponseWriter, r *http.Request) {
 	}
 
 	usedBytes, _ := s.repo.GetWorkspaceStorageBytes(r.Context(), claims.WorkspaceID)
+	if err := s.checkWorkspaceQuota(r.Context(), claims.WorkspaceID, "max_file_bytes", header.Size); err != nil {
+		writeError(w, http.StatusPaymentRequired, err.Error())
+		return
+	}
 	if err := s.checkWorkspaceQuota(r.Context(), claims.WorkspaceID, "storage_bytes", usedBytes+header.Size); err != nil {
 		writeError(w, http.StatusPaymentRequired, err.Error())
 		return
@@ -1870,6 +1879,13 @@ func (s *Server) handleUploadMedia(w http.ResponseWriter, r *http.Request) {
 	blobMeta, err := s.cas.Put(r.Context(), file)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := s.checkWorkspaceQuota(r.Context(), claims.WorkspaceID, "max_file_bytes", blobMeta.SizeBytes); err != nil {
+		if cnt, _ := s.repo.CountMediaReferencesBySHA256(r.Context(), blobMeta.SHA256); cnt == 0 {
+			_ = s.cas.Delete(r.Context(), blobMeta.SHA256)
+		}
+		writeError(w, http.StatusPaymentRequired, err.Error())
 		return
 	}
 	if err := s.checkWorkspaceQuota(r.Context(), claims.WorkspaceID, "storage_bytes", usedBytes+blobMeta.SizeBytes); err != nil {

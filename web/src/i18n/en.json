@@ -968,5 +968,7 @@
   "profile.smtpNotReady": "Configure and enable an SMTP server in Governance → Email Notifications (SMTP) first.",
   "profile.recoveryTitle": "One-Time Recovery Codes",
   "profile.recoveryRegenerate": "Regenerate Codes",
-  "profile.recoveryOnceHint": "Save these recovery codes securely: they are shown only once."
+  "profile.recoveryOnceHint": "Save these recovery codes securely: they are shown only once.",
+  "app.cloudBilling": "Subscription",
+  "app.cloudWhiteLabel": "White-label"
 }

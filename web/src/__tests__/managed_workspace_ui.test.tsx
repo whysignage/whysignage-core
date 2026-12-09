@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api';
 import { AuthView } from '../components/AuthView';
+import { DICTS, SUPPORTED_LOCALES } from '../i18n';
 
 describe('Managed Cloud signup link in AuthView', () => {
   afterEach(() => {
@@ -52,5 +53,16 @@ describe('Managed Cloud signup link in AuthView', () => {
       expect(screen.getByText('Studio Nord Signage')).toBeInTheDocument();
     });
     expect(screen.queryByRole('link', { name: 'Crea un workspace' })).not.toBeInTheDocument();
+  });
+
+  it('defines localized app.cloudBilling and app.cloudWhiteLabel across all 14 locales', () => {
+    expect(SUPPORTED_LOCALES).toHaveLength(14);
+    for (const meta of SUPPORTED_LOCALES) {
+      expect(DICTS[meta.code]['app.cloudBilling']).toBeTruthy();
+      expect(DICTS[meta.code]['app.cloudWhiteLabel']).toBeTruthy();
+    }
+    expect(DICTS.en['app.cloudBilling']).toBe('Subscription');
+    expect(DICTS.es['app.cloudWhiteLabel']).toBe('Marca blanca');
+    expect(DICTS.ja['app.cloudBilling']).toBe('サブスクリプション');
   });
 });

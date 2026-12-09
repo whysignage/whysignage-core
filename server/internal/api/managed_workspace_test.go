@@ -1,11 +1,13 @@
 package api_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,18 +21,24 @@ import (
 )
 
 type testRemotePolicyState struct {
-	mu      sync.RWMutex
-	active  map[string]bool
-	screens map[string]int64
-	brands  map[string]hooks.BrandingInfo
+	mu           sync.RWMutex
+	active       map[string]bool
+	screens      map[string]int64
+	brands       map[string]hooks.BrandingInfo
+	planTier     map[string]string
+	storageBytes map[string]int64
+	maxFileBytes map[string]int64
 }
 
 func newTestRemotePolicyServer(t *testing.T, secret string) (*httptest.Server, *testRemotePolicyState) {
 	t.Helper()
 	state := &testRemotePolicyState{
-		active:  make(map[string]bool),
-		screens: make(map[string]int64),
-		brands:  make(map[string]hooks.BrandingInfo),
+		active:       make(map[string]bool),
+		screens:      make(map[string]int64),
+		brands:       make(map[string]hooks.BrandingInfo),
+		planTier:     make(map[string]string),
+		storageBytes: make(map[string]int64),
+		maxFileBytes: make(map[string]int64),
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+secret {
@@ -42,6 +50,9 @@ func newTestRemotePolicyServer(t *testing.T, secret string) (*httptest.Server, *
 		active := state.active[wsID]
 		screens := state.screens[wsID]
 		brand, ok := state.brands[wsID]
+		tier := state.planTier[wsID]
+		storageLimit, hasStorage := state.storageBytes[wsID]
+		maxFileLimit, hasMaxFile := state.maxFileBytes[wsID]
 		state.mu.RUnlock()
 		if !ok {
 			brand = hooks.BrandingInfo{
@@ -49,11 +60,21 @@ func newTestRemotePolicyServer(t *testing.T, secret string) (*httptest.Server, *
 				PrimaryColor: "#6366f1",
 			}
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		payload := map[string]any{
 			"branding":       brand,
 			"screens":        screens,
 			"billing_active": active,
-		})
+		}
+		if tier != "" {
+			payload["plan_tier"] = tier
+		}
+		if hasStorage {
+			payload["storage_bytes"] = storageLimit
+		}
+		if hasMaxFile {
+			payload["max_file_bytes"] = maxFileLimit
+		}
+		_ = json.NewEncoder(w).Encode(payload)
 	}))
 	t.Cleanup(srv.Close)
 	return srv, state
@@ -336,5 +357,155 @@ func TestManagedWorkspaceProvisioningLockoutBrandingAndDomainBinding(t *testing.
 	expiredManifestRec := doDeviceSigned(t, h, http.MethodGet, "/api/v1/device/manifest", pRes2.DeviceID, devPriv2, nil)
 	if expiredManifestRec.Code != http.StatusOK {
 		t.Fatalf("expected 200 manifest for already-approved device after expiry, got %d %s", expiredManifestRec.Code, expiredManifestRec.Body.String())
+	}
+}
+
+func uploadMultipartTestFile(t *testing.T, h http.Handler, token, filename string, content []byte) *httptest.ResponseRecorder {
+	t.Helper()
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, err := mw.CreateFormFile("file", filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.Write(content); err != nil {
+		t.Fatal(err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/media", &body)
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestManagedWorkspaceEntitlementsStorageQuotasAndDomainCapabilities(t *testing.T) {
+	secret := strings.Repeat("m", 32)
+	policySrv, state := newTestRemotePolicyServer(t, secret)
+	policy, err := hooks.NewRemoteWorkspacePolicy(policySrv.URL, secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	srv, _, _ := newTestServerInstance(t)
+	srv.SetBrandingProvider(policy)
+	srv.SetTenantResolver(policy)
+	h := srv.Handler()
+
+	provRec := doJSON(t, h, http.MethodPost, "/internal/workspace-provision", secret, map[string]string{
+		"email":          "cloud-tiers@example.com",
+		"name":           "Giulia",
+		"workspace_name": "Retail Lab",
+		"password":       "SecretPass123!",
+		"locale":         "en",
+	})
+	if provRec.Code != http.StatusCreated {
+		t.Fatalf("provision failed: %d %s", provRec.Code, provRec.Body.String())
+	}
+	var provOut struct {
+		WorkspaceID string `json:"workspace_id"`
+		Token       string `json:"token"`
+	}
+	if err := json.Unmarshal(provRec.Body.Bytes(), &provOut); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Starter plan: Business and Enterprise plugin routes return 402; PUT /api/v1/entitlements returns 403.
+	state.mu.Lock()
+	state.active[provOut.WorkspaceID] = true
+	state.screens[provOut.WorkspaceID] = 2
+	state.planTier[provOut.WorkspaceID] = "starter"
+	state.storageBytes[provOut.WorkspaceID] = 1500
+	state.maxFileBytes[provOut.WorkspaceID] = 1000
+	state.brands[provOut.WorkspaceID] = hooks.BrandingInfo{
+		BrandName:    "Retail Lab White-Label",
+		PrimaryColor: "#0ea5e9",
+		Domain:       "screens.retaillab.example",
+	}
+	state.mu.Unlock()
+
+	entGet := doJSON(t, h, http.MethodGet, "/api/v1/entitlements", provOut.Token, nil)
+	if entGet.Code != http.StatusOK || !strings.Contains(entGet.Body.String(), `"plan_tier":"starter"`) || !strings.Contains(entGet.Body.String(), `"managed":true`) {
+		t.Fatalf("expected managed starter entitlements, got %d %s", entGet.Code, entGet.Body.String())
+	}
+	entPut := doJSON(t, h, http.MethodPut, "/api/v1/entitlements", provOut.Token, map[string]any{
+		"deployment_mode": "self_hosted",
+		"plan_tier":       "enterprise",
+	})
+	if entPut.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on PUT /api/v1/entitlements in Cloud managed mode, got %d %s", entPut.Code, entPut.Body.String())
+	}
+	starterProxy := doJSON(t, h, http.MethodPost, "/api/v1/ops/auth-proxies", provOut.Token, map[string]any{
+		"name":       "Blocked Business Proxy",
+		"target_url": "https://93.184.216.34/grafana/d/ops",
+		"secret":     "tok",
+	})
+	if starterProxy.Code != http.StatusPaymentRequired {
+		t.Fatalf("expected 402 for Business feature on Starter plan, got %d %s", starterProxy.Code, starterProxy.Body.String())
+	}
+
+	// 2. Upgrade to Business: Business route succeeds, Enterprise DOOH route still returns 402.
+	state.mu.Lock()
+	state.planTier[provOut.WorkspaceID] = "business"
+	state.mu.Unlock()
+	bizProxy := doJSON(t, h, http.MethodPost, "/api/v1/ops/auth-proxies", provOut.Token, map[string]any{
+		"name":       "Allowed Business Proxy",
+		"target_url": "https://93.184.216.34/grafana/d/ops",
+		"secret":     "tok",
+	})
+	if bizProxy.Code != http.StatusCreated {
+		t.Fatalf("expected 201 for Business feature on Business plan, got %d %s", bizProxy.Code, bizProxy.Body.String())
+	}
+	bizDOOH := doJSON(t, h, http.MethodPost, "/api/v1/adv/dooh-vast", provOut.Token, map[string]any{
+		"name":         "Blocked Enterprise DOOH",
+		"vast_tag_url": "https://93.184.216.34/vast.xml",
+	})
+	if bizDOOH.Code != http.StatusPaymentRequired {
+		t.Fatalf("expected 402 for Enterprise DOOH on Business plan, got %d %s", bizDOOH.Code, bizDOOH.Body.String())
+	}
+
+	// 3. Upgrade to Agency/Enterprise: Enterprise DOOH route succeeds.
+	state.mu.Lock()
+	state.planTier[provOut.WorkspaceID] = "enterprise"
+	state.mu.Unlock()
+	entDOOH := doJSON(t, h, http.MethodPost, "/api/v1/adv/dooh-vast", provOut.Token, map[string]any{
+		"name":         "Allowed Enterprise DOOH",
+		"vast_tag_url": "https://93.184.216.34/vast.xml",
+	})
+	if entDOOH.Code != http.StatusCreated {
+		t.Fatalf("expected 201 for Enterprise DOOH on Enterprise plan, got %d %s", entDOOH.Code, entDOOH.Body.String())
+	}
+
+	// 4. Storage and max_file_bytes quotas on media upload.
+	tooBigFile := uploadMultipartTestFile(t, h, provOut.Token, "big.png", bytes.Repeat([]byte("a"), 1100))
+	if tooBigFile.Code != http.StatusPaymentRequired {
+		t.Fatalf("expected 402 for file exceeding max_file_bytes (1000), got %d %s", tooBigFile.Code, tooBigFile.Body.String())
+	}
+	okFile1 := uploadMultipartTestFile(t, h, provOut.Token, "ok1.png", bytes.Repeat([]byte("b"), 800))
+	if okFile1.Code != http.StatusCreated {
+		t.Fatalf("expected 201 for first file within quotas, got %d %s", okFile1.Code, okFile1.Body.String())
+	}
+	exceedStorage := uploadMultipartTestFile(t, h, provOut.Token, "ok2.png", bytes.Repeat([]byte("c"), 800))
+	if exceedStorage.Code != http.StatusPaymentRequired {
+		t.Fatalf("expected 402 when cumulative storage exceeds storage_bytes (1500), got %d %s", exceedStorage.Code, exceedStorage.Body.String())
+	}
+
+	// 5. Custom white-label domain capabilities omit managed_billing and managed_branding.
+	primaryCap := doJSON(t, h, http.MethodGet, "/api/v1/capabilities", "", nil)
+	if primaryCap.Code != http.StatusOK || !strings.Contains(primaryCap.Body.String(), "managed_billing") || !strings.Contains(primaryCap.Body.String(), "managed_branding") {
+		t.Fatalf("primary cloud capabilities missing managed features: %d %s", primaryCap.Code, primaryCap.Body.String())
+	}
+	sig := signDomainHeader(secret, "screens.retaillab.example", provOut.WorkspaceID)
+	wlCapReq := httptest.NewRequest(http.MethodGet, "/api/v1/capabilities", nil)
+	wlCapReq.Host = "screens.retaillab.example"
+	wlCapReq.Header.Set("X-WhySignage-Domain-Workspace", provOut.WorkspaceID)
+	wlCapReq.Header.Set("X-WhySignage-Domain-Signature", sig)
+	wlCapRec := httptest.NewRecorder()
+	h.ServeHTTP(wlCapRec, wlCapReq)
+	if wlCapRec.Code != http.StatusOK || strings.Contains(wlCapRec.Body.String(), "managed_billing") || strings.Contains(wlCapRec.Body.String(), "managed_branding") {
+		t.Fatalf("custom domain capabilities should omit managed_billing/managed_branding: %d %s", wlCapRec.Code, wlCapRec.Body.String())
 	}
 }

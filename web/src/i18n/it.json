@@ -968,5 +968,7 @@
   "profile.smtpNotReady": "Configura e abilita prima un server SMTP in Governance → Notifiche Email (SMTP).",
   "profile.recoveryTitle": "Codici di Recupero Monouso",
   "profile.recoveryRegenerate": "Rigenera Codici",
-  "profile.recoveryOnceHint": "Salva questi codici in un luogo sicuro: vengono mostrati una sola volta."
+  "profile.recoveryOnceHint": "Salva questi codici in un luogo sicuro: vengono mostrati una sola volta.",
+  "app.cloudBilling": "Abbonamento",
+  "app.cloudWhiteLabel": "White-label"
 }
