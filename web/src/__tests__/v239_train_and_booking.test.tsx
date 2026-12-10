@@ -169,7 +169,7 @@ describe('v2.39–v2.40 TrainFidsView & QueueBookingPanel', () => {
     );
 
     await waitFor(() => expect(screen.getAllByText('Hotel Centrale Solari').length).toBeGreaterThan(0));
-    fireEvent.click(screen.getByText(/Aggiorna Ora|Refresh Now/i));
+    fireEvent.click(await screen.findByText(/Aggiorna Ora|Refresh Now/i));
     await waitFor(() => expect(mockApi.refreshTrainBoard).toHaveBeenCalledWith('trb-1'));
   });
 
