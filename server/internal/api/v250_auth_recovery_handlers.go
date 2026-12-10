@@ -466,6 +466,20 @@ func (s *Server) handleUserRegistrationRequest(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, "valid email and name required")
 		return
 	}
+	if s.isDisposableEmailBlockEnabled() {
+		s.hooksMu.RLock()
+		dg := s.disposableGuard
+		s.hooksMu.RUnlock()
+		if dg != nil {
+			if err := dg.ValidateEmail(ctx, cleanEmail, req.Locale); err != nil {
+				writeJSON(w, http.StatusUnprocessableEntity, map[string]string{
+					"error": err.Error(),
+					"code":  "disposable_email_not_allowed",
+				})
+				return
+			}
+		}
+	}
 
 	// Anti-enumeration: do not reveal if email already exists.
 	if existing, _ := s.repo.GetUserByEmail(ctx, cleanEmail); existing != nil {
@@ -572,6 +586,20 @@ func (s *Server) handleUserRegistrationConfirm(w http.ResponseWriter, r *http.Re
 	if err != nil || !pol.AllowUserRegistration {
 		writeError(w, http.StatusForbidden, "la registrazione di nuovi utenti è disabilitata per questo tenant")
 		return
+	}
+	if s.isDisposableEmailBlockEnabled() {
+		s.hooksMu.RLock()
+		dg := s.disposableGuard
+		s.hooksMu.RUnlock()
+		if dg != nil {
+			if err := dg.ValidateEmail(ctx, regTok.Email, regTok.Locale); err != nil {
+				writeJSON(w, http.StatusUnprocessableEntity, map[string]string{
+					"error": err.Error(),
+					"code":  "disposable_email_not_allowed",
+				})
+				return
+			}
+		}
 	}
 
 	existingUsers, _ := s.repo.ListUsers(ctx, regTok.WorkspaceID)

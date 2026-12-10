@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/whysignage/whysignage-core/pkg/netguard"
 	"github.com/whysignage/whysignage-core/pkg/pqc"
 	"github.com/whysignage/whysignage-core/relay/internal/hub"
 )
@@ -57,9 +58,20 @@ func main() {
 		keyFile = strings.TrimSpace(os.Getenv("TLS_KEY_FILE"))
 	}
 
+	rootHandler := pqc.HTTPMiddleware(h.Handler(), tlsStats, logger)
+	torEnv := strings.ToLower(strings.TrimSpace(os.Getenv("TOR_BLOCK_ENABLED")))
+	torEnabled := torEnv == "true" || torEnv == "1" || torEnv == "on" ||
+		strings.EqualFold(strings.TrimSpace(os.Getenv("BLOCK_TOR")), "true") ||
+		(torEnv == "" && strings.EqualFold(strings.TrimSpace(os.Getenv("WHYSIGNAGE_DEPLOYMENT_MODE")), "cloud"))
+	if torEnabled {
+		tg := netguard.NewTorGuard(netguard.TorGuardConfig{Logger: logger})
+		tg.Start(ctx)
+		rootHandler = tg.Wrap(rootHandler)
+	}
+
 	srv := &http.Server{
 		Addr:              ":" + port,
-		Handler:           pqc.HTTPMiddleware(h.Handler(), tlsStats, logger),
+		Handler:           rootHandler,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

@@ -112,6 +112,7 @@ func main() {
 	sched.SetTenantResolver(srv.TenantResolver())
 	sched.SetAdvancedSyncHook(srv.RunAdvancedSuiteBackgroundTick)
 	sched.Start(ctx)
+	srv.StartSecurityGuards(ctx)
 	handler := srv.Handler()
 
 	if sntpAddr := strings.TrimSpace(os.Getenv("SNTP_LISTEN_ADDR")); sntpAddr != "" {
