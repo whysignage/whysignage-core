@@ -26,6 +26,7 @@ import (
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
 	"github.com/whysignage/whysignage-core/pkg/entitlements"
 	"github.com/whysignage/whysignage-core/pkg/hooks"
+	"github.com/whysignage/whysignage-core/pkg/netguard"
 	"github.com/whysignage/whysignage-core/pkg/plugin"
 	"github.com/whysignage/whysignage-core/pkg/pqc"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
@@ -91,6 +92,8 @@ type Server struct {
 	advSchedMu            sync.Mutex
 	ecoPowerLastState     map[string]string
 	hoursDutyLastPlaylist map[string]string
+	torGuard              *netguard.TorGuard
+	disposableGuard       *netguard.DisposableEmailGuard
 }
 
 // TLSStats returns live TLS KEM telemetry counters for instrumentation middleware.
@@ -150,6 +153,8 @@ func NewServer(repo *db.Repository, cas storage.CASStore, jwtSecret []byte, logg
 		tlsStats:              pqc.NewTLSStats(),
 		ecoPowerLastState:     make(map[string]string),
 		hoursDutyLastPlaylist: make(map[string]string),
+		torGuard:              netguard.NewTorGuard(netguard.TorGuardConfig{Logger: logger}),
+		disposableGuard:       netguard.NewDisposableEmailGuard(netguard.DisposableGuardConfig{Logger: logger}),
 	}
 	s.pairing.SetKEK(pqc.DeriveKEK(jwtSecret))
 	if repo != nil {
@@ -502,7 +507,77 @@ func (s *Server) Handler() http.Handler {
 	// Embedded Web Dashboard SPA
 	mux.Handle("/", webui.Handler())
 
-	return s.withSecurityHeaders(s.withCORS(mux))
+	return s.withTorGuard(s.withSecurityHeaders(s.withCORS(mux)))
+}
+
+func (s *Server) isTorBlockEnabled() bool {
+	raw := strings.ToLower(strings.TrimSpace(os.Getenv("TOR_BLOCK_ENABLED")))
+	if raw == "false" || raw == "0" || raw == "off" {
+		return false
+	}
+	if raw == "true" || raw == "1" || raw == "on" {
+		return true
+	}
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("BLOCK_TOR")), "true") {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("WHYSIGNAGE_DEPLOYMENT_MODE")), "cloud")
+}
+
+func (s *Server) isDisposableEmailBlockEnabled() bool {
+	raw := strings.ToLower(strings.TrimSpace(os.Getenv("DISPOSABLE_EMAIL_BLOCK_ENABLED")))
+	if raw == "false" || raw == "0" || raw == "off" {
+		return false
+	}
+	if raw == "true" || raw == "1" || raw == "on" {
+		return true
+	}
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("BLOCK_DISPOSABLE_EMAIL")), "true") {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("WHYSIGNAGE_DEPLOYMENT_MODE")), "cloud")
+}
+
+// StartSecurityGuards launches background Tor exit feed & disposable email feed sync when active.
+func (s *Server) StartSecurityGuards(ctx context.Context) {
+	if s == nil {
+		return
+	}
+	if s.isTorBlockEnabled() && s.torGuard != nil {
+		s.torGuard.Start(ctx)
+	}
+	if s.isDisposableEmailBlockEnabled() && s.disposableGuard != nil {
+		s.disposableGuard.Start(ctx)
+	}
+}
+
+// SetTorGuard overrides the TorGuard instance (intended for tests or custom feed configuration).
+func (s *Server) SetTorGuard(g *netguard.TorGuard) {
+	s.hooksMu.Lock()
+	s.torGuard = g
+	s.hooksMu.Unlock()
+}
+
+// SetDisposableEmailGuard overrides the DisposableEmailGuard instance (intended for tests).
+func (s *Server) SetDisposableEmailGuard(g *netguard.DisposableEmailGuard) {
+	s.hooksMu.Lock()
+	s.disposableGuard = g
+	s.hooksMu.Unlock()
+}
+
+func (s *Server) withTorGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.isTorBlockEnabled() {
+			s.hooksMu.RLock()
+			tg := s.torGuard
+			s.hooksMu.RUnlock()
+			if tg != nil {
+				tg.Wrap(next).ServeHTTP(w, r)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -858,6 +933,20 @@ func (s *Server) handleInternalWorkspaceProvision(w http.ResponseWriter, r *http
 			return
 		}
 		locale = normLoc
+	}
+	if s.isDisposableEmailBlockEnabled() {
+		s.hooksMu.RLock()
+		dg := s.disposableGuard
+		s.hooksMu.RUnlock()
+		if dg != nil {
+			if err := dg.ValidateEmail(r.Context(), email, locale); err != nil {
+				writeJSON(w, http.StatusUnprocessableEntity, map[string]string{
+					"error": err.Error(),
+					"code":  "disposable_email_not_allowed",
+				})
+				return
+			}
+		}
 	}
 	if existing, err := s.repo.GetUserByEmail(r.Context(), email); err == nil && existing != nil {
 		writeError(w, http.StatusConflict, "email already registered")
