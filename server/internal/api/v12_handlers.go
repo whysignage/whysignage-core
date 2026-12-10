@@ -389,18 +389,30 @@ func injectPluginContextIntoHTML(htmlBytes []byte, pluginID string, cfg map[stri
 	return []byte(scriptTag + src)
 }
 
-func (s *Server) servePluginAsset(w http.ResponseWriter, r *http.Request, workspaceID, pluginID, relPath string, sandboxFrame bool) {
+func (s *Server) servePluginAsset(w http.ResponseWriter, r *http.Request, workspaceID, deviceID, pluginID, relPath string, sandboxFrame bool) {
 	cleanPath := strings.TrimPrefix(path.Clean("/"+relPath), "/")
 	if cleanPath == "" || strings.HasPrefix(cleanPath, "..") {
 		writeError(w, http.StatusBadRequest, "invalid plugin asset path")
 		return
 	}
-	asset, err := s.repo.GetPluginAsset(r.Context(), workspaceID, pluginID, cleanPath)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "plugin asset not found")
-		return
+	var sha256Hex, mimeType string
+	if !sandboxFrame && deviceID != "" {
+		if staged, ok := s.resolveDeviceStagedPluginAsset(r.Context(), workspaceID, deviceID, pluginID, cleanPath); ok && staged != nil {
+			sha256Hex = staged.SHA256
+			mimeType = staged.MimeType
+			w.Header().Set("X-WhySignage-Plugin-Staged", staged.UpdateID)
+		}
 	}
-	rc, _, err := s.cas.Open(r.Context(), asset.SHA256)
+	if sha256Hex == "" {
+		asset, err := s.repo.GetPluginAsset(r.Context(), workspaceID, pluginID, cleanPath)
+		if err != nil {
+			writeError(w, http.StatusNotFound, "plugin asset not found")
+			return
+		}
+		sha256Hex = asset.SHA256
+		mimeType = asset.MimeType
+	}
+	rc, _, err := s.cas.Open(r.Context(), sha256Hex)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "plugin asset blob missing")
 		return
@@ -410,10 +422,10 @@ func (s *Server) servePluginAsset(w http.ResponseWriter, r *http.Request, worksp
 	if sandboxFrame {
 		w.Header().Set("Content-Security-Policy", "sandbox allow-scripts; default-src 'self' 'unsafe-inline'")
 	}
-	if asset.MimeType != "" {
-		w.Header().Set("Content-Type", asset.MimeType)
+	if mimeType != "" {
+		w.Header().Set("Content-Type", mimeType)
 	}
-	if !sandboxFrame && strings.Contains(strings.ToLower(asset.MimeType), "text/html") {
+	if !sandboxFrame && strings.Contains(strings.ToLower(mimeType), "text/html") {
 		rawHTML, readErr := io.ReadAll(io.LimitReader(rc, 2<<20))
 		if readErr == nil {
 			cfgMap := map[string]any{}
@@ -444,16 +456,16 @@ func (s *Server) handleGetPluginAsset(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.servePluginAsset(w, r, wsID, id, r.PathValue("path"), true)
+	s.servePluginAsset(w, r, wsID, "", id, r.PathValue("path"), true)
 }
 
 func (s *Server) handleDevicePluginAsset(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	wsID, ok := s.authenticateDeviceSubresource(w, r, "devplugin", id, "/api/v1/device/plugins/"+id+"/assets/")
+	wsID, devID, ok := s.authenticateDeviceSubresourceWithDevice(w, r, "devplugin", id, "/api/v1/device/plugins/"+id+"/assets/")
 	if !ok {
 		return
 	}
-	s.servePluginAsset(w, r, wsID, id, r.PathValue("path"), false)
+	s.servePluginAsset(w, r, wsID, devID, id, r.PathValue("path"), false)
 }
 
 func (s *Server) handleVerifyPluginRegistry(w http.ResponseWriter, r *http.Request) {

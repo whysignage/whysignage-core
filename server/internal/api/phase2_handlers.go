@@ -2536,7 +2536,12 @@ func (s *Server) handleDeviceLatestOTA(w http.ResponseWriter, r *http.Request) {
 	}
 	arch := r.URL.Query().Get("arch")
 	if arch == "" {
-		arch = "amd64"
+		normOS := normalizeOTAOS(osType)
+		if normOS == "web" || normOS == "tizen" || normOS == "webos" {
+			arch = "noarch"
+		} else {
+			arch = "amd64"
+		}
 	}
 	rel, err := s.repo.LatestOTARelease(r.Context(), wsModel.ID, channel, osType, arch)
 	if err != nil {
@@ -2550,10 +2555,27 @@ func (s *Server) handleDeviceLatestOTA(w http.ResponseWriter, r *http.Request) {
 			rel, err = s.repo.LatestOTARelease(r.Context(), wsModel.ID, channel, altOS, arch)
 		}
 	}
+	if err != nil && (normalizeOTAOS(osType) == "web" || normalizeOTAOS(osType) == "tizen" || normalizeOTAOS(osType) == "webos") && arch != "noarch" {
+		rel, err = s.repo.LatestOTARelease(r.Context(), wsModel.ID, channel, osType, "noarch")
+	}
 	if err != nil {
 		writeError(w, http.StatusNotFound, "no ota release available")
 		return
 	}
+
+	supportsStaging := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("supports_staging")), "1") ||
+		strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("supports_staging")), "true")
+	access := s.evaluateDeviceOTAAccess(r.Context(), dev, rel, s.nowSmartUTC())
+	if !supportsStaging && access.ExplicitOrScheduleSeen && !access.ApplyPolicy.AllowApplyNow {
+		w.Header().Set("X-OTA-Hold-Reason", access.ApplyPolicy.Reason)
+		if access.ApplyPolicy.NextWindowUTC != "" {
+			w.Header().Set("X-OTA-Next-Window-UTC", access.ApplyPolicy.NextWindowUTC)
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	applyPolicyCopy := access.ApplyPolicy
 	otaMan := protocol.OTAReleaseManifest{
 		ReleaseID:    rel.ID,
 		Channel:      rel.Channel,
@@ -2565,6 +2587,7 @@ func (s *Server) handleDeviceLatestOTA(w http.ResponseWriter, r *http.Request) {
 		DownloadPath: "/api/v1/device/blobs/" + rel.BinarySHA256,
 		ReleaseNotes: rel.ReleaseNotes,
 		IssuedAtUTC:  rel.CreatedAt,
+		ApplyPolicy:  &applyPolicyCopy,
 	}
 	var env protocol.SignedOTAEnvelope
 	if kp, keyID, kErr := s.repo.EnsureWorkspaceHybridKeys(r.Context(), wsModel, pqc.DeriveKEK(s.jwtSecret)); kErr == nil {
@@ -2578,5 +2601,6 @@ func (s *Server) handleDeviceLatestOTA(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	env.ApplyPolicy = &applyPolicyCopy
 	writeJSON(w, http.StatusOK, env)
 }

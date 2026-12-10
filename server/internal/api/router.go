@@ -90,10 +90,13 @@ type Server struct {
 	agentRuntime          *agenticRuntime
 	tlsStats              *pqc.TLSStats
 	advSchedMu            sync.Mutex
-	ecoPowerLastState     map[string]string
-	hoursDutyLastPlaylist map[string]string
-	torGuard              *netguard.TorGuard
-	disposableGuard       *netguard.DisposableEmailGuard
+	ecoPowerLastState       map[string]string
+	hoursDutyLastPlaylist   map[string]string
+	upstreamReleasesBaseURL string
+	pluginRegistryURL       string
+	smartUpdatesClock       func() time.Time
+	torGuard                *netguard.TorGuard
+	disposableGuard         *netguard.DisposableEmailGuard
 }
 
 // TLSStats returns live TLS KEM telemetry counters for instrumentation middleware.
@@ -470,6 +473,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerV242QRSecurityRoutes(mux)
 	s.registerV249AuthMFARoutes(mux)
 	s.registerV250AuthRecoveryRoutes(mux)
+	s.registerV252SmartUpdatesRoutes(mux)
 
 	// Authenticated Device endpoints
 	mux.HandleFunc("GET /api/v1/device/manifest", s.requireDevice(false, s.handleDeviceManifest))

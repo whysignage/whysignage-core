@@ -182,6 +182,8 @@ func (s *Server) RunAdvancedSuiteBackgroundTick(ctx context.Context) int {
 				}
 			}
 		}
+		// 7. Smart Updates: progressive OTA rollout advancement & staged plugin promotions
+		processed += s.runSmartUpdatesTick(ctx, ws.ID, s.nowSmartUTC())
 	}
 
 	return processed

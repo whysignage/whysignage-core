@@ -783,7 +783,7 @@ func (r *Repository) LatestOTARelease(ctx context.Context, workspaceID, channel,
 		SELECT id, workspace_id, channel, version, os_type, arch, binary_sha256, size_bytes, release_notes, signature_b64, created_at
 		FROM ota_releases
 		WHERE workspace_id = ? AND channel = ? AND os_type = ? AND arch = ?
-		ORDER BY created_at DESC LIMIT 1`, workspaceID, channel, osType, arch)
+		ORDER BY created_at DESC, version DESC LIMIT 1`, workspaceID, channel, osType, arch)
 	var rel OTARelease
 	err := row.Scan(&rel.ID, &rel.WorkspaceID, &rel.Channel, &rel.Version, &rel.OSType, &rel.Arch,
 		&rel.BinarySHA256, &rel.SizeBytes, &rel.ReleaseNotes, &rel.SignatureB64, &rel.CreatedAt)

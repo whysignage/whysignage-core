@@ -383,6 +383,11 @@ func (s *Server) authenticateUserSubresource(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) authenticateDeviceSubresource(w http.ResponseWriter, r *http.Request, scope, targetID, cookiePath string) (string, bool) {
+	wsID, _, ok := s.authenticateDeviceSubresourceWithDevice(w, r, scope, targetID, cookiePath)
+	return wsID, ok
+}
+
+func (s *Server) authenticateDeviceSubresourceWithDevice(w http.ResponseWriter, r *http.Request, scope, targetID, cookiePath string) (string, string, bool) {
 	if dev, _, _, _ := s.authenticateDevice(r, false); dev != nil {
 		isHTTPS := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 		sameSite := http.SameSiteLaxMode
@@ -391,22 +396,26 @@ func (s *Server) authenticateDeviceSubresource(w http.ResponseWriter, r *http.Re
 		}
 		http.SetCookie(w, &http.Cookie{
 			Name:     "ws_subres_d_" + targetID,
-			Value:    s.signScopedCookieToken(scope+":"+targetID, dev.WorkspaceID, 15*time.Minute),
+			Value:    s.signScopedCookieToken(scope+":"+targetID, dev.WorkspaceID+"|"+dev.ID, 15*time.Minute),
 			Path:     cookiePath,
 			HttpOnly: true,
 			Secure:   isHTTPS,
 			SameSite: sameSite,
 			MaxAge:   900,
 		})
-		return dev.WorkspaceID, true
+		return dev.WorkspaceID, dev.ID, true
 	}
 	if c, err := r.Cookie("ws_subres_d_" + targetID); err == nil {
-		if wsID, ok := s.verifyScopedCookieToken(c.Value, scope+":"+targetID, ""); ok {
-			return wsID, true
+		if subject, ok := s.verifyScopedCookieToken(c.Value, scope+":"+targetID, ""); ok {
+			parts := strings.SplitN(subject, "|", 2)
+			if len(parts) == 2 {
+				return parts[0], parts[1], true
+			}
+			return subject, "", true
 		}
 	}
 	writeError(w, http.StatusUnauthorized, "device authentication required")
-	return "", false
+	return "", "", false
 }
 
 func (s *Server) resolveUserRoleID(ctx context.Context, claims *UserClaims) string {

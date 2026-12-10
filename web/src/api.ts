@@ -2069,4 +2069,118 @@ export const api = {
     ),
   deleteAdvHoursDuty: (id: string) =>
     request<{ deleted: boolean }>(`/api/v1/adv/hours-duty/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // v2.52 Smart Updates, Maintenance Windows, Progressive Rollouts & Staged Plugin Updates
+  listUpdatePolicies: () =>
+    request<{
+      workspace_default: import('./types').UpdatePolicy;
+      policies: import('./types').UpdatePolicy[];
+    }>('/api/v1/updates/policies'),
+  saveUpdatePolicy: (payload: Partial<import('./types').UpdatePolicy>) =>
+    request<import('./types').UpdatePolicy>('/api/v1/updates/policies', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteUpdatePolicy: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/updates/policies/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  previewDeviceUpdateWindow: (deviceId: string) =>
+    request<{
+      device_id: string;
+      allow_apply_now: boolean;
+      schedule_source: string;
+      reason: string;
+      next_window_utc?: string;
+      policy: import('./types').UpdatePolicy;
+    }>(`/api/v1/updates/preview/${encodeURIComponent(deviceId)}`),
+
+  listOTARollouts: () =>
+    request<import('./types').OTARolloutSummary[]>('/api/v1/ota/rollouts'),
+  createOTARollout: (payload: {
+    release_id: string;
+    name?: string;
+    target_group_ids?: string[];
+    target_device_ids?: string[];
+    respect_maintenance_window?: boolean;
+    force_immediate?: boolean;
+    waves_pct?: number[];
+    soak_minutes?: number;
+    max_failure_count?: number;
+    scheduled_start_utc?: string;
+  }) =>
+    request<import('./types').OTARolloutSummary>('/api/v1/ota/rollouts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  otaRolloutAction: (id: string, action: 'pause' | 'resume' | 'advance' | 'cancel') =>
+    request<import('./types').OTARolloutSummary>(
+      `/api/v1/ota/rollouts/${encodeURIComponent(id)}/action`,
+      { method: 'POST', body: JSON.stringify({ action }) }
+    ),
+
+  listStagedPluginUpdates: () =>
+    request<import('./types').StagedPluginUpdate[]>('/api/v1/plugins/updates/staged'),
+  stagePluginUpdate: (payload: {
+    plugin_id?: string;
+    download_url?: string;
+    zip_sha256?: string;
+    signed_registry?: Record<string, unknown>;
+    manifest?: Record<string, unknown>;
+    target_group_ids?: string[];
+    waves_pct?: number[];
+    soak_minutes?: number;
+    respect_maintenance_window?: boolean;
+    scheduled_start_utc?: string;
+  }) =>
+    request<import('./types').StagedPluginUpdate>('/api/v1/plugins/updates/stage', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  stagedPluginUpdateAction: (
+    id: string,
+    action: 'promote' | 'pause' | 'resume' | 'advance' | 'cancel'
+  ) =>
+    request<{ update: import('./types').StagedPluginUpdate }>(
+      `/api/v1/plugins/updates/${encodeURIComponent(id)}/action`,
+      { method: 'POST', body: JSON.stringify({ action }) }
+    ),
+  syncRemotePluginRegistry: () =>
+    request<{
+      version: number;
+      generated_at_utc: string;
+      trusted_official: boolean;
+      plugins: import('./types').CatalogPlugin[];
+      signed_registry?: Record<string, unknown>;
+      updates_available: Array<{
+        plugin_id: string;
+        name: string;
+        current_version: string;
+        latest_version: string;
+        download_url: string;
+        zip_sha256: string;
+        changelog?: string;
+      }>;
+    }>('/api/v1/plugins/registry/sync', { method: 'POST', body: '{}' }),
+
+  getSystemUpdates: () =>
+    request<import('./types').SystemUpdatesResponse>('/api/v1/system/updates'),
+  checkSystemUpdates: () =>
+    request<import('./types').SystemUpdatesResponse>('/api/v1/system/updates/check', {
+      method: 'POST',
+      body: '{}',
+    }),
+  importUpstreamOTA: (payload: {
+    download_url: string;
+    version: string;
+    channel?: string;
+    os_type: string;
+    arch?: string;
+    expected_sha256?: string;
+    release_notes?: string;
+  }) =>
+    request<import('./types').OTARelease>('/api/v1/system/updates/import-ota', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };
