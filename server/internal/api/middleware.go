@@ -33,12 +33,13 @@ const (
 )
 
 type UserClaims struct {
-	UserID      string `json:"uid"`
-	WorkspaceID string `json:"wid"`
-	Email       string `json:"email"`
-	Role        string `json:"role"`
-	RoleID      string `json:"rid,omitempty"`
-	TokenUse    string `json:"use,omitempty"`
+	UserID         string `json:"uid"`
+	WorkspaceID    string `json:"wid"`
+	Email          string `json:"email"`
+	Role           string `json:"role"`
+	RoleID         string `json:"rid,omitempty"`
+	TokenUse       string `json:"use,omitempty"`
+	SessionVersion int    `json:"sv,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -247,12 +248,19 @@ func (s *Server) withCORS(next http.Handler) http.Handler {
 }
 
 func (s *Server) signJWT(u *db.User) (string, error) {
+	sv := 0
+	if s.repo != nil && u != nil && u.ID != "" {
+		if v, err := s.repo.GetUserSessionVersion(context.Background(), u.ID); err == nil && v > 0 {
+			sv = v
+		}
+	}
 	claims := UserClaims{
-		UserID:      u.ID,
-		WorkspaceID: u.WorkspaceID,
-		Email:       u.Email,
-		Role:        u.Role,
-		RoleID:      u.RoleID,
+		UserID:         u.ID,
+		WorkspaceID:    u.WorkspaceID,
+		Email:          u.Email,
+		Role:           u.Role,
+		RoleID:         u.RoleID,
+		SessionVersion: sv,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   u.ID,
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
@@ -304,6 +312,9 @@ func (s *Server) authenticateUserRequest(r *http.Request) (*UserClaims, int, str
 	if dbUser, uErr := s.repo.GetUserByID(r.Context(), claims.UserID); uErr != nil {
 		return nil, http.StatusUnauthorized, "user session revoked"
 	} else if dbUser != nil {
+		if curSV, svErr := s.repo.GetUserSessionVersion(r.Context(), dbUser.ID); svErr == nil && claims.SessionVersion < curSV {
+			return nil, http.StatusUnauthorized, "user session revoked"
+		}
 		if claims.WorkspaceID == dbUser.WorkspaceID {
 			claims.Role = dbUser.Role
 			claims.RoleID = dbUser.RoleID

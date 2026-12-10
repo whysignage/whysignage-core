@@ -13,7 +13,7 @@ import {
   User as UserIcon,
   X,
 } from 'lucide-react';
-import { api } from '../api';
+import { api, setStoredToken } from '../api';
 import { SUPPORTED_LOCALES, useI18n } from '../i18n';
 import type { AuthSecurityStatus, User } from '../types';
 import { createPasskeyCredential, isPasskeySupported } from '../utils/webauthn';
@@ -87,6 +87,9 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
         ui_mode: uiMode,
         ...(newPassword ? { current_password: currentPassword, new_password: newPassword } : {}),
       });
+      if (res.token) {
+        setStoredToken(res.token);
+      }
       onUpdated(res.user);
       onNotify(
         newPassword ? 'Profilo e password aggiornati' : 'Preferenze profilo salvate'

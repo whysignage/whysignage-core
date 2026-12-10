@@ -87,7 +87,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
-  authStatus: () => request<{ needs_setup: boolean }>('/api/v1/auth/status'),
+  authStatus: () => request<import('./types').AuthStatusResponse>('/api/v1/auth/status'),
   setup: (payload: { email: string; name: string; password: string; workspace_name: string }) =>
     request<{ token: string; user: User }>('/api/v1/auth/setup', {
       method: 'POST',
@@ -98,6 +98,43 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  // v2.50: Secure Password Reset & Per-Tenant Auth Policy / Self-Registration
+  requestPasswordReset: (payload: { email: string; locale?: string }) =>
+    request<{ ok: boolean }>('/api/v1/auth/password-reset/request', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  confirmPasswordReset: (payload: { token: string; new_password: string }) =>
+    request<import('./types').LoginResponse>('/api/v1/auth/password-reset/confirm', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  requestUserRegistration: (payload: { email: string; name?: string; locale?: string }) =>
+    request<{ ok: boolean; status?: string }>('/api/v1/auth/register/request', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  confirmUserRegistration: (payload: { token: string; password: string }) =>
+    request<{ token: string; user: User }>('/api/v1/auth/register/confirm', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getWorkspaceAuthPolicy: () =>
+    request<import('./types').WorkspaceAuthPolicy>('/api/v1/workspace/auth-policy'),
+  updateWorkspaceAuthPolicy: (payload: {
+    allow_password_reset?: boolean;
+    allow_user_registration?: boolean;
+    registration_default_role?: 'viewer' | 'editor';
+  }) =>
+    request<import('./types').WorkspaceAuthPolicy>('/api/v1/workspace/auth-policy', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  adminSendUserPasswordReset: (userId: string) =>
+    request<{ sent: boolean; email: string }>(
+      `/api/v1/users/${encodeURIComponent(userId)}/password-reset`,
+      { method: 'POST' }
+    ),
 
   // v2.49: Passkeys (WebAuthn) & Email OTP (SMTP) & Recovery Codes
   beginPasskeyLogin: (payload: { email?: string } = {}) =>

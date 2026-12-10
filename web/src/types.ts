@@ -60,6 +60,24 @@ export interface PasskeyCredentialInfo {
   last_used_at?: string;
 }
 
+export interface AuthStatusResponse {
+  needs_setup: boolean;
+  domain_bound?: boolean;
+  smtp_configured?: boolean;
+  allow_password_reset?: boolean;
+  allow_user_registration?: boolean;
+}
+
+export interface WorkspaceAuthPolicy {
+  workspace_id: string;
+  allow_password_reset: boolean;
+  allow_user_registration: boolean;
+  registration_default_role: 'viewer' | 'editor';
+  updated_at?: string;
+  smtp_configured?: boolean;
+  smtp_source?: string;
+}
+
 export interface AuthSecurityStatus {
   email_otp_enabled: boolean;
   passkey_mfa_enabled: boolean;
@@ -869,6 +887,7 @@ export interface ScreenshotUpdateEvent {
 export interface CurrentUserSession {
   user: User;
   permissions: string[];
+  token?: string;
 }
 
 export interface TemplateSchedule {

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Bell, CheckCircle, Eye, KeyRound, Link2, Mail, Play, Shield, Trash2, UserPlus, XCircle } from 'lucide-react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
-import type { ApprovalRequest, DeviceGroup, NotificationWebhook, PQCStatusResponse, Role, User, Workspace, WorkspaceSMTPConfig, ZoneSpec } from '../types';
+import type { ApprovalRequest, DeviceGroup, NotificationWebhook, PQCStatusResponse, Role, User, Workspace, WorkspaceAuthPolicy, WorkspaceSMTPConfig, ZoneSpec } from '../types';
 
 const WEBHOOK_EVENT_OPTIONS: Array<{ id: string; label: string }> = [
   { id: 'approval', label: 'Approvazioni' },
@@ -104,6 +104,14 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
   });
   const [smtpPassword, setSmtpPassword] = useState('');
   const [smtpTestTo, setSmtpTestTo] = useState('');
+  const [authPolicy, setAuthPolicy] = useState<WorkspaceAuthPolicy>({
+    workspace_id: workspace?.id || '',
+    allow_password_reset: true,
+    allow_user_registration: false,
+    registration_default_role: 'viewer',
+    smtp_configured: false,
+  });
+  const [savingAuthPolicy, setSavingAuthPolicy] = useState(false);
 
   useEffect(() => {
     if (typeof api.getSmtpConfig !== 'function') return;
@@ -114,6 +122,16 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
       })
       .catch(() => undefined);
   }, []);
+
+  useEffect(() => {
+    if (typeof api.getWorkspaceAuthPolicy !== 'function') return;
+    api
+      .getWorkspaceAuthPolicy()
+      .then((pol) => {
+        if (pol) setAuthPolicy(pol);
+      })
+      .catch(() => undefined);
+  }, [workspace?.id]);
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -472,6 +490,23 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
                   )}
                 </div>
                 <div className="flex items-center gap-2">
+                  {typeof api.adminSendUserPasswordReset === 'function' && (
+                    <button
+                      type="button"
+                      aria-label={`Invia reset password ${u.email}`}
+                      onClick={async () => {
+                        try {
+                          const res = await api.adminSendUserPasswordReset(u.id);
+                          onNotify(`${t('gov.passwordResetSent')} ${res.email || u.email}`);
+                        } catch (err) {
+                          onNotify(err instanceof Error ? err.message : 'Invio reset password fallito');
+                        }
+                      }}
+                      className="rounded border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-[10px] font-semibold text-sky-300 hover:bg-sky-500/20"
+                    >
+                      {t('gov.sendPasswordReset')}
+                    </button>
+                  )}
                   {((u.passkey_count ?? 0) > 0 || u.email_otp_enabled) &&
                     typeof api.adminResetUserMfa === 'function' && (
                       <button
@@ -903,6 +938,99 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
                 </div>
               </div>
             ))}
+          </div>
+
+          <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                <Shield className="w-4 h-4 text-indigo-400" />
+                {t('gov.authPolicyTitle')}
+              </h3>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold border ${
+                  authPolicy.smtp_configured || (smtpCfg.enabled && smtpCfg.host && smtpCfg.from_addr)
+                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                    : 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+                }`}
+              >
+                {authPolicy.smtp_configured || (smtpCfg.enabled && smtpCfg.host && smtpCfg.from_addr)
+                  ? 'SMTP OK'
+                  : 'SMTP non configurato'}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-400">{t('gov.authPolicySubtitle')}</p>
+            <div className="space-y-2.5 text-xs">
+              <label className="flex items-start gap-2 text-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  aria-label={t('gov.allowPasswordReset')}
+                  checked={authPolicy.allow_password_reset}
+                  onChange={(e) =>
+                    setAuthPolicy((prev) => ({ ...prev, allow_password_reset: e.target.checked }))
+                  }
+                  className="mt-0.5"
+                />
+                <span>{t('gov.allowPasswordReset')}</span>
+              </label>
+              <label className="flex items-start gap-2 text-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  aria-label={t('gov.allowUserRegistration')}
+                  checked={authPolicy.allow_user_registration}
+                  onChange={(e) =>
+                    setAuthPolicy((prev) => ({ ...prev, allow_user_registration: e.target.checked }))
+                  }
+                  className="mt-0.5"
+                />
+                <span>{t('gov.allowUserRegistration')}</span>
+              </label>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <label
+                  htmlFor="gov-registration-default-role"
+                  className="text-slate-300 text-[11px]"
+                >
+                  {t('gov.registrationDefaultRole')}
+                </label>
+                <select
+                  id="gov-registration-default-role"
+                  aria-label={t('gov.registrationDefaultRole')}
+                  value={authPolicy.registration_default_role}
+                  onChange={(e) =>
+                    setAuthPolicy((prev) => ({
+                      ...prev,
+                      registration_default_role: e.target.value === 'editor' ? 'editor' : 'viewer',
+                    }))
+                  }
+                  className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-white"
+                >
+                  <option value="viewer">{t('gov.roleViewer')}</option>
+                  <option value="editor">{t('gov.roleEditor')}</option>
+                </select>
+                <button
+                  type="button"
+                  disabled={savingAuthPolicy}
+                  onClick={async () => {
+                    setSavingAuthPolicy(true);
+                    try {
+                      const saved = await api.updateWorkspaceAuthPolicy({
+                        allow_password_reset: authPolicy.allow_password_reset,
+                        allow_user_registration: authPolicy.allow_user_registration,
+                        registration_default_role: authPolicy.registration_default_role,
+                      });
+                      setAuthPolicy(saved);
+                      onNotify(t('gov.authPolicySaved'));
+                    } catch (err) {
+                      onNotify(err instanceof Error ? err.message : 'Errore salvataggio policy auth');
+                    } finally {
+                      setSavingAuthPolicy(false);
+                    }
+                  }}
+                  className="ml-auto rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 px-3 py-1.5 font-semibold text-white"
+                >
+                  {savingAuthPolicy ? '...' : t('gov.authPolicySave')}
+                </button>
+              </div>
+            </div>
           </div>
 
           <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">

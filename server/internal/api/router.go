@@ -53,6 +53,7 @@ type Server struct {
 	notifier       *notify.Dispatcher
 	jwtSecret      []byte
 	loginLimiter      *ipRateLimiter
+	recoveryLimiter   *ipRateLimiter
 	otpLimiter        *ipRateLimiter
 	pairLimiter       *ipRateLimiter
 	queueLimiter      *ipRateLimiter
@@ -115,6 +116,7 @@ func NewServer(repo *db.Repository, cas storage.CASStore, jwtSecret []byte, logg
 		notifier:         notify.NewDispatcher(logger),
 		jwtSecret:        jwtSecret,
 		loginLimiter:     newIPRateLimiter(15, time.Minute),
+		recoveryLimiter:  newIPRateLimiter(10, 5*time.Minute),
 		otpLimiter:       newIPRateLimiter(10, time.Minute),
 		pairLimiter:      newIPRateLimiter(20, time.Minute),
 		queueLimiter:     newIPRateLimiter(25, time.Minute),
@@ -462,6 +464,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerV241AdvancedRoutes(mux)
 	s.registerV242QRSecurityRoutes(mux)
 	s.registerV249AuthMFARoutes(mux)
+	s.registerV250AuthRecoveryRoutes(mux)
 
 	// Authenticated Device endpoints
 	mux.HandleFunc("GET /api/v1/device/manifest", s.requireDevice(false, s.handleDeviceManifest))
@@ -638,12 +641,41 @@ func (s *Server) handlePublicDiscovery(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
+	domainWS, bound, invalid := s.verifiedDomainWorkspace(r)
+	if invalid {
+		writeError(w, http.StatusForbidden, "invalid domain workspace signature")
+		return
+	}
 	count, err := s.repo.CountUsers(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"needs_setup": count == 0})
+	targetWSID := domainWS
+	if !bound {
+		if ws, wErr := s.repo.GetDefaultWorkspace(r.Context()); wErr == nil && ws != nil {
+			targetWSID = ws.ID
+		}
+	}
+	isSharedCloudHost := s.remoteWorkspacePolicy() != nil && !bound
+	allowPasswordReset := false
+	allowUserRegistration := false
+	smtpOK := false
+	if count > 0 && targetWSID != "" {
+		pol, pErr := s.repo.GetWorkspaceAuthPolicy(r.Context(), targetWSID)
+		_, _, smtpOK = s.resolveWorkspaceAuthSMTP(r.Context(), targetWSID)
+		if pErr == nil && pol != nil {
+			allowPasswordReset = pol.AllowPasswordReset && smtpOK
+			allowUserRegistration = !isSharedCloudHost && pol.AllowUserRegistration && smtpOK
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"needs_setup":             count == 0,
+		"domain_bound":            bound,
+		"smtp_configured":         smtpOK,
+		"allow_password_reset":    allowPasswordReset,
+		"allow_user_registration": allowUserRegistration,
+	})
 }
 
 func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {

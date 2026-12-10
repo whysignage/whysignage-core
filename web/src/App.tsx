@@ -297,7 +297,12 @@ const AppInner: React.FC = () => {
       try {
         const status = await api.authStatus();
         setNeedsSetup(status.needs_setup);
-        if (getStoredToken() && !status.needs_setup) {
+        const searchParams =
+          typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+        const hasAuthActionToken = Boolean(
+          searchParams?.get('reset_token') || searchParams?.get('register_token')
+        );
+        if (getStoredToken() && !status.needs_setup && !hasAuthActionToken) {
           await refreshAll();
           setAuthenticated(true);
         } else {
