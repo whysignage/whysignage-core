@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Fingerprint, KeyRound, Mail, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Fingerprint, KeyRound, Mail, ShieldCheck, UserPlus } from 'lucide-react';
 import { api, setStoredToken } from '../api';
-import { LocaleCode, SUPPORTED_LOCALES, useI18n } from '../i18n';
+import { LocaleCode, normalizeLocaleCode, SUPPORTED_LOCALES, useI18n } from '../i18n';
 import { ThemeSwitcher } from '../theme';
 import type { AuthMFAMethod, TenantBranding } from '../types';
 import { getPasskeyAssertion, isPasskeySupported } from '../utils/webauthn';
 import { WhySignageLogo } from './WhySignageLogo';
+
+type AuthSubView = 'login' | 'forgot_request' | 'reset_confirm' | 'register_request' | 'register_confirm';
 
 interface AuthViewProps {
   needsSetup: boolean;
@@ -26,12 +28,20 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
   const { locale, setLocale, t } = useI18n();
   const [email, setEmail] = useState('');
   const [name, setName] = useState('Amministratore');
+  const [registerName, setRegisterName] = useState('');
   const [workspaceName, setWorkspaceName] = useState('WhySignage Studio');
   const [password, setPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState('');
+  const [successNotice, setSuccessNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [branding, setBranding] = useState<TenantBranding | null>(null);
   const [managedBilling, setManagedBilling] = useState(false);
+  const [allowPasswordReset, setAllowPasswordReset] = useState(true);
+  const [allowUserRegistration, setAllowUserRegistration] = useState(false);
+  const [subView, setSubView] = useState<AuthSubView>('login');
+  const [actionToken, setActionToken] = useState('');
 
   // Two-step MFA challenge state
   const [mfaState, setMfaState] = useState<PendingMFAState | null>(null);
@@ -43,6 +53,49 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
     const host = typeof window !== 'undefined' ? window.location.hostname : '';
     api.getPublicBranding(host).then(setBranding).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const langParam = params.get('lang');
+    if (langParam) {
+      const norm = normalizeLocaleCode(langParam);
+      if (norm) setLocale(norm);
+    }
+    const resetTok = params.get('reset_token')?.trim();
+    const regTok = params.get('register_token')?.trim();
+    if (resetTok) {
+      setActionToken(resetTok);
+      setSubView('reset_confirm');
+      params.delete('reset_token');
+      const nextSearch = params.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+      window.history.replaceState({}, '', nextUrl);
+    } else if (regTok) {
+      setActionToken(regTok);
+      setSubView('register_confirm');
+      params.delete('register_token');
+      const nextSearch = params.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+      window.history.replaceState({}, '', nextUrl);
+    }
+  }, [setLocale]);
+
+  useEffect(() => {
+    if (needsSetup || typeof api.authStatus !== 'function') return;
+    let active = true;
+    api
+      .authStatus()
+      .then((status) => {
+        if (!active || !status) return;
+        setAllowPasswordReset(status.allow_password_reset !== false);
+        setAllowUserRegistration(Boolean(status.allow_user_registration));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [needsSetup]);
 
   useEffect(() => {
     if (needsSetup || typeof api.getCapabilities !== 'function') {
@@ -224,6 +277,129 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
     }
   };
 
+  const resetSubViewToLogin = () => {
+    setSubView('login');
+    setError('');
+    setSuccessNotice('');
+    setNewPassword('');
+    setConfirmPassword('');
+    setActionToken('');
+  };
+
+  const handleRequestPasswordReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setSuccessNotice('');
+    setBusy(true);
+    try {
+      await api.requestPasswordReset({ email: email.trim(), locale });
+      setSuccessNotice(t('auth.forgotSentNotice'));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('auth.forgotError'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmPasswordReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setSuccessNotice('');
+    if (newPassword.length < 8) {
+      setError(t('auth.passwordMinLength'));
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError(t('auth.passwordMismatch'));
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await api.confirmPasswordReset({
+        token: actionToken,
+        new_password: newPassword,
+      });
+      if (res.mfa_required && res.mfa_token) {
+        const methods: AuthMFAMethod[] =
+          Array.isArray(res.methods) && res.methods.length > 0
+            ? res.methods
+            : ['email_otp', 'recovery_code'];
+        setSubView('login');
+        setActionToken('');
+        setNewPassword('');
+        setConfirmPassword('');
+        setMfaState({
+          mfaToken: res.mfa_token,
+          methods,
+          activeMethod: methods[0],
+          emailOtpSent: Boolean(res.email_otp_sent),
+          maskedEmail: res.masked_email || email,
+          smtpUnavailable: Boolean(res.smtp_unavailable),
+          notice: res.email_otp_notice || '',
+        });
+        setOtpCode('');
+        setRecoveryCode('');
+        setOtpCooldown(res.email_otp_sent ? 30 : 0);
+        return;
+      }
+      if (!res.token) {
+        throw new Error('Risposta di autenticazione incompleta');
+      }
+      setStoredToken(res.token);
+      onAuthenticated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('auth.resetError'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRequestRegistration = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setSuccessNotice('');
+    setBusy(true);
+    try {
+      await api.requestUserRegistration({
+        email: email.trim(),
+        name: registerName.trim(),
+        locale,
+      });
+      setSuccessNotice(t('auth.registerSentNotice'));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('auth.registerError'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmRegistration = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setSuccessNotice('');
+    if (newPassword.length < 8) {
+      setError(t('auth.passwordMinLength'));
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError(t('auth.passwordMismatch'));
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await api.confirmUserRegistration({
+        token: actionToken,
+        password: newPassword,
+      });
+      setStoredToken(res.token);
+      onAuthenticated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('auth.registerError'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const customPrimaryColor =
     branding?.primary_color && branding.primary_color.toLowerCase() !== '#6366f1'
       ? branding.primary_color
@@ -286,6 +462,14 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
             ? t('auth.mfaTitle')
             : needsSetup
             ? t('auth.setupTitle')
+            : subView === 'forgot_request'
+            ? t('auth.forgotTitle')
+            : subView === 'reset_confirm'
+            ? t('auth.resetTitle')
+            : subView === 'register_request'
+            ? t('auth.registerTitle')
+            : subView === 'register_confirm'
+            ? t('auth.registerConfirmTitle')
             : t('auth.loginTitle')}
         </h2>
         <p className="text-sm text-slate-400 mb-6 max-w-[36ch] leading-relaxed">
@@ -293,6 +477,14 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
             ? t('auth.mfaSubtitle')
             : needsSetup
             ? t('auth.setupSubtitle')
+            : subView === 'forgot_request'
+            ? t('auth.forgotSubtitle')
+            : subView === 'reset_confirm'
+            ? t('auth.resetSubtitle')
+            : subView === 'register_request'
+            ? t('auth.registerSubtitle')
+            : subView === 'register_confirm'
+            ? t('auth.registerConfirmSubtitle')
             : t('auth.loginSubtitle')}
         </p>
 
@@ -302,6 +494,16 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
             className="mb-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-sm text-rose-200"
           >
             {error}
+          </div>
+        )}
+
+        {successNotice && (
+          <div
+            role="status"
+            className="mb-4 flex items-start gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2.5 text-sm text-emerald-200"
+          >
+            <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0 text-emerald-400" />
+            <span>{successNotice}</span>
           </div>
         )}
 
@@ -465,6 +667,223 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
               {t('auth.mfaBackToLogin')}
             </button>
           </div>
+        ) : !needsSetup && subView === 'forgot_request' ? (
+          <div className="space-y-4">
+            <form onSubmit={handleRequestPasswordReset} className="space-y-4">
+              <div>
+                <label
+                  htmlFor="auth-forgot-email"
+                  className="block text-xs font-medium text-slate-300 mb-1.5"
+                >
+                  {t('auth.email')}
+                </label>
+                <input
+                  id="auth-forgot-email"
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="admin@azienda.it"
+                  className="w-full rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none transition-colors"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={busy}
+                style={customPrimaryColor ? { backgroundColor: customPrimaryColor } : undefined}
+                className="w-full flex items-center justify-center gap-2 rounded-lg bg-[#2563eb] hover:bg-[#1d4ed8] disabled:opacity-50 px-4 py-2.5 text-sm font-semibold text-white transition-colors"
+              >
+                <Mail className="w-4 h-4" />
+                {busy ? t('auth.wait') : t('auth.forgotSubmit')}
+              </button>
+            </form>
+            <button
+              type="button"
+              onClick={resetSubViewToLogin}
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800 hover:text-white transition-colors"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              {t('auth.mfaBackToLogin')}
+            </button>
+          </div>
+        ) : !needsSetup && subView === 'reset_confirm' ? (
+          <div className="space-y-4">
+            <form onSubmit={handleConfirmPasswordReset} className="space-y-4">
+              <div>
+                <label
+                  htmlFor="auth-reset-password"
+                  className="block text-xs font-medium text-slate-300 mb-1.5"
+                >
+                  {t('auth.newPassword')}
+                </label>
+                <input
+                  id="auth-reset-password"
+                  type="password"
+                  required
+                  minLength={8}
+                  autoComplete="new-password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder={t('auth.passwordMinLength')}
+                  className="w-full rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none transition-colors"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="auth-reset-password-confirm"
+                  className="block text-xs font-medium text-slate-300 mb-1.5"
+                >
+                  {t('auth.confirmPassword')}
+                </label>
+                <input
+                  id="auth-reset-password-confirm"
+                  type="password"
+                  required
+                  minLength={8}
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder={t('auth.confirmPassword')}
+                  className="w-full rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none transition-colors"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={busy || !actionToken}
+                style={customPrimaryColor ? { backgroundColor: customPrimaryColor } : undefined}
+                className="w-full flex items-center justify-center gap-2 rounded-lg bg-[#2563eb] hover:bg-[#1d4ed8] disabled:opacity-50 px-4 py-2.5 text-sm font-semibold text-white transition-colors"
+              >
+                <KeyRound className="w-4 h-4" />
+                {busy ? t('auth.wait') : t('auth.resetSubmit')}
+              </button>
+            </form>
+            <button
+              type="button"
+              onClick={resetSubViewToLogin}
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800 hover:text-white transition-colors"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              {t('auth.mfaBackToLogin')}
+            </button>
+          </div>
+        ) : !needsSetup && subView === 'register_request' ? (
+          <div className="space-y-4">
+            <form onSubmit={handleRequestRegistration} className="space-y-4">
+              <div>
+                <label
+                  htmlFor="auth-register-name"
+                  className="block text-xs font-medium text-slate-300 mb-1.5"
+                >
+                  {t('auth.adminName')}
+                </label>
+                <input
+                  id="auth-register-name"
+                  type="text"
+                  required
+                  autoComplete="name"
+                  value={registerName}
+                  onChange={(e) => setRegisterName(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none transition-colors"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="auth-register-email"
+                  className="block text-xs font-medium text-slate-300 mb-1.5"
+                >
+                  {t('auth.email')}
+                </label>
+                <input
+                  id="auth-register-email"
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="utente@azienda.it"
+                  className="w-full rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none transition-colors"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={busy}
+                style={customPrimaryColor ? { backgroundColor: customPrimaryColor } : undefined}
+                className="w-full flex items-center justify-center gap-2 rounded-lg bg-[#2563eb] hover:bg-[#1d4ed8] disabled:opacity-50 px-4 py-2.5 text-sm font-semibold text-white transition-colors"
+              >
+                <UserPlus className="w-4 h-4" />
+                {busy ? t('auth.wait') : t('auth.registerSubmit')}
+              </button>
+            </form>
+            <button
+              type="button"
+              onClick={resetSubViewToLogin}
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800 hover:text-white transition-colors"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              {t('auth.mfaBackToLogin')}
+            </button>
+          </div>
+        ) : !needsSetup && subView === 'register_confirm' ? (
+          <div className="space-y-4">
+            <form onSubmit={handleConfirmRegistration} className="space-y-4">
+              <div>
+                <label
+                  htmlFor="auth-register-password"
+                  className="block text-xs font-medium text-slate-300 mb-1.5"
+                >
+                  {t('auth.newPassword')}
+                </label>
+                <input
+                  id="auth-register-password"
+                  type="password"
+                  required
+                  minLength={8}
+                  autoComplete="new-password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder={t('auth.passwordMinLength')}
+                  className="w-full rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none transition-colors"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="auth-register-password-confirm"
+                  className="block text-xs font-medium text-slate-300 mb-1.5"
+                >
+                  {t('auth.confirmPassword')}
+                </label>
+                <input
+                  id="auth-register-password-confirm"
+                  type="password"
+                  required
+                  minLength={8}
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder={t('auth.confirmPassword')}
+                  className="w-full rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none transition-colors"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={busy || !actionToken}
+                style={customPrimaryColor ? { backgroundColor: customPrimaryColor } : undefined}
+                className="w-full flex items-center justify-center gap-2 rounded-lg bg-[#2563eb] hover:bg-[#1d4ed8] disabled:opacity-50 px-4 py-2.5 text-sm font-semibold text-white transition-colors"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                {busy ? t('auth.wait') : t('auth.registerConfirmSubmit')}
+              </button>
+            </form>
+            <button
+              type="button"
+              onClick={resetSubViewToLogin}
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800 hover:text-white transition-colors"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              {t('auth.mfaBackToLogin')}
+            </button>
+          </div>
         ) : (
           <>
             <form onSubmit={handleSubmit} className="space-y-4">
@@ -525,12 +944,27 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
               </div>
 
               <div>
-                <label
-                  htmlFor="auth-password"
-                  className="block text-xs font-medium text-slate-300 mb-1.5"
-                >
-                  {t('auth.password')}
-                </label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label
+                    htmlFor="auth-password"
+                    className="block text-xs font-medium text-slate-300"
+                  >
+                    {t('auth.password')}
+                  </label>
+                  {!needsSetup && allowPasswordReset && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setError('');
+                        setSuccessNotice('');
+                        setSubView('forgot_request');
+                      }}
+                      className="text-xs font-medium text-blue-400 hover:text-blue-300 underline-offset-2 hover:underline"
+                    >
+                      {t('auth.forgotPasswordLink')}
+                    </button>
+                  )}
+                </div>
                 <input
                   id="auth-password"
                   type="password"
@@ -578,11 +1012,28 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
           </>
         )}
 
-        {!needsSetup && !mfaState && managedBilling && (!branding?.brand_name || branding.brand_name === 'WhySignage') && (
+        {!needsSetup && !mfaState && subView === 'login' && allowUserRegistration && (
           <p className="mt-5 pt-4 border-t border-slate-800/80 text-center text-xs text-slate-400">
-            Nuovo su WhySignage Cloud?{' '}
+            {t('auth.registerPrompt')}{' '}
+            <button
+              type="button"
+              onClick={() => {
+                setError('');
+                setSuccessNotice('');
+                setSubView('register_request');
+              }}
+              className="font-semibold text-blue-400 hover:text-blue-300 underline-offset-2 hover:underline"
+            >
+              {t('auth.registerLink')}
+            </button>
+          </p>
+        )}
+
+        {!needsSetup && !mfaState && subView === 'login' && managedBilling && (!branding?.brand_name || branding.brand_name === 'WhySignage') && (
+          <p className="mt-4 pt-4 border-t border-slate-800/80 text-center text-xs text-slate-400">
+            {t('auth.cloudSignupPrompt')}{' '}
             <a href="/cloud/signup" className="font-semibold text-blue-400 hover:text-blue-300 underline-offset-2 hover:underline">
-              Crea un workspace
+              {t('auth.cloudSignupLink')}
             </a>
           </p>
         )}

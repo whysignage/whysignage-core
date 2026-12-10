@@ -104,6 +104,7 @@ func (s *Server) handleUpdateAuthMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if newHash != "" {
+		_, _ = s.repo.BumpUserSessionVersion(r.Context(), u.ID)
 		_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
 			WorkspaceID: claims.WorkspaceID,
 			ActorID:     claims.UserID,
@@ -115,10 +116,16 @@ func (s *Server) handleUpdateAuthMe(w http.ResponseWriter, r *http.Request) {
 	}
 	updated, _ := s.repo.GetUserByID(r.Context(), u.ID)
 	perms := s.resolveUserPermissions(r.Context(), claims)
-	writeJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"user":        updated,
 		"permissions": perms,
-	})
+	}
+	if newHash != "" && updated != nil {
+		if freshTok, tokErr := s.signJWT(updated); tokErr == nil && freshTok != "" {
+			resp["token"] = freshTok
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleListRBACPermissions(w http.ResponseWriter, r *http.Request) {
