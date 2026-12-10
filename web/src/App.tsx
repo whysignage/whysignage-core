@@ -1170,6 +1170,7 @@ const AppInner: React.FC = () => {
             <PluginStoreView
               catalog={storeCatalog}
               installed={installedPlugins}
+              groups={groups}
               onRefresh={refreshAll}
               onNotify={notify}
             />
@@ -1180,6 +1181,7 @@ const AppInner: React.FC = () => {
               interactions={interactions}
               otaReleases={otaReleases}
               devices={devices}
+              groups={groups}
               media={media}
               onRefresh={refreshAll}
               onNotify={notify}

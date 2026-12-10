@@ -2698,3 +2698,105 @@ export interface AdvHoursDutyConfig {
   closed_headline: string;
   payload_sha256: string;
 }
+
+export interface UpdatePolicy {
+  id: string;
+  workspace_id: string;
+  scope_type: 'workspace' | 'group' | 'device';
+  scope_id: string;
+  mode: 'smart_off_hours' | 'custom_window' | 'manual' | 'immediate';
+  use_off_duty_schedules: boolean;
+  days_of_week: number[];
+  window_start_hhmm: string;
+  window_end_hhmm: string;
+  timezone: string;
+  scheduled_at_utc?: string;
+  auto_update_plugins: boolean;
+  auto_import_ota: boolean;
+  updated_at: string;
+}
+
+export interface OTARollout {
+  id: string;
+  workspace_id: string;
+  release_id: string;
+  name: string;
+  target_group_ids: string[];
+  target_device_ids: string[];
+  respect_maintenance_window: boolean;
+  force_immediate: boolean;
+  waves_pct: number[];
+  current_wave_index: number;
+  soak_minutes: number;
+  max_failure_count: number;
+  status: 'scheduled' | 'running' | 'paused' | 'halted' | 'completed' | 'cancelled';
+  halt_reason?: string;
+  scheduled_start_utc?: string;
+  wave_started_at_utc?: string;
+  completed_at_utc?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface OTARolloutSummary {
+  rollout: OTARollout;
+  release_version: string;
+  release_os_type: string;
+  release_channel: string;
+  eligible_devices: number;
+  current_wave_target: number;
+  current_wave_pct: number;
+  counts: {
+    staged: number;
+    applying: number;
+    applied: number;
+    rolled_back: number;
+    failed: number;
+  };
+}
+
+export interface StagedPluginUpdate {
+  id: string;
+  workspace_id: string;
+  plugin_id: string;
+  plugin_name: string;
+  from_version: string;
+  target_version: string;
+  verified_official: boolean;
+  target_group_ids: string[];
+  waves_pct: number[];
+  current_wave_index: number;
+  soak_minutes: number;
+  respect_maintenance_window: boolean;
+  scheduled_start_utc?: string;
+  wave_started_at_utc?: string;
+  status: 'staged' | 'running' | 'paused' | 'completed' | 'cancelled';
+  created_at: string;
+  updated_at: string;
+}
+
+export interface UpstreamAsset {
+  name: string;
+  download_url: string;
+  size_bytes: number;
+  os_type: string;
+  arch: string;
+}
+
+export interface UpstreamComponentUpdate {
+  component: 'core' | 'player' | 'web-player' | 'plugin-registry' | string;
+  current_version: string;
+  latest_version: string;
+  update_available: boolean;
+  release_url: string;
+  published_at_utc: string;
+  release_notes: string;
+  assets: UpstreamAsset[];
+  checked_at_utc: string;
+}
+
+export interface SystemUpdatesResponse {
+  core_version: string;
+  components: UpstreamComponentUpdate[];
+  errors?: Record<string, string>;
+}

@@ -10,6 +10,7 @@ RUN mkdir -p /src/server/webui/dist && npm run build
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS go-builder
 ARG TARGETOS
 ARG TARGETARCH
+ARG CORE_VERSION=2.52.0
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -17,7 +18,7 @@ COPY config/ ./config/
 COPY pkg/ ./pkg/
 COPY server/ ./server/
 COPY --from=web-builder /src/server/webui/dist ./server/webui/dist
-RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -ldflags="-s -w" -o /out/whysignage-server ./server/cmd/whysignage-server
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -ldflags="-s -w -X github.com/whysignage/whysignage-core/pkg/version.CoreVersion=${CORE_VERSION}" -o /out/whysignage-server ./server/cmd/whysignage-server
 
 # Stage 3: Minimal non-root runtime with FFmpeg, LibreOffice, Poppler & Headless Chromium
 FROM alpine:3.25

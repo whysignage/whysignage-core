@@ -10,18 +10,32 @@ import (
 	"github.com/whysignage/whysignage-core/pkg/pqc"
 )
 
+// OTAApplyPolicy tells staging-capable players whether to only pre-download in background
+// or also apply/restart right now according to maintenance windows and progressive rollout waves.
+type OTAApplyPolicy struct {
+	Mode           string `json:"mode"`                      // smart_off_hours | custom_window | manual | immediate
+	AllowDownload  bool   `json:"allow_download"`
+	AllowApplyNow  bool   `json:"allow_apply_now"`
+	Reason         string `json:"reason,omitempty"`
+	ScheduleSource string `json:"schedule_source,omitempty"` // device_power_schedule | eco_power_standby | store_closed_hours | custom_window | fallback_night_window | immediate
+	NextWindowUTC  string `json:"next_window_utc,omitempty"`
+	RolloutID      string `json:"rollout_id,omitempty"`
+	WaveIndex      int    `json:"wave_index,omitempty"`
+}
+
 // OTAReleaseManifest describes a signed software release for a channel/OS/arch.
 type OTAReleaseManifest struct {
-	ReleaseID    string `json:"release_id"`
-	Channel      string `json:"channel"` // stable, beta, canary
-	Version      string `json:"version"`
-	OSType       string `json:"os_type"`
-	Arch         string `json:"arch"`
-	BinarySHA256 string `json:"binary_sha256"`
-	SizeBytes    int64  `json:"size_bytes"`
-	DownloadPath string `json:"download_path"`
-	ReleaseNotes string `json:"release_notes,omitempty"`
-	IssuedAtUTC  string `json:"issued_at_utc"`
+	ReleaseID    string          `json:"release_id"`
+	Channel      string          `json:"channel"` // stable, beta, canary
+	Version      string          `json:"version"`
+	OSType       string          `json:"os_type"`
+	Arch         string          `json:"arch"`
+	BinarySHA256 string          `json:"binary_sha256"`
+	SizeBytes    int64           `json:"size_bytes"`
+	DownloadPath string          `json:"download_path"`
+	ReleaseNotes string          `json:"release_notes,omitempty"`
+	IssuedAtUTC  string          `json:"issued_at_utc"`
+	ApplyPolicy  *OTAApplyPolicy `json:"apply_policy,omitempty"`
 }
 
 // SignedOTAEnvelope wraps canonical OTAReleaseManifest JSON bytes with an Ed25519 signature
@@ -32,6 +46,7 @@ type SignedOTAEnvelope struct {
 	ServerPublicKeyB64 string                `json:"server_public_key_b64"`
 	EnvelopeV2         *pqc.SignedEnvelopeV2 `json:"envelope_v2,omitempty"`
 	KeyRotationCert    *pqc.SignedEnvelopeV2 `json:"key_rotation_cert,omitempty"`
+	ApplyPolicy        *OTAApplyPolicy       `json:"apply_policy,omitempty"`
 }
 
 // SignOTAManifestHybrid dual-signs an OTA release manifest with legacy Ed25519 and PQC v2 (Ed25519 + ML-DSA-65).

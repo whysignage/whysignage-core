@@ -60,7 +60,8 @@ jobs:
                 whysignage-helper) PKG="./supervisor/cmd/whysignage-helper" ;;
                 whysignage-edge-cache) PKG="./edgecache/cmd/whysignage-edge-cache" ;;
               esac
-              CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build -ldflags="-s -w" -o "dist/${bin}-${GOOS}-${GOARCH}${EXT}" "$PKG"
+              CORE_VER="${GITHUB_REF_NAME#v}"
+              CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build -ldflags="-s -w -X github.com/whysignage/whysignage-core/pkg/version.CoreVersion=${CORE_VER}" -o "dist/${bin}-${GOOS}-${GOARCH}${EXT}" "$PKG"
             done
           done
           (cd dist && sha256sum * > SHA256SUMS.txt)

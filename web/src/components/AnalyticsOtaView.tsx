@@ -4,17 +4,20 @@ import { api } from '../api';
 import { useI18n } from '../i18n';
 import type {
   Device,
+  DeviceGroup,
   InteractionAnalytics,
   MediaAsset,
   OTARelease,
   ProofOfPlayRecord,
 } from '../types';
+import { SmartUpdatesCenter } from './SmartUpdatesCenter';
 
 interface AnalyticsOtaViewProps {
   popRecords: ProofOfPlayRecord[];
   interactions: InteractionAnalytics | null;
   otaReleases: OTARelease[];
   devices?: Device[];
+  groups?: DeviceGroup[];
   media?: MediaAsset[];
   onRefresh: () => Promise<void>;
   onNotify: (msg: string) => void;
@@ -25,6 +28,7 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
   interactions,
   otaReleases,
   devices = [],
+  groups = [],
   media = [],
   onRefresh,
   onNotify,
@@ -424,6 +428,14 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
           {t('analytics.ota')}
         </h3>
 
+        <SmartUpdatesCenter
+          otaReleases={otaReleases}
+          devices={devices}
+          groups={groups}
+          onRefresh={onRefresh}
+          onNotify={onNotify}
+        />
+
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
           <select
             aria-label="Canale OTA"
@@ -452,6 +464,9 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
             <option value="windows">Windows</option>
             <option value="macos">macOS</option>
             <option value="android">Android</option>
+            <option value="web">Web / PWA</option>
+            <option value="tizen">Samsung Tizen</option>
+            <option value="webos">LG webOS</option>
           </select>
           <select
             aria-label="Architettura OTA"
@@ -461,6 +476,7 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
           >
             <option value="amd64">amd64</option>
             <option value="arm64">arm64</option>
+            <option value="noarch">noarch</option>
           </select>
           <label className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-2 font-semibold text-white cursor-pointer">
             <Upload className="w-3.5 h-3.5" />

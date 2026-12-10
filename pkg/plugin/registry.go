@@ -20,6 +20,8 @@ type RegistryEntry struct {
 	Author           string                `json:"author"`
 	License          string                `json:"license"`
 	Categories       []string              `json:"categories,omitempty"`
+	Changelog        string                `json:"changelog,omitempty"`
+	MinCoreVersion   string                `json:"min_core_version,omitempty"`
 	VerifiedOfficial bool                  `json:"verified_official"`
 	DownloadURL      string                `json:"download_url"`
 	ZipSHA256        string                `json:"zip_sha256"`

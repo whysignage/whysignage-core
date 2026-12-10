@@ -1,8 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { BadgeCheck, Database, Download, Package, Play, Search, Settings, ShieldCheck, Trash2, X } from 'lucide-react';
+import {
+  BadgeCheck,
+  CalendarClock,
+  Database,
+  Download,
+  Layers,
+  Package,
+  Play,
+  RefreshCw,
+  Search,
+  Settings,
+  ShieldCheck,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
-import type { CatalogPlugin, InstalledPlugin } from '../types';
+import type { CatalogPlugin, DeviceGroup, InstalledPlugin, StagedPluginUpdate } from '../types';
 
 function parsePluginManifestMeta(manifestJson?: string, fallback?: Record<string, unknown>) {
   let manifest: Record<string, unknown> | undefined = fallback;
@@ -28,6 +42,7 @@ function parsePluginManifestMeta(manifestJson?: string, fallback?: Record<string
 interface PluginStoreViewProps {
   catalog: CatalogPlugin[];
   installed: InstalledPlugin[];
+  groups?: DeviceGroup[];
   onRefresh: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
@@ -35,6 +50,7 @@ interface PluginStoreViewProps {
 export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
   catalog,
   installed,
+  groups = [],
   onRefresh,
   onNotify,
 }) => {
@@ -42,6 +58,13 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('all');
   const [verifiedRegistryPlugins, setVerifiedRegistryPlugins] = useState<CatalogPlugin[]>([]);
+  const [remoteSignedRegistry, setRemoteSignedRegistry] = useState<Record<string, unknown> | undefined>(undefined);
+  const [syncingRegistry, setSyncingRegistry] = useState(false);
+  const [stagedUpdates, setStagedUpdates] = useState<StagedPluginUpdate[]>([]);
+  const [stageModalEntry, setStageModalEntry] = useState<CatalogPlugin | null>(null);
+  const [stageWavesText, setStageWavesText] = useState('10,50,100');
+  const [stageGroupIds, setStageGroupIds] = useState<string[]>([]);
+  const [stageScheduledLocal, setStageScheduledLocal] = useState('');
   const [registryModalOpen, setRegistryModalOpen] = useState(false);
   const [registryEnvelopeJson, setRegistryEnvelopeJson] = useState('');
   const [registryPubKeyB64, setRegistryPubKeyB64] = useState('');
@@ -183,6 +206,60 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
     return matchesCat && matchesQ;
   });
 
+  const loadStagedPluginUpdates = async () => {
+    if (typeof api.listStagedPluginUpdates !== 'function') return;
+    try {
+      const list = await api.listStagedPluginUpdates();
+      setStagedUpdates(Array.isArray(list) ? list : []);
+    } catch {
+      // Ignore partial mocks in tests
+    }
+  };
+
+  useEffect(() => {
+    void loadStagedPluginUpdates();
+  }, []);
+
+  const handleSyncRemoteRegistry = async () => {
+    if (typeof api.syncRemotePluginRegistry !== 'function') return;
+    setSyncingRegistry(true);
+    try {
+      const res = await api.syncRemotePluginRegistry();
+      setVerifiedRegistryPlugins(res.plugins || []);
+      setRemoteSignedRegistry(res.signed_registry);
+      setRegistryMeta(
+        `Registry remoto v${res.version} sincronizzato (${res.plugins?.length ?? 0} plugin · ${res.updates_available?.length ?? 0} aggiornamenti disponibili)`
+      );
+      onNotify(
+        `${t('updates.pluginSyncDone')}: ${res.updates_available?.length ?? 0} ${t('updates.updateAvailable').toLowerCase()}`
+      );
+    } catch (err) {
+      onNotify((err as Error).message);
+    } finally {
+      setSyncingRegistry(false);
+    }
+  };
+
+  const handleStagePluginUpdateQuick = async (
+    entry: CatalogPlugin,
+    opts?: { wavesPct?: number[]; targetGroupIds?: string[]; scheduledStartUtc?: string }
+  ) => {
+    if (typeof api.stagePluginUpdate !== 'function') return;
+    await api.stagePluginUpdate({
+      plugin_id: entry.id,
+      download_url: entry.download_url?.trim() || undefined,
+      zip_sha256: entry.zip_sha256 || undefined,
+      signed_registry: remoteSignedRegistry,
+      manifest: !entry.download_url ? entry.manifest : undefined,
+      waves_pct: opts?.wavesPct ?? [100],
+      target_group_ids: opts?.targetGroupIds,
+      respect_maintenance_window: true,
+      scheduled_start_utc: opts?.scheduledStartUtc || undefined,
+    });
+    await loadStagedPluginUpdates();
+    onNotify(`${entry.name} v${entry.version} — ${t('updates.pluginStagedSuccess')}`);
+  };
+
   const handleVerifyRegistry = async (e: React.FormEvent) => {
     e.preventDefault();
     setRegistryError('');
@@ -248,6 +325,15 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
           </label>
           <button
             type="button"
+            disabled={syncingRegistry}
+            onClick={() => void handleSyncRemoteRegistry()}
+            className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-600/20 hover:bg-sky-600/30 px-2.5 py-1.5 text-xs font-semibold text-sky-200"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${syncingRegistry ? 'animate-spin' : ''}`} />
+            {t('updates.syncPluginRegistry')}
+          </button>
+          <button
+            type="button"
             onClick={() => {
               setRegistryError('');
               setRegistryModalOpen(true);
@@ -262,6 +348,59 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
       {registryMeta && (
         <div className="rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-3 py-2 text-xs text-indigo-300 font-medium">
           {registryMeta}
+        </div>
+      )}
+
+      {stagedUpdates.filter((u) => u.status !== 'completed' && u.status !== 'cancelled').length > 0 && (
+        <div
+          data-testid="staged-plugin-updates-panel"
+          className="rounded-xl border border-sky-500/40 bg-sky-500/10 p-3.5 space-y-2 text-xs"
+        >
+          <div className="font-semibold text-sky-200 flex items-center gap-1.5">
+            <CalendarClock className="w-4 h-4 text-sky-400" />
+            {t('updates.stagedPluginsTitle')}
+          </div>
+          {stagedUpdates
+            .filter((u) => u.status !== 'completed' && u.status !== 'cancelled')
+            .map((upd) => (
+              <div
+                key={upd.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-950/70 px-3 py-2"
+              >
+                <div>
+                  <span className="font-semibold text-white">{upd.plugin_name || upd.plugin_id}</span>
+                  <span className="ml-2 font-mono text-[11px] text-sky-300">
+                    v{upd.from_version || '—'} → v{upd.target_version} · Wave {upd.current_wave_index + 1}/
+                    {upd.waves_pct.length} ({upd.waves_pct[upd.current_wave_index] ?? 100}%) · {upd.status}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await api.stagedPluginUpdateAction(upd.id, 'promote');
+                      await loadStagedPluginUpdates();
+                      await onRefresh();
+                      onNotify(`${upd.plugin_name || upd.plugin_id} v${upd.target_version} applicato subito.`);
+                    }}
+                    className="rounded bg-emerald-600 hover:bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-white"
+                  >
+                    {t('updates.promoteNow')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await api.stagedPluginUpdateAction(upd.id, 'cancel');
+                      await loadStagedPluginUpdates();
+                      onNotify(`${upd.plugin_name || upd.plugin_id}: rollback completato.`);
+                    }}
+                    className="rounded bg-rose-600/20 border border-rose-500/40 px-2.5 py-1 text-[11px] font-semibold text-rose-300"
+                  >
+                    {t('updates.cancelRollout')}
+                  </button>
+                </div>
+              </div>
+            ))}
         </div>
       )}
 
@@ -308,20 +447,43 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
               <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800">
                 <span className="text-[11px] text-slate-400">{entry.license}</span>
                 {isInstalled ? (
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     {hasUpdate && (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await installOrUpdateEntry(entry);
-                          await onRefresh();
-                          onNotify(`Plugin ${entry.name} aggiornato a v${entry.version}!`);
-                        }}
-                        className="inline-flex items-center gap-1 rounded-lg bg-sky-600 hover:bg-sky-500 px-2.5 py-1.5 text-xs font-semibold text-white"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        Aggiorna a v{entry.version}
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await installOrUpdateEntry(entry);
+                            await onRefresh();
+                            onNotify(`Plugin ${entry.name} aggiornato a v${entry.version}!`);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-sky-600 hover:bg-sky-500 px-2.5 py-1.5 text-xs font-semibold text-white"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          Aggiorna a v{entry.version}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleStagePluginUpdateQuick(entry)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 px-2 py-1.5 text-[11px] font-semibold text-sky-200"
+                        >
+                          <CalendarClock className="w-3 h-3" />
+                          {t('updates.updateOffHours')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStageModalEntry(entry);
+                            setStageWavesText('10,50,100');
+                            setStageGroupIds([]);
+                            setStageScheduledLocal('');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/15 hover:bg-indigo-500/25 px-2 py-1.5 text-[11px] font-semibold text-indigo-200"
+                        >
+                          <Layers className="w-3 h-3" />
+                          {t('updates.scheduleWaves')}
+                        </button>
+                      </>
                     )}
                     <button
                       onClick={async () => {
@@ -706,6 +868,106 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {stageModalEntry && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const waves = stageWavesText
+                .split(',')
+                .map((s) => Number.parseInt(s.trim(), 10))
+                .filter((n) => Number.isFinite(n) && n > 0 && n <= 100);
+              const schedIso = stageScheduledLocal
+                ? new Date(stageScheduledLocal).toISOString()
+                : undefined;
+              await handleStagePluginUpdateQuick(stageModalEntry, {
+                wavesPct: waves.length > 0 ? waves : [10, 50, 100],
+                targetGroupIds: stageGroupIds.length > 0 ? stageGroupIds : undefined,
+                scheduledStartUtc: schedIso,
+              });
+              setStageModalEntry(null);
+            }}
+            className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-5 space-y-4 text-xs"
+          >
+            <div className="flex items-center justify-between">
+              <div className="font-bold text-white text-sm">
+                {t('updates.scheduleWaves')} · {stageModalEntry.name} v{stageModalEntry.version}
+              </div>
+              <button
+                type="button"
+                onClick={() => setStageModalEntry(null)}
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">
+                {t('updates.wavesPctLabel')}
+              </label>
+              <input
+                aria-label={t('updates.wavesPctLabel')}
+                value={stageWavesText}
+                onChange={(e) => setStageWavesText(e.target.value)}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">
+                {t('updates.scheduledDateLabel')}
+              </label>
+              <input
+                type="datetime-local"
+                aria-label={t('updates.scheduledDateLabel')}
+                value={stageScheduledLocal}
+                onChange={(e) => setStageScheduledLocal(e.target.value)}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+              />
+            </div>
+            {groups.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-[11px] text-slate-400">{t('updates.targetGroupsLabel')}</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {groups.map((g) => (
+                    <button
+                      key={g.id}
+                      type="button"
+                      onClick={() =>
+                        setStageGroupIds((prev) =>
+                          prev.includes(g.id) ? prev.filter((x) => x !== g.id) : [...prev, g.id]
+                        )
+                      }
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
+                        stageGroupIds.includes(g.id)
+                          ? 'bg-sky-600/20 border-sky-500 text-sky-200'
+                          : 'bg-slate-950 border-slate-800 text-slate-400'
+                      }`}
+                    >
+                      {g.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => setStageModalEntry(null)}
+                className="rounded-lg bg-slate-800 px-3 py-1.5 font-semibold text-slate-300"
+              >
+                {t('updates.cancelRollout')}
+              </button>
+              <button
+                type="submit"
+                className="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3.5 py-1.5 font-semibold text-white"
+              >
+                {t('updates.launchRollout')}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>
