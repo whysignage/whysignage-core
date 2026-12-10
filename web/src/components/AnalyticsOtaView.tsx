@@ -19,6 +19,8 @@ interface AnalyticsOtaViewProps {
   devices?: Device[];
   groups?: DeviceGroup[];
   media?: MediaAsset[];
+  permissions?: string[];
+  isCloudHost?: boolean;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
@@ -30,14 +32,21 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
   devices = [],
   groups = [],
   media = [],
+  permissions = ['*'],
+  isCloudHost = false,
   onRefresh,
   onNotify,
 }) => {
   const { t } = useI18n();
+  const can = (perm: string) => permissions.includes('*') || permissions.includes(perm);
+  const canManageOTA = can('ota.manage');
+  const canSystemUpdate = can('system.update');
   const [channel, setChannel] = useState('stable');
   const [version, setVersion] = useState('0.2.0');
   const [osType, setOsType] = useState('linux');
   const [arch, setArch] = useState('amd64');
+  const [minCoreVersion, setMinCoreVersion] = useState('');
+  const [urgentRelease, setUrgentRelease] = useState(false);
   const [releaseNotes, setReleaseNotes] = useState('');
   const [filterDeviceId, setFilterDeviceId] = useState('');
   const [filterMediaId, setFilterMediaId] = useState('');
@@ -111,9 +120,13 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
       version,
       os_type: osType,
       arch,
+      min_core_version: minCoreVersion.trim() || undefined,
+      urgent: urgentRelease || undefined,
       release_notes: releaseNotes.trim() || undefined,
     });
     setReleaseNotes('');
+    setMinCoreVersion('');
+    setUrgentRelease(false);
     await onRefresh();
     onNotify(`Rilascio OTA ${version} (${channel}) firmato Ed25519!`);
   };
@@ -421,7 +434,8 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
         )}
       </div>
 
-      {/* OTA Releases */}
+      {/* OTA Releases & Updates Center (RBAC-gated: visible only to ota.manage or system.update) */}
+      {(canManageOTA || canSystemUpdate) && (
       <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-4">
         <h3 className="text-sm font-semibold text-white flex items-center gap-2">
           <Rocket className="w-4 h-4 text-emerald-400" />
@@ -432,11 +446,15 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
           otaReleases={otaReleases}
           devices={devices}
           groups={groups}
+          permissions={permissions}
+          isCloudHost={isCloudHost}
           onRefresh={onRefresh}
           onNotify={onNotify}
         />
 
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+        {canManageOTA && (
+        <>
+        <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 text-xs">
           <select
             aria-label="Canale OTA"
             value={channel}
@@ -478,6 +496,13 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
             <option value="arm64">arm64</option>
             <option value="noarch">noarch</option>
           </select>
+          <input
+            aria-label={t('updates.minCoreVersionLabel')}
+            value={minCoreVersion}
+            onChange={(e) => setMinCoreVersion(e.target.value)}
+            placeholder="Min Core (es. 2.52.0)"
+            className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
+          />
           <label className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-2 font-semibold text-white cursor-pointer">
             <Upload className="w-3.5 h-3.5" />
             Carica Binario
@@ -485,13 +510,23 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
           </label>
         </div>
 
-        <input
-          aria-label="Note rilascio OTA"
-          value={releaseNotes}
-          onChange={(e) => setReleaseNotes(e.target.value)}
-          placeholder="Note di rilascio (es. Fix HDMI-CEC standby e patch sicurezza)"
-          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
-        />
+        <div className="flex flex-wrap items-center gap-3">
+          <input
+            aria-label="Note rilascio OTA"
+            value={releaseNotes}
+            onChange={(e) => setReleaseNotes(e.target.value)}
+            placeholder="Note di rilascio (es. Fix HDMI-CEC standby e patch sicurezza)"
+            className="flex-1 min-w-[220px] rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
+          />
+          <label className="inline-flex items-center gap-1.5 text-xs text-rose-300 cursor-pointer shrink-0">
+            <input
+              type="checkbox"
+              checked={urgentRelease}
+              onChange={(e) => setUrgentRelease(e.target.checked)}
+            />
+            {t('updates.markUrgent')}
+          </label>
+        </div>
 
         <div className="space-y-2">
           {otaReleases.map((rel) => (
@@ -507,6 +542,16 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
                   <span className="text-slate-400">
                     {rel.os_type}/{rel.arch} • {(rel.size_bytes / (1024 * 1024)).toFixed(2)} MB • SHA-256: {rel.binary_sha256.slice(0, 12)}...
                   </span>
+                  {rel.min_core_version && (
+                    <span className="rounded-full bg-sky-500/15 border border-sky-500/30 px-2 py-0.5 text-[10px] font-semibold text-sky-300">
+                      Core ≥ v{rel.min_core_version}
+                    </span>
+                  )}
+                  {rel.is_urgent && (
+                    <span className="rounded-full bg-rose-500/20 border border-rose-500/40 px-2 py-0.5 text-[10px] font-semibold text-rose-300">
+                      {t('updates.urgentBadge')}
+                    </span>
+                  )}
                   {rel.signature_b64 && (
                     <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
                       Ed25519
@@ -556,7 +601,10 @@ export const AnalyticsOtaView: React.FC<AnalyticsOtaViewProps> = ({
             </div>
           ))}
         </div>
+        </>
+        )}
       </div>
+      )}
     </div>
   );
 };

@@ -849,7 +849,7 @@ const AppInner: React.FC = () => {
               id: 'analytics',
               label: t('nav.analytics'),
               icon: <BarChart3 className="w-4 h-4" />,
-              visible: can('analytics.read'),
+              visible: can('analytics.read') || can('ota.manage') || can('system.update'),
             },
             {
               id: 'governance',
@@ -1086,6 +1086,7 @@ const AppInner: React.FC = () => {
               canPreview={canPreview}
               canStream={canStream}
               canShell={canShell}
+              permissions={currentPermissions}
               liveScreenshots={liveScreenshots}
               liveFrames={liveFrames}
               liveLogsByDevice={liveDeviceLogs}
@@ -1171,6 +1172,7 @@ const AppInner: React.FC = () => {
               catalog={storeCatalog}
               installed={installedPlugins}
               groups={groups}
+              permissions={currentPermissions}
               onRefresh={refreshAll}
               onNotify={notify}
             />
@@ -1183,6 +1185,8 @@ const AppInner: React.FC = () => {
               devices={devices}
               groups={groups}
               media={media}
+              permissions={currentPermissions}
+              isCloudHost={managedBilling || managedBranding}
               onRefresh={refreshAll}
               onNotify={notify}
             />

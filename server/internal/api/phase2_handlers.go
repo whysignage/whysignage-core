@@ -26,6 +26,7 @@ import (
 	"github.com/whysignage/whysignage-core/pkg/plugin"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
 	"github.com/whysignage/whysignage-core/pkg/tagexpr"
+	"github.com/whysignage/whysignage-core/pkg/version"
 	"github.com/whysignage/whysignage-core/server/internal/db"
 	"github.com/whysignage/whysignage-core/server/internal/notify"
 	"github.com/whysignage/whysignage-core/server/internal/pluginstore"
@@ -1435,6 +1436,12 @@ func (s *Server) handleUpdateDeviceLocation(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
+	if ch := strings.TrimSpace(req.OTAChannel); ch != "" && !strings.EqualFold(ch, existingDev.OTAChannel) {
+		if !s.userHasPermission(r.Context(), claims, rbac.PermOTAManage) {
+			writeError(w, http.StatusForbidden, "missing required permission: "+rbac.PermOTAManage)
+			return
+		}
+	}
 	if err := s.repo.UpdateDeviceLocation(r.Context(), id, req.Lat, req.Lng, req.LocationLabel, req.OTAChannel); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1570,6 +1577,10 @@ func (s *Server) handleDeviceCommand(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "action required")
 		return
 	}
+	if req.Action == "check_ota" && claims != nil && !s.userHasPermission(r.Context(), claims, rbac.PermOTAManage) {
+		writeError(w, http.StatusForbidden, "missing required permission: "+rbac.PermOTAManage)
+		return
+	}
 	if req.Action == "locate_device" {
 		s.markLocationRequest(id)
 	}
@@ -1647,6 +1658,9 @@ func (s *Server) handleDeviceCommand(w http.ResponseWriter, r *http.Request) {
 			for i := range releases {
 				rel := &releases[i]
 				if strings.EqualFold(rel.Channel, channel) && normalizeOTAOS(rel.OSType) == normalizeOTAOS(osType) {
+					if rel.MinCoreVersion != "" && compareSemverStrings(version.Normalized(), rel.MinCoreVersion) < 0 {
+						continue
+					}
 					matched = rel
 					break
 				}
@@ -2116,7 +2130,24 @@ func (s *Server) handleInteractionAnalytics(w http.ResponseWriter, r *http.Reque
 func (s *Server) handlePluginStoreCatalog(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query().Get("q")
 	cat := r.URL.Query().Get("category")
-	writeJSON(w, http.StatusOK, pluginstore.Search(q, cat))
+	entries := pluginstore.Search(q, cat)
+	curCore := version.Normalized()
+	type catalogEntryResp struct {
+		pluginstore.CatalogEntry
+		MinCoreVersion     string `json:"min_core_version,omitempty"`
+		CompatibleWithCore bool   `json:"compatible_with_core"`
+	}
+	out := make([]catalogEntryResp, 0, len(entries))
+	for _, e := range entries {
+		minV := strings.TrimSpace(e.Manifest.MinCoreVersion)
+		compat := plugin.CheckCoreCompatibility(minV, curCore) == nil
+		out = append(out, catalogEntryResp{
+			CatalogEntry:       e,
+			MinCoreVersion:     minV,
+			CompatibleWithCore: compat,
+		})
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) handleListInstalledPlugins(w http.ResponseWriter, r *http.Request) {
@@ -2163,6 +2194,10 @@ func (s *Server) handleInstallPlugin(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := man.Validate(); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := plugin.CheckCoreCompatibility(man.MinCoreVersion, version.Normalized()); err != nil {
+		writeCoreVersionIncompatibleError(w, man.MinCoreVersion)
 		return
 	}
 	if err := s.authorizePlugin(r.Context(), claims.WorkspaceID, man.ID); err != nil {
@@ -2331,12 +2366,30 @@ func (s *Server) handleUploadOTARelease(w http.ResponseWriter, r *http.Request) 
 	if channel == "" {
 		channel = "stable"
 	}
-	version := strings.TrimSpace(r.FormValue("version"))
+	versionStr := strings.TrimSpace(r.FormValue("version"))
 	osType := strings.TrimSpace(r.FormValue("os_type"))
 	arch := strings.TrimSpace(r.FormValue("arch"))
-	if version == "" || osType == "" || arch == "" {
+	minCoreVer := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(r.FormValue("min_core_version")), "v"), "V")
+	releaseNotes := r.FormValue("release_notes")
+	if minCoreVer == "" {
+		minCoreVer = extractMinCoreVersionFromNotes(releaseNotes)
+	}
+	urgentFlag := strings.EqualFold(strings.TrimSpace(r.FormValue("urgent")), "true") ||
+		strings.TrimSpace(r.FormValue("urgent")) == "1" ||
+		detectReleaseUrgency("", releaseNotes, false)
+	if versionStr == "" || osType == "" || arch == "" {
 		writeError(w, http.StatusBadRequest, "version, os_type and arch are required")
 		return
+	}
+	if minCoreVer != "" {
+		if !v253SemverRe.MatchString(minCoreVer) {
+			writeError(w, http.StatusBadRequest, "invalid min_core_version semver")
+			return
+		}
+		if compareSemverStrings(version.Normalized(), minCoreVer) < 0 {
+			writeCoreVersionIncompatibleError(w, minCoreVer)
+			return
+		}
 	}
 
 	blobMeta, err := s.cas.Put(r.Context(), file)
@@ -2352,15 +2405,17 @@ func (s *Server) handleUploadOTARelease(w http.ResponseWriter, r *http.Request) 
 	}
 	relID := "ota-" + blobMeta.SHA256[:8] + "-" + uuid.NewString()[:4]
 	otaMan := protocol.OTAReleaseManifest{
-		ReleaseID:    relID,
-		Channel:      channel,
-		Version:      version,
-		OSType:       osType,
-		Arch:         arch,
-		BinarySHA256: blobMeta.SHA256,
-		SizeBytes:    blobMeta.SizeBytes,
-		DownloadPath: "/api/v1/device/blobs/" + blobMeta.SHA256,
-		ReleaseNotes: r.FormValue("release_notes"),
+		ReleaseID:      relID,
+		Channel:        channel,
+		Version:        versionStr,
+		OSType:         osType,
+		Arch:           arch,
+		BinarySHA256:   blobMeta.SHA256,
+		SizeBytes:      blobMeta.SizeBytes,
+		DownloadPath:   "/api/v1/device/blobs/" + blobMeta.SHA256,
+		MinCoreVersion: minCoreVer,
+		Urgent:         urgentFlag,
+		ReleaseNotes:   releaseNotes,
 	}
 	var env protocol.SignedOTAEnvelope
 	if kp, keyID, kErr := s.repo.EnsureWorkspaceHybridKeys(r.Context(), wsModel, pqc.DeriveKEK(s.jwtSecret)); kErr == nil {
@@ -2376,20 +2431,25 @@ func (s *Server) handleUploadOTARelease(w http.ResponseWriter, r *http.Request) 
 	}
 
 	rel := &db.OTARelease{
-		ID:           relID,
-		WorkspaceID:  claims.WorkspaceID,
-		Channel:      channel,
-		Version:      version,
-		OSType:       osType,
-		Arch:         arch,
-		BinarySHA256: blobMeta.SHA256,
-		SizeBytes:    blobMeta.SizeBytes,
-		ReleaseNotes: r.FormValue("release_notes"),
-		SignatureB64: env.SignatureB64,
+		ID:             relID,
+		WorkspaceID:    claims.WorkspaceID,
+		Channel:        channel,
+		Version:        versionStr,
+		OSType:         osType,
+		Arch:           arch,
+		BinarySHA256:   blobMeta.SHA256,
+		SizeBytes:      blobMeta.SizeBytes,
+		MinCoreVersion: minCoreVer,
+		IsUrgent:       urgentFlag,
+		ReleaseNotes:   releaseNotes,
+		SignatureB64:   env.SignatureB64,
 	}
 	if err := s.repo.CreateOTARelease(r.Context(), rel); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if rel.IsUrgent {
+		_, _ = s.maybeDispatchUrgentUpdateAlerts(r.Context(), claims.WorkspaceID)
 	}
 	writeJSON(w, http.StatusCreated, rel)
 }
@@ -2422,6 +2482,10 @@ func (s *Server) handleRolloutOTARelease(w http.ResponseWriter, r *http.Request)
 	}
 	if rel.WorkspaceID != claims.WorkspaceID {
 		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	if rel.MinCoreVersion != "" && compareSemverStrings(version.Normalized(), rel.MinCoreVersion) < 0 {
+		writeCoreVersionIncompatibleError(w, rel.MinCoreVersion)
 		return
 	}
 	var req struct {
@@ -2494,6 +2558,10 @@ func (s *Server) handlePromoteOTARelease(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusForbidden, "forbidden workspace")
 		return
 	}
+	if rel.MinCoreVersion != "" && compareSemverStrings(version.Normalized(), rel.MinCoreVersion) < 0 {
+		writeCoreVersionIncompatibleError(w, rel.MinCoreVersion)
+		return
+	}
 	var req struct {
 		Channel string `json:"channel"`
 	}
@@ -2562,6 +2630,11 @@ func (s *Server) handleDeviceLatestOTA(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no ota release available")
 		return
 	}
+	if rel.MinCoreVersion != "" && compareSemverStrings(version.Normalized(), rel.MinCoreVersion) < 0 {
+		w.Header().Set("X-OTA-Hold-Reason", "core_version_too_old")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 
 	supportsStaging := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("supports_staging")), "1") ||
 		strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("supports_staging")), "true")
@@ -2577,17 +2650,19 @@ func (s *Server) handleDeviceLatestOTA(w http.ResponseWriter, r *http.Request) {
 
 	applyPolicyCopy := access.ApplyPolicy
 	otaMan := protocol.OTAReleaseManifest{
-		ReleaseID:    rel.ID,
-		Channel:      rel.Channel,
-		Version:      rel.Version,
-		OSType:       rel.OSType,
-		Arch:         rel.Arch,
-		BinarySHA256: rel.BinarySHA256,
-		SizeBytes:    rel.SizeBytes,
-		DownloadPath: "/api/v1/device/blobs/" + rel.BinarySHA256,
-		ReleaseNotes: rel.ReleaseNotes,
-		IssuedAtUTC:  rel.CreatedAt,
-		ApplyPolicy:  &applyPolicyCopy,
+		ReleaseID:      rel.ID,
+		Channel:        rel.Channel,
+		Version:        rel.Version,
+		OSType:         rel.OSType,
+		Arch:           rel.Arch,
+		BinarySHA256:   rel.BinarySHA256,
+		SizeBytes:      rel.SizeBytes,
+		DownloadPath:   "/api/v1/device/blobs/" + rel.BinarySHA256,
+		MinCoreVersion: rel.MinCoreVersion,
+		Urgent:         rel.IsUrgent,
+		ReleaseNotes:   rel.ReleaseNotes,
+		IssuedAtUTC:    rel.CreatedAt,
+		ApplyPolicy:    &applyPolicyCopy,
 	}
 	var env protocol.SignedOTAEnvelope
 	if kp, keyID, kErr := s.repo.EnsureWorkspaceHybridKeys(r.Context(), wsModel, pqc.DeriveKEK(s.jwtSecret)); kErr == nil {
@@ -2601,6 +2676,7 @@ func (s *Server) handleDeviceLatestOTA(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	env.ServerCoreVersion = version.Normalized()
 	env.ApplyPolicy = &applyPolicyCopy
 	writeJSON(w, http.StatusOK, env)
 }

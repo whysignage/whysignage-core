@@ -115,8 +115,8 @@ func (s *Server) registerV252SmartUpdatesRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/plugins/registry/sync", s.requirePermission(rbac.PermPluginsManage, s.handleSyncRemotePluginRegistry))
 
 	// Upstream release discovery & 1-click OTA import across public repos
-	mux.HandleFunc("GET /api/v1/system/updates", s.requirePermission(rbac.PermOTAManage, s.handleGetSystemUpdates))
-	mux.HandleFunc("POST /api/v1/system/updates/check", s.requirePermission(rbac.PermOTAManage, s.handleCheckSystemUpdates))
+	mux.HandleFunc("GET /api/v1/system/updates", s.requireAnyPermission(s.handleGetSystemUpdates, rbac.PermSystemUpdate, rbac.PermOTAManage, rbac.PermPluginsManage))
+	mux.HandleFunc("POST /api/v1/system/updates/check", s.requireAnyPermission(s.handleCheckSystemUpdates, rbac.PermSystemUpdate, rbac.PermOTAManage, rbac.PermPluginsManage))
 	mux.HandleFunc("POST /api/v1/system/updates/import-ota", s.requirePermission(rbac.PermOTAManage, s.handleImportUpstreamOTA))
 }
 
@@ -788,6 +788,10 @@ func (s *Server) handleUpsertUpdatePolicy(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "scope_id is required for group or device policy")
 		return
 	}
+	if err := s.validateAllowedGroupsForUpdateScope(r.Context(), r, claims, scopeType, scopeID); err != nil {
+		writeError(w, http.StatusForbidden, err.Error())
+		return
+	}
 	mode := strings.ToLower(strings.TrimSpace(req.Mode))
 	if mode == "" {
 		mode = "smart_off_hours"
@@ -878,7 +882,20 @@ func (s *Server) handleUpsertUpdatePolicy(w http.ResponseWriter, r *http.Request
 
 func (s *Server) handleDeleteUpdatePolicy(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
-	if err := s.repo.DeleteUpdatePolicy(r.Context(), claims.WorkspaceID, r.PathValue("id")); errors.Is(err, db.ErrNotFound) {
+	polID := r.PathValue("id")
+	if allowed := s.resolveUserAllowedGroups(r.Context(), r, claims); len(allowed) > 0 {
+		policies, _ := s.repo.ListUpdatePolicies(r.Context(), claims.WorkspaceID)
+		for _, p := range policies {
+			if p.ID == polID {
+				if err := s.validateAllowedGroupsForUpdateScope(r.Context(), r, claims, p.ScopeType, p.ScopeID); err != nil {
+					writeError(w, http.StatusForbidden, err.Error())
+					return
+				}
+				break
+			}
+		}
+	}
+	if err := s.repo.DeleteUpdatePolicy(r.Context(), claims.WorkspaceID, polID); errors.Is(err, db.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "policy override not found")
 		return
 	} else if err != nil {
@@ -982,6 +999,28 @@ func (s *Server) handleCreateOTARollout(w http.ResponseWriter, r *http.Request) 
 	if err != nil || rel == nil || rel.WorkspaceID != claims.WorkspaceID {
 		writeError(w, http.StatusNotFound, "ota release not found")
 		return
+	}
+	if rel.MinCoreVersion != "" && compareSemverStrings(version.Normalized(), rel.MinCoreVersion) < 0 {
+		writeCoreVersionIncompatibleError(w, rel.MinCoreVersion)
+		return
+	}
+	if allowedGroups := s.resolveUserAllowedGroups(r.Context(), r, claims); len(allowedGroups) > 0 {
+		if len(req.TargetGroupIDs) == 0 && len(req.TargetDeviceIDs) == 0 {
+			writeError(w, http.StatusForbidden, "group-scoped role must explicitly target allowed groups or devices")
+			return
+		}
+		for _, gid := range req.TargetGroupIDs {
+			if !canAccessDeviceGroup(allowedGroups, gid) {
+				writeError(w, http.StatusForbidden, "target group outside role allowed_group_ids scope")
+				return
+			}
+		}
+		for _, did := range req.TargetDeviceIDs {
+			if dev, dErr := s.repo.GetDevice(r.Context(), did); dErr == nil && dev != nil && !canAccessDeviceGroup(allowedGroups, dev.GroupID) {
+				writeError(w, http.StatusForbidden, "target device outside role allowed_group_ids scope")
+				return
+			}
+		}
 	}
 	waves := req.WavesPct
 	if len(waves) == 0 {
@@ -1161,7 +1200,7 @@ func (s *Server) handleDeviceOTAReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch req.State {
-	case "staged", "applying", "applied", "rolled_back", "failed":
+	case "staged", "applying", "applied", "rolled_back", "failed", "deferred":
 	default:
 		writeError(w, http.StatusBadRequest, "invalid state")
 		return
@@ -1351,6 +1390,9 @@ func (s *Server) promoteStagedPluginUpdate(ctx context.Context, upd *db.StagedPl
 	}
 	var man plugin.Manifest
 	if json.Unmarshal([]byte(upd.ManifestJSON), &man) == nil {
+		if err := plugin.CheckCoreCompatibility(man.MinCoreVersion, version.Normalized()); err != nil {
+			return nil, fmt.Errorf("core_version_too_old:%s", strings.TrimSpace(man.MinCoreVersion))
+		}
 		if man.Author != "" {
 			author = man.Author
 		}
@@ -1475,6 +1517,10 @@ func (s *Server) handleStagePluginUpdate(w http.ResponseWriter, r *http.Request)
 		}
 		man, manRaw, files, wasmSHA, code, errMsg := s.unpackAndValidatePluginZip(r.Context(), zipBytes)
 		if errMsg != "" {
+			if code == http.StatusConflict && strings.HasPrefix(errMsg, "core_version_too_old:") {
+				writeCoreVersionIncompatibleError(w, strings.TrimPrefix(errMsg, "core_version_too_old:"))
+				return
+			}
 			writeError(w, code, errMsg)
 			return
 		}
@@ -1515,6 +1561,10 @@ func (s *Server) handleStagePluginUpdate(w http.ResponseWriter, r *http.Request)
 		}
 	} else {
 		writeError(w, http.StatusNotFound, "plugin not found in catalog and no download_url/manifest provided")
+		return
+	}
+	if err := plugin.CheckCoreCompatibility(man.MinCoreVersion, version.Normalized()); err != nil {
+		writeCoreVersionIncompatibleError(w, man.MinCoreVersion)
 		return
 	}
 	manRaw, _ := json.Marshal(man)
@@ -1570,6 +1620,9 @@ func (s *Server) unpackAndValidatePluginZip(ctx context.Context, zipBytes []byte
 	if err := man.Validate(); err != nil {
 		return plugin.Manifest{}, nil, nil, "", http.StatusBadRequest, err.Error()
 	}
+	if err := plugin.CheckCoreCompatibility(man.MinCoreVersion, version.Normalized()); err != nil {
+		return plugin.Manifest{}, nil, nil, "", http.StatusConflict, "core_version_too_old:" + strings.TrimSpace(man.MinCoreVersion)
+	}
 	wasmSHA := ""
 	wasmEntry := ""
 	if man.Layers.BackendWASM != nil {
@@ -1619,6 +1672,10 @@ func (s *Server) handleStagedPluginUpdateAction(w http.ResponseWriter, r *http.R
 	case "promote":
 		inst, pErr := s.promoteStagedPluginUpdate(r.Context(), upd, claims.UserID)
 		if pErr != nil {
+			if strings.HasPrefix(pErr.Error(), "core_version_too_old:") {
+				writeCoreVersionIncompatibleError(w, strings.TrimPrefix(pErr.Error(), "core_version_too_old:"))
+				return
+			}
 			writeError(w, http.StatusInternalServerError, pErr.Error())
 			return
 		}
@@ -1723,6 +1780,7 @@ func (s *Server) fetchGithubLatestRelease(ctx context.Context, repoSlug string) 
 	}
 	var gh struct {
 		TagName     string `json:"tag_name"`
+		Name        string `json:"name"`
 		HTMLURL     string `json:"html_url"`
 		PublishedAt string `json:"published_at"`
 		Body        string `json:"body"`
@@ -1735,6 +1793,35 @@ func (s *Server) fetchGithubLatestRelease(ctx context.Context, repoSlug string) 
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&gh); err != nil {
 		return nil, err
 	}
+	var metaMinCore string
+	var metaUrgent bool
+	for _, a := range gh.Assets {
+		if strings.EqualFold(strings.TrimSpace(a.Name), "release-metadata.json") && strings.TrimSpace(a.BrowserDownloadURL) != "" {
+			if netguard.ValidateURL(a.BrowserDownloadURL, netguard.AllowPrivateURLs()) == nil {
+				if mReq, mErr := http.NewRequestWithContext(ctx, http.MethodGet, a.BrowserDownloadURL, nil); mErr == nil {
+					if mResp, dErr := client.Do(mReq); dErr == nil {
+						if mResp.StatusCode == http.StatusOK {
+							var rm struct {
+								MinCoreVersion string `json:"min_core_version"`
+								Urgent         bool   `json:"urgent"`
+							}
+							if json.NewDecoder(io.LimitReader(mResp.Body, 32<<10)).Decode(&rm) == nil {
+								metaMinCore = strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(rm.MinCoreVersion), "v"), "V")
+								metaUrgent = rm.Urgent
+							}
+						}
+						_ = mResp.Body.Close()
+					}
+				}
+			}
+			break
+		}
+	}
+	if metaMinCore == "" {
+		metaMinCore = extractMinCoreVersionFromNotes(gh.Body)
+	}
+	isUrgent := detectReleaseUrgency(gh.Name, gh.Body, metaUrgent)
+
 	assets := make([]upstreamReleaseAsset, 0, len(gh.Assets))
 	for _, a := range gh.Assets {
 		osT, arch := inferAssetOSArch(a.Name)
@@ -1761,6 +1848,8 @@ func (s *Server) fetchGithubLatestRelease(ctx context.Context, repoSlug string) 
 		ReleaseURL:     gh.HTMLURL,
 		PublishedAtUTC: gh.PublishedAt,
 		ReleaseNotes:   notes,
+		MinCoreVersion: metaMinCore,
+		IsUrgent:       isUrgent,
 		AssetsJSON:     assetsRaw,
 		CheckedAtUTC:   s.nowSmartUTC().Format(time.RFC3339),
 	}, nil
@@ -1889,16 +1978,23 @@ func (s *Server) buildSystemUpdatesPayload(ctx context.Context, workspaceID stri
 		if ok && len(c.AssetsJSON) > 0 {
 			_ = json.Unmarshal(c.AssetsJSON, &assets)
 		}
+		compatWithCore := true
+		if c.MinCoreVersion != "" && compareSemverStrings(coreCur, c.MinCoreVersion) < 0 {
+			compatWithCore = false
+		}
 		return map[string]any{
-			"component":        comp,
-			"current_version":  currentVer,
-			"latest_version":   c.LatestVersion,
-			"update_available": avail,
-			"release_url":      c.ReleaseURL,
-			"published_at_utc": c.PublishedAtUTC,
-			"release_notes":    c.ReleaseNotes,
-			"assets":           assets,
-			"checked_at_utc":   c.CheckedAtUTC,
+			"component":            comp,
+			"current_version":      currentVer,
+			"latest_version":       c.LatestVersion,
+			"update_available":     avail,
+			"min_core_version":     c.MinCoreVersion,
+			"compatible_with_core": compatWithCore,
+			"is_urgent":            c.IsUrgent,
+			"release_url":          c.ReleaseURL,
+			"published_at_utc":     c.PublishedAtUTC,
+			"release_notes":        c.ReleaseNotes,
+			"assets":               assets,
+			"checked_at_utc":       c.CheckedAtUTC,
 		}
 	}
 
@@ -1931,12 +2027,20 @@ func (s *Server) handleCheckSystemUpdates(w http.ResponseWriter, r *http.Request
 	}
 	if doc, _, _, err := s.fetchAndVerifyRemotePluginRegistry(r.Context()); err == nil && doc != nil {
 		rawPlugins, _ := json.Marshal(doc.Plugins)
+		anyUrgentPlugin := false
+		for _, p := range doc.Plugins {
+			if detectReleaseUrgency(p.Name, p.Changelog, p.Urgent) {
+				anyUrgentPlugin = true
+				break
+			}
+		}
 		_ = s.repo.UpsertUpstreamReleaseCache(r.Context(), &db.UpstreamReleaseCache{
 			Component:      "plugin-registry",
 			LatestVersion:  fmt.Sprintf("%d plugins", len(doc.Plugins)),
 			ReleaseURL:     s.resolvedPluginRegistryURL(),
 			PublishedAtUTC: doc.GeneratedAtUTC,
 			ReleaseNotes:   fmt.Sprintf("Signed Plugin Registry v%d (%d official plugins)", doc.Version, len(doc.Plugins)),
+			IsUrgent:       anyUrgentPlugin,
 			AssetsJSON:     rawPlugins,
 			CheckedAtUTC:   s.nowSmartUTC().Format(time.RFC3339),
 		})
@@ -1944,8 +2048,10 @@ func (s *Server) handleCheckSystemUpdates(w http.ResponseWriter, r *http.Request
 		errorsMap["plugin-registry"] = err.Error()
 	}
 
+	alertsSent, _ := s.maybeDispatchUrgentUpdateAlerts(r.Context(), claims.WorkspaceID)
 	payload := s.buildSystemUpdatesPayload(r.Context(), claims.WorkspaceID)
 	payload["errors"] = errorsMap
+	payload["alerts_sent"] = alertsSent
 	writeJSON(w, http.StatusOK, payload)
 }
 
@@ -1961,17 +2067,39 @@ func (s *Server) handleSyncRemotePluginRegistry(w http.ResponseWriter, r *http.R
 	for _, p := range installed {
 		instByID[p.ID] = p
 	}
+	curCore := version.Normalized()
 	updatesAvailable := make([]map[string]any, 0)
+	anyUrgentPlugin := false
+	enrichedPlugins := make([]map[string]any, 0, len(doc.Plugins))
 	for _, entry := range doc.Plugins {
+		minV := strings.TrimSpace(entry.MinCoreVersion)
+		if minV == "" {
+			minV = strings.TrimSpace(entry.Manifest.MinCoreVersion)
+		}
+		compat := plugin.CheckCoreCompatibility(minV, curCore) == nil
+		urg := detectReleaseUrgency(entry.Name, entry.Changelog, entry.Urgent || entry.Manifest.Urgent)
+		if urg {
+			anyUrgentPlugin = true
+		}
+		rawEntry, _ := json.Marshal(entry)
+		var m map[string]any
+		_ = json.Unmarshal(rawEntry, &m)
+		m["min_core_version"] = minV
+		m["compatible_with_core"] = compat
+		m["urgent"] = urg
+		enrichedPlugins = append(enrichedPlugins, m)
 		if cur, ok := instByID[entry.ID]; ok && compareSemverStrings(entry.Version, cur.Version) > 0 {
 			updatesAvailable = append(updatesAvailable, map[string]any{
-				"plugin_id":       entry.ID,
-				"name":            entry.Name,
-				"current_version": cur.Version,
-				"latest_version":  entry.Version,
-				"download_url":    entry.DownloadURL,
-				"zip_sha256":      entry.ZipSHA256,
-				"changelog":       entry.Changelog,
+				"plugin_id":            entry.ID,
+				"name":                 entry.Name,
+				"current_version":      cur.Version,
+				"latest_version":       entry.Version,
+				"min_core_version":     minV,
+				"compatible_with_core": compat,
+				"urgent":               urg,
+				"download_url":         entry.DownloadURL,
+				"zip_sha256":           entry.ZipSHA256,
+				"changelog":            entry.Changelog,
 			})
 		}
 	}
@@ -1982,14 +2110,17 @@ func (s *Server) handleSyncRemotePluginRegistry(w http.ResponseWriter, r *http.R
 		ReleaseURL:     s.resolvedPluginRegistryURL(),
 		PublishedAtUTC: doc.GeneratedAtUTC,
 		ReleaseNotes:   fmt.Sprintf("Signed Plugin Registry v%d", doc.Version),
+		IsUrgent:       anyUrgentPlugin,
 		AssetsJSON:     rawPlugins,
 		CheckedAtUTC:   s.nowSmartUTC().Format(time.RFC3339),
 	})
+	_, _ = s.maybeDispatchUrgentUpdateAlerts(r.Context(), claims.WorkspaceID)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version":           doc.Version,
 		"generated_at_utc":  doc.GeneratedAtUTC,
 		"trusted_official":  trustedOfficial,
-		"plugins":           doc.Plugins,
+		"core_version":      curCore,
+		"plugins":           enrichedPlugins,
 		"signed_registry":   env,
 		"updates_available": updatesAvailable,
 	})
@@ -2003,6 +2134,8 @@ func (s *Server) handleImportUpstreamOTA(w http.ResponseWriter, r *http.Request)
 		Channel        string `json:"channel"`
 		OSType         string `json:"os_type"`
 		Arch           string `json:"arch"`
+		MinCoreVersion string `json:"min_core_version"`
+		Urgent         bool   `json:"urgent"`
 		ExpectedSHA256 string `json:"expected_sha256"`
 		ReleaseNotes   string `json:"release_notes"`
 	}
@@ -2019,6 +2152,37 @@ func (s *Server) handleImportUpstreamOTA(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "version and os_type are required")
 		return
 	}
+	minCoreVer := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(req.MinCoreVersion), "v"), "V")
+	if minCoreVer == "" {
+		minCoreVer = extractMinCoreVersionFromNotes(req.ReleaseNotes)
+	}
+	if minCoreVer == "" {
+		// Fall back to cached upstream release metadata if available
+		normOS := normalizeOTAOS(req.OSType)
+		compKey := "player"
+		if normOS == "web" || normOS == "tizen" || normOS == "webos" {
+			compKey = "web-player"
+		}
+		if cached, cErr := s.repo.ListUpstreamReleaseCache(r.Context()); cErr == nil {
+			for _, c := range cached {
+				if c.Component == compKey && c.MinCoreVersion != "" {
+					minCoreVer = c.MinCoreVersion
+					break
+				}
+			}
+		}
+	}
+	if minCoreVer != "" {
+		if !v253SemverRe.MatchString(minCoreVer) {
+			writeError(w, http.StatusBadRequest, "invalid min_core_version semver")
+			return
+		}
+		if compareSemverStrings(version.Normalized(), minCoreVer) < 0 {
+			writeCoreVersionIncompatibleError(w, minCoreVer)
+			return
+		}
+	}
+	urgentFlag := detectReleaseUrgency("", req.ReleaseNotes, req.Urgent)
 	channel := strings.ToLower(strings.TrimSpace(req.Channel))
 	if channel == "" {
 		channel = "stable"
@@ -2060,15 +2224,17 @@ func (s *Server) handleImportUpstreamOTA(w http.ResponseWriter, r *http.Request)
 	}
 	relID := "ota-" + blobMeta.SHA256[:8] + "-" + uuid.NewString()[:4]
 	otaMan := protocol.OTAReleaseManifest{
-		ReleaseID:    relID,
-		Channel:      channel,
-		Version:      strings.TrimPrefix(strings.TrimSpace(req.Version), "v"),
-		OSType:       normalizeOTAOS(req.OSType),
-		Arch:         arch,
-		BinarySHA256: blobMeta.SHA256,
-		SizeBytes:    blobMeta.SizeBytes,
-		DownloadPath: "/api/v1/device/blobs/" + blobMeta.SHA256,
-		ReleaseNotes: strings.TrimSpace(req.ReleaseNotes),
+		ReleaseID:      relID,
+		Channel:        channel,
+		Version:        strings.TrimPrefix(strings.TrimSpace(req.Version), "v"),
+		OSType:         normalizeOTAOS(req.OSType),
+		Arch:           arch,
+		BinarySHA256:   blobMeta.SHA256,
+		SizeBytes:      blobMeta.SizeBytes,
+		DownloadPath:   "/api/v1/device/blobs/" + blobMeta.SHA256,
+		MinCoreVersion: minCoreVer,
+		Urgent:         urgentFlag,
+		ReleaseNotes:   strings.TrimSpace(req.ReleaseNotes),
 	}
 	var env protocol.SignedOTAEnvelope
 	if kp, keyID, kErr := s.repo.EnsureWorkspaceHybridKeys(r.Context(), wsModel, pqc.DeriveKEK(s.jwtSecret)); kErr == nil {
@@ -2083,20 +2249,25 @@ func (s *Server) handleImportUpstreamOTA(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	rel := &db.OTARelease{
-		ID:           relID,
-		WorkspaceID:  claims.WorkspaceID,
-		Channel:      otaMan.Channel,
-		Version:      otaMan.Version,
-		OSType:       otaMan.OSType,
-		Arch:         otaMan.Arch,
-		BinarySHA256: blobMeta.SHA256,
-		SizeBytes:    blobMeta.SizeBytes,
-		ReleaseNotes: otaMan.ReleaseNotes,
-		SignatureB64: env.SignatureB64,
+		ID:             relID,
+		WorkspaceID:    claims.WorkspaceID,
+		Channel:        otaMan.Channel,
+		Version:        otaMan.Version,
+		OSType:         otaMan.OSType,
+		Arch:           otaMan.Arch,
+		BinarySHA256:   blobMeta.SHA256,
+		SizeBytes:      blobMeta.SizeBytes,
+		MinCoreVersion: minCoreVer,
+		IsUrgent:       urgentFlag,
+		ReleaseNotes:   otaMan.ReleaseNotes,
+		SignatureB64:   env.SignatureB64,
 	}
 	if err := s.repo.CreateOTARelease(r.Context(), rel); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if rel.IsUrgent {
+		_, _ = s.maybeDispatchUrgentUpdateAlerts(r.Context(), claims.WorkspaceID)
 	}
 	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
 		WorkspaceID: claims.WorkspaceID,

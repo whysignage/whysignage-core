@@ -478,6 +478,16 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
                 <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                   <span className="font-semibold text-white">{u.name || u.email}</span>
                   <span className="text-slate-400">{u.email}</span>
+                  {u.approval_status === 'pending' && (
+                    <span className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                      {t('gov.userPendingApproval')}
+                    </span>
+                  )}
+                  {u.approval_status === 'rejected' && (
+                    <span className="rounded-full border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[10px] font-semibold text-rose-300">
+                      {t('gov.userRejected')}
+                    </span>
+                  )}
                   {(u.passkey_count ?? 0) > 0 && (
                     <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
                       Passkey ×{u.passkey_count}
@@ -489,7 +499,45 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
                     </span>
                   )}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {u.approval_status && u.approval_status !== 'approved' && typeof api.approveUser === 'function' && (
+                    <>
+                      <button
+                        type="button"
+                        aria-label={`Approva utente ${u.email}`}
+                        onClick={async () => {
+                          try {
+                            await api.approveUser(u.id);
+                            await onRefresh();
+                            onNotify(`${t('gov.userApprovedNotice')} (${u.email})`);
+                          } catch (err) {
+                            onNotify(err instanceof Error ? err.message : 'Approvazione utente fallita');
+                          }
+                        }}
+                        className="rounded border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-500/25"
+                      >
+                        {t('gov.approveUser')}
+                      </button>
+                      {u.approval_status === 'pending' && typeof api.rejectUser === 'function' && (
+                        <button
+                          type="button"
+                          aria-label={`Rifiuta utente ${u.email}`}
+                          onClick={async () => {
+                            try {
+                              await api.rejectUser(u.id);
+                              await onRefresh();
+                              onNotify(`${t('gov.userRejectedNotice')} (${u.email})`);
+                            } catch (err) {
+                              onNotify(err instanceof Error ? err.message : 'Rifiuto utente fallito');
+                            }
+                          }}
+                          className="rounded border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[10px] font-semibold text-rose-300 hover:bg-rose-500/25"
+                        >
+                          {t('gov.rejectUser')}
+                        </button>
+                      )}
+                    </>
+                  )}
                   {typeof api.adminSendUserPasswordReset === 'function' && (
                     <button
                       type="button"
@@ -590,6 +638,8 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
                   ? 'Anteprima Schermo (devices.preview)'
                   : p === 'devices.stream'
                   ? 'Streaming Live (devices.stream)'
+                  : p === 'system.update'
+                  ? 'Aggiornamento Server (system.update)'
                   : p;
               return (
                 <div className="space-y-3">
@@ -984,6 +1034,74 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
                 />
                 <span>{t('gov.allowUserRegistration')}</span>
               </label>
+              <label className="flex items-start gap-2 text-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  aria-label={t('gov.requireUserApproval')}
+                  checked={Boolean(authPolicy.require_user_approval)}
+                  onChange={(e) =>
+                    setAuthPolicy((prev) => ({ ...prev, require_user_approval: e.target.checked }))
+                  }
+                  className="mt-0.5"
+                />
+                <span>{t('gov.requireUserApproval')}</span>
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                <div className="space-y-1">
+                  <label
+                    htmlFor="gov-registration-notify-mode"
+                    className="block text-slate-300 text-[11px]"
+                  >
+                    {t('gov.registrationNotifyMode')}
+                  </label>
+                  <select
+                    id="gov-registration-notify-mode"
+                    aria-label={t('gov.registrationNotifyMode')}
+                    value={authPolicy.registration_notify_mode || 'admins'}
+                    onChange={(e) =>
+                      setAuthPolicy((prev) => ({
+                        ...prev,
+                        registration_notify_mode: e.target.value as
+                          | 'none'
+                          | 'admins'
+                          | 'custom'
+                          | 'admins_and_custom',
+                      }))
+                    }
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                  >
+                    <option value="none">{t('gov.notifyModeNone')}</option>
+                    <option value="admins">{t('gov.notifyModeAdmins')}</option>
+                    <option value="custom">{t('gov.notifyModeCustom')}</option>
+                    <option value="admins_and_custom">{t('gov.notifyModeAdminsAndCustom')}</option>
+                  </select>
+                </div>
+                {(authPolicy.registration_notify_mode === 'custom' ||
+                  authPolicy.registration_notify_mode === 'admins_and_custom') && (
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="gov-registration-notify-emails"
+                      className="block text-slate-300 text-[11px]"
+                    >
+                      {t('gov.registrationNotifyEmails')}
+                    </label>
+                    <input
+                      id="gov-registration-notify-emails"
+                      type="text"
+                      aria-label={t('gov.registrationNotifyEmails')}
+                      placeholder="admin@azienda.it, security@azienda.it"
+                      value={authPolicy.registration_notify_emails || ''}
+                      onChange={(e) =>
+                        setAuthPolicy((prev) => ({
+                          ...prev,
+                          registration_notify_emails: e.target.value,
+                        }))
+                      }
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                    />
+                  </div>
+                )}
+              </div>
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <label
                   htmlFor="gov-registration-default-role"
@@ -1016,6 +1134,9 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
                         allow_password_reset: authPolicy.allow_password_reset,
                         allow_user_registration: authPolicy.allow_user_registration,
                         registration_default_role: authPolicy.registration_default_role,
+                        require_user_approval: Boolean(authPolicy.require_user_approval),
+                        registration_notify_mode: authPolicy.registration_notify_mode || 'admins',
+                        registration_notify_emails: authPolicy.registration_notify_emails || '',
                       });
                       setAuthPolicy(saved);
                       onNotify(t('gov.authPolicySaved'));

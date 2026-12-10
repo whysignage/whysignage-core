@@ -86,6 +86,7 @@ type User struct {
 	RoleID            string `json:"role_id"`
 	Locale            string `json:"locale"`
 	UIMode            string `json:"ui_mode,omitempty"`
+	ApprovalStatus    string `json:"approval_status,omitempty"`
 	PasskeyCount      int    `json:"passkey_count,omitempty"`
 	EmailOTPEnabled   bool   `json:"email_otp_enabled,omitempty"`
 	PasskeyMFAEnabled bool   `json:"passkey_mfa_enabled,omitempty"`
@@ -502,22 +503,28 @@ func (r *Repository) CreateUser(ctx context.Context, u *User) error {
 			u.RoleID = roleObj.ID
 		}
 	}
+	if strings.TrimSpace(u.ApprovalStatus) == "" {
+		u.ApprovalStatus = "approved"
+	}
 	_, err := r.db.Exec(ctx, `
-		INSERT INTO users (id, workspace_id, email, name, password_hash, role, role_id, locale, ui_mode, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		u.ID, u.WorkspaceID, u.Email, u.Name, u.PasswordHash, u.Role, u.RoleID, u.Locale, u.UIMode, u.CreatedAt,
+		INSERT INTO users (id, workspace_id, email, name, password_hash, role, role_id, locale, ui_mode, approval_status, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		u.ID, u.WorkspaceID, u.Email, u.Name, u.PasswordHash, u.Role, u.RoleID, u.Locale, u.UIMode, u.ApprovalStatus, u.CreatedAt,
 	)
 	return err
 }
 
 func (r *Repository) GetUserByEmail(ctx context.Context, email string) (*User, error) {
 	row := r.db.QueryRow(ctx, `
-		SELECT id, workspace_id, email, name, password_hash, role, COALESCE(role_id, ''), locale, COALESCE(ui_mode, ''), created_at
+		SELECT id, workspace_id, email, name, password_hash, role, COALESCE(role_id, ''), locale, COALESCE(ui_mode, ''), COALESCE(approval_status, 'approved'), created_at
 		FROM users WHERE email = ?`, email)
 	var u User
-	err := row.Scan(&u.ID, &u.WorkspaceID, &u.Email, &u.Name, &u.PasswordHash, &u.Role, &u.RoleID, &u.Locale, &u.UIMode, &u.CreatedAt)
+	err := row.Scan(&u.ID, &u.WorkspaceID, &u.Email, &u.Name, &u.PasswordHash, &u.Role, &u.RoleID, &u.Locale, &u.UIMode, &u.ApprovalStatus, &u.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
+	}
+	if strings.TrimSpace(u.ApprovalStatus) == "" {
+		u.ApprovalStatus = "approved"
 	}
 	return &u, err
 }

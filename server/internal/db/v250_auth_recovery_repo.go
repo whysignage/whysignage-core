@@ -12,11 +12,14 @@ import (
 
 // WorkspaceAuthPolicy stores per-tenant login recovery & self-registration switches.
 type WorkspaceAuthPolicy struct {
-	WorkspaceID             string `json:"workspace_id"`
-	AllowPasswordReset      bool   `json:"allow_password_reset"`
-	AllowUserRegistration   bool   `json:"allow_user_registration"`
-	RegistrationDefaultRole string `json:"registration_default_role"`
-	UpdatedAt               string `json:"updated_at,omitempty"`
+	WorkspaceID              string `json:"workspace_id"`
+	AllowPasswordReset       bool   `json:"allow_password_reset"`
+	AllowUserRegistration    bool   `json:"allow_user_registration"`
+	RegistrationDefaultRole  string `json:"registration_default_role"`
+	RequireUserApproval      bool   `json:"require_user_approval"`
+	RegistrationNotifyMode   string `json:"registration_notify_mode"`   // none | admins | custom | admins_and_custom
+	RegistrationNotifyEmails string `json:"registration_notify_emails"` // comma-separated recipient emails
+	UpdatedAt                string `json:"updated_at,omitempty"`
 }
 
 // PasswordResetToken stores a hashed single-use password reset token.
@@ -58,19 +61,35 @@ func NormalizeRegistrationDefaultRole(raw string) (string, bool) {
 	}
 }
 
+func NormalizeRegistrationNotifyMode(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "admins":
+		return "admins", true
+	case "none", "custom", "admins_and_custom":
+		return strings.ToLower(strings.TrimSpace(raw)), true
+	default:
+		return "", false
+	}
+}
+
 func (r *Repository) GetWorkspaceAuthPolicy(ctx context.Context, workspaceID string) (*WorkspaceAuthPolicy, error) {
 	row := r.db.QueryRow(ctx, `
-		SELECT workspace_id, allow_password_reset, allow_user_registration, registration_default_role, updated_at
+		SELECT workspace_id, allow_password_reset, allow_user_registration, registration_default_role,
+		       require_user_approval, COALESCE(registration_notify_mode, 'admins'), COALESCE(registration_notify_emails, ''), updated_at
 		FROM workspace_auth_policies WHERE workspace_id = ?`, workspaceID)
 	var out WorkspaceAuthPolicy
-	var allowResetFB, allowRegFB flexBool
-	err := row.Scan(&out.WorkspaceID, &allowResetFB, &allowRegFB, &out.RegistrationDefaultRole, &out.UpdatedAt)
+	var allowResetFB, allowRegFB, reqAppFB flexBool
+	err := row.Scan(&out.WorkspaceID, &allowResetFB, &allowRegFB, &out.RegistrationDefaultRole,
+		&reqAppFB, &out.RegistrationNotifyMode, &out.RegistrationNotifyEmails, &out.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return &WorkspaceAuthPolicy{
-			WorkspaceID:             workspaceID,
-			AllowPasswordReset:      true,
-			AllowUserRegistration:   false,
-			RegistrationDefaultRole: "viewer",
+			WorkspaceID:              workspaceID,
+			AllowPasswordReset:       true,
+			AllowUserRegistration:    false,
+			RegistrationDefaultRole:  "viewer",
+			RequireUserApproval:      false,
+			RegistrationNotifyMode:   "admins",
+			RegistrationNotifyEmails: "",
 		}, nil
 	}
 	if err != nil {
@@ -78,10 +97,16 @@ func (r *Repository) GetWorkspaceAuthPolicy(ctx context.Context, workspaceID str
 	}
 	out.AllowPasswordReset = allowResetFB.val
 	out.AllowUserRegistration = allowRegFB.val
+	out.RequireUserApproval = reqAppFB.val
 	if role, ok := NormalizeRegistrationDefaultRole(out.RegistrationDefaultRole); ok {
 		out.RegistrationDefaultRole = role
 	} else {
 		out.RegistrationDefaultRole = "viewer"
+	}
+	if mode, ok := NormalizeRegistrationNotifyMode(out.RegistrationNotifyMode); ok {
+		out.RegistrationNotifyMode = mode
+	} else {
+		out.RegistrationNotifyMode = "admins"
 	}
 	return &out, nil
 }
@@ -92,6 +117,12 @@ func (r *Repository) UpsertWorkspaceAuthPolicy(ctx context.Context, cfg *Workspa
 		role = "viewer"
 	}
 	cfg.RegistrationDefaultRole = role
+	mode, mOK := NormalizeRegistrationNotifyMode(cfg.RegistrationNotifyMode)
+	if !mOK {
+		mode = "admins"
+	}
+	cfg.RegistrationNotifyMode = mode
+	cfg.RegistrationNotifyEmails = strings.TrimSpace(cfg.RegistrationNotifyEmails)
 	cfg.UpdatedAt = nowRFC3339()
 
 	var count int
@@ -101,15 +132,20 @@ func (r *Repository) UpsertWorkspaceAuthPolicy(ctx context.Context, cfg *Workspa
 	if count > 0 {
 		_, err := r.db.Exec(ctx, `
 			UPDATE workspace_auth_policies
-			SET allow_password_reset = ?, allow_user_registration = ?, registration_default_role = ?, updated_at = ?
+			SET allow_password_reset = ?, allow_user_registration = ?, registration_default_role = ?,
+			    require_user_approval = ?, registration_notify_mode = ?, registration_notify_emails = ?, updated_at = ?
 			WHERE workspace_id = ?`,
-			cfg.AllowPasswordReset, cfg.AllowUserRegistration, cfg.RegistrationDefaultRole, cfg.UpdatedAt, cfg.WorkspaceID)
+			cfg.AllowPasswordReset, cfg.AllowUserRegistration, cfg.RegistrationDefaultRole,
+			cfg.RequireUserApproval, cfg.RegistrationNotifyMode, cfg.RegistrationNotifyEmails, cfg.UpdatedAt, cfg.WorkspaceID)
 		return err
 	}
 	_, err := r.db.Exec(ctx, `
-		INSERT INTO workspace_auth_policies (workspace_id, allow_password_reset, allow_user_registration, registration_default_role, updated_at)
-		VALUES (?, ?, ?, ?, ?)`,
-		cfg.WorkspaceID, cfg.AllowPasswordReset, cfg.AllowUserRegistration, cfg.RegistrationDefaultRole, cfg.UpdatedAt)
+		INSERT INTO workspace_auth_policies (
+			workspace_id, allow_password_reset, allow_user_registration, registration_default_role,
+			require_user_approval, registration_notify_mode, registration_notify_emails, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		cfg.WorkspaceID, cfg.AllowPasswordReset, cfg.AllowUserRegistration, cfg.RegistrationDefaultRole,
+		cfg.RequireUserApproval, cfg.RegistrationNotifyMode, cfg.RegistrationNotifyEmails, cfg.UpdatedAt)
 	return err
 }
 

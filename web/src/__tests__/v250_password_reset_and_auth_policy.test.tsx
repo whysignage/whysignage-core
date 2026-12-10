@@ -199,11 +199,13 @@ describe('v2.50 Secure Password Reset & Tenant Auth Policy UI', () => {
     fireEvent.click(screen.getByRole('button', { name: /Salva Politiche Accesso/i }));
 
     await waitFor(() => {
-      expect(updatePolSpy).toHaveBeenCalledWith({
-        allow_password_reset: false,
-        allow_user_registration: true,
-        registration_default_role: 'editor',
-      });
+      expect(updatePolSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          allow_password_reset: false,
+          allow_user_registration: true,
+          registration_default_role: 'editor',
+        })
+      );
     });
 
     // Admin triggers password reset email for editor@example.com

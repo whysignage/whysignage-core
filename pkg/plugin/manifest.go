@@ -4,12 +4,18 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
+	"strconv"
+	"strings"
 
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
 )
 
-var pluginIDRe = regexp.MustCompile(`^[a-z0-9]+(\.[a-z0-9-]+)+$`)
+var (
+	pluginIDRe = regexp.MustCompile(`^[a-z0-9]+(\.[a-z0-9-]+)+$`)
+	semverRe   = regexp.MustCompile(`^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)`)
+)
 
 // FeatureDeclaration describes a plugin feature gate for Central Entitlements.
 type FeatureDeclaration struct {
@@ -43,6 +49,8 @@ type Manifest struct {
 	Author         string               `json:"author"`
 	License        string               `json:"license"`
 	MinCoreVersion string               `json:"min_core_version"`
+	Urgent         bool                 `json:"urgent,omitempty"`
+	Changelog      string               `json:"changelog,omitempty"`
 	Categories     []string             `json:"categories,omitempty"`
 	Permissions    []string             `json:"permissions"`
 	Layers         Layers               `json:"layers"`
@@ -95,6 +103,53 @@ func (m Manifest) Validate() error {
 	}
 	if m.Layers.BackendWASM == nil && m.Layers.DashboardUI == nil && m.Layers.ClientWidget == nil {
 		return errors.New("plugin must declare at least one layer")
+	}
+	if minV := strings.TrimSpace(m.MinCoreVersion); minV != "" && !semverRe.MatchString(minV) {
+		return fmt.Errorf("invalid min_core_version %q: expected semantic version (e.g. 2.52.0)", m.MinCoreVersion)
+	}
+	return nil
+}
+
+// CompareSemver compares two semantic version strings (ignoring optional leading "v" and prerelease suffix).
+// Returns -1 if a < b, 0 if a == b, and 1 if a > b.
+func CompareSemver(a, b string) int {
+	parse := func(raw string) [3]int {
+		s := strings.TrimSpace(raw)
+		s = strings.TrimPrefix(strings.TrimPrefix(s, "v"), "V")
+		if idx := strings.IndexAny(s, "+-"); idx >= 0 {
+			s = s[:idx]
+		}
+		parts := strings.Split(s, ".")
+		var out [3]int
+		for i := 0; i < 3 && i < len(parts); i++ {
+			out[i], _ = strconv.Atoi(strings.TrimSpace(parts[i]))
+		}
+		return out
+	}
+	pa, pb := parse(a), parse(b)
+	for i := 0; i < 3; i++ {
+		if pa[i] < pb[i] {
+			return -1
+		}
+		if pa[i] > pb[i] {
+			return 1
+		}
+	}
+	return 0
+}
+
+// CheckCoreCompatibility verifies that currentCoreVer satisfies minCoreVer.
+func CheckCoreCompatibility(minCoreVer, currentCoreVer string) error {
+	req := strings.TrimSpace(minCoreVer)
+	if req == "" {
+		return nil
+	}
+	if !semverRe.MatchString(req) {
+		return fmt.Errorf("invalid min_core_version %q", minCoreVer)
+	}
+	cur := strings.TrimSpace(currentCoreVer)
+	if cur == "" || CompareSemver(cur, req) < 0 {
+		return fmt.Errorf("requires WhySignage Core >= v%s (current: v%s)", strings.TrimPrefix(strings.TrimPrefix(req, "v"), "V"), strings.TrimPrefix(strings.TrimPrefix(cur, "v"), "V"))
 	}
 	return nil
 }

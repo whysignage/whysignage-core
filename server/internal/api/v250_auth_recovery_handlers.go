@@ -229,6 +229,10 @@ func (s *Server) handlePasswordResetRequest(w http.ResponseWriter, r *http.Reque
 		respondOK()
 		return
 	}
+	if u.ApprovalStatus != "" && u.ApprovalStatus != "approved" {
+		respondOK()
+		return
+	}
 
 	pol, pErr := s.repo.GetWorkspaceAuthPolicy(ctx, u.WorkspaceID)
 	if pErr != nil || !pol.AllowPasswordReset {
@@ -362,6 +366,10 @@ func (s *Server) handlePasswordResetConfirm(w http.ResponseWriter, r *http.Reque
 	u, err := s.repo.GetUserByID(ctx, tok.UserID)
 	if err != nil || u == nil {
 		writeError(w, http.StatusBadRequest, "link di reset non valido o scaduto")
+		return
+	}
+	if u.ApprovalStatus != "" && u.ApprovalStatus != "approved" {
+		writeError(w, http.StatusForbidden, "account in attesa di approvazione da parte dell'amministratore")
 		return
 	}
 	hashed, err := wscrypto.HashPassword(req.NewPassword)
@@ -626,18 +634,44 @@ func (s *Server) handleUserRegistrationConfirm(w http.ResponseWriter, r *http.Re
 	if !ok {
 		safeRole = "viewer"
 	}
+	approvalStatus := "approved"
+	if pol.RequireUserApproval {
+		approvalStatus = "pending"
+	}
 	u := &db.User{
-		WorkspaceID:  regTok.WorkspaceID,
-		Email:        regTok.Email,
-		Name:         regTok.Name,
-		PasswordHash: hashed,
-		Role:         safeRole,
-		Locale:       regTok.Locale,
+		WorkspaceID:    regTok.WorkspaceID,
+		Email:          regTok.Email,
+		Name:           regTok.Name,
+		PasswordHash:   hashed,
+		Role:           safeRole,
+		Locale:         regTok.Locale,
+		ApprovalStatus: approvalStatus,
 	}
 	if err := s.repo.CreateUser(ctx, u); err != nil {
 		writeError(w, http.StatusConflict, "impossibile creare l'account")
 		return
 	}
+
+	s.sendUserRegistrationNotificationEmails(ctx, r, pol, bound, u, pol.RequireUserApproval)
+
+	if pol.RequireUserApproval {
+		_ = s.repo.AddAuditLog(ctx, &db.AuditLog{
+			WorkspaceID: u.WorkspaceID,
+			ActorID:     u.ID,
+			Action:      "USER_REGISTRATION_PENDING_APPROVAL",
+			TargetType:  "user",
+			TargetID:    u.ID,
+			Severity:    "info",
+			DetailsJSON: fmt.Sprintf(`{"email":%q,"role":%q,"ip":%q}`, u.Email, u.Role, clientIP(r)),
+		})
+		writeJSON(w, http.StatusAccepted, map[string]any{
+			"pending_approval": true,
+			"email":            u.Email,
+			"message":          "Registrazione confermata. Il tuo account è in attesa di approvazione da parte dell'amministratore.",
+		})
+		return
+	}
+
 	jwtTok, err := s.signJWT(u)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -668,13 +702,16 @@ func (s *Server) handleGetWorkspaceAuthPolicy(w http.ResponseWriter, r *http.Req
 	}
 	_, smtpSrc, smtpOK := s.resolveWorkspaceAuthSMTP(ctx, claims.WorkspaceID)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"workspace_id":              pol.WorkspaceID,
-		"allow_password_reset":      pol.AllowPasswordReset,
-		"allow_user_registration":   pol.AllowUserRegistration,
-		"registration_default_role": pol.RegistrationDefaultRole,
-		"updated_at":                pol.UpdatedAt,
-		"smtp_configured":           smtpOK,
-		"smtp_source":               smtpSrc,
+		"workspace_id":               pol.WorkspaceID,
+		"allow_password_reset":       pol.AllowPasswordReset,
+		"allow_user_registration":    pol.AllowUserRegistration,
+		"registration_default_role":  pol.RegistrationDefaultRole,
+		"require_user_approval":      pol.RequireUserApproval,
+		"registration_notify_mode":   pol.RegistrationNotifyMode,
+		"registration_notify_emails": pol.RegistrationNotifyEmails,
+		"updated_at":                 pol.UpdatedAt,
+		"smtp_configured":            smtpOK,
+		"smtp_source":                smtpSrc,
 	})
 }
 
@@ -686,9 +723,12 @@ func (s *Server) handleUpdateWorkspaceAuthPolicy(w http.ResponseWriter, r *http.
 		return
 	}
 	var req struct {
-		AllowPasswordReset      *bool   `json:"allow_password_reset"`
-		AllowUserRegistration   *bool   `json:"allow_user_registration"`
-		RegistrationDefaultRole *string `json:"registration_default_role"`
+		AllowPasswordReset       *bool   `json:"allow_password_reset"`
+		AllowUserRegistration    *bool   `json:"allow_user_registration"`
+		RegistrationDefaultRole  *string `json:"registration_default_role"`
+		RequireUserApproval      *bool   `json:"require_user_approval"`
+		RegistrationNotifyMode   *string `json:"registration_notify_mode"`
+		RegistrationNotifyEmails *string `json:"registration_notify_emails"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -713,6 +753,25 @@ func (s *Server) handleUpdateWorkspaceAuthPolicy(w http.ResponseWriter, r *http.
 		}
 		pol.RegistrationDefaultRole = normRole
 	}
+	if req.RequireUserApproval != nil {
+		pol.RequireUserApproval = *req.RequireUserApproval
+	}
+	if req.RegistrationNotifyMode != nil {
+		normMode, ok := db.NormalizeRegistrationNotifyMode(*req.RegistrationNotifyMode)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "registration_notify_mode must be none, admins, custom, or admins_and_custom")
+			return
+		}
+		pol.RegistrationNotifyMode = normMode
+	}
+	if req.RegistrationNotifyEmails != nil {
+		parsed, pErr := parseEmailList(*req.RegistrationNotifyEmails)
+		if pErr != nil {
+			writeError(w, http.StatusBadRequest, pErr.Error())
+			return
+		}
+		pol.RegistrationNotifyEmails = strings.Join(parsed, ", ")
+	}
 	if err := s.repo.UpsertWorkspaceAuthPolicy(ctx, pol); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -724,18 +783,21 @@ func (s *Server) handleUpdateWorkspaceAuthPolicy(w http.ResponseWriter, r *http.
 		TargetType:  "workspace",
 		TargetID:    claims.WorkspaceID,
 		Severity:    "warning",
-		DetailsJSON: fmt.Sprintf(`{"allow_password_reset":%v,"allow_user_registration":%v,"registration_default_role":%q}`,
-			pol.AllowPasswordReset, pol.AllowUserRegistration, pol.RegistrationDefaultRole),
+		DetailsJSON: fmt.Sprintf(`{"allow_password_reset":%v,"allow_user_registration":%v,"registration_default_role":%q,"require_user_approval":%v,"registration_notify_mode":%q}`,
+			pol.AllowPasswordReset, pol.AllowUserRegistration, pol.RegistrationDefaultRole, pol.RequireUserApproval, pol.RegistrationNotifyMode),
 	})
 	_, smtpSrc, smtpOK := s.resolveWorkspaceAuthSMTP(ctx, claims.WorkspaceID)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"workspace_id":              pol.WorkspaceID,
-		"allow_password_reset":      pol.AllowPasswordReset,
-		"allow_user_registration":   pol.AllowUserRegistration,
-		"registration_default_role": pol.RegistrationDefaultRole,
-		"updated_at":                pol.UpdatedAt,
-		"smtp_configured":           smtpOK,
-		"smtp_source":               smtpSrc,
+		"workspace_id":               pol.WorkspaceID,
+		"allow_password_reset":       pol.AllowPasswordReset,
+		"allow_user_registration":    pol.AllowUserRegistration,
+		"registration_default_role":  pol.RegistrationDefaultRole,
+		"require_user_approval":      pol.RequireUserApproval,
+		"registration_notify_mode":   pol.RegistrationNotifyMode,
+		"registration_notify_emails": pol.RegistrationNotifyEmails,
+		"updated_at":                 pol.UpdatedAt,
+		"smtp_configured":            smtpOK,
+		"smtp_source":                smtpSrc,
 	})
 }
 

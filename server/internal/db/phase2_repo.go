@@ -87,17 +87,19 @@ type InstalledPlugin struct {
 }
 
 type OTARelease struct {
-	ID           string `json:"id"`
-	WorkspaceID  string `json:"workspace_id"`
-	Channel      string `json:"channel"`
-	Version      string `json:"version"`
-	OSType       string `json:"os_type"`
-	Arch         string `json:"arch"`
-	BinarySHA256 string `json:"binary_sha256"`
-	SizeBytes    int64  `json:"size_bytes"`
-	ReleaseNotes string `json:"release_notes"`
-	SignatureB64 string `json:"signature_b64"`
-	CreatedAt    string `json:"created_at"`
+	ID             string `json:"id"`
+	WorkspaceID    string `json:"workspace_id"`
+	Channel        string `json:"channel"`
+	Version        string `json:"version"`
+	OSType         string `json:"os_type"`
+	Arch           string `json:"arch"`
+	BinarySHA256   string `json:"binary_sha256"`
+	SizeBytes      int64  `json:"size_bytes"`
+	MinCoreVersion string `json:"min_core_version,omitempty"`
+	IsUrgent       bool   `json:"is_urgent,omitempty"`
+	ReleaseNotes   string `json:"release_notes"`
+	SignatureB64   string `json:"signature_b64"`
+	CreatedAt      string `json:"created_at"`
 }
 
 type NotificationWebhook struct {
@@ -248,7 +250,7 @@ func (r *Repository) DeleteRole(ctx context.Context, id string) error {
 
 func (r *Repository) ListUsers(ctx context.Context, workspaceID string) ([]User, error) {
 	rows, err := r.db.Query(ctx, `
-		SELECT id, workspace_id, email, name, password_hash, role, COALESCE(role_id, ''), locale, COALESCE(ui_mode, ''), created_at
+		SELECT id, workspace_id, email, name, password_hash, role, COALESCE(role_id, ''), locale, COALESCE(ui_mode, ''), COALESCE(approval_status, 'approved'), created_at
 		FROM users WHERE workspace_id = ? ORDER BY created_at ASC`, workspaceID)
 	if err != nil {
 		return nil, err
@@ -257,8 +259,11 @@ func (r *Repository) ListUsers(ctx context.Context, workspaceID string) ([]User,
 	var out []User
 	for rows.Next() {
 		var u User
-		if err := rows.Scan(&u.ID, &u.WorkspaceID, &u.Email, &u.Name, &u.PasswordHash, &u.Role, &u.RoleID, &u.Locale, &u.UIMode, &u.CreatedAt); err != nil {
+		if err := rows.Scan(&u.ID, &u.WorkspaceID, &u.Email, &u.Name, &u.PasswordHash, &u.Role, &u.RoleID, &u.Locale, &u.UIMode, &u.ApprovalStatus, &u.CreatedAt); err != nil {
 			return nil, err
+		}
+		if strings.TrimSpace(u.ApprovalStatus) == "" {
+			u.ApprovalStatus = "approved"
 		}
 		out = append(out, u)
 	}
@@ -267,14 +272,26 @@ func (r *Repository) ListUsers(ctx context.Context, workspaceID string) ([]User,
 
 func (r *Repository) GetUserByID(ctx context.Context, id string) (*User, error) {
 	row := r.db.QueryRow(ctx, `
-		SELECT id, workspace_id, email, name, password_hash, role, COALESCE(role_id, ''), locale, COALESCE(ui_mode, ''), created_at
+		SELECT id, workspace_id, email, name, password_hash, role, COALESCE(role_id, ''), locale, COALESCE(ui_mode, ''), COALESCE(approval_status, 'approved'), created_at
 		FROM users WHERE id = ?`, id)
 	var u User
-	err := row.Scan(&u.ID, &u.WorkspaceID, &u.Email, &u.Name, &u.PasswordHash, &u.Role, &u.RoleID, &u.Locale, &u.UIMode, &u.CreatedAt)
+	err := row.Scan(&u.ID, &u.WorkspaceID, &u.Email, &u.Name, &u.PasswordHash, &u.Role, &u.RoleID, &u.Locale, &u.UIMode, &u.ApprovalStatus, &u.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
+	if strings.TrimSpace(u.ApprovalStatus) == "" {
+		u.ApprovalStatus = "approved"
+	}
 	return &u, err
+}
+
+func (r *Repository) UpdateUserApprovalStatus(ctx context.Context, id, status string) error {
+	norm := strings.ToLower(strings.TrimSpace(status))
+	if norm != "approved" && norm != "pending" && norm != "rejected" {
+		return errors.New("invalid approval_status")
+	}
+	_, err := r.db.Exec(ctx, `UPDATE users SET approval_status = ? WHERE id = ?`, norm, id)
+	return err
 }
 
 func (r *Repository) UpdateUserRole(ctx context.Context, id, roleSlug, roleID, name string) error {
@@ -751,16 +768,16 @@ func (r *Repository) CreateOTARelease(ctx context.Context, rel *OTARelease) erro
 	}
 	rel.CreatedAt = nowRFC3339()
 	_, err := r.db.Exec(ctx, `
-		INSERT INTO ota_releases (id, workspace_id, channel, version, os_type, arch, binary_sha256, size_bytes, release_notes, signature_b64, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT INTO ota_releases (id, workspace_id, channel, version, os_type, arch, binary_sha256, size_bytes, min_core_version, is_urgent, release_notes, signature_b64, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		rel.ID, rel.WorkspaceID, rel.Channel, rel.Version, rel.OSType, rel.Arch,
-		rel.BinarySHA256, rel.SizeBytes, rel.ReleaseNotes, rel.SignatureB64, rel.CreatedAt)
+		rel.BinarySHA256, rel.SizeBytes, rel.MinCoreVersion, rel.IsUrgent, rel.ReleaseNotes, rel.SignatureB64, rel.CreatedAt)
 	return err
 }
 
 func (r *Repository) ListOTAReleases(ctx context.Context, workspaceID string) ([]OTARelease, error) {
 	rows, err := r.db.Query(ctx, `
-		SELECT id, workspace_id, channel, version, os_type, arch, binary_sha256, size_bytes, release_notes, signature_b64, created_at
+		SELECT id, workspace_id, channel, version, os_type, arch, binary_sha256, size_bytes, COALESCE(min_core_version, ''), is_urgent, release_notes, signature_b64, created_at
 		FROM ota_releases WHERE workspace_id = ? ORDER BY created_at DESC`, workspaceID)
 	if err != nil {
 		return nil, err
@@ -769,10 +786,12 @@ func (r *Repository) ListOTAReleases(ctx context.Context, workspaceID string) ([
 	var out []OTARelease
 	for rows.Next() {
 		var rel OTARelease
+		var urgentFB flexBool
 		if err := rows.Scan(&rel.ID, &rel.WorkspaceID, &rel.Channel, &rel.Version, &rel.OSType, &rel.Arch,
-			&rel.BinarySHA256, &rel.SizeBytes, &rel.ReleaseNotes, &rel.SignatureB64, &rel.CreatedAt); err != nil {
+			&rel.BinarySHA256, &rel.SizeBytes, &rel.MinCoreVersion, &urgentFB, &rel.ReleaseNotes, &rel.SignatureB64, &rel.CreatedAt); err != nil {
 			return nil, err
 		}
+		rel.IsUrgent = urgentFB.val
 		out = append(out, rel)
 	}
 	return out, rows.Err()
@@ -780,29 +799,33 @@ func (r *Repository) ListOTAReleases(ctx context.Context, workspaceID string) ([
 
 func (r *Repository) LatestOTARelease(ctx context.Context, workspaceID, channel, osType, arch string) (*OTARelease, error) {
 	row := r.db.QueryRow(ctx, `
-		SELECT id, workspace_id, channel, version, os_type, arch, binary_sha256, size_bytes, release_notes, signature_b64, created_at
+		SELECT id, workspace_id, channel, version, os_type, arch, binary_sha256, size_bytes, COALESCE(min_core_version, ''), is_urgent, release_notes, signature_b64, created_at
 		FROM ota_releases
 		WHERE workspace_id = ? AND channel = ? AND os_type = ? AND arch = ?
 		ORDER BY created_at DESC, version DESC LIMIT 1`, workspaceID, channel, osType, arch)
 	var rel OTARelease
+	var urgentFB flexBool
 	err := row.Scan(&rel.ID, &rel.WorkspaceID, &rel.Channel, &rel.Version, &rel.OSType, &rel.Arch,
-		&rel.BinarySHA256, &rel.SizeBytes, &rel.ReleaseNotes, &rel.SignatureB64, &rel.CreatedAt)
+		&rel.BinarySHA256, &rel.SizeBytes, &rel.MinCoreVersion, &urgentFB, &rel.ReleaseNotes, &rel.SignatureB64, &rel.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
+	rel.IsUrgent = urgentFB.val
 	return &rel, err
 }
 
 func (r *Repository) GetOTARelease(ctx context.Context, id string) (*OTARelease, error) {
 	row := r.db.QueryRow(ctx, `
-		SELECT id, workspace_id, channel, version, os_type, arch, binary_sha256, size_bytes, release_notes, signature_b64, created_at
+		SELECT id, workspace_id, channel, version, os_type, arch, binary_sha256, size_bytes, COALESCE(min_core_version, ''), is_urgent, release_notes, signature_b64, created_at
 		FROM ota_releases WHERE id = ?`, id)
 	var rel OTARelease
+	var urgentFB flexBool
 	err := row.Scan(&rel.ID, &rel.WorkspaceID, &rel.Channel, &rel.Version, &rel.OSType, &rel.Arch,
-		&rel.BinarySHA256, &rel.SizeBytes, &rel.ReleaseNotes, &rel.SignatureB64, &rel.CreatedAt)
+		&rel.BinarySHA256, &rel.SizeBytes, &rel.MinCoreVersion, &urgentFB, &rel.ReleaseNotes, &rel.SignatureB64, &rel.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
+	rel.IsUrgent = urgentFB.val
 	return &rel, err
 }
 
