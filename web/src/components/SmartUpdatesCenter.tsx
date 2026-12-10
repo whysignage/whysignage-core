@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Bell,
   CalendarClock,
   CheckCircle2,
   CloudDownload,
@@ -8,6 +9,7 @@ import {
   Pause,
   Play,
   RefreshCw,
+  Server,
   ShieldCheck,
   SkipForward,
   SlidersHorizontal,
@@ -22,7 +24,9 @@ import type {
   DeviceGroup,
   OTARelease,
   OTARolloutSummary,
+  ServerUpdateStatus,
   SystemUpdatesResponse,
+  UpdateAlertConfig,
   UpdatePolicy,
   UpstreamAsset,
 } from '../types';
@@ -31,6 +35,8 @@ interface SmartUpdatesCenterProps {
   otaReleases: OTARelease[];
   devices: Device[];
   groups: DeviceGroup[];
+  permissions?: string[];
+  isCloudHost?: boolean;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
@@ -41,13 +47,26 @@ export const SmartUpdatesCenter: React.FC<SmartUpdatesCenterProps> = ({
   otaReleases,
   devices,
   groups,
+  permissions = ['*'],
+  isCloudHost = false,
   onRefresh,
   onNotify,
 }) => {
   const { t } = useI18n();
+  const can = (perm: string) => permissions.includes('*') || permissions.includes(perm);
+  const canManageOTA = can('ota.manage');
+  const canSystemUpdate = can('system.update');
   const [proMode, setProMode] = useState(false);
   const [proTab, setProTab] = useState<'schedules' | 'rollouts'>('schedules');
   const [systemUpdates, setSystemUpdates] = useState<SystemUpdatesResponse | null>(null);
+  const [serverStatus, setServerStatus] = useState<ServerUpdateStatus | null>(null);
+  const [usingCloudEndpoint, setUsingCloudEndpoint] = useState(false);
+  const [applyingServerUpdate, setApplyingServerUpdate] = useState(false);
+  const [serverUpdateMsg, setServerUpdateMsg] = useState('');
+  const [alertCfg, setAlertCfg] = useState<UpdateAlertConfig | null>(null);
+  const [alertPanelOpen, setAlertPanelOpen] = useState(false);
+  const [savingAlertCfg, setSavingAlertCfg] = useState(false);
+  const [testingAlertCfg, setTestingAlertCfg] = useState(false);
   const [checkingUpstream, setCheckingUpstream] = useState(false);
   const [importingAsset, setImportingAsset] = useState<string | null>(null);
 
@@ -82,7 +101,7 @@ export const SmartUpdatesCenter: React.FC<SmartUpdatesCenterProps> = ({
   const [creatingRollout, setCreatingRollout] = useState(false);
 
   const loadData = async () => {
-    if (typeof api.listUpdatePolicies === 'function') {
+    if (canManageOTA && typeof api.listUpdatePolicies === 'function') {
       try {
         const res = await api.listUpdatePolicies();
         setWorkspacePolicy(res.workspace_default);
@@ -98,7 +117,7 @@ export const SmartUpdatesCenter: React.FC<SmartUpdatesCenterProps> = ({
         // Ignore if RBAC lacks permission or partial mock in unit tests
       }
     }
-    if (typeof api.listOTARollouts === 'function') {
+    if (canManageOTA && typeof api.listOTARollouts === 'function') {
       try {
         const list = await api.listOTARollouts();
         setRollouts(Array.isArray(list) ? list : []);
@@ -114,11 +133,41 @@ export const SmartUpdatesCenter: React.FC<SmartUpdatesCenterProps> = ({
         // Ignore
       }
     }
+    if (canSystemUpdate) {
+      let loadedCloud = false;
+      if (isCloudHost && typeof api.getCloudServerUpdateStatus === 'function') {
+        try {
+          const st = await api.getCloudServerUpdateStatus();
+          setServerStatus(st);
+          setUsingCloudEndpoint(true);
+          loadedCloud = true;
+        } catch {
+          // Non-platform tenant or self-hosted fallback
+        }
+      }
+      if (!loadedCloud && typeof api.getServerUpdateStatus === 'function') {
+        try {
+          const st = await api.getServerUpdateStatus();
+          setServerStatus(st);
+          setUsingCloudEndpoint(false);
+        } catch {
+          setServerStatus(null);
+        }
+      }
+    }
+    if ((canManageOTA || canSystemUpdate) && typeof api.getUpdateAlertConfig === 'function') {
+      try {
+        const ac = await api.getUpdateAlertConfig();
+        setAlertCfg(ac);
+      } catch {
+        // Ignore
+      }
+    }
   };
 
   useEffect(() => {
     void loadData();
-  }, []);
+  }, [canManageOTA, canSystemUpdate, isCloudHost]);
 
   useEffect(() => {
     if (!rolloutReleaseId && otaReleases.length > 0) {
@@ -132,11 +181,90 @@ export const SmartUpdatesCenter: React.FC<SmartUpdatesCenterProps> = ({
     try {
       const res = await api.checkSystemUpdates();
       setSystemUpdates(res);
+      if (canSystemUpdate) {
+        if (usingCloudEndpoint && typeof api.checkCloudServerUpdate === 'function') {
+          try {
+            const st = await api.checkCloudServerUpdate();
+            setServerStatus(st);
+          } catch {
+            // Ignore
+          }
+        } else if (typeof api.getServerUpdateStatus === 'function') {
+          try {
+            const st = await api.getServerUpdateStatus();
+            setServerStatus(st);
+          } catch {
+            // Ignore
+          }
+        }
+      }
       onNotify(t('updates.checkDone'));
     } catch (err) {
       onNotify((err as Error).message);
     } finally {
       setCheckingUpstream(false);
+    }
+  };
+
+  const handleApplyServerUpdate = async () => {
+    if (!serverStatus?.can_update_server) return;
+    setApplyingServerUpdate(true);
+    setServerUpdateMsg('');
+    try {
+      if (usingCloudEndpoint && typeof api.applyCloudServerUpdate === 'function') {
+        const res = await api.applyCloudServerUpdate({
+          core_version: serverStatus.latest_core_version || undefined,
+          cloud_version: serverStatus.latest_cloud_version || undefined,
+        });
+        const msg = `${t('updates.serverUpdateStarted')} (${res.status || 'updating'})`;
+        setServerUpdateMsg(msg);
+        onNotify(msg);
+      } else if (typeof api.applyServerUpdate === 'function') {
+        const res = await api.applyServerUpdate({
+          target_version: serverStatus.latest_core_version || undefined,
+        });
+        const msg = `${t('updates.serverUpdateStarted')} (v${res.target_version || serverStatus.latest_core_version || ''})`;
+        setServerUpdateMsg(msg);
+        onNotify(msg);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Aggiornamento server fallito';
+      setServerUpdateMsg(msg);
+      onNotify(msg);
+    } finally {
+      setApplyingServerUpdate(false);
+    }
+  };
+
+  const handleSaveAlertConfig = async () => {
+    if (!alertCfg || typeof api.updateUpdateAlertConfig !== 'function') return;
+    setSavingAlertCfg(true);
+    try {
+      const saved = await api.updateUpdateAlertConfig({
+        enabled: alertCfg.enabled,
+        only_urgent: alertCfg.only_urgent,
+        notify_mode: alertCfg.notify_mode,
+        notify_emails: alertCfg.notify_emails,
+      });
+      setAlertCfg(saved);
+      onNotify(t('updates.alertConfigSaved'));
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Salvataggio notifiche fallito');
+    } finally {
+      setSavingAlertCfg(false);
+    }
+  };
+
+  const handleTestAlertConfig = async () => {
+    if (typeof api.testUpdateAlertConfig !== 'function') return;
+    setTestingAlertCfg(true);
+    try {
+      const res = await api.testUpdateAlertConfig();
+      onNotify(`${t('updates.alertTestSent')} (${res.sent_count})`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Invio test email fallito');
+    } finally {
+      setTestingAlertCfg(false);
     }
   };
 
@@ -306,6 +434,21 @@ export const SmartUpdatesCenter: React.FC<SmartUpdatesCenterProps> = ({
             <RefreshCw className={`w-3.5 h-3.5 ${checkingUpstream ? 'animate-spin' : ''}`} />
             {t('updates.checkNow')}
           </button>
+          {alertCfg && (
+            <button
+              type="button"
+              onClick={() => setAlertPanelOpen((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${
+                alertPanelOpen
+                  ? 'border-amber-500/60 bg-amber-500/15 text-amber-200'
+                  : 'border-slate-700 bg-slate-900 hover:border-amber-500/50 text-slate-200'
+              }`}
+            >
+              <Bell className="w-3.5 h-3.5 text-amber-400" />
+              {t('updates.urgentAlertsBtn')}
+            </button>
+          )}
+          {canManageOTA && (
           <div className="inline-flex rounded-lg border border-slate-700 bg-slate-900 p-0.5 text-xs">
             <button
               type="button"
@@ -328,30 +471,190 @@ export const SmartUpdatesCenter: React.FC<SmartUpdatesCenterProps> = ({
               {t('updates.proMode')}
             </button>
           </div>
+          )}
         </div>
       </div>
+
+      {/* 1-Click Server Self-Update Card (Visible ONLY to authorized Platform / System Admin with system.update) */}
+      {canSystemUpdate && serverStatus?.can_update_server && (
+        <div
+          data-testid="server-self-update-card"
+          className="rounded-xl border border-indigo-500/35 bg-indigo-950/25 p-3.5 space-y-2.5 text-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Server className="w-4 h-4 text-indigo-400" />
+              <span className="font-bold text-white">{t('updates.serverUpdateTitle')}</span>
+              <span className="rounded-full bg-slate-900 border border-slate-700 px-2 py-0.5 text-[10px] font-mono text-slate-300">
+                Core v{serverStatus.core_version}
+                {serverStatus.latest_core_version ? ` → v${serverStatus.latest_core_version}` : ''}
+              </span>
+              {serverStatus.cloud_version && (
+                <span className="rounded-full bg-slate-900 border border-slate-700 px-2 py-0.5 text-[10px] font-mono text-sky-300">
+                  Cloud v{serverStatus.cloud_version}
+                  {serverStatus.latest_cloud_version ? ` → v${serverStatus.latest_cloud_version}` : ''}
+                </span>
+              )}
+              {serverStatus.is_urgent && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 border border-rose-500/40 px-2 py-0.5 text-[10px] font-semibold text-rose-300">
+                  <AlertTriangle className="w-3 h-3" />
+                  {t('updates.urgentBadge')}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] uppercase tracking-wide text-slate-400">
+                {serverStatus.self_update_mode}
+              </span>
+              <button
+                type="button"
+                data-testid="apply-server-update-btn"
+                disabled={applyingServerUpdate || !serverStatus.self_update_supported}
+                onClick={() => void handleApplyServerUpdate()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed px-3 py-1.5 text-xs font-semibold text-white"
+              >
+                <CloudDownload className="w-3.5 h-3.5" />
+                {applyingServerUpdate ? t('updates.serverUpdating') : t('updates.applyServerNow')}
+              </button>
+            </div>
+          </div>
+          {!serverStatus.self_update_supported && (
+            <p className="text-[11px] text-amber-300">{t('updates.serverReadOnlyHint')}</p>
+          )}
+          {serverUpdateMsg && (
+            <p className="text-[11px] text-emerald-300 font-medium">{serverUpdateMsg}</p>
+          )}
+        </div>
+      )}
+
+      {/* Urgent Update Email Alerts Configuration Panel (Update Manager) */}
+      {alertPanelOpen && alertCfg && (
+        <div
+          data-testid="update-alert-config-panel"
+          className="rounded-xl border border-amber-500/35 bg-slate-900/90 p-3.5 space-y-2.5 text-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-white flex items-center gap-1.5">
+              <Bell className="w-3.5 h-3.5 text-amber-400" />
+              {t('updates.urgentAlertsTitle')}
+            </span>
+            <span
+              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold border ${
+                alertCfg.smtp_configured
+                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                  : 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+              }`}
+            >
+              {alertCfg.smtp_configured ? 'SMTP OK' : 'SMTP non configurato'}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-4">
+            <label className="inline-flex items-center gap-1.5 text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={alertCfg.enabled}
+                onChange={(e) => setAlertCfg({ ...alertCfg, enabled: e.target.checked })}
+              />
+              {t('updates.alertEnabledLabel')}
+            </label>
+            <label className="inline-flex items-center gap-1.5 text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={alertCfg.only_urgent}
+                onChange={(e) => setAlertCfg({ ...alertCfg, only_urgent: e.target.checked })}
+              />
+              {t('updates.alertOnlyUrgentLabel')}
+            </label>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">
+                {t('updates.alertNotifyModeLabel')}
+              </label>
+              <select
+                aria-label={t('updates.alertNotifyModeLabel')}
+                value={alertCfg.notify_mode}
+                onChange={(e) =>
+                  setAlertCfg({
+                    ...alertCfg,
+                    notify_mode: e.target.value as UpdateAlertConfig['notify_mode'],
+                  })
+                }
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+              >
+                <option value="update_managers">{t('updates.alertModeManagers')}</option>
+                <option value="admins">{t('updates.alertModeAdmins')}</option>
+                <option value="custom">{t('updates.alertModeCustom')}</option>
+                <option value="update_managers_and_custom">{t('updates.alertModeManagersAndCustom')}</option>
+              </select>
+            </div>
+            {(alertCfg.notify_mode === 'custom' || alertCfg.notify_mode === 'update_managers_and_custom') && (
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">
+                  {t('updates.alertNotifyEmailsLabel')}
+                </label>
+                <input
+                  type="text"
+                  aria-label={t('updates.alertNotifyEmailsLabel')}
+                  value={alertCfg.notify_emails || ''}
+                  onChange={(e) => setAlertCfg({ ...alertCfg, notify_emails: e.target.value })}
+                  placeholder="ops@azienda.it, cto@azienda.it"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+                />
+              </div>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={testingAlertCfg}
+              onClick={() => void handleTestAlertConfig()}
+              className="rounded-lg border border-slate-700 bg-slate-950 hover:border-amber-500 px-3 py-1.5 font-semibold text-slate-200"
+            >
+              {testingAlertCfg ? '...' : t('updates.alertSendTest')}
+            </button>
+            <button
+              type="button"
+              disabled={savingAlertCfg}
+              onClick={() => void handleSaveAlertConfig()}
+              className="rounded-lg bg-amber-600 hover:bg-amber-500 px-3 py-1.5 font-semibold text-white"
+            >
+              {savingAlertCfg ? '...' : t('updates.saveStrategy')}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Upstream Public Components Discovery Strip */}
       {systemUpdates && systemUpdates.components && systemUpdates.components.length > 0 && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-          {systemUpdates.components.map((comp) => (
+          {systemUpdates.components.map((comp) => {
+            const coreIncompat = comp.compatible_with_core === false;
+            return (
             <div
               key={comp.component}
               className="rounded-lg border border-slate-800 bg-slate-900/80 p-3 space-y-2 text-xs"
             >
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <span className="font-semibold text-white uppercase tracking-wide text-[11px]">
                   {comp.component}
                 </span>
-                {comp.update_available ? (
-                  <span className="rounded-full bg-amber-500/20 border border-amber-500/40 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
-                    {t('updates.updateAvailable')}
-                  </span>
-                ) : (
-                  <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                    {t('updates.upToDate')}
-                  </span>
-                )}
+                <div className="flex flex-wrap items-center gap-1">
+                  {comp.is_urgent && (
+                    <span className="rounded-full bg-rose-500/20 border border-rose-500/40 px-2 py-0.5 text-[10px] font-semibold text-rose-300">
+                      {t('updates.urgentBadge')}
+                    </span>
+                  )}
+                  {comp.update_available ? (
+                    <span className="rounded-full bg-amber-500/20 border border-amber-500/40 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                      {t('updates.updateAvailable')}
+                    </span>
+                  ) : (
+                    <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                      {t('updates.upToDate')}
+                    </span>
+                  )}
+                </div>
               </div>
               <div className="text-[11px] font-mono text-slate-300">
                 {comp.current_version ? `v${comp.current_version}` : '—'} →{' '}
@@ -359,7 +662,18 @@ export const SmartUpdatesCenter: React.FC<SmartUpdatesCenterProps> = ({
                   {comp.latest_version ? `v${comp.latest_version}` : '—'}
                 </span>
               </div>
-              {(comp.component === 'player' || comp.component === 'web-player') &&
+              {comp.min_core_version && (
+                <div
+                  className={`text-[10px] font-medium ${
+                    coreIncompat ? 'text-rose-300' : 'text-slate-400'
+                  }`}
+                >
+                  {t('updates.requiresCorePrefix')} v{comp.min_core_version}
+                  {coreIncompat ? ` — ${t('updates.coreTooOldNotice')}` : ''}
+                </div>
+              )}
+              {canManageOTA &&
+                (comp.component === 'player' || comp.component === 'web-player') &&
                 Array.isArray(comp.assets) &&
                 comp.assets.length > 0 && (
                   <div className="flex flex-wrap gap-1 pt-1">
@@ -367,9 +681,14 @@ export const SmartUpdatesCenter: React.FC<SmartUpdatesCenterProps> = ({
                       <button
                         key={asset.name}
                         type="button"
-                        disabled={importingAsset === asset.name}
+                        disabled={importingAsset === asset.name || coreIncompat}
+                        title={
+                          coreIncompat
+                            ? `${t('updates.coreTooOldNotice')} (≥ v${comp.min_core_version})`
+                            : undefined
+                        }
                         onClick={() => void handleImportUpstreamAsset(comp.latest_version, asset)}
-                        className="inline-flex items-center gap-1 rounded bg-sky-600/20 border border-sky-500/40 hover:bg-sky-600/30 px-2 py-0.5 text-[10px] font-semibold text-sky-200"
+                        className="inline-flex items-center gap-1 rounded bg-sky-600/20 border border-sky-500/40 hover:bg-sky-600/30 disabled:opacity-40 disabled:cursor-not-allowed px-2 py-0.5 text-[10px] font-semibold text-sky-200"
                       >
                         <CloudDownload className="w-3 h-3" />
                         {t('updates.importOta')} ({asset.os_type}/{asset.arch})
@@ -378,12 +697,13 @@ export const SmartUpdatesCenter: React.FC<SmartUpdatesCenterProps> = ({
                   </div>
                 )}
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
-      {/* EASY MODE */}
-      {!proMode ? (
+      {/* EASY / PRO MODE (Player OTA policies & rollouts — requires ota.manage) */}
+      {canManageOTA && (!proMode ? (
         <div className="space-y-3">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             {(
@@ -894,7 +1214,7 @@ export const SmartUpdatesCenter: React.FC<SmartUpdatesCenterProps> = ({
             </div>
           )}
         </div>
-      )}
+      ))}
     </div>
   );
 };

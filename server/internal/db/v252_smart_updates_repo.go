@@ -106,8 +106,21 @@ type UpstreamReleaseCache struct {
 	ReleaseURL     string          `json:"release_url"`
 	PublishedAtUTC string          `json:"published_at_utc"`
 	ReleaseNotes   string          `json:"release_notes"`
+	MinCoreVersion string          `json:"min_core_version,omitempty"`
+	IsUrgent       bool            `json:"is_urgent,omitempty"`
 	AssetsJSON     json.RawMessage `json:"assets"`
 	CheckedAtUTC   string          `json:"checked_at_utc"`
+}
+
+// UpdateAlertConfig stores per-workspace email notification settings for urgent/new software updates.
+type UpdateAlertConfig struct {
+	WorkspaceID      string `json:"workspace_id"`
+	Enabled          bool   `json:"enabled"`
+	OnlyUrgent       bool   `json:"only_urgent"`
+	NotifyMode       string `json:"notify_mode"` // update_managers | admins | custom | update_managers_and_custom
+	NotifyEmails     string `json:"notify_emails"`
+	LastNotifiedJSON string `json:"-"`
+	UpdatedAt        string `json:"updated_at,omitempty"`
 }
 
 func defaultUpdatePolicy(workspaceID string) UpdatePolicy {
@@ -650,17 +663,19 @@ func (r *Repository) UpsertUpstreamReleaseCache(ctx context.Context, c *Upstream
 	_, err := r.db.Exec(ctx, `
 		INSERT INTO upstream_release_cache (
 			component, latest_version, release_url, published_at_utc,
-			release_notes, assets_json, checked_at_utc
-		) VALUES (?, ?, ?, ?, ?, ?, ?)
+			release_notes, min_core_version, is_urgent, assets_json, checked_at_utc
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(component) DO UPDATE SET
 			latest_version = excluded.latest_version,
 			release_url = excluded.release_url,
 			published_at_utc = excluded.published_at_utc,
 			release_notes = excluded.release_notes,
+			min_core_version = excluded.min_core_version,
+			is_urgent = excluded.is_urgent,
 			assets_json = excluded.assets_json,
 			checked_at_utc = excluded.checked_at_utc`,
 		c.Component, c.LatestVersion, c.ReleaseURL, c.PublishedAtUTC,
-		c.ReleaseNotes, string(c.AssetsJSON), c.CheckedAtUTC,
+		c.ReleaseNotes, c.MinCoreVersion, c.IsUrgent, string(c.AssetsJSON), c.CheckedAtUTC,
 	)
 	return err
 }
@@ -668,7 +683,7 @@ func (r *Repository) UpsertUpstreamReleaseCache(ctx context.Context, c *Upstream
 func (r *Repository) ListUpstreamReleaseCache(ctx context.Context) ([]UpstreamReleaseCache, error) {
 	rows, err := r.db.Query(ctx, `
 		SELECT component, latest_version, release_url, published_at_utc,
-		       release_notes, assets_json, checked_at_utc
+		       release_notes, COALESCE(min_core_version, ''), is_urgent, assets_json, checked_at_utc
 		FROM upstream_release_cache ORDER BY component ASC`)
 	if err != nil {
 		return nil, err
@@ -678,9 +693,11 @@ func (r *Repository) ListUpstreamReleaseCache(ctx context.Context) ([]UpstreamRe
 	for rows.Next() {
 		var c UpstreamReleaseCache
 		var assetsRaw string
-		if err := rows.Scan(&c.Component, &c.LatestVersion, &c.ReleaseURL, &c.PublishedAtUTC, &c.ReleaseNotes, &assetsRaw, &c.CheckedAtUTC); err != nil {
+		var urgentFB flexBool
+		if err := rows.Scan(&c.Component, &c.LatestVersion, &c.ReleaseURL, &c.PublishedAtUTC, &c.ReleaseNotes, &c.MinCoreVersion, &urgentFB, &assetsRaw, &c.CheckedAtUTC); err != nil {
 			return nil, err
 		}
+		c.IsUrgent = urgentFB.val
 		if strings.TrimSpace(assetsRaw) == "" {
 			assetsRaw = "[]"
 		}
@@ -688,4 +705,77 @@ func (r *Repository) ListUpstreamReleaseCache(ctx context.Context) ([]UpstreamRe
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+func NormalizeUpdateAlertNotifyMode(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "update_managers":
+		return "update_managers", true
+	case "admins", "custom", "update_managers_and_custom":
+		return strings.ToLower(strings.TrimSpace(raw)), true
+	default:
+		return "", false
+	}
+}
+
+func (r *Repository) GetUpdateAlertConfig(ctx context.Context, workspaceID string) (*UpdateAlertConfig, error) {
+	row := r.db.QueryRow(ctx, `
+		SELECT workspace_id, enabled, only_urgent, COALESCE(notify_mode, 'update_managers'),
+		       COALESCE(notify_emails, ''), COALESCE(last_notified_json, '{}'), COALESCE(updated_at, '')
+		FROM update_alert_configs WHERE workspace_id = ?`, workspaceID)
+	var out UpdateAlertConfig
+	enFB := flexBool{defaultVal: true}
+	urgFB := flexBool{defaultVal: true}
+	err := row.Scan(&out.WorkspaceID, &enFB, &urgFB, &out.NotifyMode, &out.NotifyEmails, &out.LastNotifiedJSON, &out.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return &UpdateAlertConfig{
+			WorkspaceID:      workspaceID,
+			Enabled:          true,
+			OnlyUrgent:       true,
+			NotifyMode:       "update_managers",
+			NotifyEmails:     "",
+			LastNotifiedJSON: "{}",
+		}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out.Enabled = enFB.val
+	out.OnlyUrgent = urgFB.val
+	if m, ok := NormalizeUpdateAlertNotifyMode(out.NotifyMode); ok {
+		out.NotifyMode = m
+	} else {
+		out.NotifyMode = "update_managers"
+	}
+	if strings.TrimSpace(out.LastNotifiedJSON) == "" {
+		out.LastNotifiedJSON = "{}"
+	}
+	return &out, nil
+}
+
+func (r *Repository) UpsertUpdateAlertConfig(ctx context.Context, cfg *UpdateAlertConfig) error {
+	mode, ok := NormalizeUpdateAlertNotifyMode(cfg.NotifyMode)
+	if !ok {
+		mode = "update_managers"
+	}
+	cfg.NotifyMode = mode
+	cfg.NotifyEmails = strings.TrimSpace(cfg.NotifyEmails)
+	if strings.TrimSpace(cfg.LastNotifiedJSON) == "" {
+		cfg.LastNotifiedJSON = "{}"
+	}
+	cfg.UpdatedAt = nowRFC3339()
+	_, err := r.db.Exec(ctx, `
+		INSERT INTO update_alert_configs (
+			workspace_id, enabled, only_urgent, notify_mode, notify_emails, last_notified_json, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(workspace_id) DO UPDATE SET
+			enabled = excluded.enabled,
+			only_urgent = excluded.only_urgent,
+			notify_mode = excluded.notify_mode,
+			notify_emails = excluded.notify_emails,
+			last_notified_json = excluded.last_notified_json,
+			updated_at = excluded.updated_at`,
+		cfg.WorkspaceID, cfg.Enabled, cfg.OnlyUrgent, cfg.NotifyMode, cfg.NotifyEmails, cfg.LastNotifiedJSON, cfg.UpdatedAt,
+	)
+	return err
 }

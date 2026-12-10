@@ -24,6 +24,7 @@ export interface User {
   role_id?: string;
   locale: string;
   ui_mode?: '' | 'easy' | 'pro';
+  approval_status?: 'approved' | 'pending' | 'rejected' | string;
   passkey_count?: number;
   email_otp_enabled?: boolean;
   passkey_mfa_enabled?: boolean;
@@ -73,6 +74,9 @@ export interface WorkspaceAuthPolicy {
   allow_password_reset: boolean;
   allow_user_registration: boolean;
   registration_default_role: 'viewer' | 'editor';
+  require_user_approval?: boolean;
+  registration_notify_mode?: 'none' | 'admins' | 'custom' | 'admins_and_custom';
+  registration_notify_emails?: string;
   updated_at?: string;
   smtp_configured?: boolean;
   smtp_source?: string;
@@ -358,6 +362,9 @@ export interface CatalogPlugin {
   license: string;
   categories: string[];
   verified_official: boolean;
+  min_core_version?: string;
+  compatible_with_core?: boolean;
+  urgent?: boolean;
   changelog: string;
   download_url?: string;
   zip_sha256?: string;
@@ -427,6 +434,8 @@ export interface OTARelease {
   arch: string;
   binary_sha256: string;
   size_bytes: number;
+  min_core_version?: string;
+  is_urgent?: boolean;
   release_notes: string;
   signature_b64: string;
   created_at: string;
@@ -2788,6 +2797,9 @@ export interface UpstreamComponentUpdate {
   current_version: string;
   latest_version: string;
   update_available: boolean;
+  min_core_version?: string;
+  compatible_with_core?: boolean;
+  is_urgent?: boolean;
   release_url: string;
   published_at_utc: string;
   release_notes: string;
@@ -2799,4 +2811,35 @@ export interface SystemUpdatesResponse {
   core_version: string;
   components: UpstreamComponentUpdate[];
   errors?: Record<string, string>;
+  alerts_sent?: number;
+}
+
+export interface ServerUpdateStatus {
+  deployment_mode: 'self_hosted' | 'cloud' | string;
+  can_update_server: boolean;
+  core_version: string;
+  latest_core_version?: string;
+  cloud_version?: string;
+  latest_cloud_version?: string;
+  update_available: boolean;
+  is_urgent?: boolean;
+  release_url?: string;
+  release_notes?: string;
+  published_at_utc?: string;
+  checked_at_utc?: string;
+  self_update_mode: 'binary' | 'updater_daemon' | 'cloud_updater' | 'docker' | 'systemd' | 'read_only_container' | string;
+  self_update_supported: boolean;
+  state?: string;
+  last_error?: string;
+}
+
+export interface UpdateAlertConfig {
+  workspace_id: string;
+  enabled: boolean;
+  only_urgent: boolean;
+  notify_mode: 'update_managers' | 'admins' | 'custom' | 'update_managers_and_custom';
+  notify_emails: string;
+  updated_at?: string;
+  smtp_configured?: boolean;
+  smtp_source?: string;
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/whysignage/whysignage-core/pkg/netguard"
 	"github.com/whysignage/whysignage-core/pkg/pqc"
 	"github.com/whysignage/whysignage-core/pkg/plugin"
+	"github.com/whysignage/whysignage-core/pkg/version"
 	"github.com/whysignage/whysignage-core/server/internal/db"
 )
 
@@ -82,6 +83,9 @@ func (s *Server) installPluginZipBytes(
 	}
 	if err := man.Validate(); err != nil {
 		return nil, http.StatusBadRequest, err.Error()
+	}
+	if err := plugin.CheckCoreCompatibility(man.MinCoreVersion, version.Normalized()); err != nil {
+		return nil, http.StatusConflict, "core_version_too_old:" + strings.TrimSpace(man.MinCoreVersion)
 	}
 
 	wasmEntry := ""
@@ -195,6 +199,10 @@ func (s *Server) handleUploadPluginZip(w http.ResponseWriter, r *http.Request) {
 	}
 	installed, code, errMsg := s.installPluginZipBytes(r.Context(), claims.WorkspaceID, claims.UserID, zipBytes, false)
 	if errMsg != "" {
+		if code == http.StatusConflict && strings.HasPrefix(errMsg, "core_version_too_old:") {
+			writeCoreVersionIncompatibleError(w, strings.TrimPrefix(errMsg, "core_version_too_old:"))
+			return
+		}
 		writeError(w, code, errMsg)
 		return
 	}
@@ -286,6 +294,10 @@ func (s *Server) handleInstallRegistryPlugin(w http.ResponseWriter, r *http.Requ
 
 	installed, code, errMsg := s.installPluginZipBytes(r.Context(), claims.WorkspaceID, claims.UserID, zipBytes, verifiedOfficial)
 	if errMsg != "" {
+		if code == http.StatusConflict && strings.HasPrefix(errMsg, "core_version_too_old:") {
+			writeCoreVersionIncompatibleError(w, strings.TrimPrefix(errMsg, "core_version_too_old:"))
+			return
+		}
 		writeError(w, code, errMsg)
 		return
 	}

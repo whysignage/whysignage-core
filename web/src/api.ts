@@ -115,7 +115,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   confirmUserRegistration: (payload: { token: string; password: string }) =>
-    request<{ token: string; user: User }>('/api/v1/auth/register/confirm', {
+    request<{ token?: string; user?: User; pending_approval?: boolean; email?: string; message?: string }>('/api/v1/auth/register/confirm', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -125,10 +125,21 @@ export const api = {
     allow_password_reset?: boolean;
     allow_user_registration?: boolean;
     registration_default_role?: 'viewer' | 'editor';
+    require_user_approval?: boolean;
+    registration_notify_mode?: 'none' | 'admins' | 'custom' | 'admins_and_custom';
+    registration_notify_emails?: string;
   }) =>
     request<import('./types').WorkspaceAuthPolicy>('/api/v1/workspace/auth-policy', {
       method: 'PUT',
       body: JSON.stringify(payload),
+    }),
+  approveUser: (userId: string) =>
+    request<{ user: User; approved: boolean }>(`/api/v1/users/${encodeURIComponent(userId)}/approve`, {
+      method: 'POST',
+    }),
+  rejectUser: (userId: string) =>
+    request<{ user: User; rejected: boolean }>(`/api/v1/users/${encodeURIComponent(userId)}/reject`, {
+      method: 'POST',
     }),
   adminSendUserPasswordReset: (userId: string) =>
     request<{ sent: boolean; email: string }>(
@@ -684,13 +695,15 @@ export const api = {
   uninstallPlugin: (id: string) => request<void>(`/api/v1/plugins/${id}`, { method: 'DELETE' }),
 
   listOTAReleases: () => request<OTARelease[]>('/api/v1/ota/releases'),
-  uploadOTARelease: (file: File, meta: { channel: string; version: string; os_type: string; arch: string; release_notes?: string }) => {
+  uploadOTARelease: (file: File, meta: { channel: string; version: string; os_type: string; arch: string; min_core_version?: string; urgent?: boolean; release_notes?: string }) => {
     const fd = new FormData();
     fd.append('file', file);
     fd.append('channel', meta.channel);
     fd.append('version', meta.version);
     fd.append('os_type', meta.os_type);
     fd.append('arch', meta.arch);
+    if (meta.min_core_version) fd.append('min_core_version', meta.min_core_version);
+    if (meta.urgent) fd.append('urgent', 'true');
     if (meta.release_notes) fd.append('release_notes', meta.release_notes);
     return request<OTARelease>('/api/v1/ota/releases', { method: 'POST', body: fd });
   },
@@ -2176,11 +2189,51 @@ export const api = {
     channel?: string;
     os_type: string;
     arch?: string;
+    min_core_version?: string;
+    urgent?: boolean;
     expected_sha256?: string;
     release_notes?: string;
   }) =>
     request<import('./types').OTARelease>('/api/v1/system/updates/import-ota', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  // v2.53: Server Self-Update (Self-Hosted & Cloud Platform Super-Admin) + Update Manager Alerts
+  getServerUpdateStatus: () =>
+    request<import('./types').ServerUpdateStatus>('/api/v1/system/updates/server-status'),
+  applyServerUpdate: (payload: { target_version?: string } = {}) =>
+    request<{ status: string; target_version?: string; from_version?: string }>('/api/v1/system/updates/apply-server', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getCloudServerUpdateStatus: () =>
+    request<import('./types').ServerUpdateStatus>('/api/v1/cloud/system/update/status'),
+  checkCloudServerUpdate: () =>
+    request<import('./types').ServerUpdateStatus>('/api/v1/cloud/system/update/check', {
+      method: 'POST',
+      body: '{}',
+    }),
+  applyCloudServerUpdate: (payload: { core_version?: string; cloud_version?: string } = {}) =>
+    request<{ status: string; target_core_version?: string; target_cloud_version?: string }>('/api/v1/cloud/system/update/apply', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getUpdateAlertConfig: () =>
+    request<import('./types').UpdateAlertConfig>('/api/v1/updates/alert-config'),
+  updateUpdateAlertConfig: (payload: {
+    enabled?: boolean;
+    only_urgent?: boolean;
+    notify_mode?: 'update_managers' | 'admins' | 'custom' | 'update_managers_and_custom';
+    notify_emails?: string;
+  }) =>
+    request<import('./types').UpdateAlertConfig>('/api/v1/updates/alert-config', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  testUpdateAlertConfig: () =>
+    request<{ sent: boolean; recipients: string[]; sent_count: number }>('/api/v1/updates/alert-config/test', {
+      method: 'POST',
+      body: '{}',
     }),
 };

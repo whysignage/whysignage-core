@@ -20,6 +20,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
 	"github.com/whysignage/whysignage-core/pkg/netguard"
+	"github.com/whysignage/whysignage-core/pkg/version"
 	"github.com/whysignage/whysignage-core/server/internal/db"
 	"github.com/whysignage/whysignage-core/server/internal/rbac"
 )
@@ -303,6 +304,9 @@ func (s *Server) authenticateUserRequest(r *http.Request) (*UserClaims, int, str
 	if dbUser, uErr := s.repo.GetUserByID(r.Context(), claims.UserID); uErr != nil {
 		return nil, http.StatusUnauthorized, "user session revoked"
 	} else if dbUser != nil {
+		if dbUser.ApprovalStatus != "" && dbUser.ApprovalStatus != "approved" {
+			return nil, http.StatusForbidden, "account pending administrator approval"
+		}
 		if curSV, svErr := s.repo.GetUserSessionVersion(r.Context(), dbUser.ID); svErr == nil && claims.SessionVersion < curSV {
 			return nil, http.StatusUnauthorized, "user session revoked"
 		}
@@ -576,6 +580,7 @@ func (s *Server) authenticateDevice(r *http.Request, allowPending bool) (*db.Dev
 // requireDevice authenticates paired or pending devices using Ed25519 request signatures.
 func (s *Server) requireDevice(allowPending bool, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-WhySignage-Core-Version", version.Normalized())
 		dev, body, code, errMsg := s.authenticateDevice(r, allowPending)
 		if dev == nil {
 			writeError(w, code, errMsg)

@@ -95,6 +95,8 @@ type Server struct {
 	upstreamReleasesBaseURL string
 	pluginRegistryURL       string
 	smartUpdatesClock       func() time.Time
+	serverUpdateBinaryPath  string
+	serverUpdateRestartFn   func()
 	torGuard                *netguard.TorGuard
 	disposableGuard         *netguard.DisposableEmailGuard
 }
@@ -474,6 +476,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerV249AuthMFARoutes(mux)
 	s.registerV250AuthRecoveryRoutes(mux)
 	s.registerV252SmartUpdatesRoutes(mux)
+	s.registerV253Routes(mux)
 
 	// Authenticated Device endpoints
 	mux.HandleFunc("GET /api/v1/device/manifest", s.requireDevice(false, s.handleDeviceManifest))
@@ -863,6 +866,20 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 			DetailsJSON: fmt.Sprintf(`{"ip":%q}`, clientIP(r)),
 		})
 		writeError(w, http.StatusUnauthorized, "invalid credentials")
+		return
+	}
+	if u.ApprovalStatus == "pending" {
+		writeJSON(w, http.StatusForbidden, map[string]string{
+			"error": "Il tuo account è in attesa di approvazione da parte dell'amministratore.",
+			"code":  "user_pending_approval",
+		})
+		return
+	}
+	if u.ApprovalStatus == "rejected" {
+		writeJSON(w, http.StatusForbidden, map[string]string{
+			"error": "La richiesta di registrazione per questo account non è stata approvata.",
+			"code":  "user_registration_rejected",
+		})
 		return
 	}
 	if handled := s.maybeRespondLoginMFA(w, r, u); handled {
@@ -1522,6 +1539,10 @@ func (s *Server) handleBulkDevices(w http.ResponseWriter, r *http.Request) {
 	case "assign_template", "assign_group", "display_on", "display_off", "check_ota", "reload_manifest", "reboot":
 	default:
 		writeError(w, http.StatusBadRequest, "unsupported bulk action")
+		return
+	}
+	if req.Action == "check_ota" && !s.userHasPermission(r.Context(), claims, rbac.PermOTAManage) {
+		writeError(w, http.StatusForbidden, "missing required permission: "+rbac.PermOTAManage)
 		return
 	}
 

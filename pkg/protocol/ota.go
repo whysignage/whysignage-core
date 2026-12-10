@@ -25,17 +25,19 @@ type OTAApplyPolicy struct {
 
 // OTAReleaseManifest describes a signed software release for a channel/OS/arch.
 type OTAReleaseManifest struct {
-	ReleaseID    string          `json:"release_id"`
-	Channel      string          `json:"channel"` // stable, beta, canary
-	Version      string          `json:"version"`
-	OSType       string          `json:"os_type"`
-	Arch         string          `json:"arch"`
-	BinarySHA256 string          `json:"binary_sha256"`
-	SizeBytes    int64           `json:"size_bytes"`
-	DownloadPath string          `json:"download_path"`
-	ReleaseNotes string          `json:"release_notes,omitempty"`
-	IssuedAtUTC  string          `json:"issued_at_utc"`
-	ApplyPolicy  *OTAApplyPolicy `json:"apply_policy,omitempty"`
+	ReleaseID      string          `json:"release_id"`
+	Channel        string          `json:"channel"` // stable, beta, canary
+	Version        string          `json:"version"`
+	OSType         string          `json:"os_type"`
+	Arch           string          `json:"arch"`
+	BinarySHA256   string          `json:"binary_sha256"`
+	SizeBytes      int64           `json:"size_bytes"`
+	DownloadPath   string          `json:"download_path"`
+	MinCoreVersion string          `json:"min_core_version,omitempty"`
+	Urgent         bool            `json:"urgent,omitempty"`
+	ReleaseNotes   string          `json:"release_notes,omitempty"`
+	IssuedAtUTC    string          `json:"issued_at_utc"`
+	ApplyPolicy    *OTAApplyPolicy `json:"apply_policy,omitempty"`
 }
 
 // SignedOTAEnvelope wraps canonical OTAReleaseManifest JSON bytes with an Ed25519 signature
@@ -44,6 +46,7 @@ type SignedOTAEnvelope struct {
 	ManifestBytesB64   string                `json:"manifest_bytes_b64"`
 	SignatureB64       string                `json:"signature_b64"`
 	ServerPublicKeyB64 string                `json:"server_public_key_b64"`
+	ServerCoreVersion  string                `json:"server_core_version,omitempty"`
 	EnvelopeV2         *pqc.SignedEnvelopeV2 `json:"envelope_v2,omitempty"`
 	KeyRotationCert    *pqc.SignedEnvelopeV2 `json:"key_rotation_cert,omitempty"`
 	ApplyPolicy        *OTAApplyPolicy       `json:"apply_policy,omitempty"`

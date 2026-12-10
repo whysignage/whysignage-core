@@ -43,6 +43,7 @@ interface PluginStoreViewProps {
   catalog: CatalogPlugin[];
   installed: InstalledPlugin[];
   groups?: DeviceGroup[];
+  permissions?: string[];
   onRefresh: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
@@ -51,10 +52,12 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
   catalog,
   installed,
   groups = [],
+  permissions = ['*'],
   onRefresh,
   onNotify,
 }) => {
   const { t } = useI18n();
+  const canManagePlugins = permissions.includes('*') || permissions.includes('plugins.manage');
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('all');
   const [verifiedRegistryPlugins, setVerifiedRegistryPlugins] = useState<CatalogPlugin[]>([]);
@@ -414,6 +417,13 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
               existing.version &&
               existing.version !== entry.version
           );
+          const minCoreVer =
+            entry.min_core_version ||
+            (entry.manifest && typeof (entry.manifest as Record<string, unknown>).min_core_version === 'string'
+              ? String((entry.manifest as Record<string, unknown>).min_core_version)
+              : '');
+          const coreIncompatible = entry.compatible_with_core === false;
+          const actionsDisabled = !canManagePlugins || coreIncompatible;
           return (
             <div
               key={entry.id}
@@ -427,19 +437,42 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                       {entry.id} • v{entry.version}
                     </div>
                   </div>
-                  {entry.verified_official && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                      <BadgeCheck className="w-3 h-3" />
-                      {t('store.official')}
-                    </span>
-                  )}
-                  {(entry as CatalogPlugin & { fromExternalRegistry?: boolean }).fromExternalRegistry && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 border border-indigo-500/30 px-2 py-0.5 text-[10px] font-semibold text-indigo-300">
-                      <ShieldCheck className="w-3 h-3" />
-                      Registry Ed25519
-                    </span>
-                  )}
+                  <div className="flex flex-wrap items-center justify-end gap-1">
+                    {entry.urgent && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 border border-rose-500/40 px-2 py-0.5 text-[10px] font-semibold text-rose-300">
+                        {t('updates.urgentBadge')}
+                      </span>
+                    )}
+                    {minCoreVer && (
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold border ${
+                          coreIncompatible
+                            ? 'bg-rose-500/20 border-rose-500/40 text-rose-300'
+                            : 'bg-sky-500/15 border-sky-500/30 text-sky-300'
+                        }`}
+                      >
+                        {t('updates.requiresCorePrefix')} v{minCoreVer}
+                      </span>
+                    )}
+                    {entry.verified_official && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                        <BadgeCheck className="w-3 h-3" />
+                        {t('store.official')}
+                      </span>
+                    )}
+                    {(entry as CatalogPlugin & { fromExternalRegistry?: boolean }).fromExternalRegistry && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 border border-indigo-500/30 px-2 py-0.5 text-[10px] font-semibold text-indigo-300">
+                        <ShieldCheck className="w-3 h-3" />
+                        Registry Ed25519
+                      </span>
+                    )}
+                  </div>
                 </div>
+                {coreIncompatible && (
+                  <p className="text-[11px] text-rose-300 mt-1.5 font-medium">
+                    {t('updates.coreTooOldNotice')} (≥ v{minCoreVer})
+                  </p>
+                )}
                 <p className="text-xs text-slate-300 mt-2">{entry.description}</p>
                 <p className="text-[11px] text-slate-500 mt-1">{entry.changelog}</p>
               </div>
@@ -452,58 +485,66 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                       <>
                         <button
                           type="button"
+                          disabled={actionsDisabled}
+                          title={coreIncompatible ? `${t('updates.coreTooOldNotice')} (≥ v${minCoreVer})` : undefined}
                           onClick={async () => {
                             await installOrUpdateEntry(entry);
                             await onRefresh();
                             onNotify(`Plugin ${entry.name} aggiornato a v${entry.version}!`);
                           }}
-                          className="inline-flex items-center gap-1 rounded-lg bg-sky-600 hover:bg-sky-500 px-2.5 py-1.5 text-xs font-semibold text-white"
+                          className="inline-flex items-center gap-1 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 disabled:cursor-not-allowed px-2.5 py-1.5 text-xs font-semibold text-white"
                         >
                           <Download className="w-3.5 h-3.5" />
                           Aggiorna a v{entry.version}
                         </button>
                         <button
                           type="button"
+                          disabled={actionsDisabled}
                           onClick={() => void handleStagePluginUpdateQuick(entry)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 px-2 py-1.5 text-[11px] font-semibold text-sky-200"
+                          className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 disabled:opacity-40 disabled:cursor-not-allowed px-2 py-1.5 text-[11px] font-semibold text-sky-200"
                         >
                           <CalendarClock className="w-3 h-3" />
                           {t('updates.updateOffHours')}
                         </button>
                         <button
                           type="button"
+                          disabled={actionsDisabled}
                           onClick={() => {
                             setStageModalEntry(entry);
                             setStageWavesText('10,50,100');
                             setStageGroupIds([]);
                             setStageScheduledLocal('');
                           }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/15 hover:bg-indigo-500/25 px-2 py-1.5 text-[11px] font-semibold text-indigo-200"
+                          className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/15 hover:bg-indigo-500/25 disabled:opacity-40 disabled:cursor-not-allowed px-2 py-1.5 text-[11px] font-semibold text-indigo-200"
                         >
                           <Layers className="w-3 h-3" />
                           {t('updates.scheduleWaves')}
                         </button>
                       </>
                     )}
-                    <button
-                      onClick={async () => {
-                        await api.uninstallPlugin(entry.id);
-                        await onRefresh();
-                        onNotify(`Plugin ${entry.name} disinstallato`);
-                      }}
-                      className="inline-flex items-center gap-1 rounded-lg bg-rose-600/20 border border-rose-500/40 px-3 py-1.5 text-xs font-semibold text-rose-300"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" /> Rimuovi
-                    </button>
+                    {canManagePlugins && (
+                      <button
+                        onClick={async () => {
+                          await api.uninstallPlugin(entry.id);
+                          await onRefresh();
+                          onNotify(`Plugin ${entry.name} disinstallato`);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg bg-rose-600/20 border border-rose-500/40 px-3 py-1.5 text-xs font-semibold text-rose-300"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" /> Rimuovi
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <button
+                    disabled={actionsDisabled}
+                    title={coreIncompatible ? `${t('updates.coreTooOldNotice')} (≥ v${minCoreVer})` : undefined}
                     onClick={async () => {
                       await installOrUpdateEntry(entry);
                       await onRefresh();
                       onNotify(`Plugin ${entry.name} installato!`);
                     }}
-                    className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white"
+                    className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed px-3 py-1.5 text-xs font-semibold text-white"
                   >
                     <Download className="w-3.5 h-3.5" />
                     {t('store.install')}

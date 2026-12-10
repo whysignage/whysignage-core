@@ -168,6 +168,7 @@ interface DevicesViewProps {
   canPreview?: boolean;
   canStream?: boolean;
   canShell?: boolean;
+  permissions?: string[];
   liveScreenshots?: Record<string, ScreenshotUpdateEvent>;
   liveFrames?: Record<string, LiveFrameEvent>;
   liveLogsByDevice?: Record<string, DeviceLogEntry[]>;
@@ -185,6 +186,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
   canPreview = true,
   canStream = true,
   canShell = true,
+  permissions = ['*'],
   liveScreenshots = {},
   liveFrames = {},
   liveLogsByDevice = {},
@@ -192,6 +194,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
   onNotify,
 }) => {
   const { t } = useI18n();
+  const canManageOTA = permissions.includes('*') || permissions.includes('ota.manage');
   const [approvingDevice, setApprovingDevice] = useState<Device | null>(null);
   const [approveMethod, setApproveMethod] = useState<'code' | 'sas'>('code');
   const [confirmCode, setConfirmCode] = useState('');
@@ -1192,14 +1195,16 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
             >
               Bulk Schermo OFF
             </button>
-            <button
-              type="button"
-              disabled={bulkBusy}
-              onClick={() => void runBulkAction('check_ota')}
-              className="rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 font-semibold text-cyan-300"
-            >
-              Bulk OTA
-            </button>
+            {canManageOTA && (
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => void runBulkAction('check_ota')}
+                className="rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 font-semibold text-cyan-300"
+              >
+                Bulk OTA
+              </button>
+            )}
             <button
               type="button"
               disabled={bulkBusy}
@@ -1681,16 +1686,18 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                         >
                           Schermo OFF
                         </button>
-                        <button
-                          title="Over-The-Air: verifica e scarica aggiornamenti firmati del software Player caricati nella sezione Analytics & OTA"
-                          onClick={async () => {
-                            const res = await api.sendDeviceCommand(d.id, 'check_ota');
-                            onNotify(res?.message || 'Controllo aggiornamento OTA inviato al dispositivo');
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20 px-2 py-1.5 text-xs font-semibold text-cyan-300"
-                        >
-                          Verifica OTA
-                        </button>
+                        {canManageOTA && (
+                          <button
+                            title="Over-The-Air: verifica e scarica aggiornamenti firmati del software Player caricati nella sezione Analytics & OTA"
+                            onClick={async () => {
+                              const res = await api.sendDeviceCommand(d.id, 'check_ota');
+                              onNotify(res?.message || 'Controllo aggiornamento OTA inviato al dispositivo');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20 px-2 py-1.5 text-xs font-semibold text-cyan-300"
+                          >
+                            Verifica OTA
+                          </button>
+                        )}
                         <button
                           type="button"
                           aria-label={`Riavvia ${d.name || d.id}`}

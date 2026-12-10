@@ -22,6 +22,7 @@ type RegistryEntry struct {
 	Categories       []string              `json:"categories,omitempty"`
 	Changelog        string                `json:"changelog,omitempty"`
 	MinCoreVersion   string                `json:"min_core_version,omitempty"`
+	Urgent           bool                  `json:"urgent,omitempty"`
 	VerifiedOfficial bool                  `json:"verified_official"`
 	DownloadURL      string                `json:"download_url"`
 	ZipSHA256        string                `json:"zip_sha256"`

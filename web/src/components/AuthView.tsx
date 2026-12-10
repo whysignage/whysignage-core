@@ -391,6 +391,14 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
         token: actionToken,
         password: newPassword,
       });
+      if (res.pending_approval || !res.token) {
+        setSubView('login');
+        setActionToken('');
+        setNewPassword('');
+        setConfirmPassword('');
+        setSuccessNotice(res.message || t('auth.registerPendingApprovalNotice'));
+        return;
+      }
       setStoredToken(res.token);
       onAuthenticated();
     } catch (err) {

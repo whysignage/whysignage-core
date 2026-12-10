@@ -24,6 +24,7 @@ const (
 	PermApprovalsReview = "approvals.review"
 	PermPluginsManage   = "plugins.manage"
 	PermOTAManage       = "ota.manage"
+	PermSystemUpdate    = "system.update"
 	PermAnalyticsRead   = "analytics.read"
 	PermUsersManage     = "users.manage"
 	PermWorkspaceManage = "workspace.manage"
@@ -68,6 +69,7 @@ func AllPermissions() []string {
 		PermApprovalsReview,
 		PermPluginsManage,
 		PermOTAManage,
+		PermSystemUpdate,
 		PermAnalyticsRead,
 		PermUsersManage,
 		PermWorkspaceManage,
@@ -122,7 +124,7 @@ func DefaultRoles() []RoleSeed {
 				PermMediaRead, PermMediaWrite,
 				PermTemplatesRead, PermTemplatesWrite,
 				PermPlaylistsRead, PermPlaylistsWrite,
-				PermApprovalsReview, PermPluginsManage, PermOTAManage,
+				PermApprovalsReview, PermPluginsManage, PermOTAManage, PermSystemUpdate,
 				PermAnalyticsRead, PermUsersManage, PermWorkspaceManage, PermAgentsManage,
 				PermQueueRead, PermQueueOperate, PermQueueManage,
 				PermMenuRead, PermMenuOperate, PermMenuManage,
