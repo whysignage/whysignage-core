@@ -1,4 +1,4 @@
-# WhySignage v2.30.0 — Guida al Deploy in Produzione
+# WhySignage v2.54.2 — Guida al Deploy in Produzione
 
 ## 1. Stack Docker Compose + TLS Automatico (Caddy + PostgreSQL + MinIO S3 + Relay + EdgeCache)
 1. Copiare `deploy/.env.example` in `deploy/.env` e generare segreti robusti (`openssl rand -hex 32` per `JWT_SECRET`, password forti per `POSTGRES_PASSWORD`, `S3_SECRET_KEY`).
@@ -16,8 +16,8 @@ Il nuovo `.env` creato dall'installer Linux e l'esempio in `deploy/.env.example`
 
 ## 2. Variabili d'Ambiente Principali (`server`, `relay`, `edge-cache`, `whysignage-mcp`)
 - **Database & Storage:** `DATABASE_URL` (`sqlite://...` o `postgres://...`), `STORAGE_DRIVER` (`local`|`s3`), `STORAGE_DIR`, `S3_*`.
-- **Sicurezza & Proxy:** `PUBLIC_BASE_URL` (URL canonico pubblico, es. `https://signage.example.com`, obbligatorio per i link 1-clic HITL verso Slack/Email/Telegram e per i metadata OAuth 2.1 / OpenAPI 3.1 senza fidarsi dell'header `Host`), `JWT_SECRET`, `CORS_ALLOWED_ORIGINS`, `TRUST_PROXY_HEADERS`, `WHYSIGNAGE_ALLOW_PRIVATE_URLS`, `METRICS_TOKEN`.
-- **Servizi Opzionali:** `SNTP_LISTEN_ADDR` (es. `:123`), `GOTENBERG_URL`, `EDGECACHE_AUTH_TOKEN`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS` (`true`|`implicit`), `SMTP_INSECURE_SKIP_VERIFY`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`.
+- **Sicurezza & Proxy:** `PUBLIC_BASE_URL` (URL canonico pubblico, es. `https://signage.example.com`, **obbligatorio in produzione** per i link di reset password, conferma registrazione, approvazioni 1-clic HITL verso Slack/Email/Telegram e metadata OAuth 2.1 / OpenAPI 3.1 senza mai fidarsi dell'header `Host`), `JWT_SECRET`, `CORS_ALLOWED_ORIGINS`, `TRUST_PROXY_HEADERS`, `WHYSIGNAGE_ALLOW_PRIVATE_URLS`, `METRICS_TOKEN`.
+- **Servizi Opzionali:** `SNTP_LISTEN_ADDR` (es. `:123`), `GOTENBERG_URL`, `EDGECACHE_AUTH_TOKEN`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS` (`true`|`implicit` per TLS implicito su porta 465, `starttls` obbligatorio di default su host non-loopback, `none` solo opt-out esplicito per relay LAN legacy), `SMTP_INSECURE_SKIP_VERIFY`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`.
 - **MCP CLI Bridge:** `whysignage-mcp` usa `WHYSIGNAGE_SERVER_URL` (default `http://127.0.0.1:8080`), `WHYSIGNAGE_AGENT_TOKEN` e `WHYSIGNAGE_AGENT_SECRET`.
 - **Post-Quantum Hybrid Cryptography (PQC v2 — FIPS 203/204):** `REQUIRE_PQC_HYBRID` (`false`|`true` per bloccare dispositivi `ed25519-v1` legacy), `WHYSIGNAGE_KEY_ENCRYPTION_KEY`, `TLS_CERT_FILE`, `TLS_KEY_FILE`, `ALLOW_LEGACY_TLS12_DASHBOARD`. Vedi [`deploy/nginx-pqc.conf`](../deploy/nginx-pqc.conf) per TLS 1.3 `X25519MLKEM768` su Nginx e [`docs/PQC_V2_BENCHMARKS.md`](./PQC_V2_BENCHMARKS.md) per i benchmark.
 
@@ -35,3 +35,11 @@ Installare i binari statici compilati con `make build-go` in `/usr/local/bin/` e
 - `whysignage-helper.service` (sul nodo client Linux desktop)
 
 Per usare il Community Relay con il server installato come servizio `systemd`, impostare `RELAY_URL=wss://relay.whysignage.com` in `/etc/whysignage/server.env`.
+
+## 5. Nota Operativa di Aggiornamento a `v2.54.2+` (Installazioni Self-Hosted esistenti)
+Prima di aggiornare un'installazione self-hosted già esistente a **`v2.54.2`** o superiore, verificare che `PUBLIC_BASE_URL` sia impostata al proprio URL esterno canonico (es. `https://signage.example.com`):
+- **Helm:** aggiornare al chart `2.54.2` (che auto-deriva `PUBLIC_BASE_URL` da `ingress.host`) oppure impostare `--set config.publicBaseUrl=https://signage.example.com`.
+- **Installer Linux (`/opt/whysignage/.env`) / Docker Compose:** `install-linux.sh` non sovrascrive un `.env` già presente; aggiungere `PUBLIC_BASE_URL=https://signage.example.com` al `.env` esistente prima di riavviare lo stack.
+- **`systemd` & Appliance (`/etc/whysignage/server.env`):** vedere il template `deploy/systemd/server.env.example`, aggiungere `PUBLIC_BASE_URL=https://signage.example.com` (o `public_base_url` in `whysignage-init.json`) e riavviare `whysignage-server`.
+
+Senza `PUBLIC_BASE_URL` (e senza dominio white-label o `CORS_ALLOWED_ORIGINS` `https://` esplicito), i link di reset password / registrazione punteranno a `http://localhost:8080` e i link esterni di approvazione 1-clic non verranno generati.

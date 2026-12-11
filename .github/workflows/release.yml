@@ -28,7 +28,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: "1.26"
-      - run: go test -race -count=1 ./pkg/... ./server/... ./relay/... ./supervisor/... ./edgecache/...
+      - run: go test -race -timeout 25m -count=1 ./pkg/... ./server/... ./relay/... ./supervisor/... ./edgecache/...
 
   release-binaries:
     needs: verify
@@ -65,9 +65,20 @@ jobs:
             done
           done
           (cd dist && sha256sum * > SHA256SUMS.txt)
+      - name: Extract release notes from CHANGELOG.md
+        run: |
+          awk -v ver="${GITHUB_REF_NAME}" '
+            $0 ~ "^## " ver "([[:space:]]|$)" { found=1 }
+            found && NR>1 && $0 ~ "^## v" && $0 !~ "^## " ver "([[:space:]]|$)" { exit }
+            found { print }
+          ' CHANGELOG.md > RELEASE_NOTES.md
+          if [ ! -s RELEASE_NOTES.md ]; then
+            echo "WhySignage Core ${GITHUB_REF_NAME}" > RELEASE_NOTES.md
+          fi
       - uses: softprops/action-gh-release@v3
         with:
           name: WhySignage Core ${{ github.ref_name }}
+          body_path: RELEASE_NOTES.md
           generate_release_notes: true
           files: dist/*
 

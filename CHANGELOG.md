@@ -1,5 +1,34 @@
 # Changelog — WhySignage Core
 
+## v2.54.2 (2026-12-11)
+### Hardening Sicurezza Piattaforma: Origine Portale, Approvazioni 4-Eyes, OTP Atomico & SMTP STARTTLS Obbligatorio
+
+> [!IMPORTANT]
+> **Avviso operativo pre-aggiornamento (Installazioni Self-Hosted esistenti)**
+>
+> Chi ha già un'installazione self-hosted attiva con **Helm**, **installer Linux (`install-linux.sh` / `.env` esistente)**, **`systemd` (`/etc/whysignage/server.env`)**, **appliance (`/etc/whysignage/server.env`)** o **Docker Compose** personalizzato **deve impostare `PUBLIC_BASE_URL` prima di aggiornare a `v2.54.2`**. *(Le nuove installazioni e `deploy/docker-compose.prod.yml` lo configurano già automaticamente.)*
+>
+> Per impedire attacchi di `Host` header poisoning, a partire da `v2.54.2` il server **non deriva più l'URL pubblico dall'header `Host`** della richiesta HTTP. Se `PUBLIC_BASE_URL` non è impostata (e non è configurato un dominio white-label o `CORS_ALLOWED_ORIGINS` `https://` esplicito):
+> - i link nelle email di **reset password** e **conferma registrazione** punteranno a `http://localhost:8080`;
+> - i link esterni di **approvazione rapida 1-clic** nelle notifiche (Slack, Teams, Telegram, email) **non verranno generati**.
+>
+> **Cosa fare prima dell'aggiornamento:**
+> - **Helm:** aggiornare il chart `2.54.2` (che auto-deriva `PUBLIC_BASE_URL` da `ingress.host` quando `ingress.enabled=true`) oppure passare esplicitamente `--set config.publicBaseUrl=https://signage.example.com`.
+> - **Installer Linux (`/opt/whysignage/.env`) / Docker Compose:** aggiungere `PUBLIC_BASE_URL=https://signage.example.com` nel file `.env` esistente prima di `docker compose up -d`.
+> - **`systemd` & Appliance (`/etc/whysignage/server.env`):** aggiungere `PUBLIC_BASE_URL=https://signage.example.com` (o includere `public_base_url` nel bundle firmato `whysignage-init.json`) e riavviare `systemctl restart whysignage-server`.
+> - **Relay SMTP LAN legacy senza TLS:** `STARTTLS` è ora obbligatorio di default verso tutti gli host SMTP non-loopback; solo chi usa un relay interno in chiaro privo di TLS deve impostare esplicitamente `SMTP_TLS=none`.
+
+- **Protezione reset password e registrazione da `Host` header poisoning (`server/internal/api/v250_auth_recovery_handlers.go`):** rimosso il fallback su `r.Host` non verificato in `resolvePortalOrigin` (reset password, conferma registrazione, notifiche admin e approvazione utenti). L'origine è risolta esclusivamente da dominio firmato HMAC dal reverse proxy (`bound`), dominio branding del workspace, `PUBLIC_BASE_URL` / `PUBLIC_ORIGIN` / `CORS_ALLOWED_ORIGINS` `https://` espliciti oppure loopback locale (`http://localhost:8080`).
+- **Propagazione `PUBLIC_BASE_URL` nei manifesti di deploy (`deploy/helm/`, `deploy/install-linux.sh`, `deploy/systemd/`, `deploy/appliance/`, `deploy/docker-compose.yml`, `.env.example`):** aggiunta configurazione e documentazione di `PUBLIC_BASE_URL` (e `SMTP_TLS=starttls`) su tutti i target di distribuzione, incluso il nuovo template `deploy/systemd/server.env.example`.
+- **Hardening approvazioni "4 occhi" (`server/internal/api/phase2_handlers.go`, `router.go`):** introdotto `buildTrustedNotificationApprovalURL` (che non legge mai l'header `Host`) su tutti i flussi di notifica approvazione (`handleCreateApproval`, `respondPendingGroupApproval`, `handleUpdateTemplate`, `handleUpdatePlaylist`, `handlePublish`); bloccata l'auto-approvazione e la generazione di quick-link da parte del submitter non-admin (`403 Forbidden`) e verificati i ruoli approver di zona anche su `GET /api/v1/approvals/{id}/quick-link`.
+- **OTP email atomico & privacy lock-screen (`server/internal/db/v249_auth_mfa_repo.go`, `server/internal/api/v249_auth_mfa_handlers.go`):** introdotti `ReserveOTPChallengeAttempt` (prenotazione atomica dello slot di tentativo in DB prima del confronto HMAC, eliminando la race condition su richieste parallele) e `BurnOTPChallenge`; rimosso il codice OTP a 6 cifre dall'oggetto (`Subject:`) delle email in tutte le lingue.
+- **SMTP STARTTLS anti-downgrade (`server/internal/notify/dispatcher.go`, `smtp_tls_test.go`):** `STARTTLS` reso obbligatorio di default verso tutti gli host non-loopback (e su qualsiasi host con `SMTP_TLS=starttls`/`required`), rifiutando la trasmissione prima di `AUTH`/`MAIL FROM`/`DATA` se un MITM rimuove `250-STARTTLS`.
+- **Regressioni sicurezza (`server/internal/api/v2542_general_security_test.go`):** test end-to-end `-race` per `Host` header poisoning su reset/registrazione, 4-eyes approvazioni, 25 tentativi OTP concorrenti da IP distinti, redazione `Subject:` e rifiuto downgrade `STARTTLS`.
+
+## v2.54.0 – v2.54.1 (2026-12-11)
+### Architettura Sicurezza Agenti AI Zero-Trust (MCP, A2A, OAuth 2.1, OpenAPI 3.1, CLI) & Hardening Audit
+- **Controllo Agenti AI Zero-Trust (`047`–`048`, `server/internal/api/v254_*`, `web/src/components/AgentsView.tsx`):** Denylist hard-coded via middleware (`403` su emergenze, PQC, RBAC, billing, cancellazione dispositivi), OAuth 2.1 con PKCE `S256` obbligatorio + `redirect_uri` allowlist + `client_secret_post` + RFC 8707 `resource` audience binding + intersezione live degli scope dell'agente, Visual Dry-Run PNG pure-Go e approvazione HITL con `draft_only` applicato anche a `stage+commit` e A2A, rollback delimitato ai soli changeset dell'agente con preservazione modifiche umane e ri-firma manifest PQC `Ed25519 + ML-DSA-65`, contatori di quarantena/rate-limit persistenti su DB, letture filtrate per tag/gruppi, troncamento UTF-8 rune-safe e CLI dedicata `whysignage-cli`.
+
 ## v2.30.0 (2026-12-07)
 ### Hybrid Post-Quantum Cryptography v2 (FIPS 203/204), In-Store Radio & Radio Granellìk, Smart TV Capability Matrix
 - **Hybrid Post-Quantum Cryptography v2 (`pkg/pqc/`, `pkg/protocol/`, `server/internal/api/v230_pqc_*`, `server/internal/db/migrations/*/030_pqc_hybrid_v2.sql`, `deploy/nginx-pqc.conf`, `docs/PQC_V2_BENCHMARKS.md`):** Negoziazione TLS 1.3 `X25519MLKEM768` (FIPS 203) su server, relay, tunnel e `netguard`; busta firmata `SignedEnvelopeV2` a verifica congiunta `Ed25519 + ML-DSA-65` (FIPS 204) per manifest, OTA, registry plugin e pairing compatto (`whysignage://pair/v2`); integrità dual-hash SHA-256 + SHA-384, cifratura chiavi a riposo (`WHYSIGNAGE_KEY_ENCRYPTION_KEY`) e flag anti-downgrade `REQUIRE_PQC_HYBRID`.
