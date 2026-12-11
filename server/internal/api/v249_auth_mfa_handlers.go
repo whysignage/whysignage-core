@@ -260,7 +260,7 @@ func formatOTPEmail(locale, workspaceName, purpose, code, ip string) (subject, b
 	ts := time.Now().UTC().Format("2006-01-02 15:04:05 UTC")
 	switch loc {
 	case "it":
-		subject = fmt.Sprintf("[%s] Codice di verifica OTP: %s", workspaceName, code)
+		subject = fmt.Sprintf("[%s] Codice di verifica accesso", workspaceName)
 		action := "completare l'accesso al tuo account"
 		if purpose == "enable_email_otp" {
 			action = "attivare la protezione OTP via email sul tuo account"
@@ -268,19 +268,19 @@ func formatOTPEmail(locale, workspaceName, purpose, code, ip string) (subject, b
 		body = fmt.Sprintf("Usa questo codice monouso per %s su %s:\n\n    %s\n\nIl codice scade tra 10 minuti.\nRichiesta ricevuta il %s da IP %s.\n\nNon condividere mai questo codice con nessuno. Se non hai richiesto tu questo codice, cambia subito la password del tuo account.",
 			action, workspaceName, code, ts, ip)
 	case "es":
-		subject = fmt.Sprintf("[%s] Codigo de verificacion OTP: %s", workspaceName, code)
+		subject = fmt.Sprintf("[%s] Codigo de verificacion de acceso", workspaceName)
 		body = fmt.Sprintf("Usa este codigo de un solo uso para verificar tu cuenta en %s:\n\n    %s\n\nExpira en 10 minutos (%s, IP %s).\nNunca compartas este codigo con nadie.",
 			workspaceName, code, ts, ip)
 	case "fr":
-		subject = fmt.Sprintf("[%s] Code de verification OTP: %s", workspaceName, code)
+		subject = fmt.Sprintf("[%s] Code de verification de connexion", workspaceName)
 		body = fmt.Sprintf("Utilisez ce code a usage unique pour verifier votre compte sur %s:\n\n    %s\n\nExpire dans 10 minutes (%s, IP %s).\nNe partagez jamais ce code.",
 			workspaceName, code, ts, ip)
 	case "de":
-		subject = fmt.Sprintf("[%s] OTP-Bestatigungscode: %s", workspaceName, code)
+		subject = fmt.Sprintf("[%s] Anmelde-Bestatigungscode", workspaceName)
 		body = fmt.Sprintf("Verwenden Sie diesen Einmalcode zur Bestatigung Ihres Kontos bei %s:\n\n    %s\n\nGultig fur 10 Minuten (%s, IP %s).\nTeilen Sie diesen Code niemals mit Dritten.",
 			workspaceName, code, ts, ip)
 	default:
-		subject = fmt.Sprintf("[%s] Your verification code: %s", workspaceName, code)
+		subject = fmt.Sprintf("[%s] Sign-in verification code", workspaceName)
 		action := "finish signing in to your account"
 		if purpose == "enable_email_otp" {
 			action = "enable Email OTP two-factor protection on your account"
@@ -371,21 +371,39 @@ func (s *Server) verifyActiveOTP(ctx context.Context, u *db.User, purpose, code 
 	if len(cleanCode) != 6 {
 		return errors.New("codice OTP non valido (richieste 6 cifre)")
 	}
+	for i := 0; i < len(cleanCode); i++ {
+		if cleanCode[i] < '0' || cleanCode[i] > '9' {
+			return errors.New("codice OTP non valido (richieste 6 cifre)")
+		}
+	}
 	ch, err := s.repo.GetLatestActiveOTPChallenge(ctx, u.ID, purpose)
 	if err != nil {
 		return errors.New("nessun codice OTP attivo o codice scaduto")
 	}
 	exp, pErr := time.Parse(time.RFC3339, ch.ExpiresAt)
 	if pErr != nil || !time.Now().UTC().Before(exp) {
-		_, _ = s.repo.ConsumeOTPChallenge(ctx, ch.ID)
+		_ = s.repo.BurnOTPChallenge(ctx, ch.ID)
 		return errors.New("codice OTP scaduto, richiedine uno nuovo")
 	}
-	if ch.Attempts >= ch.MaxAttempts {
+	maxAttempts := ch.MaxAttempts
+	if maxAttempts <= 0 {
+		maxAttempts = emailOTPMaxAttempts
+	}
+	// Atomically reserve an attempt slot in the database BEFORE comparing the OTP hash
+	// so parallel requests can never evaluate more than maxAttempts codes against one challenge.
+	attempts, allowed, rErr := s.repo.ReserveOTPChallengeAttempt(ctx, ch.ID, maxAttempts)
+	if rErr != nil {
+		return errors.New("impossibile verificare il codice OTP")
+	}
+	if !allowed {
+		_ = s.repo.BurnOTPChallenge(ctx, ch.ID)
 		return errors.New("troppi tentativi errati, richiedi un nuovo codice OTP")
 	}
 	expected := s.hashOTPCode(ch.ID, u.ID, purpose, cleanCode)
 	if !hmac.Equal([]byte(expected), []byte(ch.CodeHash)) {
-		attempts, _ := s.repo.IncrementOTPChallengeAttempts(ctx, ch.ID, ch.MaxAttempts)
+		if attempts >= maxAttempts {
+			_ = s.repo.BurnOTPChallenge(ctx, ch.ID)
+		}
 		_ = s.repo.AddAuditLog(ctx, &db.AuditLog{
 			WorkspaceID: u.WorkspaceID,
 			ActorID:     u.ID,
@@ -395,7 +413,7 @@ func (s *Server) verifyActiveOTP(ctx context.Context, u *db.User, purpose, code 
 			Severity:    "warning",
 			DetailsJSON: fmt.Sprintf(`{"method":"email_otp","purpose":%q,"attempts":%d}`, purpose, attempts),
 		})
-		if attempts >= ch.MaxAttempts {
+		if attempts >= maxAttempts {
 			return errors.New("codice OTP invalidato dopo 5 tentativi errati, richiedine uno nuovo")
 		}
 		return errors.New("codice OTP errato")

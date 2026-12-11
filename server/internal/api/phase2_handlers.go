@@ -463,7 +463,7 @@ func (s *Server) handleCreateApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.hub.BroadcastWorkspace(claims.WorkspaceID, "approval_created", ar)
-	reviewURL, _ := s.buildQuickApprovalURL(r, ar)
+	reviewURL := s.buildTrustedNotificationApprovalURL(r.Context(), ar)
 	s.dispatchNotifications(claims.WorkspaceID, "approval", map[string]any{
 		"request_id": ar.ID, "resource_type": ar.ResourceType, "resource_id": ar.ResourceID, "status": ar.Status, "review_url": reviewURL,
 	})
@@ -544,6 +544,10 @@ func (s *Server) handleReviewApproval(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || (req.Decision != "approved" && req.Decision != "rejected") {
 		writeError(w, http.StatusBadRequest, "decision must be 'approved' or 'rejected'")
+		return
+	}
+	if !s.isAdminUser(r, claims) && req.Decision == "approved" && ar.SubmittedBy != "" && ar.SubmittedBy == claims.UserID {
+		writeError(w, http.StatusForbidden, "submitter cannot self-approve own approval request")
 		return
 	}
 
@@ -826,6 +830,22 @@ func (s *Server) verifyQuickApprovalToken(token, expectedRequestID string) (stri
 	return wsID, true
 }
 
+// buildTrustedNotificationApprovalURL mints a 1-click quick-approval link ONLY when a trusted
+// server-side public base URL is configured (PUBLIC_BASE_URL, PUBLIC_ORIGIN, verified workspace
+// branding domain, or explicit https CORS_ALLOWED_ORIGINS). It NEVER derives the host from
+// request headers, preventing editors from poisoning approver notifications with an attacker domain.
+func (s *Server) buildTrustedNotificationApprovalURL(ctx context.Context, ar *db.ApprovalRequest) string {
+	if ar == nil {
+		return ""
+	}
+	base, ok := s.configuredPublicBaseURL(ctx, ar.WorkspaceID)
+	if !ok {
+		return ""
+	}
+	tok, _ := s.signQuickApprovalToken(ar.ID, ar.WorkspaceID, 48*time.Hour)
+	return fmt.Sprintf("%s/approvals/quick/%s?token=%s", base, url.PathEscape(ar.ID), url.QueryEscape(tok))
+}
+
 func (s *Server) buildQuickApprovalURL(r *http.Request, ar *db.ApprovalRequest) (string, time.Time) {
 	if ar == nil {
 		return "", time.Time{}
@@ -849,6 +869,20 @@ func (s *Server) handleGetApprovalQuickLink(w http.ResponseWriter, r *http.Reque
 	if ar.Status != "pending_approval" {
 		writeError(w, http.StatusConflict, "approval request already finalized: "+ar.Status)
 		return
+	}
+	if !s.isAdminUser(r, claims) {
+		if ar.SubmittedBy != "" && ar.SubmittedBy == claims.UserID {
+			writeError(w, http.StatusForbidden, "submitter cannot generate a self-approval quick link")
+			return
+		}
+		approverRoles := s.resolveApprovalZoneApproverRoles(r.Context(), ar)
+		if len(approverRoles) > 0 {
+			userRoleID := s.resolveUserRoleID(r.Context(), claims)
+			if !containsStr(approverRoles, userRoleID) {
+				writeError(w, http.StatusForbidden, "reviewer role is not designated as approver for this zone")
+				return
+			}
+		}
 	}
 	reviewURL, expiresAt := s.buildQuickApprovalURL(r, ar)
 	writeJSON(w, http.StatusOK, map[string]any{

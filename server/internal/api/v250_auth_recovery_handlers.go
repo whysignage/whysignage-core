@@ -79,11 +79,13 @@ func sanitizePortalHost(raw string) string {
 
 func (s *Server) resolvePortalOrigin(ctx context.Context, r *http.Request, workspaceID string, bound bool) string {
 	if bound && r != nil {
+		// bound is true ONLY when verifiedDomainWorkspace(r) cryptographically verified
+		// X-WhySignage-Domain-Signature over r.Host from the trusted reverse proxy.
 		if host := sanitizePortalHost(r.Host); host != "" {
 			scheme := "https"
 			if r.TLS == nil && !strings.EqualFold(strings.TrimSpace(os.Getenv("PUBLIC_SCHEME")), "https") &&
 				!(strings.EqualFold(strings.TrimSpace(os.Getenv("TRUST_PROXY_HEADERS")), "true") && strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")) {
-				if strings.HasPrefix(host, "localhost") || strings.HasPrefix(host, "127.0.0.1") {
+				if isLoopbackHostOnly(host) {
 					scheme = "http"
 				}
 			}
@@ -101,12 +103,10 @@ func (s *Server) resolvePortalOrigin(ctx context.Context, r *http.Request, works
 			}
 		}
 	}
-	for _, envKey := range []string{"PUBLIC_BASE_URL", "PUBLIC_ORIGIN"} {
-		if raw := strings.TrimSpace(os.Getenv(envKey)); raw != "" {
-			if u, err := url.Parse(raw); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
-				return u.Scheme + "://" + u.Host
-			}
-		}
+	// Resolve strictly from trusted server-side configuration (PUBLIC_BASE_URL, PUBLIC_ORIGIN,
+	// verified workspace branding, or explicit https CORS_ALLOWED_ORIGINS). Never trust r.Host.
+	if base, ok := s.configuredPublicBaseURL(ctx, workspaceID); ok {
+		return base
 	}
 	scheme := "http"
 	if strings.EqualFold(strings.TrimSpace(os.Getenv("PUBLIC_SCHEME")), "https") ||
@@ -115,12 +115,13 @@ func (s *Server) resolvePortalOrigin(ctx context.Context, r *http.Request, works
 			strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")) {
 		scheme = "https"
 	}
+	// Only permit loopback r.Host for local developer browser workflows; never reflect arbitrary hosts.
 	if r != nil {
-		if host := sanitizePortalHost(r.Host); host != "" {
+		if host := sanitizePortalHost(r.Host); host != "" && isLoopbackHostOnly(host) {
 			return scheme + "://" + host
 		}
 	}
-	return scheme + "://localhost:8080"
+	return "http://localhost:8080"
 }
 
 func formatPasswordResetEmail(locale, brandName, resetURL, ip string) (subject, body string) {

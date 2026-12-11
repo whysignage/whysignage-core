@@ -71,6 +71,12 @@ install -m 0755 "${SCRIPT_DIR}/whysignage-firstboot.sh" "${TARGET_ROOT}/usr/loca
 install -m 0644 "${SCRIPT_DIR}/whysignage-firstboot.service" "${TARGET_ROOT}/etc/systemd/system/whysignage-firstboot.service"
 ln -sf /etc/systemd/system/whysignage-firstboot.service "${TARGET_ROOT}/etc/systemd/system/multi-user.target.wants/whysignage-firstboot.service"
 
+# 5b. Seed default server.env with canonical PUBLIC_BASE_URL for all-in-one / local-server appliances
+if [ ! -f "${TARGET_ROOT}/etc/whysignage/server.env" ]; then
+  printf 'PUBLIC_BASE_URL=http://localhost:8080\n' > "${TARGET_ROOT}/etc/whysignage/server.env"
+  chmod 0600 "${TARGET_ROOT}/etc/whysignage/server.env"
+fi
+
 # 6. Enable OverlayFS read-only root + fsck.mode=force for blackouts (ARM64 RPi & x86_64)
 echo 'overlayroot="tmpfs:swap=1,recurse=0"' > "${TARGET_ROOT}/etc/overlayroot.conf"
 if [ "${ARCH}" = "arm64" ]; then

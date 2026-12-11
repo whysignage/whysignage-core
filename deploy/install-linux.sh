@@ -3,7 +3,7 @@ set -euo pipefail
 
 MODE="server"
 INSTALL_DIR="/opt/whysignage"
-VERSION="v2.30.0"
+VERSION="v2.54.2"
 DOMAIN="signage.local"
 
 while [[ $# -gt 0 ]]; do
@@ -17,7 +17,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --version)
-      VERSION="${2:-v2.30.0}"
+      VERSION="${2:-v2.54.2}"
       shift 2
       ;;
     --domain)
@@ -25,7 +25,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     *)
-      echo "Usage: $0 [--mode server|helper] [--dir /opt/whysignage] [--version v2.30.0] [--domain signage.example.com]"
+      echo "Usage: $0 [--mode server|helper] [--dir /opt/whysignage] [--version v2.54.2] [--domain signage.example.com]"
       exit 1
       ;;
   esac
@@ -54,6 +54,7 @@ if [[ "${MODE}" == "server" ]]; then
     cat > .env <<EOF
 WHYSIGNAGE_VERSION=${VERSION}
 DOMAIN=${DOMAIN}
+PUBLIC_BASE_URL=https://${DOMAIN}
 PORT=8080
 POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
 S3_ACCESS_KEY=${S3_ACCESS_KEY}

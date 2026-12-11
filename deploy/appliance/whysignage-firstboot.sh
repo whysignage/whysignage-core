@@ -109,6 +109,19 @@ if payload.get("read_only_rootfs"):
     elif os.path.exists("/etc/overlayroot.conf") or os.path.exists("/usr/sbin/overlayroot-chroot"):
         with open("/etc/overlayroot.local.conf", "w", encoding="utf-8") as oc:
             oc.write('overlayroot="tmpfs:swap=1,recurse=0"\n')
+
+pub_url = (payload.get("public_base_url") or "").strip()
+if pub_url and (pub_url.startswith("https://") or pub_url.startswith("http://")) and not any(c.isspace() for c in pub_url):
+    os.makedirs("/etc/whysignage", exist_ok=True)
+    env_path = "/etc/whysignage/server.env"
+    lines = []
+    if os.path.exists(env_path):
+        with open(env_path, "r", encoding="utf-8") as ef:
+            lines = [ln for ln in ef.readlines() if not ln.startswith("PUBLIC_BASE_URL=")]
+    lines.append(f"PUBLIC_BASE_URL={pub_url}\n")
+    with open(env_path, "w", encoding="utf-8") as ef:
+        ef.writelines(lines)
+    os.chmod(env_path, 0o600)
 PY
 
 echo "[whysignage-firstboot] Verified provisioning saved to ${PROVISION_OUT}"

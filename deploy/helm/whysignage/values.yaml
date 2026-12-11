@@ -5,11 +5,11 @@ replicaCount:
 image:
   server:
     repository: ghcr.io/whysignage/server
-    tag: "v2.30.0"
+    tag: "v2.54.2"
     pullPolicy: IfNotPresent
   relay:
     repository: ghcr.io/whysignage/relay
-    tag: "v2.30.0"
+    tag: "v2.54.2"
     pullPolicy: IfNotPresent
 
 service:
@@ -31,12 +31,15 @@ persistence:
 config:
   databaseUrl: "sqlite:///data/whysignage.db"
   storageDriver: "local"
+  # Canonical external URL (auto-derived from ingress.host when empty and ingress.enabled is true)
+  publicBaseUrl: ""
   corsAllowedOrigins: ""
   trustProxyHeaders: "false"
   enforceLicense: "false"
   gotenbergUrl: ""
   smtpHost: ""
   smtpPort: "587"
+  smtpTls: "starttls"
   smtpFrom: ""
 
 secrets:

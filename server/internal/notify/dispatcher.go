@@ -360,10 +360,15 @@ func SendEmail(ctx context.Context, cfg SMTPConfig, subject, body string) error 
 	}
 	defer client.Close()
 	if !useImplicitTLS {
+		disableTLS := smtpTLSEnv == "none" || smtpTLSEnv == "false" || smtpTLSEnv == "off" || smtpTLSEnv == "insecure"
 		if ok, _ := client.Extension("STARTTLS"); ok {
-			if err := client.StartTLS(tlsCfg); err != nil {
-				return err
+			if !disableTLS {
+				if err := client.StartTLS(tlsCfg); err != nil {
+					return err
+				}
 			}
+		} else if requiresMandatorySTARTTLS(cfg.Host, smtpTLSEnv) {
+			return fmt.Errorf("smtp server %s does not advertise STARTTLS (refusing cleartext downgrade)", cfg.Host)
 		}
 	}
 	if auth != nil {
@@ -393,6 +398,31 @@ func SendEmail(ctx context.Context, cfg SMTPConfig, subject, body string) error 
 		return err
 	}
 	return client.Quit()
+}
+
+func isLoopbackSMTPHost(rawHost string) bool {
+	h := strings.TrimSpace(rawHost)
+	if h == "" {
+		return false
+	}
+	if splitH, _, err := net.SplitHostPort(h); err == nil {
+		h = splitH
+	}
+	h = strings.ToLower(strings.Trim(h, "[]"))
+	return h == "localhost" || h == "127.0.0.1" || h == "::1"
+}
+
+func requiresMandatorySTARTTLS(host, smtpTLSEnv string) bool {
+	mode := strings.ToLower(strings.TrimSpace(smtpTLSEnv))
+	switch mode {
+	case "none", "false", "off", "insecure":
+		return false
+	case "starttls", "required":
+		return true
+	default:
+		// Refuse opportunistic cleartext downgrade on every non-loopback SMTP relay by default.
+		return !isLoopbackSMTPHost(host)
+	}
 }
 
 func formatSummary(event string, payload map[string]any) string {

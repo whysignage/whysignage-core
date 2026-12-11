@@ -382,6 +382,36 @@ func (r *Repository) CountRecentOTPChallenges(ctx context.Context, userID string
 	return n, err
 }
 
+// ReserveOTPChallengeAttempt atomically reserves a verification attempt slot before comparing
+// the OTP hash, preventing concurrent requests from exceeding maxAttempts.
+func (r *Repository) ReserveOTPChallengeAttempt(ctx context.Context, id string, maxAttempts int) (attempt int, allowed bool, err error) {
+	if maxAttempts <= 0 {
+		maxAttempts = 5
+	}
+	res, err := r.db.Exec(ctx,
+		`UPDATE auth_otp_challenges SET attempts = attempts + 1 WHERE id = ? AND consumed_at = '' AND attempts < ?`,
+		id, maxAttempts,
+	)
+	if err != nil {
+		return 0, false, err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return 0, false, nil
+	}
+	if err := r.db.QueryRow(ctx, `SELECT attempts FROM auth_otp_challenges WHERE id = ?`, id).Scan(&attempt); err != nil {
+		return 0, false, err
+	}
+	return attempt, true, nil
+}
+
+// BurnOTPChallenge permanently invalidates an unconsumed OTP challenge (e.g., on expiry or max attempts).
+func (r *Repository) BurnOTPChallenge(ctx context.Context, id string) error {
+	_, err := r.db.Exec(ctx, `UPDATE auth_otp_challenges SET consumed_at = ? WHERE id = ? AND consumed_at = ''`,
+		"burned:"+nowRFC3339(), id)
+	return err
+}
+
 func (r *Repository) IncrementOTPChallengeAttempts(ctx context.Context, id string, maxAttempts int) (int, error) {
 	if _, err := r.db.Exec(ctx, `UPDATE auth_otp_challenges SET attempts = attempts + 1 WHERE id = ?`, id); err != nil {
 		return 0, err

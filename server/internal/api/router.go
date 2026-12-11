@@ -2497,7 +2497,7 @@ func (s *Server) respondPendingGroupApproval(
 		return
 	}
 	s.hub.BroadcastWorkspace(claims.WorkspaceID, "approval_created", ar)
-	reviewURL, _ := s.buildQuickApprovalURL(r, ar)
+	reviewURL := s.buildTrustedNotificationApprovalURL(r.Context(), ar)
 	s.dispatchNotifications(claims.WorkspaceID, "approval", map[string]any{
 		"request_id":    ar.ID,
 		"resource_type": ar.ResourceType,
@@ -2564,7 +2564,7 @@ func (s *Server) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			s.hub.BroadcastWorkspace(claims.WorkspaceID, "approval_created", ar)
-			reviewURL, _ := s.buildQuickApprovalURL(r, ar)
+			reviewURL := s.buildTrustedNotificationApprovalURL(r.Context(), ar)
 			s.dispatchNotifications(claims.WorkspaceID, "approval", map[string]any{
 				"request_id":    ar.ID,
 				"resource_type": ar.ResourceType,
@@ -2842,7 +2842,7 @@ func (s *Server) handleUpdatePlaylist(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				s.hub.BroadcastWorkspace(claims.WorkspaceID, "approval_created", ar)
-				reviewURL, _ := s.buildQuickApprovalURL(r, ar)
+				reviewURL := s.buildTrustedNotificationApprovalURL(r.Context(), ar)
 				s.dispatchNotifications(claims.WorkspaceID, "approval", map[string]any{
 					"request_id":    ar.ID,
 					"resource_type": ar.ResourceType,
@@ -3061,7 +3061,7 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				s.hub.BroadcastWorkspace(claims.WorkspaceID, "approval_updated", ar)
-				reviewURL, _ := s.buildQuickApprovalURL(r, ar)
+				reviewURL := s.buildTrustedNotificationApprovalURL(r.Context(), ar)
 				s.dispatchNotifications(claims.WorkspaceID, "approval", map[string]any{
 					"request_id":    ar.ID,
 					"resource_type": ar.ResourceType,
