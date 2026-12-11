@@ -1194,8 +1194,7 @@ func (s *Server) revokeAndRollbackAgent(ctx context.Context, workspaceID, agentI
 	var restoredSeq uint64
 	signedManifestCount := 0
 	if wsModel, wsErr := s.repo.GetWorkspaceByID(ctx, workspaceID); wsErr == nil && wsModel != nil {
-		kek := pqc.DeriveKEK(s.jwtSecret)
-		kp, keyID, kErr := s.repo.EnsureWorkspaceHybridKeys(ctx, wsModel, kek)
+		kp, keyID, kErr := s.repo.EnsureWorkspaceHybridKeys(ctx, wsModel, s.kek)
 		devs, dErr := s.repo.ListDevices(ctx, workspaceID)
 		if dErr == nil {
 			for i := range devs {

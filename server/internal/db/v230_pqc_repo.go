@@ -334,3 +334,52 @@ func (r *Repository) CountApprovedDevicesByCryptoProfile(ctx context.Context, wo
 	}
 	return hybridCount, legacyCount, rows.Err()
 }
+
+// PQCFFIWarningDevice summarizes a paired or pending player that explicitly reported pqc_ffi_available=false.
+type PQCFFIWarningDevice struct {
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	OSType        string `json:"os_type"`
+	AppVersion    string `json:"app_version"`
+	PairingStatus string `json:"pairing_status"`
+	CryptoProfile string `json:"crypto_profile"`
+}
+
+// ListDevicesMissingPQCFFI returns pending or approved devices whose stored capabilities_json reports pqc_ffi_available=false.
+func (r *Repository) ListDevicesMissingPQCFFI(ctx context.Context, workspaceID string) ([]PQCFFIWarningDevice, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT id,
+		       COALESCE(name, ''),
+		       COALESCE(os_type, ''),
+		       COALESCE(app_version, ''),
+		       COALESCE(pairing_status, ''),
+		       COALESCE(NULLIF(crypto_profile, ''), 'ed25519-v1'),
+		       COALESCE(capabilities_json, '')
+		FROM devices
+		WHERE workspace_id = ?
+		  AND pairing_status IN ('pending', 'approved')
+		ORDER BY name ASC, id ASC`, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]PQCFFIWarningDevice, 0)
+	for rows.Next() {
+		var d PQCFFIWarningDevice
+		var capsRaw string
+		if sErr := rows.Scan(&d.ID, &d.Name, &d.OSType, &d.AppVersion, &d.PairingStatus, &d.CryptoProfile, &capsRaw); sErr != nil {
+			return nil, sErr
+		}
+		if strings.TrimSpace(capsRaw) == "" {
+			continue
+		}
+		var caps map[string]any
+		if json.Unmarshal([]byte(capsRaw), &caps) != nil {
+			continue
+		}
+		if avail, ok := caps["pqc_ffi_available"].(bool); ok && !avail {
+			out = append(out, d)
+		}
+	}
+	return out, rows.Err()
+}

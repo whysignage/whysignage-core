@@ -1,5 +1,12 @@
 # Changelog — WhySignage Core
 
+## v2.54.4 (2026-12-11)
+### Chiusura Verifica PQC: Pinning Autorevole OTA Supervisor, Telemetria `pqc_ffi_available` & Propagazione `s.kek`
+
+- **Pinning autorevole delle chiavi OTA nel Supervisor (`supervisor/internal/ota/updater.go`, `supervisor/internal/daemon/cache_server.go`):** quando `ota_state.json` (o il provisioning verificato dell'appliance all'avvio tramite `PinServerIdentity`) contiene già chiavi server pinnate, `ABUpdater.ApplyUpdateHybrid` considera autorevole il trust store persistito e rifiuta (`ErrPinnedKeyMismatch`, HTTP `403`) qualsiasi richiesta a `/local/v1/ota/apply` con chiavi Ed25519, ML-DSA-65 o `key_id` differenti, a meno che non presenti un `KeyRotationCert` valido firmato dalla chiave ibrida attualmente pinnata. Anche i primi OTA legacy Ed25519 ora pinnano permanentemente la chiave pubblica del server, e il chiamante locale può omettere `pinned_server_pub_b64` una volta eseguito il pin.
+- **Gestione lato server e dashboard di `pqc_ffi_available` (`server/internal/pairing/service.go`, `server/internal/db/v230_pqc_repo.go`, `server/internal/api/v230_pqc_handlers.go`, `web/src/components/GovernanceView.tsx`):** il pairing legge ora `capabilities.pqc_ffi_available` inviato dal player Flutter `v2.32.1`, rifiuta richieste contraddittorie (`pqc_ffi_available=false` con profilo `hybrid-v2`) e blocca il pairing quando `REQUIRE_PQC_HYBRID=true`; in modalità permissiva persiste il flag in `devices.capabilities_json`, registra l'evento di audit `DEVICE_PQC_FFI_UNAVAILABLE` (severità `warning`), espone `pqc_ffi_missing_count`, `pqc_ffi_missing_devices` e `warnings` in `GET /api/v1/system/pqc-status` e mostra un banner di avviso nella vista Governance.
+- **Propagazione unica della KEK risolta all'avvio (`server/internal/db/repository.go`, `server/internal/api/router.go`, `phase2_handlers.go`, `v230_pqc_handlers.go`, `v252_smart_updates_handlers.go`, `v254_agent_security.go`):** `api.Server` memorizza la KEK risolta all'avvio in `s.kek` (ereditandola da `repo.ActiveKEK()` quando impostata da `pqc.ResolveServerKEK`) eliminando tutte le chiamate runtime a `pqc.DeriveKEK(s.jwtSecret)` dagli handler API, così l'eventuale rimozione o illeggibilità del file KEK a runtime non può più causare ripieghi silenziosi su `JWT_SECRET`.
+
 ## v2.54.3 (2026-12-11)
 ### Hardening Crittografia Post-Quantum (PQC): OTA Supervisor Ibrido, Chiavi Private Cifrate a Riposo & KEK Dedicata Obbligatoria in Produzione
 

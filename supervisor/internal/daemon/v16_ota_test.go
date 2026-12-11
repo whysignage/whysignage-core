@@ -194,4 +194,61 @@ func TestSupervisorOTAApplyHybridPQCEndpoint(t *testing.T) {
 	if downRec.Code != http.StatusForbidden {
 		t.Fatalf("SECURITY FAILURE: expected 403 rejecting Ed25519-only OTA downgrade, got %d %s", downRec.Code, downRec.Body.String())
 	}
+
+	// 3. Local attacker passes their own Ed25519 + ML-DSA-65 keys & self-signed hybrid envelope -> MUST be rejected with 403!
+	kpEvil, err := pqc.GenerateHybridKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	evilBundle := kpEvil.Bundle("srv_evil_ota_1")
+	evilBin := []byte("attacker-trojan-player-binary")
+	evilEnv, err := protocol.SignOTAManifestHybrid(protocol.OTAReleaseManifest{
+		ReleaseID:    "rel-evil-http",
+		Channel:      "stable",
+		Version:      "9.9.9",
+		OSType:       "linux",
+		Arch:         "amd64",
+		BinarySHA256: wscrypto.SHA256Bytes(evilBin),
+		SizeBytes:    int64(len(evilBin)),
+	}, kpEvil, evilBundle.KeyID, 99, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evilBody, _ := json.Marshal(map[string]any{
+		"envelope":                       evilEnv,
+		"pinned_server_pub_b64":          wscrypto.EncodeBase64(kpEvil.EdPub),
+		"pinned_server_pub_mldsa65_b64u": evilBundle.MLDSA65PubB64u,
+		"pinned_server_key_id":           evilBundle.KeyID,
+		"min_crypto_profile":             pqc.ProfileHybridV2,
+		"binary_b64":                     base64.StdEncoding.EncodeToString(evilBin),
+	})
+	evilRec := httptest.NewRecorder()
+	h.ServeHTTP(evilRec, httptest.NewRequest(http.MethodPost, "/local/v1/ota/apply", bytes.NewReader(evilBody)))
+	if evilRec.Code != http.StatusForbidden {
+		t.Fatalf("SECURITY FAILURE: expected 403 rejecting attacker-supplied OTA keys, got %d %s", evilRec.Code, evilRec.Body.String())
+	}
+
+	// 4. Subsequent legitimate OTA omitting pinned_server_pub_b64 (relying on Supervisor's persisted trust store) succeeds.
+	bin2 := []byte("whysignage-player-v2.32.2-pqc-binary")
+	env2, err := protocol.SignOTAManifestHybrid(protocol.OTAReleaseManifest{
+		ReleaseID:    "rel-2322",
+		Channel:      "stable",
+		Version:      "2.32.2",
+		OSType:       "linux",
+		Arch:         "amd64",
+		BinarySHA256: wscrypto.SHA256Bytes(bin2),
+		SizeBytes:    int64(len(bin2)),
+	}, kp, bundle.KeyID, 6, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinlessBody, _ := json.Marshal(map[string]any{
+		"envelope":   env2,
+		"binary_b64": base64.StdEncoding.EncodeToString(bin2),
+	})
+	pinlessRec := httptest.NewRecorder()
+	h.ServeHTTP(pinlessRec, httptest.NewRequest(http.MethodPost, "/local/v1/ota/apply", bytes.NewReader(pinlessBody)))
+	if pinlessRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 using Supervisor persisted trust store, got %d %s", pinlessRec.Code, pinlessRec.Body.String())
+	}
 }

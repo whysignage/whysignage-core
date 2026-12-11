@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, CheckCircle, Eye, KeyRound, Link2, Mail, Play, Shield, Trash2, UserPlus, XCircle } from 'lucide-react';
+import { AlertTriangle, Bell, CheckCircle, Eye, KeyRound, Link2, Mail, Play, Shield, Trash2, UserPlus, XCircle } from 'lucide-react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import type { ApprovalRequest, DeviceGroup, NotificationWebhook, PQCStatusResponse, Role, User, Workspace, WorkspaceAuthPolicy, WorkspaceSMTPConfig, ZoneSpec } from '../types';
@@ -1372,6 +1372,30 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
                   <div className="text-[10px] text-slate-400">Envelope Seq</div>
                   <div className="font-mono text-white">#{pqcStatus.envelope_seq}</div>
                 </div>
+              </div>
+            )}
+            {pqcStatus && (pqcStatus.pqc_ffi_missing_count ?? 0) > 0 && (
+              <div className="rounded-lg border border-amber-500/40 bg-amber-950/30 p-3 text-xs text-amber-200 space-y-1.5">
+                <div className="flex items-center gap-2 font-semibold text-amber-300">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>
+                    {pqcStatus.warnings?.[0] ??
+                      `${pqcStatus.pqc_ffi_missing_count} player senza libreria PQC nativa (pqc_ffi_available=false)`}
+                  </span>
+                </div>
+                {pqcStatus.pqc_ffi_missing_devices && pqcStatus.pqc_ffi_missing_devices.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {pqcStatus.pqc_ffi_missing_devices.map((dev) => (
+                      <span
+                        key={dev.id}
+                        className="inline-flex items-center gap-1 rounded bg-amber-900/40 border border-amber-500/30 px-2 py-0.5 font-mono text-[11px] text-amber-100"
+                      >
+                        {dev.name || dev.id} ({dev.os_type || 'unknown'}
+                        {dev.app_version ? ` v${dev.app_version}` : ''})
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>

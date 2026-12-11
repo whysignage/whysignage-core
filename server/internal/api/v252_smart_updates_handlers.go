@@ -2237,7 +2237,7 @@ func (s *Server) handleImportUpstreamOTA(w http.ResponseWriter, r *http.Request)
 		ReleaseNotes:   strings.TrimSpace(req.ReleaseNotes),
 	}
 	var env protocol.SignedOTAEnvelope
-	if kp, keyID, kErr := s.repo.EnsureWorkspaceHybridKeys(r.Context(), wsModel, pqc.DeriveKEK(s.jwtSecret)); kErr == nil {
+	if kp, keyID, kErr := s.repo.EnsureWorkspaceHybridKeys(r.Context(), wsModel, s.kek); kErr == nil {
 		seq, _ := s.repo.NextWorkspaceEnvelopeSeq(r.Context(), wsModel.ID)
 		env, err = protocol.SignOTAManifestHybrid(otaMan, kp, keyID, seq, parseKeyRotationCert(wsModel.KeyRotationCertJSON))
 	} else {

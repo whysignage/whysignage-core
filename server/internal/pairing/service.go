@@ -172,9 +172,20 @@ func (s *Service) HandlePairRequest(ctx context.Context, clientIP string, req pr
 		_ = s.repo.IncrementEnrollmentTokenUse(ctx, matchedTokenID)
 	}
 
+	var pqcFFIAvailable, hasPQCFFIFlag bool
+	if req.Capabilities != nil {
+		pqcFFIAvailable, hasPQCFFIFlag = req.Capabilities["pqc_ffi_available"].(bool)
+	}
+
 	isPQC := strings.TrimSpace(req.DevicePubMLDSA65) != "" || req.CryptoProfile == pqc.ProfileHybridV2
 	if capPQC, ok := req.Capabilities["pqc_hybrid_v2"].(bool); ok && capPQC && strings.TrimSpace(req.DevicePubMLDSA65) != "" {
 		isPQC = true
+	}
+	if hasPQCFFIFlag && !pqcFFIAvailable && isPQC {
+		return protocol.PairResponse{}, nil, errors.New("inconsistent pairing request: pqc_ffi_available=false cannot pair with hybrid-v2")
+	}
+	if db.RequirePQCHybridEnabled() && hasPQCFFIFlag && !pqcFFIAvailable {
+		return protocol.PairResponse{}, nil, errors.New("REQUIRE_PQC_HYBRID=true rejects player with unavailable native PQC FFI library (pqc_ffi_available=false)")
 	}
 	if db.RequirePQCHybridEnabled() && !isPQC {
 		return protocol.PairResponse{}, nil, errors.New("REQUIRE_PQC_HYBRID=true rejects legacy ed25519-v1 pairing")
@@ -275,6 +286,16 @@ func (s *Service) HandlePairRequest(ctx context.Context, clientIP string, req pr
 			dev.CapabilitiesJSON = string(specBytes)
 		}
 	}
+	if hasPQCFFIFlag {
+		capsMap := map[string]any{}
+		if strings.TrimSpace(dev.CapabilitiesJSON) != "" {
+			_ = json.Unmarshal([]byte(dev.CapabilitiesJSON), &capsMap)
+		}
+		capsMap["pqc_ffi_available"] = pqcFFIAvailable
+		if merged, mErr := json.Marshal(capsMap); mErr == nil {
+			dev.CapabilitiesJSON = string(merged)
+		}
+	}
 
 	if err := s.repo.UpsertPendingDevice(ctx, dev); err != nil {
 		return decoy, nil, err
@@ -307,6 +328,17 @@ func (s *Service) HandlePairRequest(ctx context.Context, clientIP string, req pr
 		Severity:    "info",
 		DetailsJSON: fmt.Sprintf(`{"hostname":%q,"os":%q,"sas":%q}`, dev.Hostname, dev.OSType, dev.SAS),
 	})
+	if hasPQCFFIFlag && !pqcFFIAvailable {
+		_ = s.repo.AddAuditLog(ctx, &db.AuditLog{
+			WorkspaceID: ws.ID,
+			ActorID:     dev.ID,
+			Action:      "DEVICE_PQC_FFI_UNAVAILABLE",
+			TargetType:  "device",
+			TargetID:    dev.ID,
+			Severity:    "warning",
+			DetailsJSON: fmt.Sprintf(`{"hostname":%q,"os":%q,"app_version":%q,"crypto_profile":%q,"pqc_ffi_available":false}`, dev.Hostname, dev.OSType, dev.AppVersion, dev.CryptoProfile),
+		})
+	}
 
 	return uniformQueuedResponse(dev.ID), dev, nil
 }

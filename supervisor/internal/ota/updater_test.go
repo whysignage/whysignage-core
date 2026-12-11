@@ -165,7 +165,56 @@ func TestABUpdaterHybridPQCV2AntiDowngradeReplayAndRotation(t *testing.T) {
 		t.Fatal("SECURITY FAILURE: Ed25519-only OTA downgrade was accepted after PQC ratchet")
 	}
 
-	// 5. Key rotation cert rotates trust to kp2 and applies v2.1.0 cleanly.
+	// 4b. Local attacker supplies their own Ed25519 + ML-DSA-65 keys & self-signed hybrid envelope -> MUST REJECT!
+	kpEvil, err := pqc.GenerateHybridKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundleEvil := kpEvil.Bundle("evil_k1")
+	binEvil := []byte("#!/bin/sh\necho pwned\n")
+	envEvil, err := protocol.SignOTAManifestHybrid(protocol.OTAReleaseManifest{
+		ReleaseID:    "rel-evil-1",
+		Channel:      "stable",
+		Version:      "9.9.9",
+		OSType:       "linux",
+		Arch:         "amd64",
+		BinarySHA256: wscrypto.SHA256Bytes(binEvil),
+		SizeBytes:    int64(len(binEvil)),
+	}, kpEvil, bundleEvil.KeyID, 99, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := updater.ApplyUpdateHybrid(context.Background(), envEvil, bundleEvil, pqc.ProfileHybridV2, binEvil, nil); !errors.Is(err, ErrPinnedKeyMismatch) {
+		t.Fatalf("SECURITY FAILURE: expected ErrPinnedKeyMismatch on attacker-supplied keys, got %v", err)
+	}
+
+	// 4c. Local attacker also attaches a self-signed KeyRotationCert (NOT signed by persisted kp1) -> MUST REJECT!
+	kpEvil2, err := pqc.GenerateHybridKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundleEvil2 := kpEvil2.Bundle("evil_k2")
+	evilRotCert, err := pqc.SignKeyRotationCert(kpEvil, bundleEvil.KeyID, bundleEvil2, 100, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	envEvil2, err := protocol.SignOTAManifestHybrid(protocol.OTAReleaseManifest{
+		ReleaseID:    "rel-evil-2",
+		Channel:      "stable",
+		Version:      "9.9.10",
+		OSType:       "linux",
+		Arch:         "amd64",
+		BinarySHA256: wscrypto.SHA256Bytes(binEvil),
+		SizeBytes:    int64(len(binEvil)),
+	}, kpEvil2, bundleEvil2.KeyID, 1, evilRotCert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := updater.ApplyUpdateHybrid(context.Background(), envEvil2, bundleEvil, pqc.ProfileHybridV2, binEvil, nil); err == nil {
+		t.Fatal("SECURITY FAILURE: self-signed attacker KeyRotationCert bypassed Supervisor pin")
+	}
+
+	// 5. Key rotation cert (Case A: caller passes pre-rotation bundle1) rotates trust to kp2 and applies v2.1.0 cleanly.
 	kp2, err := pqc.GenerateHybridKeyPair()
 	if err != nil {
 		t.Fatal(err)
@@ -190,9 +239,40 @@ func TestABUpdaterHybridPQCV2AntiDowngradeReplayAndRotation(t *testing.T) {
 	}
 	res2, err := updater.ApplyUpdateHybrid(context.Background(), envV21, bundle1, pqc.ProfileHybridV2, binV21, nil)
 	if err != nil {
-		t.Fatalf("hybrid OTA after key rotation failed: %v", err)
+		t.Fatalf("hybrid OTA after key rotation (Case A) failed: %v", err)
 	}
 	if res2.ActiveVersion != "2.1.0" || updater.Status().PinnedServerKeyID != "srv_ota_k2" {
 		t.Fatalf("unexpected post-rotation state: res=%+v state=%+v", res2, updater.Status())
+	}
+
+	// 6. Key rotation cert (Case B: player already rotated its identity to bundle3 and passes bundle3 + rotCert signed by kp2) -> MUST SUCCEED!
+	kp3, err := pqc.GenerateHybridKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle3 := kp3.Bundle("srv_ota_k3")
+	rotCert23, err := pqc.SignKeyRotationCert(kp2, bundle2.KeyID, bundle3, 2, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	binV22 := []byte("#!/bin/sh\necho hybrid-v2.2\n")
+	envV22, err := protocol.SignOTAManifestHybrid(protocol.OTAReleaseManifest{
+		ReleaseID:    "rel-pqc-220",
+		Channel:      "stable",
+		Version:      "2.2.0",
+		OSType:       "linux",
+		Arch:         "amd64",
+		BinarySHA256: wscrypto.SHA256Bytes(binV22),
+		SizeBytes:    int64(len(binV22)),
+	}, kp3, bundle3.KeyID, 1, rotCert23)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res3, err := updater.ApplyUpdateHybrid(context.Background(), envV22, bundle3, pqc.ProfileHybridV2, binV22, nil)
+	if err != nil {
+		t.Fatalf("hybrid OTA after key rotation (Case B) failed: %v", err)
+	}
+	if res3.ActiveVersion != "2.2.0" || updater.Status().PinnedServerKeyID != "srv_ota_k3" {
+		t.Fatalf("unexpected post-rotation Case B state: res=%+v state=%+v", res3, updater.Status())
 	}
 }

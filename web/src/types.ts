@@ -1239,6 +1239,15 @@ export interface AudioSourcesResponse {
   catalog_available?: Array<{ id: string; name: string; version: string }>;
 }
 
+export interface PQCFFIWarningDevice {
+  id: string;
+  name: string;
+  os_type: string;
+  app_version: string;
+  pairing_status: string;
+  crypto_profile: string;
+}
+
 export interface PQCStatusResponse {
   workspace_id: string;
   server_key_id: string;
@@ -1250,6 +1259,9 @@ export interface PQCStatusResponse {
   signature_algorithms: string;
   hybrid_v2_devices: number;
   legacy_v1_devices: number;
+  pqc_ffi_missing_count?: number;
+  pqc_ffi_missing_devices?: PQCFFIWarningDevice[];
+  warnings?: string[];
   envelope_seq: number;
   tls_stats?: {
     total_connections: number;

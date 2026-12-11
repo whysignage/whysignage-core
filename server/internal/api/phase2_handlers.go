@@ -23,7 +23,6 @@ import (
 	"github.com/google/uuid"
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
 	"github.com/whysignage/whysignage-core/pkg/netguard"
-	"github.com/whysignage/whysignage-core/pkg/pqc"
 	"github.com/whysignage/whysignage-core/pkg/plugin"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
 	"github.com/whysignage/whysignage-core/pkg/tagexpr"
@@ -2587,7 +2586,7 @@ func (s *Server) handleUploadOTARelease(w http.ResponseWriter, r *http.Request) 
 		ReleaseNotes:   releaseNotes,
 	}
 	var env protocol.SignedOTAEnvelope
-	if kp, keyID, kErr := s.repo.EnsureWorkspaceHybridKeys(r.Context(), wsModel, pqc.DeriveKEK(s.jwtSecret)); kErr == nil {
+	if kp, keyID, kErr := s.repo.EnsureWorkspaceHybridKeys(r.Context(), wsModel, s.kek); kErr == nil {
 		seq, _ := s.repo.NextWorkspaceEnvelopeSeq(r.Context(), wsModel.ID)
 		env, err = protocol.SignOTAManifestHybrid(otaMan, kp, keyID, seq, parseKeyRotationCert(wsModel.KeyRotationCertJSON))
 	} else {
@@ -2834,7 +2833,7 @@ func (s *Server) handleDeviceLatestOTA(w http.ResponseWriter, r *http.Request) {
 		ApplyPolicy:    &applyPolicyCopy,
 	}
 	var env protocol.SignedOTAEnvelope
-	if kp, keyID, kErr := s.repo.EnsureWorkspaceHybridKeys(r.Context(), wsModel, pqc.DeriveKEK(s.jwtSecret)); kErr == nil {
+	if kp, keyID, kErr := s.repo.EnsureWorkspaceHybridKeys(r.Context(), wsModel, s.kek); kErr == nil {
 		seq, _ := s.repo.NextWorkspaceEnvelopeSeq(r.Context(), wsModel.ID)
 		env, err = protocol.SignOTAManifestHybrid(otaMan, kp, keyID, seq, parseKeyRotationCert(wsModel.KeyRotationCertJSON))
 	} else {

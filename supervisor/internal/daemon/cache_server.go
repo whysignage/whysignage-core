@@ -88,6 +88,14 @@ func NewCacheServer(dataDir, ntpServer string, logger *slog.Logger) (*CacheServe
 	if err != nil {
 		return nil, err
 	}
+	// Best-effort pre-seed Supervisor OTA trust store from verified zero-touch appliance provisioning.
+	if prov, pErr := DiscoverApplianceProvisioning(); pErr == nil && prov != nil && strings.TrimSpace(prov.Envelope.ServerPublicKeyB64) != "" {
+		if pubBytes, decErr := wscrypto.DecodeBase64(prov.Envelope.ServerPublicKeyB64); decErr == nil && len(pubBytes) == ed25519.PublicKeySize {
+			_ = abUpdater.PinServerIdentity(pqc.PublicBundle{
+				Ed25519PubB64u: pqc.EncodeBase64URL(pubBytes),
+			})
+		}
+	}
 	if ntpServer == "" {
 		ntpServer = "pool.ntp.org:123"
 	}
@@ -786,12 +794,20 @@ func (cs *CacheServer) handleOTAApply(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid ota apply json"})
 		return
 	}
-	pubBytes, err := wscrypto.DecodeBase64(req.PinnedServerPubB64)
-	if err != nil || len(pubBytes) != ed25519.PublicKeySize {
+	var edPubB64u string
+	if strings.TrimSpace(req.PinnedServerPubB64) != "" {
+		pubBytes, err := wscrypto.DecodeBase64(req.PinnedServerPubB64)
+		if err != nil || len(pubBytes) != ed25519.PublicKeySize {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid pinned_server_pub_b64"})
+			return
+		}
+		edPubB64u = pqc.EncodeBase64URL(pubBytes)
+	} else if cs.ota.Status().PinnedServerEd25519B64 == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid pinned_server_pub_b64"})
 		return
 	}
 	var binBytes []byte
+	var err error
 	if strings.TrimSpace(req.BinaryB64) != "" {
 		binBytes, err = base64.StdEncoding.DecodeString(strings.TrimSpace(req.BinaryB64))
 		if err != nil {
@@ -826,7 +842,7 @@ func (cs *CacheServer) handleOTAApply(w http.ResponseWriter, r *http.Request) {
 
 	bundle := pqc.PublicBundle{
 		KeyID:          strings.TrimSpace(req.PinnedServerKeyID),
-		Ed25519PubB64u: pqc.EncodeBase64URL(pubBytes),
+		Ed25519PubB64u: edPubB64u,
 		MLDSA65PubB64u: strings.TrimSpace(req.PinnedServerPubMLDSA65B64u),
 	}
 	res, err := cs.ota.ApplyUpdateHybrid(r.Context(), req.Envelope, bundle, strings.TrimSpace(req.MinCryptoProfile), binBytes, hc)

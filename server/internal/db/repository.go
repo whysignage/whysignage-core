@@ -266,6 +266,15 @@ func (r *Repository) ActiveKEK() [32]byte {
 	return kek
 }
 
+// HasExplicitKEK reports whether SetKEK (or configured env KEK) explicitly initialized the repository KEK
+// rather than using an in-memory ephemeral test KEK.
+func (r *Repository) HasExplicitKEK() bool {
+	r.kekMu.RLock()
+	ok := r.hasKEK && !r.ephemeralKEK
+	r.kekMu.RUnlock()
+	return ok
+}
+
 // SetKEK configures the 32-byte AES-256-GCM key used to encrypt sensitive repository secrets at rest
 // (workspace Ed25519/X25519/ML-DSA-65 private keys, SMTP credentials, etc.) and migrates any
 // workspace keys sealed under the previous in-memory KEK or legacy plaintext columns.

@@ -89,6 +89,7 @@ type Server struct {
 	upgrader              websocket.Upgrader
 	agentRuntime          *agenticRuntime
 	agentModerator        AgentContentModerator
+	kek                   [32]byte
 	tlsStats              *pqc.TLSStats
 	advSchedMu            sync.Mutex
 	ecoPowerLastState       map[string]string
@@ -162,9 +163,16 @@ func NewServer(repo *db.Repository, cas storage.CASStore, jwtSecret []byte, logg
 		torGuard:              netguard.NewTorGuard(netguard.TorGuardConfig{Logger: logger}),
 		disposableGuard:       netguard.NewDisposableEmailGuard(netguard.DisposableGuardConfig{Logger: logger}),
 	}
-	s.pairing.SetKEK(pqc.DeriveKEK(jwtSecret))
+	var kek [32]byte
+	if repo != nil && repo.HasExplicitKEK() {
+		kek = repo.ActiveKEK()
+	} else {
+		kek = pqc.DeriveKEK(jwtSecret)
+	}
+	s.kek = kek
+	s.pairing.SetKEK(s.kek)
 	if repo != nil {
-		repo.SetKEK(pqc.DeriveKEK(jwtSecret))
+		repo.SetKEK(s.kek)
 	}
 	s.hub.SetOnTamperAlert(func(workspaceID, deviceID, deviceName string, alert protocol.TamperAlertPayload) {
 		s.dispatchNotifications(workspaceID, "tamper", map[string]any{
@@ -1106,7 +1114,7 @@ func (s *Server) handlePairStatus(w http.ResponseWriter, r *http.Request) {
 			out.CryptoProfile = dev.CryptoProfile
 			out.PairingNonce = dev.PairingNonce
 			if dev.CryptoProfile == pqc.ProfileHybridV2 {
-				_, keyID, kErr := s.repo.EnsureWorkspaceHybridKeys(r.Context(), wsModel, pqc.DeriveKEK(s.jwtSecret))
+				_, keyID, kErr := s.repo.EnsureWorkspaceHybridKeys(r.Context(), wsModel, s.kek)
 				if kErr == nil {
 					out.ServerPubMLDSA65 = wsModel.ServerPubMLDSA65
 					out.ServerKeyID = keyID
