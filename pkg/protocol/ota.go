@@ -43,13 +43,14 @@ type OTAReleaseManifest struct {
 // SignedOTAEnvelope wraps canonical OTAReleaseManifest JSON bytes with an Ed25519 signature
 // and optionally attaches a PQC v2 hybrid envelope (Ed25519 + ML-DSA-65).
 type SignedOTAEnvelope struct {
-	ManifestBytesB64   string                `json:"manifest_bytes_b64"`
-	SignatureB64       string                `json:"signature_b64"`
-	ServerPublicKeyB64 string                `json:"server_public_key_b64"`
-	ServerCoreVersion  string                `json:"server_core_version,omitempty"`
-	EnvelopeV2         *pqc.SignedEnvelopeV2 `json:"envelope_v2,omitempty"`
-	KeyRotationCert    *pqc.SignedEnvelopeV2 `json:"key_rotation_cert,omitempty"`
-	ApplyPolicy        *OTAApplyPolicy       `json:"apply_policy,omitempty"`
+	ManifestBytesB64     string                `json:"manifest_bytes_b64"`
+	SignatureB64         string                `json:"signature_b64"`
+	ServerPublicKeyB64   string                `json:"server_public_key_b64"`
+	ServerCoreVersion    string                `json:"server_core_version,omitempty"`
+	EnvelopeV2           *pqc.SignedEnvelopeV2 `json:"envelope_v2,omitempty"`
+	KeyRotationCert      *pqc.SignedEnvelopeV2 `json:"key_rotation_cert,omitempty"`
+	HybridKeyBindingCert *pqc.SignedEnvelopeV2 `json:"hybrid_key_binding_cert,omitempty"`
+	ApplyPolicy          *OTAApplyPolicy       `json:"apply_policy,omitempty"`
 }
 
 // SignOTAManifestHybrid dual-signs an OTA release manifest with legacy Ed25519 and PQC v2 (Ed25519 + ML-DSA-65).
@@ -76,12 +77,17 @@ func SignOTAManifestHybrid(
 	if err != nil {
 		return SignedOTAEnvelope{}, err
 	}
+	bindingCert, err := pqc.SignHybridKeyBindingCert(kp, keyID, seq, now)
+	if err != nil {
+		return SignedOTAEnvelope{}, err
+	}
 	return SignedOTAEnvelope{
-		ManifestBytesB64:   wscrypto.EncodeBase64(raw),
-		SignatureB64:       wscrypto.EncodeBase64(sigV1),
-		ServerPublicKeyB64: wscrypto.EncodeBase64(kp.EdPub),
-		EnvelopeV2:         envV2,
-		KeyRotationCert:    rotCert,
+		ManifestBytesB64:     wscrypto.EncodeBase64(raw),
+		SignatureB64:         wscrypto.EncodeBase64(sigV1),
+		ServerPublicKeyB64:   wscrypto.EncodeBase64(kp.EdPub),
+		EnvelopeV2:           envV2,
+		KeyRotationCert:      rotCert,
+		HybridKeyBindingCert: bindingCert,
 	}, nil
 }
 

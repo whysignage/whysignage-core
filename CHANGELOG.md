@@ -1,5 +1,11 @@
 # Changelog — WhySignage Core
 
+## v2.54.5 (2026-12-11)
+### Hardening PQC: Binding Crittografico Firmato per Upgrade OTA `ed25519-v1` → `hybrid-v2` & Provisioning Appliance Ibrido
+
+- **Attestazione firmata dal server per l'upgrade da pin Ed25519 a Hybrid v2 (`pkg/pqc/envelope.go`, `pkg/protocol/ota.go`, `supervisor/internal/ota/updater.go`):** introdotti il dominio `whysignage-key-binding-v2` (`SignHybridKeyBindingCert` / `VerifyHybridKeyBindingCert`) e il campo `hybrid_key_binding_cert` in `SignedOTAEnvelope` (generato automaticamente da `SignOTAManifestHybrid`), oltre a `old_public_key` in `KeyRotationCertPayload` (`VerifyKeyRotationCertFromPinnedEd25519`). Quando `ota_state.json` contiene solo una chiave Ed25519 legacy, `ABUpdater.ApplyUpdateHybrid` **non accetta più** la chiave ML-DSA-65 proposta dal chiamante sulla fiducia: richiede un `HybridKeyBindingCert` (o `KeyRotationCert`) firmato dalla chiave Ed25519 già pinnata (e con proof-of-possession ML-DSA-65), rifiutando con `ErrPinnedKeyMismatch` ogni tentativo di sostituzione della firma/chiave ML-DSA.
+- **Provisioning appliance zero-touch firmato in modalità ibrida PQC v2 (`pkg/protocol/appliance.go`, `server/internal/api/v223_handlers.go`, `supervisor/internal/daemon/cache_server.go`):** `whysignage-init.json` ora incorpora `server_key_id`, `server_pub_mldsa65_b64u` e `envelope_v2` sul dominio `whysignage-appliance-init-v2` (`SignApplianceInitHybrid`), verificati in `VerifyApplianceInit`; `NewCacheServer` pre-pinna fin dall'avvio l'intero bundle ibrido (`Ed25519` + `ML-DSA-65` + `key_id` + `min_crypto_profile=hybrid-ed25519-mldsa65-v2`).
+
 ## v2.54.4 (2026-12-11)
 ### Chiusura Verifica PQC: Pinning Autorevole OTA Supervisor, Telemetria `pqc_ffi_available` & Propagazione `s.kek`
 

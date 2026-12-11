@@ -593,12 +593,6 @@ func (s *Server) handleApplianceInitBundle(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	privBytes, err := wscrypto.DecodeBase64(wsModel.ServerPrivEd25519)
-	if err != nil || len(privBytes) != ed25519.PrivateKeySize {
-		writeError(w, http.StatusInternalServerError, "invalid server ed25519 key")
-		return
-	}
-
 	payload := protocol.ApplianceInitPayload{
 		Version:         1,
 		ServerID:        wsModel.ServerID,
@@ -615,7 +609,19 @@ func (s *Server) handleApplianceInitBundle(w http.ResponseWriter, r *http.Reques
 		ReadOnlyRootFS:  readOnly,
 		IssuedAtUTC:     time.Now().UTC().Format(time.RFC3339),
 	}
-	env, err := protocol.SignApplianceInit(payload, ed25519.PrivateKey(privBytes))
+	var env protocol.SignedApplianceInitEnvelope
+	if kp, keyID, kErr := s.repo.EnsureWorkspaceHybridKeys(r.Context(), wsModel, s.kek); kErr == nil {
+		seq, _ := s.repo.NextWorkspaceEnvelopeSeq(r.Context(), wsModel.ID)
+		payload.Version = 2
+		env, err = protocol.SignApplianceInitHybrid(payload, kp, keyID, seq)
+	} else {
+		privBytes, decErr := wscrypto.DecodeBase64(wsModel.ServerPrivEd25519)
+		if decErr != nil || len(privBytes) != ed25519.PrivateKeySize {
+			writeError(w, http.StatusInternalServerError, "invalid server ed25519 key")
+			return
+		}
+		env, err = protocol.SignApplianceInit(payload, ed25519.PrivateKey(privBytes))
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

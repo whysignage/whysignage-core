@@ -108,6 +108,18 @@ func (u *ABUpdater) PinServerIdentity(bundle pqc.PublicBundle) error {
 	if ed == "" && mldsa == "" {
 		return errors.New("cannot pin empty server identity")
 	}
+	if ed != "" {
+		edRaw, err := pqc.DecodeStrictBase64URL(ed)
+		if err != nil || len(edRaw) != pqc.Ed25519PubSize {
+			return errors.New("invalid ed25519 public key for server identity pin")
+		}
+	}
+	if mldsa != "" {
+		mlRaw, err := pqc.DecodeStrictBase64URL(mldsa)
+		if err != nil || len(mlRaw) != pqc.MLDSA65PubSize {
+			return errors.New("invalid mldsa65 public key for server identity pin")
+		}
+	}
 	st := u.readStateLocked()
 	if st.PinnedServerEd25519B64 != "" || st.PinnedServerMLDSA65B64 != "" {
 		// Already pinned; never silently overwrite persisted trust store.
@@ -235,29 +247,58 @@ func (u *ABUpdater) ApplyUpdateHybrid(
 
 	if hasPersistedPin {
 		// Persisted Supervisor trust store is authoritative: a local caller cannot substitute
-		// its own Ed25519 or ML-DSA-65 verification keys. Any key change MUST be authorized by
-		// a valid KeyRotationCert verified strictly against the persisted hybrid key.
+		// its own Ed25519 or ML-DSA-65 verification keys. Any key change or Ed25519->Hybrid upgrade
+		// MUST be cryptographically attested by the persisted server key via a valid
+		// HybridKeyBindingCert or KeyRotationCert.
 		persistedPin := pqc.PublicBundle{
 			KeyID:          st.PinnedServerKeyID,
 			Ed25519PubB64u: st.PinnedServerEd25519B64,
 			MLDSA65PubB64u: st.PinnedServerMLDSA65B64,
 		}
+		effectiveBundle = persistedPin
+		rotationVerified := false
+
 		if persistedPin.MLDSA65PubB64u == "" {
-			// Legacy v1 Ed25519 pin (e.g. from first v1 OTA or Ed25519 appliance provisioning):
-			// caller must agree on the pinned Ed25519 key; may upgrade to Hybrid v2 on that same Ed25519 key.
-			if callerBundle.Ed25519PubB64u != "" && persistedPin.Ed25519PubB64u != "" && callerBundle.Ed25519PubB64u != persistedPin.Ed25519PubB64u {
-				return ApplyResult{}, ErrPinnedKeyMismatch
-			}
-			if callerBundle.MLDSA65PubB64u != "" {
-				persistedPin.MLDSA65PubB64u = callerBundle.MLDSA65PubB64u
-				if persistedPin.KeyID == "" {
-					persistedPin.KeyID = callerBundle.KeyID
+			// Legacy v1 Ed25519-only pin (e.g. from first v1 OTA or legacy Ed25519 provisioning):
+			// NEVER trust an unattested caller-supplied ML-DSA-65 key.
+			if env.KeyRotationCert != nil {
+				rotPayload, rotErr := pqc.VerifyKeyRotationCertFromPinnedEd25519(env.KeyRotationCert, persistedPin.Ed25519PubB64u, pqc.VerifyOptions{
+					MinCryptoProfile: pqc.ProfileHybridV2,
+					SkipReplayCheck:  true,
+				})
+				if rotErr != nil {
+					return ApplyResult{}, fmt.Errorf("ota key rotation cert rejected: %w (%w)", rotErr, ErrPinnedKeyMismatch)
+				}
+				persistedPin = *rotPayload.OldPublicKey
+				effectiveBundle = rotPayload.NewPublicKey
+				lastAcceptedSeq = 0
+				rotationVerified = true
+			} else if env.EnvelopeV2 != nil {
+				if env.HybridKeyBindingCert == nil {
+					return ApplyResult{}, fmt.Errorf("ota hybrid key upgrade rejected: %w (missing server-signed hybrid_key_binding_cert)", ErrPinnedKeyMismatch)
+				}
+				boundBundle, bindErr := pqc.VerifyHybridKeyBindingCert(env.HybridKeyBindingCert, persistedPin.Ed25519PubB64u, pqc.VerifyOptions{
+					MinCryptoProfile: pqc.ProfileHybridV2,
+					SkipReplayCheck:  true,
+					SkipTimeCheck:    true,
+				})
+				if bindErr != nil {
+					return ApplyResult{}, fmt.Errorf("ota hybrid key binding cert rejected: %w (%w)", bindErr, ErrPinnedKeyMismatch)
+				}
+				persistedPin = boundBundle
+				effectiveBundle = boundBundle
+			} else {
+				// Legacy v1 OTA: reject any unattested ML-DSA-65 key injected by the caller.
+				if callerBundle.MLDSA65PubB64u != "" {
+					return ApplyResult{}, ErrPinnedKeyMismatch
+				}
+				if callerBundle.Ed25519PubB64u != "" && persistedPin.Ed25519PubB64u != "" && callerBundle.Ed25519PubB64u != persistedPin.Ed25519PubB64u {
+					return ApplyResult{}, ErrPinnedKeyMismatch
 				}
 			}
 		}
 
-		effectiveBundle = persistedPin
-		if env.KeyRotationCert != nil {
+		if env.KeyRotationCert != nil && !rotationVerified {
 			if strings.TrimSpace(persistedPin.MLDSA65PubB64u) == "" {
 				return ApplyResult{}, fmt.Errorf("ota key rotation cert rejected: %w", ErrPinnedKeyMismatch)
 			}
@@ -296,6 +337,19 @@ func (u *ABUpdater) ApplyUpdateHybrid(
 				lastAcceptedSeq = 0
 			}
 			effectiveBundle = rotPayload.NewPublicKey
+		} else if env.EnvelopeV2 != nil && env.HybridKeyBindingCert != nil && strings.TrimSpace(effectiveBundle.Ed25519PubB64u) != "" {
+			boundBundle, bindErr := pqc.VerifyHybridKeyBindingCert(env.HybridKeyBindingCert, effectiveBundle.Ed25519PubB64u, pqc.VerifyOptions{
+				MinCryptoProfile: pqc.ProfileHybridV2,
+				SkipReplayCheck:  true,
+				SkipTimeCheck:    true,
+			})
+			if bindErr != nil {
+				return ApplyResult{}, fmt.Errorf("ota hybrid key binding cert rejected: %w (%w)", bindErr, ErrPinnedKeyMismatch)
+			}
+			if !callerMatchesPinned(effectiveBundle, boundBundle) {
+				return ApplyResult{}, ErrPinnedKeyMismatch
+			}
+			effectiveBundle = boundBundle
 		}
 	}
 

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
+	"github.com/whysignage/whysignage-core/pkg/pqc"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
 )
 
@@ -82,5 +83,44 @@ func TestVerifyApplianceInitFileAndStatefulShell(t *testing.T) {
 	cs.handleShellExec(rec2, req2)
 	if rec2.Code != http.StatusOK || !strings.Contains(rec2.Body.String(), "workspace-sub") {
 		t.Fatalf("expected persisted cwd in session s1, got %d %s", rec2.Code, rec2.Body.String())
+	}
+}
+
+func TestV2545NewCacheServerPrePinsHybridKeysFromApplianceInit(t *testing.T) {
+	kp, err := pqc.GenerateHybridKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := kp.Bundle("srv_prov_hybrid_k1")
+	env, err := protocol.SignApplianceInitHybrid(protocol.ApplianceInitPayload{
+		ServerID:        "srv-prov-pqc",
+		ServerURL:       "https://signage.example.com",
+		EnrollmentToken: "tok-pqc-usb-1",
+		HostnamePrefix:  "kiosk-pqc",
+		ReadOnlyRootFS:  true,
+	}, kp, bundle.KeyID, 1)
+	if err != nil {
+		t.Fatalf("SignApplianceInitHybrid: %v", err)
+	}
+
+	tmpDir := t.TempDir()
+	initPath := filepath.Join(tmpDir, "whysignage-init.json")
+	raw, _ := json.Marshal(env)
+	if err := os.WriteFile(initPath, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("WHYSIGNAGE_INIT_FILE", initPath)
+	t.Setenv("WHYSIGNAGE_PROVISIONING_PUBKEY_B64", wscrypto.EncodeBase64(kp.EdPub))
+
+	cs, err := NewCacheServer(tmpDir, "", nil)
+	if err != nil {
+		t.Fatalf("NewCacheServer: %v", err)
+	}
+	st := cs.OTA().Status()
+	if st.PinnedServerEd25519B64 != bundle.Ed25519PubB64u ||
+		st.PinnedServerMLDSA65B64 != bundle.MLDSA65PubB64u ||
+		st.PinnedServerKeyID != bundle.KeyID ||
+		st.MinCryptoProfile != pqc.ProfileHybridV2 {
+		t.Fatalf("expected Supervisor to pre-pin full Hybrid v2 bundle from provisioning, got %+v", st)
 	}
 }

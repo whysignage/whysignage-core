@@ -23,11 +23,13 @@ const (
 	ProfileEd25519V1 = "ed25519-v1"
 	ProfileHybridV2  = "hybrid-ed25519-mldsa65-v2"
 
-	DomainManifestV2    = "whysignage-manifest-v2"
-	DomainPairingV2     = "whysignage-pairing-v2"
-	DomainPluginV2      = "whysignage-plugin-v2"
-	DomainOTAV2         = "whysignage-ota-v2"
-	DomainKeyRotationV2 = "whysignage-key-rotation-v2"
+	DomainManifestV2      = "whysignage-manifest-v2"
+	DomainPairingV2       = "whysignage-pairing-v2"
+	DomainPluginV2        = "whysignage-plugin-v2"
+	DomainOTAV2           = "whysignage-ota-v2"
+	DomainKeyRotationV2   = "whysignage-key-rotation-v2"   //gitleaks:allow
+	DomainKeyBindingV2    = "whysignage-key-binding-v2"    //gitleaks:allow
+	DomainApplianceInitV2 = "whysignage-appliance-init-v2"
 
 	DefaultMaxEnvelopeBytes = 2 << 20 // 2 MiB
 	ClockSkewTolerance      = 5 * time.Minute
@@ -57,11 +59,13 @@ var (
 )
 
 var allowedDomains = map[string]bool{
-	DomainManifestV2:    true,
-	DomainPairingV2:     true,
-	DomainPluginV2:      true,
-	DomainOTAV2:         true,
-	DomainKeyRotationV2: true,
+	DomainManifestV2:      true,
+	DomainPairingV2:       true,
+	DomainPluginV2:        true,
+	DomainOTAV2:           true,
+	DomainKeyRotationV2:   true,
+	DomainKeyBindingV2:    true,
+	DomainApplianceInitV2: true,
 }
 
 // IsAllowedDomain returns true if ctx belongs to the strict PQC v2 domain separation allowlist.
@@ -474,11 +478,92 @@ func ComputeSASv2(serverEd, serverMLDSA, playerEd, playerMLDSA, nonce []byte) (s
 	return string(out[0:4]) + "-" + string(out[4:8]), nil
 }
 
+// HybridKeyBindingPayload cryptographically binds a server's Ed25519 public key to its
+// ML-DSA-65 public key and key_id, signed by BOTH Ed25519 and ML-DSA-65 (proof-of-possession).
+type HybridKeyBindingPayload struct {
+	PublicKey  PublicBundle `json:"public_key"`
+	BoundAtUTC string       `json:"bound_at_utc"`
+}
+
+// SignHybridKeyBindingCert signs a server hybrid key binding certificate using both Ed25519 and ML-DSA-65.
+// This allows a client/Supervisor that only holds a legacy Ed25519 pin to cryptographically verify
+// and ratchet up to the server's ML-DSA-65 public key without trusting unattested caller inputs.
+func SignHybridKeyBindingCert(
+	kp *HybridKeyPair,
+	keyID string,
+	seq uint64,
+	now time.Time,
+) (*SignedEnvelopeV2, error) {
+	if kp == nil || strings.TrimSpace(keyID) == "" {
+		return nil, ErrMalformedEnvelope
+	}
+	bundle := kp.Bundle(keyID)
+	if _, _, err := bundle.DecodePublicKeys(); err != nil {
+		return nil, err
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	payload := HybridKeyBindingPayload{
+		PublicKey:  bundle,
+		BoundAtUTC: now.UTC().Format(time.RFC3339),
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	return SignEnvelopeV2(kp, keyID, DomainKeyBindingV2, seq, raw, now, now.Add(365*24*time.Hour))
+}
+
+// VerifyHybridKeyBindingCert verifies a server hybrid key binding certificate strictly against
+// an already-pinned Ed25519 public key (strict base64url), proving BOTH that the pinned Ed25519
+// private key attested the ML-DSA-65 public key + key_id AND that the signer holds the ML-DSA-65 private key.
+func VerifyHybridKeyBindingCert(cert *SignedEnvelopeV2, pinnedEd25519PubB64u string, opts VerifyOptions) (PublicBundle, error) {
+	if cert == nil || cert.Version != EnvelopeVersionV2 {
+		return PublicBundle{}, ErrMalformedEnvelope
+	}
+	maxBytes := opts.MaxEnvelopeBytes
+	if maxBytes <= 0 {
+		maxBytes = DefaultMaxEnvelopeBytes
+	}
+	if len(cert.PayloadB64u) > maxBytes {
+		return PublicBundle{}, ErrEnvelopeTooLarge
+	}
+	pinnedEdRaw, err := DecodeStrictBase64URL(pinnedEd25519PubB64u)
+	if err != nil || len(pinnedEdRaw) != Ed25519PubSize {
+		return PublicBundle{}, ErrInvalidPublicKey
+	}
+	rawPayload, err := DecodeStrictBase64URL(cert.PayloadB64u)
+	if err != nil {
+		return PublicBundle{}, ErrInvalidEncoding
+	}
+	var payload HybridKeyBindingPayload
+	if err := json.Unmarshal(rawPayload, &payload); err != nil {
+		return PublicBundle{}, ErrMalformedEnvelope
+	}
+	if payload.PublicKey.Ed25519PubB64u != pinnedEd25519PubB64u {
+		return PublicBundle{}, ErrKeyIDMismatch
+	}
+	if strings.TrimSpace(payload.PublicKey.KeyID) == "" || payload.PublicKey.KeyID != cert.KeyID {
+		return PublicBundle{}, ErrKeyIDMismatch
+	}
+	if _, _, err := payload.PublicKey.DecodePublicKeys(); err != nil {
+		return PublicBundle{}, err
+	}
+	opts.ExpectedDomainCtx = DomainKeyBindingV2
+	opts.MinCryptoProfile = ProfileHybridV2
+	if _, err := VerifyEnvelopeV2(cert, payload.PublicKey, opts); err != nil {
+		return PublicBundle{}, err
+	}
+	return payload.PublicKey, nil
+}
+
 // KeyRotationCertPayload delegates trust from an existing key_id to a new hybrid PublicBundle.
 type KeyRotationCertPayload struct {
-	OldKeyID     string       `json:"old_key_id"`
-	NewPublicKey PublicBundle `json:"new_public_key"`
-	RotatedAtUTC string       `json:"rotated_at_utc"`
+	OldKeyID     string        `json:"old_key_id"`
+	OldPublicKey *PublicBundle `json:"old_public_key,omitempty"`
+	NewPublicKey PublicBundle  `json:"new_public_key"`
+	RotatedAtUTC string        `json:"rotated_at_utc"`
 }
 
 // SignKeyRotationCert signs a zero-downtime key rotation certificate with the old hybrid keypair.
@@ -489,14 +574,19 @@ func SignKeyRotationCert(
 	seq uint64,
 	now time.Time,
 ) (*SignedEnvelopeV2, error) {
+	if oldKP == nil {
+		return nil, errors.New("pqc missing old hybrid signing keys")
+	}
 	if _, _, err := newBundle.DecodePublicKeys(); err != nil {
 		return nil, err
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
+	oldBundle := oldKP.Bundle(oldKeyID)
 	payload := KeyRotationCertPayload{
 		OldKeyID:     oldKeyID,
+		OldPublicKey: &oldBundle,
 		NewPublicKey: newBundle,
 		RotatedAtUTC: now.UTC().Format(time.RFC3339),
 	}
@@ -526,8 +616,53 @@ func VerifyKeyRotationCert(cert *SignedEnvelopeV2, oldPub PublicBundle, opts Ver
 		strings.TrimSpace(payload.NewPublicKey.KeyID) == "" {
 		return nil, ErrKeyIDMismatch
 	}
+	if payload.OldPublicKey != nil {
+		if payload.OldPublicKey.KeyID != payload.OldKeyID ||
+			payload.OldPublicKey.Ed25519PubB64u != oldPub.Ed25519PubB64u ||
+			payload.OldPublicKey.MLDSA65PubB64u != oldPub.MLDSA65PubB64u {
+			return nil, ErrKeyIDMismatch
+		}
+	}
 	if _, _, err := payload.NewPublicKey.DecodePublicKeys(); err != nil {
 		return nil, err
 	}
 	return &payload, nil
+}
+
+// VerifyKeyRotationCertFromPinnedEd25519 validates a rotation certificate starting from an Ed25519-only
+// pin, requiring OldPublicKey to be embedded in the signed payload and match pinnedEd25519PubB64u.
+func VerifyKeyRotationCertFromPinnedEd25519(cert *SignedEnvelopeV2, pinnedEd25519PubB64u string, opts VerifyOptions) (*KeyRotationCertPayload, error) {
+	if cert == nil || cert.Version != EnvelopeVersionV2 {
+		return nil, ErrMalformedEnvelope
+	}
+	maxBytes := opts.MaxEnvelopeBytes
+	if maxBytes <= 0 {
+		maxBytes = DefaultMaxEnvelopeBytes
+	}
+	if len(cert.PayloadB64u) > maxBytes {
+		return nil, ErrEnvelopeTooLarge
+	}
+	pinnedEdRaw, err := DecodeStrictBase64URL(pinnedEd25519PubB64u)
+	if err != nil || len(pinnedEdRaw) != Ed25519PubSize {
+		return nil, ErrInvalidPublicKey
+	}
+	rawPayload, err := DecodeStrictBase64URL(cert.PayloadB64u)
+	if err != nil {
+		return nil, ErrInvalidEncoding
+	}
+	var payload KeyRotationCertPayload
+	if err := json.Unmarshal(rawPayload, &payload); err != nil {
+		return nil, ErrMalformedEnvelope
+	}
+	if payload.OldPublicKey == nil ||
+		payload.OldPublicKey.Ed25519PubB64u != pinnedEd25519PubB64u ||
+		strings.TrimSpace(payload.OldPublicKey.KeyID) == "" ||
+		payload.OldPublicKey.KeyID != payload.OldKeyID ||
+		payload.OldKeyID != cert.KeyID {
+		return nil, ErrKeyIDMismatch
+	}
+	if _, _, err := payload.OldPublicKey.DecodePublicKeys(); err != nil {
+		return nil, err
+	}
+	return VerifyKeyRotationCert(cert, *payload.OldPublicKey, opts)
 }

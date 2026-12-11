@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
 	"github.com/whysignage/whysignage-core/pkg/pqc"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
@@ -274,5 +275,130 @@ func TestABUpdaterHybridPQCV2AntiDowngradeReplayAndRotation(t *testing.T) {
 	}
 	if res3.ActiveVersion != "2.2.0" || updater.Status().PinnedServerKeyID != "srv_ota_k3" {
 		t.Fatalf("unexpected post-rotation Case B state: res=%+v state=%+v", res3, updater.Status())
+	}
+}
+
+func TestABUpdaterV2545Ed25519ToHybridUpgradeRequiresServerSignedKeyBinding(t *testing.T) {
+	kp1, err := pqc.GenerateHybridKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle1 := kp1.Bundle("srv_v2545_k1")
+
+	updater, err := NewABUpdater(t.TempDir(), 100*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Seed Supervisor with a legacy Ed25519-only pin (simulating prior v1 OTA or legacy v1 provisioning).
+	if err := updater.PinServerIdentity(pqc.PublicBundle{Ed25519PubB64u: bundle1.Ed25519PubB64u}); err != nil {
+		t.Fatalf("PinServerIdentity: %v", err)
+	}
+
+	binV2 := []byte("#!/bin/sh\necho hybrid-v2545\n")
+	envV2, err := protocol.SignOTAManifestHybrid(protocol.OTAReleaseManifest{
+		ReleaseID:    "rel-v2545-1",
+		Channel:      "stable",
+		Version:      "2.54.5",
+		OSType:       "linux",
+		Arch:         "amd64",
+		BinarySHA256: wscrypto.SHA256Bytes(binV2),
+		SizeBytes:    int64(len(binV2)),
+	}, kp1, bundle1.KeyID, 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Attack 1: Stripped HybridKeyBindingCert -> MUST REJECT even with matching Ed25519 & genuine ML-DSA key!
+	envStripped := envV2
+	envStripped.HybridKeyBindingCert = nil
+	if _, err := updater.ApplyUpdateHybrid(context.Background(), envStripped, bundle1, pqc.ProfileHybridV2, binV2, nil); !errors.Is(err, ErrPinnedKeyMismatch) {
+		t.Fatalf("SECURITY FAILURE: expected ErrPinnedKeyMismatch when HybridKeyBindingCert is missing, got %v", err)
+	}
+	if updater.Status().PinnedServerMLDSA65B64 != "" {
+		t.Fatalf("SECURITY FAILURE: ML-DSA pin mutated on rejected unattested upgrade: %+v", updater.Status())
+	}
+
+	// Attack 2: Local attacker captures genuine server EnvelopeV2 (valid kp1 Ed25519 signature!),
+	// swaps ONLY the ML-DSA-65 signature with attacker's own ML-DSA-65 private key over the identical
+	// canonical transcript, and supplies attacker's ML-DSA-65 public key -> MUST REJECT (prevents DoS pin poisoning)!
+	kpAttacker, err := pqc.GenerateHybridKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	swappedEnv := envV2
+	envV2Copy := *envV2.EnvelopeV2
+	rawPayload, err := pqc.DecodeStrictBase64URL(envV2Copy.PayloadB64u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signingInput, err := pqc.BuildSigningInput(&envV2Copy, rawPayload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var evilMLSig [pqc.MLDSA65SigSize]byte
+	if err := mldsa65.SignTo(kpAttacker.MLDSAPriv, signingInput, []byte(pqc.DomainOTAV2), false, evilMLSig[:]); err != nil {
+		t.Fatal(err)
+	}
+	envV2Copy.Signatures.MLDSA65B64u = pqc.EncodeBase64URL(evilMLSig[:])
+	swappedEnv.EnvelopeV2 = &envV2Copy
+	// Even with a forged binding cert signed by attacker's key, Ed25519 pin mismatch rejects it.
+	forgedBind, _ := pqc.SignHybridKeyBindingCert(kpAttacker, bundle1.KeyID, 1, time.Now().UTC())
+	swappedEnv.HybridKeyBindingCert = forgedBind
+	attackerHybridBundle := pqc.PublicBundle{
+		KeyID:          bundle1.KeyID,
+		Ed25519PubB64u: bundle1.Ed25519PubB64u,
+		MLDSA65PubB64u: pqc.EncodeBase64URL(kpAttacker.MLDSAPub.Bytes()),
+	}
+	if _, err := updater.ApplyUpdateHybrid(context.Background(), swappedEnv, attackerHybridBundle, pqc.ProfileHybridV2, binV2, nil); !errors.Is(err, ErrPinnedKeyMismatch) {
+		t.Fatalf("SECURITY FAILURE: expected ErrPinnedKeyMismatch on ML-DSA signature swap attack, got %v", err)
+	}
+	if updater.Status().PinnedServerMLDSA65B64 != "" {
+		t.Fatalf("SECURITY FAILURE: attacker ML-DSA key was pinned: %+v", updater.Status())
+	}
+
+	// Legitimate upgrade: genuine server-signed HybridKeyBindingCert upgrades Ed25519-only pin to full Hybrid v2!
+	res, err := updater.ApplyUpdateHybrid(context.Background(), envV2, bundle1, pqc.ProfileHybridV2, binV2, nil)
+	if err != nil {
+		t.Fatalf("legitimate attested Ed25519->Hybrid upgrade failed: %v", err)
+	}
+	if res.ActiveVersion != "2.54.5" || updater.Status().PinnedServerMLDSA65B64 != bundle1.MLDSA65PubB64u || updater.Status().PinnedServerKeyID != bundle1.KeyID {
+		t.Fatalf("unexpected upgraded pin state: res=%+v state=%+v", res, updater.Status())
+	}
+
+	// Legitimate direct rotation from Ed25519-only pin (kp1 -> kp2 via KeyRotationCert carrying OldPublicKey).
+	updater2, err := NewABUpdater(t.TempDir(), 100*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := updater2.PinServerIdentity(pqc.PublicBundle{Ed25519PubB64u: bundle1.Ed25519PubB64u}); err != nil {
+		t.Fatal(err)
+	}
+	kp2, err := pqc.GenerateHybridKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle2 := kp2.Bundle("srv_v2545_k2")
+	rotCert, err := pqc.SignKeyRotationCert(kp1, bundle1.KeyID, bundle2, 2, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	envRot, err := protocol.SignOTAManifestHybrid(protocol.OTAReleaseManifest{
+		ReleaseID:    "rel-v2545-rot",
+		Channel:      "stable",
+		Version:      "2.54.6",
+		OSType:       "linux",
+		Arch:         "amd64",
+		BinarySHA256: wscrypto.SHA256Bytes(binV2),
+		SizeBytes:    int64(len(binV2)),
+	}, kp2, bundle2.KeyID, 1, rotCert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resRot, err := updater2.ApplyUpdateHybrid(context.Background(), envRot, bundle2, pqc.ProfileHybridV2, binV2, nil)
+	if err != nil {
+		t.Fatalf("direct Ed25519-only -> rotated Hybrid v2 upgrade failed: %v", err)
+	}
+	if resRot.ActiveVersion != "2.54.6" || updater2.Status().PinnedServerKeyID != bundle2.KeyID || updater2.Status().PinnedServerMLDSA65B64 != bundle2.MLDSA65PubB64u {
+		t.Fatalf("unexpected direct rotation state: res=%+v state=%+v", resRot, updater2.Status())
 	}
 }

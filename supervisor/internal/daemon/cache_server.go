@@ -92,7 +92,9 @@ func NewCacheServer(dataDir, ntpServer string, logger *slog.Logger) (*CacheServe
 	if prov, pErr := DiscoverApplianceProvisioning(); pErr == nil && prov != nil && strings.TrimSpace(prov.Envelope.ServerPublicKeyB64) != "" {
 		if pubBytes, decErr := wscrypto.DecodeBase64(prov.Envelope.ServerPublicKeyB64); decErr == nil && len(pubBytes) == ed25519.PublicKeySize {
 			_ = abUpdater.PinServerIdentity(pqc.PublicBundle{
+				KeyID:          strings.TrimSpace(prov.Payload.ServerKeyID),
 				Ed25519PubB64u: pqc.EncodeBase64URL(pubBytes),
+				MLDSA65PubB64u: strings.TrimSpace(prov.Payload.ServerPubMLDSA65B64u),
 			})
 		}
 	}
