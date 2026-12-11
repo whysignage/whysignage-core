@@ -45,7 +45,8 @@ func (s *Server) registerV227AgenticRoutes(mux *http.ServeMux) {
 }
 
 func (s *Server) handleOAuthProtectedResource(w http.ResponseWriter, r *http.Request) {
-	base := s.publicBaseURL(r)
+	base := s.discoveryBaseURL(r)
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"resource":                 base + "/api/v1/mcp",
 		"resource_name":            "WhySignage Palinsesto Control Plane",
@@ -60,7 +61,8 @@ func (s *Server) handleOAuthProtectedResource(w http.ResponseWriter, r *http.Req
 }
 
 func (s *Server) handleAgentCard(w http.ResponseWriter, r *http.Request) {
-	base := s.publicBaseURL(r)
+	base := s.discoveryBaseURL(r)
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"name":         "WhySignage Palinsesto Agent",
 		"description":  "Zero-Trust Digital Signage control plane for playlist scheduling, declarative slides, plugin orchestration, Visual Dry-Run HITL drafts, and Hybrid PQC rollback.",
@@ -108,7 +110,7 @@ func (s *Server) handleAgentCard(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) writeAgentAuthFailure(w http.ResponseWriter, r *http.Request, authErr *agentAuthError) {
 	if authErr.Status == http.StatusUnauthorized {
-		base := s.publicBaseURL(r)
+		base := s.discoveryBaseURL(r)
 		w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer resource_metadata="%s/.well-known/oauth-protected-resource"`, base))
 	}
 	writeJSON(w, authErr.Status, map[string]any{
@@ -356,7 +358,7 @@ func (s *Server) dispatchMCPRequest(ctx context.Context, agent *db.AgentIdentity
 			s.logAgentAction(ctx, agent, sessionID, "mcp", "resources/read:"+params.URI, "", "denied", "missing read scope for resource", 0, started)
 			return jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Error: &jsonRPCError{Code: -32003, Message: "missing read scope for resource"}}, "", false
 		}
-		payload, readErr := s.readMCPResource(ctx, agent.WorkspaceID, params.URI)
+		payload, readErr := s.readMCPResource(ctx, agent, params.URI)
 		if readErr != nil {
 			s.logAgentAction(ctx, agent, sessionID, "mcp", "resources/read:"+params.URI, "", "error", readErr.Error(), 0, started)
 			return jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Error: &jsonRPCError{Code: -32602, Message: readErr.Error()}}, "", false
@@ -490,7 +492,7 @@ func (s *Server) executeMCPTool(ctx context.Context, agent *db.AgentIdentity, to
 
 	switch toolName {
 	case "create_slide", "update_playlist", "assign_plugin":
-		res, _, _, err := s.submitAgentDeclarativeDraft(ctx, nil, agent, "mcp", toolName, rawArgs)
+		res, _, _, err := s.submitAgentDeclarativeDraft(ctx, agent, "mcp", toolName, rawArgs)
 		if err != nil {
 			dec := "denied"
 			if strings.Contains(err.Error(), "schema") || strings.Contains(err.Error(), "anti-injection") || strings.Contains(err.Error(), "intent_reason") || strings.Contains(err.Error(), "capability_mismatch") {
@@ -512,14 +514,14 @@ func (s *Server) executeMCPTool(ctx context.Context, agent *db.AgentIdentity, to
 			err := fmt.Errorf("missing scope: palinsesto:read")
 			return mcpErrorResult(err.Error()), "", "denied", 0, err
 		}
-		summary, err := s.buildWorkspacePalinsestoSummary(ctx, wsID)
+		summary, err := s.buildWorkspacePalinsestoSummaryForAgent(ctx, agent)
 		if err != nil {
 			return mcpErrorResult(err.Error()), "", "error", 0, err
 		}
 		return mcpToolResult(wrapUntrustedResource("summary", summary), false), "", "allowed", 0, nil
 
 	case "palinsesto_list_devices":
-		if !hasAgentScope(agent, "palinsesto:read") {
+		if !hasAgentScope(agent, "palinsesto:read", "read:devices") {
 			err := fmt.Errorf("missing scope: palinsesto:read")
 			return mcpErrorResult(err.Error()), "", "denied", 0, err
 		}
@@ -538,6 +540,9 @@ func (s *Server) executeMCPTool(ctx context.Context, agent *db.AgentIdentity, to
 		}
 		var filtered []map[string]any
 		for _, d := range devs {
+			if !isDeviceVisibleToAgent(agent, d) {
+				continue
+			}
 			if args.GroupID != "" && d.GroupID != args.GroupID {
 				continue
 			}
@@ -647,14 +652,19 @@ func (s *Server) executeMCPTool(ctx context.Context, agent *db.AgentIdentity, to
 			err := fmt.Errorf("missing scope: palinsesto:simulate")
 			return mcpErrorResult(err.Error()), "", "denied", 0, err
 		}
-		if _, sErr := validateAgentRawJSONSafety(rawArgs); sErr != nil {
+		texts, sErr := validateAgentRawJSONSafety(rawArgs)
+		if sErr != nil {
 			s.recordAgentValidationFailure(ctx, agent, sErr.Error())
 			return mcpErrorResult(sErr.Error()), "", "error", 0, sErr
 		}
+		if modErr := s.moderateAgentTexts(ctx, agent.WorkspaceID, agent.ID, texts); modErr != nil {
+			s.recordAgentValidationFailure(ctx, agent, modErr.Error())
+			return mcpErrorResult(modErr.Error()), "", "error", 0, modErr
+		}
 		var args planInputArgs
-		if err := json.Unmarshal(rawArgs, &args); err != nil {
+		if err := decodeStrictJSON(rawArgs, &args); err != nil {
 			s.recordAgentValidationFailure(ctx, agent, err.Error())
-			return mcpErrorResult("invalid simulate arguments"), "", "error", 0, err
+			return mcpErrorResult(err.Error()), "", "error", 0, err
 		}
 		reason := args.IntentReason
 		if strings.TrimSpace(reason) == "" {
@@ -671,14 +681,19 @@ func (s *Server) executeMCPTool(ctx context.Context, agent *db.AgentIdentity, to
 		return mcpToolResult(sim, !sim.Valid), "", dec, sim.AffectedDevices, nil
 
 	case "palinsesto_stage_changeset":
-		if _, sErr := validateAgentRawJSONSafety(rawArgs); sErr != nil {
+		texts, sErr := validateAgentRawJSONSafety(rawArgs)
+		if sErr != nil {
 			s.recordAgentValidationFailure(ctx, agent, sErr.Error())
 			return mcpErrorResult(sErr.Error()), "", "error", 0, sErr
 		}
+		if modErr := s.moderateAgentTexts(ctx, agent.WorkspaceID, agent.ID, texts); modErr != nil {
+			s.recordAgentValidationFailure(ctx, agent, modErr.Error())
+			return mcpErrorResult(modErr.Error()), "", "error", 0, modErr
+		}
 		var args planInputArgs
-		if err := json.Unmarshal(rawArgs, &args); err != nil {
+		if err := decodeStrictJSON(rawArgs, &args); err != nil {
 			s.recordAgentValidationFailure(ctx, agent, err.Error())
-			return mcpErrorResult("invalid stage arguments"), "", "error", 0, err
+			return mcpErrorResult(err.Error()), "", "error", 0, err
 		}
 		reason := strings.TrimSpace(args.IntentReason)
 		if reason == "" {
@@ -708,7 +723,7 @@ func (s *Server) executeMCPTool(ctx context.Context, agent *db.AgentIdentity, to
 		var args struct {
 			ChangesetID string `json:"changeset_id"`
 		}
-		if err := json.Unmarshal(rawArgs, &args); err != nil || strings.TrimSpace(args.ChangesetID) == "" {
+		if err := decodeStrictJSON(rawArgs, &args); err != nil || strings.TrimSpace(args.ChangesetID) == "" {
 			err := fmt.Errorf("changeset_id required")
 			return mcpErrorResult(err.Error()), "", "error", 0, err
 		}
@@ -736,15 +751,23 @@ func (s *Server) executeMCPTool(ctx context.Context, agent *db.AgentIdentity, to
 			return mcpErrorResult(err.Error()), "", "denied", 0, err
 		}
 		var args struct {
-			ChangesetID string `json:"changeset_id"`
+			ChangesetID  string `json:"changeset_id"`
+			IntentReason string `json:"intent_reason,omitempty"`
 		}
-		if err := json.Unmarshal(rawArgs, &args); err != nil || strings.TrimSpace(args.ChangesetID) == "" {
+		if err := decodeStrictJSON(rawArgs, &args); err != nil || strings.TrimSpace(args.ChangesetID) == "" {
 			err := fmt.Errorf("changeset_id required")
 			return mcpErrorResult(err.Error()), "", "error", 0, err
 		}
-		cs, err := s.rollbackAgentChangeSet(ctx, wsID, args.ChangesetID, "agent:"+agent.ID)
+		cs, ar, err := s.agentRollbackChangeSet(ctx, agent, "mcp", args.ChangesetID, args.IntentReason)
 		if err != nil {
-			return mcpErrorResult(err.Error()), args.ChangesetID, "error", 0, err
+			return mcpErrorResult(err.Error()), args.ChangesetID, "denied", 0, err
+		}
+		if ar != nil {
+			return mcpToolResult(map[string]any{
+				"status":           "pending_approval",
+				"changeset":        cs,
+				"approval_request": ar,
+			}, false), cs.ID, "pending_approval", cs.AffectedDevices, nil
 		}
 		return mcpToolResult(cs, false), cs.ID, "allowed", cs.AffectedDevices, nil
 
@@ -761,7 +784,13 @@ func (s *Server) executeMCPTool(ctx context.Context, agent *db.AgentIdentity, to
 		if err != nil {
 			return mcpErrorResult(err.Error()), "", "error", 0, err
 		}
-		return mcpToolResult(map[string]any{"changesets": items}, false), "", "allowed", 0, nil
+		own := make([]db.AgentChangeSet, 0, len(items))
+		for _, it := range items {
+			if it.AgentID == agent.ID {
+				own = append(own, it)
+			}
+		}
+		return mcpToolResult(map[string]any{"changesets": own}, false), "", "allowed", 0, nil
 
 	default:
 		err := fmt.Errorf("unknown tool: %s", toolName)
@@ -769,13 +798,19 @@ func (s *Server) executeMCPTool(ctx context.Context, agent *db.AgentIdentity, to
 	}
 }
 
-func (s *Server) buildWorkspacePalinsestoSummary(ctx context.Context, wsID string) (map[string]any, error) {
+func (s *Server) buildWorkspacePalinsestoSummaryForAgent(ctx context.Context, agent *db.AgentIdentity) (map[string]any, error) {
+	wsID := agent.WorkspaceID
 	devs, err := s.repo.ListDevices(ctx, wsID)
 	if err != nil {
 		return nil, err
 	}
+	visibleTotal := 0
 	online := 0
 	for _, d := range devs {
+		if !isDeviceVisibleToAgent(agent, d) {
+			continue
+		}
+		visibleTotal++
 		if d.Status == "online" {
 			online++
 		}
@@ -788,7 +823,7 @@ func (s *Server) buildWorkspacePalinsestoSummary(ctx context.Context, wsID strin
 	ovs, _ := s.repo.ListZoneOverrides(ctx, wsID)
 	return map[string]any{
 		"workspace_id":       wsID,
-		"devices_total":      len(devs),
+		"devices_total":      visibleTotal,
 		"devices_online":     online,
 		"groups_count":       len(groups),
 		"active_media_count": len(media),
@@ -834,10 +869,11 @@ func sanitizeMediaForAgent(m db.MediaAsset) map[string]any {
 	}
 }
 
-func (s *Server) readMCPResource(ctx context.Context, wsID, uri string) (any, error) {
+func (s *Server) readMCPResource(ctx context.Context, agent *db.AgentIdentity, uri string) (any, error) {
+	wsID := agent.WorkspaceID
 	switch uri {
 	case "whysignage://workspace/summary":
-		sum, err := s.buildWorkspacePalinsestoSummary(ctx, wsID)
+		sum, err := s.buildWorkspacePalinsestoSummaryForAgent(ctx, agent)
 		if err != nil {
 			return nil, err
 		}
@@ -849,6 +885,9 @@ func (s *Server) readMCPResource(ctx context.Context, wsID, uri string) (any, er
 		}
 		out := make([]map[string]any, 0, len(devs))
 		for _, d := range devs {
+			if !isDeviceVisibleToAgent(agent, d) {
+				continue
+			}
 			out = append(out, sanitizeDeviceForAgent(d))
 		}
 		return wrapUntrustedResource("devices", out), nil
@@ -856,6 +895,15 @@ func (s *Server) readMCPResource(ctx context.Context, wsID, uri string) (any, er
 		groups, err := s.repo.ListGroups(ctx, wsID)
 		if err != nil {
 			return nil, err
+		}
+		if len(agent.AllowedGroupIDs) > 0 {
+			filtered := make([]db.DeviceGroup, 0, len(groups))
+			for _, g := range groups {
+				if slices.Contains(agent.AllowedGroupIDs, g.ID) {
+					filtered = append(filtered, g)
+				}
+			}
+			groups = filtered
 		}
 		return wrapUntrustedResource("groups", groups), nil
 	case "whysignage://media":
@@ -897,11 +945,17 @@ func (s *Server) readMCPResource(ctx context.Context, wsID, uri string) (any, er
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"changesets": items}, nil
+		own := make([]db.AgentChangeSet, 0, len(items))
+		for _, it := range items {
+			if it.AgentID == agent.ID {
+				own = append(own, it)
+			}
+		}
+		return map[string]any{"changesets": own}, nil
 	case "whysignage://plugins/catalog":
 		return s.buildPluginsCatalogResource(ctx, wsID)
 	case "whysignage://analytics/proof-of-play/summary":
-		return s.buildProofOfPlaySummaryResource(ctx, wsID)
+		return s.buildProofOfPlaySummaryResourceForAgent(ctx, agent)
 	}
 
 	if id, ok := strings.CutPrefix(uri, "whysignage://playlists/"); ok {
@@ -920,20 +974,23 @@ func (s *Server) readMCPResource(ctx context.Context, wsID, uri string) (any, er
 	}
 	if rest, ok := strings.CutPrefix(uri, "whysignage://devices/"); ok {
 		if devID, isCap := strings.CutSuffix(rest, "/capabilities"); isCap && devID != "" {
-			return s.buildDeviceCapabilitiesResource(ctx, wsID, devID)
+			return s.buildDeviceCapabilitiesResourceForAgent(ctx, agent, devID)
 		}
 		if devID, isSched := strings.CutSuffix(rest, "/schedule"); isSched && devID != "" {
-			return s.buildDeviceScheduleResource(ctx, wsID, devID)
+			return s.buildDeviceScheduleResourceForAgent(ctx, agent, devID)
 		}
 		dev, err := s.repo.GetDevice(ctx, rest)
 		if err != nil || dev.WorkspaceID != wsID {
 			return nil, fmt.Errorf("device not found: %s", rest)
 		}
+		if !isDeviceVisibleToAgent(agent, *dev) {
+			return nil, fmt.Errorf("blast_radius_tag_denied: device %s is outside agent allowed tags/groups", rest)
+		}
 		return wrapUntrustedResource("device", sanitizeDeviceForAgent(*dev)), nil
 	}
 	if id, ok := strings.CutPrefix(uri, "whysignage://changesets/"); ok {
 		cs, err := s.repo.GetAgentChangeSet(ctx, id)
-		if err != nil || cs.WorkspaceID != wsID {
+		if err != nil || cs.WorkspaceID != wsID || cs.AgentID != agent.ID {
 			return nil, fmt.Errorf("changeset not found: %s", id)
 		}
 		return cs, nil
@@ -1093,7 +1150,7 @@ func (s *Server) handleA2APost(w http.ResponseWriter, r *http.Request) {
 				if !hasAgentScope(agent, "palinsesto:read", "read:devices") {
 					decision, reason = "denied", "missing scope: palinsesto:read"
 					taskRec.transition("failed", reason)
-				} else if sum, err := s.buildWorkspacePalinsestoSummary(execCtx, agent.WorkspaceID); err != nil {
+				} else if sum, err := s.buildWorkspacePalinsestoSummaryForAgent(execCtx, agent); err != nil {
 					decision, reason = "error", err.Error()
 					taskRec.transition("failed", reason)
 				} else {
@@ -1105,9 +1162,13 @@ func (s *Server) handleA2APost(w http.ResponseWriter, r *http.Request) {
 				if !hasAgentScope(agent, "palinsesto:simulate", "palinsesto:read", "palinsesto:stage", "palinsesto:write") {
 					decision, reason = "denied", "missing scope: palinsesto:simulate"
 					taskRec.transition("failed", reason)
-				} else if _, sErr := validateAgentRawJSONSafety(rawDataPart); sErr != nil {
+				} else if texts, sErr := validateAgentRawJSONSafety(rawDataPart); sErr != nil {
 					s.recordAgentValidationFailure(execCtx, agent, sErr.Error())
 					decision, reason = "error", sErr.Error()
+					taskRec.transition("failed", reason)
+				} else if modErr := s.moderateAgentTexts(execCtx, agent.WorkspaceID, agent.ID, texts); modErr != nil {
+					s.recordAgentValidationFailure(execCtx, agent, modErr.Error())
+					decision, reason = "error", modErr.Error()
 					taskRec.transition("failed", reason)
 				} else if sim, err := s.simulatePalinsestoPlan(execCtx, agent, actionData.Title, effectiveReason, actionData.Operations); err != nil {
 					decision, reason = "error", err.Error()
@@ -1130,7 +1191,7 @@ func (s *Server) handleA2APost(w http.ResponseWriter, r *http.Request) {
 					delete(flat, "async")
 					payloadBytes, _ = json.Marshal(flat)
 				}
-				res, _, _, dErr := s.submitAgentDeclarativeDraft(execCtx, nil, agent, "a2a", actionData.Action, payloadBytes)
+				res, _, _, dErr := s.submitAgentDeclarativeDraft(execCtx, agent, "a2a", actionData.Action, payloadBytes)
 				if dErr != nil {
 					decision, reason = "denied", dErr.Error()
 					taskRec.transition("failed", reason)
@@ -1150,9 +1211,16 @@ func (s *Server) handleA2APost(w http.ResponseWriter, r *http.Request) {
 				taskRec.Artifacts = []a2aArtifact{{Name: "draft", Parts: []a2aPart{{Type: "data", Data: structToMap(res)}}}}
 
 			case "stage_and_commit":
-				if _, sErr := validateAgentRawJSONSafety(rawDataPart); sErr != nil {
+				texts, sErr := validateAgentRawJSONSafety(rawDataPart)
+				if sErr != nil {
 					s.recordAgentValidationFailure(execCtx, agent, sErr.Error())
 					decision, reason = "error", sErr.Error()
+					taskRec.transition("failed", reason)
+					break
+				}
+				if modErr := s.moderateAgentTexts(execCtx, agent.WorkspaceID, agent.ID, texts); modErr != nil {
+					s.recordAgentValidationFailure(execCtx, agent, modErr.Error())
+					decision, reason = "error", modErr.Error()
 					taskRec.transition("failed", reason)
 					break
 				}
@@ -1219,9 +1287,16 @@ func (s *Server) handleA2APost(w http.ResponseWriter, r *http.Request) {
 				if !hasAgentScope(agent, "palinsesto:rollback") {
 					decision, reason = "denied", "missing scope: palinsesto:rollback"
 					taskRec.transition("failed", reason)
-				} else if cs, err := s.rollbackAgentChangeSet(execCtx, agent.WorkspaceID, actionData.ChangesetID, "agent:"+agent.ID); err != nil {
-					decision, reason = "error", err.Error()
+				} else if cs, ar, err := s.agentRollbackChangeSet(execCtx, agent, "a2a", actionData.ChangesetID, effectiveReason); err != nil {
+					decision, reason = "denied", err.Error()
 					taskRec.transition("failed", reason)
+				} else if ar != nil {
+					taskRec.ChangesetID = cs.ID
+					taskRec.DraftID = cs.DraftID
+					affected = cs.AffectedDevices
+					decision = "pending_approval"
+					taskRec.transition("input-required", fmt.Sprintf("Rollback of changeset %s awaiting human approval (approval_id=%s)", cs.ID, ar.ID))
+					taskRec.Artifacts = []a2aArtifact{{Name: "rollback_request", Parts: []a2aPart{{Type: "data", Data: map[string]any{"changeset": cs, "approval_request": ar}}}}}
 				} else {
 					taskRec.ChangesetID = cs.ID
 					taskRec.DraftID = cs.DraftID

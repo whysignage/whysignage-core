@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -38,6 +39,9 @@ func (s *Server) handleAgentRESTListDevices(w http.ResponseWriter, r *http.Reque
 	}
 	out := make([]map[string]any, 0, len(devs))
 	for _, d := range devs {
+		if !isDeviceVisibleToAgent(agent, d) {
+			continue
+		}
 		if tagFilter != "" {
 			ok, mErr := tagexpr.Matches(tagFilter, d.Tags)
 			if mErr != nil || !ok {
@@ -62,8 +66,12 @@ func (s *Server) handleAgentRESTDeviceCapabilities(w http.ResponseWriter, r *htt
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": "missing_scope", "msg": "missing scope: read:capabilities"})
 		return
 	}
-	payload, err := s.buildDeviceCapabilitiesResource(r.Context(), agent.WorkspaceID, r.PathValue("id"))
+	payload, err := s.buildDeviceCapabilitiesResourceForAgent(r.Context(), agent, r.PathValue("id"))
 	if err != nil {
+		if errors.Is(err, errAgentDeviceOutOfScope) {
+			writeJSON(w, http.StatusForbidden, map[string]any{"error": "blast_radius_tag_denied", "msg": err.Error()})
+			return
+		}
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "not_found", "msg": err.Error()})
 		return
 	}
@@ -83,8 +91,12 @@ func (s *Server) handleAgentRESTDeviceSchedule(w http.ResponseWriter, r *http.Re
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": "missing_scope", "msg": "missing scope: read:schedules"})
 		return
 	}
-	payload, err := s.buildDeviceScheduleResource(r.Context(), agent.WorkspaceID, r.PathValue("id"))
+	payload, err := s.buildDeviceScheduleResourceForAgent(r.Context(), agent, r.PathValue("id"))
 	if err != nil {
+		if errors.Is(err, errAgentDeviceOutOfScope) {
+			writeJSON(w, http.StatusForbidden, map[string]any{"error": "blast_radius_tag_denied", "msg": err.Error()})
+			return
+		}
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "not_found", "msg": err.Error()})
 		return
 	}
@@ -167,7 +179,7 @@ func (s *Server) handleAgentRESTProofOfPlaySummary(w http.ResponseWriter, r *htt
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": "missing_scope", "msg": "missing scope: read:analytics"})
 		return
 	}
-	payload, err := s.buildProofOfPlaySummaryResource(r.Context(), agent.WorkspaceID)
+	payload, err := s.buildProofOfPlaySummaryResourceForAgent(r.Context(), agent)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -198,7 +210,7 @@ func (s *Server) handleAgentRESTCreateDraft(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": "schema_validation_failed", "msg": err.Error()})
 		return
 	}
-	res, status, code, submitErr := s.submitAgentDeclarativeDraft(r.Context(), r, agent, "cli", env.Action, env.Payload)
+	res, status, code, submitErr := s.submitAgentDeclarativeDraft(r.Context(), agent, "cli", env.Action, env.Payload)
 	if submitErr != nil {
 		writeJSON(w, status, map[string]any{
 			"error":      code,
@@ -222,6 +234,10 @@ func (s *Server) handleAgentRESTGetDraft(w http.ResponseWriter, r *http.Request)
 	cs, err := s.repo.GetAgentChangeSetByDraftID(r.Context(), agent.WorkspaceID, r.PathValue("draft_id"))
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "not_found", "msg": "draft not found"})
+		return
+	}
+	if cs.AgentID != agent.ID {
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": "forbidden", "msg": "draft belongs to another agent"})
 		return
 	}
 	writeJSON(w, http.StatusOK, cs)

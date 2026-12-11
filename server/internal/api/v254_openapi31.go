@@ -116,7 +116,7 @@ func BuildOpenAPI31Spec(baseURL string) map[string]any {
 								"properties": map[string]any{
 									"id":          map[string]any{"type": "string"},
 									"media_id":    map[string]any{"type": "string"},
-									"type":        map[string]any{"type": "string", "enum": []string{"image", "video", "pdf", "stream", "rtsp", "web"}},
+									"type":        map[string]any{"type": "string", "enum": []string{"image", "video", "pdf", "stream", "rtsp"}},
 									"url":         map[string]any{"type": "string"},
 									"duration_ms": map[string]any{"type": "integer", "minimum": 0, "maximum": 3600000},
 								},
@@ -181,10 +181,12 @@ func BuildOpenAPI31Spec(baseURL string) map[string]any {
 						"grant_type":    map[string]any{"type": "string", "enum": []string{"authorization_code", "refresh_token"}},
 						"code":          map[string]any{"type": "string"},
 						"client_id":     map[string]any{"type": "string"},
+						"client_secret": map[string]any{"type": "string"},
 						"redirect_uri":  map[string]any{"type": "string", "format": "uri"},
 						"code_verifier": map[string]any{"type": "string", "minLength": 43, "maxLength": 128},
 						"refresh_token": map[string]any{"type": "string"},
 						"scope":         map[string]any{"type": "string"},
+						"resource":      map[string]any{"type": "string", "format": "uri"},
 					},
 				},
 				"RevokeAndRollbackResponse": map[string]any{
@@ -196,6 +198,8 @@ func BuildOpenAPI31Spec(baseURL string) map[string]any {
 						"closed_mcp_sessions":               map[string]any{"type": "integer"},
 						"deleted_pending_drafts":            map[string]any{"type": "integer"},
 						"rolled_back_changesets":            map[string]any{"type": "integer"},
+						"preserved_human_edits":             map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+						"signed_manifest_count":             map[string]any{"type": "integer"},
 						"restored_manifest_sequence_number": map[string]any{"type": "integer"},
 						"crypto_profile":                    map[string]any{"type": "string"},
 					},
@@ -350,6 +354,6 @@ func BuildOpenAPI31Spec(baseURL string) map[string]any {
 }
 
 func (s *Server) handleOpenAPI31Spec(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "public, max-age=300")
-	writeJSON(w, http.StatusOK, BuildOpenAPI31Spec(s.publicBaseURL(r)))
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, BuildOpenAPI31Spec(s.discoveryBaseURL(r)))
 }

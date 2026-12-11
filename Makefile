@@ -7,7 +7,7 @@ test-web:
 	cd web && npm run typecheck && npm test
 
 test-go:
-	go test -race ./pkg/... ./server/... ./relay/... ./supervisor/... ./edgecache/...
+	go test -race -timeout 20m ./pkg/... ./server/... ./relay/... ./supervisor/... ./edgecache/...
 
 build-go:
 	CGO_ENABLED=0 go build -o bin/whysignage-server ./server/cmd/whysignage-server

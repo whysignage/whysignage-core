@@ -3270,6 +3270,16 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	manifest := s.buildDeviceManifest(r.Context(), wsModel, dev, strings.TrimSpace(r.URL.Query().Get("output")), r.Host)
+	env, status, errMsg := s.dualSignManifestForDevice(r.Context(), wsModel, dev, manifest)
+	if errMsg != "" {
+		writeError(w, status, errMsg)
+		return
+	}
+	writeJSON(w, http.StatusOK, env)
+}
+
+func (s *Server) buildDeviceManifest(ctx context.Context, wsModel *db.Workspace, dev *db.Device, outputQuery, requestHost string) protocol.Manifest {
 
 	tplSpec := protocol.TemplateSpec{
 		ID:     "fallback-default",
@@ -3291,7 +3301,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		pluginSeen[pluginID] = true
-		pAssets, pErr := s.repo.ListPluginAssets(r.Context(), wsModel.ID, pluginID)
+		pAssets, pErr := s.repo.ListPluginAssets(ctx, wsModel.ID, pluginID)
 		if pErr != nil {
 			return
 		}
@@ -3315,7 +3325,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		collectPluginWidgetAssets(item.URL)
 		if item.DataSourceID != "" && !dsSeen[item.DataSourceID] {
 			dsSeen[item.DataSourceID] = true
-			if src, dsErr := s.repo.GetDataBoundSource(r.Context(), item.DataSourceID); dsErr == nil {
+			if src, dsErr := s.repo.GetDataBoundSource(ctx, item.DataSourceID); dsErr == nil {
 				var parsedRows []map[string]any
 				if src.CachedRowsJSON != "" {
 					_ = json.Unmarshal([]byte(src.CachedRowsJSON), &parsedRows)
@@ -3338,7 +3348,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		if _, exists := assetMap[item.MediaID]; exists {
 			return
 		}
-		if asset, err := s.repo.GetMediaAsset(r.Context(), item.MediaID); err == nil && asset.ArchivedAt == "" {
+		if asset, err := s.repo.GetMediaAsset(ctx, item.MediaID); err == nil && asset.ArchivedAt == "" {
 			selMime, selSHA, selSize := selectBestAssetVariant(*asset, dev.TelemetryJSON, dev.Resolution)
 			assetMap[item.MediaID] = protocol.AssetSpec{
 				ID:             asset.ID,
@@ -3360,7 +3370,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	hoursSwitchMap := map[string]string{}
-	if hoursCfgs, hErr := s.repo.ListAdvHoursDutyConfigs(r.Context(), wsModel.ID); hErr == nil && len(hoursCfgs) > 0 {
+	if hoursCfgs, hErr := s.repo.ListAdvHoursDutyConfigs(ctx, wsModel.ID); hErr == nil && len(hoursCfgs) > 0 {
 		nowUTC := time.Now().UTC()
 		for i := range hoursCfgs {
 			hc := &hoursCfgs[i]
@@ -3386,10 +3396,10 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		for _, z := range zones {
 			if z.PlaylistID != "" && !plSeen[z.PlaylistID] {
 				plSeen[z.PlaylistID] = true
-				if pl, err := s.repo.GetPlaylist(r.Context(), z.PlaylistID); err == nil {
+				if pl, err := s.repo.GetPlaylist(ctx, z.PlaylistID); err == nil {
 					rawItems := pl.Items
 					if strings.TrimSpace(pl.SmartRule) != "" {
-						if resolved, rErr := resolveSmartPlaylistItems(r.Context(), s.repo, wsModel.ID, pl); rErr == nil {
+						if resolved, rErr := resolveSmartPlaylistItems(ctx, s.repo, wsModel.ID, pl); rErr == nil {
 							rawItems = resolved
 						} else {
 							rawItems = []protocol.PlaylistItemSpec{}
@@ -3398,7 +3408,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 					effectiveItems := make([]protocol.PlaylistItemSpec, 0, len(rawItems))
 					for _, item := range rawItems {
 						if item.MediaID != "" {
-							if a, aErr := s.repo.GetMediaAsset(r.Context(), item.MediaID); aErr == nil {
+							if a, aErr := s.repo.GetMediaAsset(ctx, item.MediaID); aErr == nil {
 								apLow := strings.ToLower(strings.TrimSpace(a.ApprovalStatus))
 								if a.ArchivedAt != "" || apLow == "pending" || apLow == "rejected" {
 									continue
@@ -3426,9 +3436,8 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	outputs, _ := s.repo.ListDisplayOutputs(r.Context(), dev.ID)
+	outputs, _ := s.repo.ListDisplayOutputs(ctx, dev.ID)
 	displayOutputSpecs := make([]protocol.DisplayOutputSpec, 0, len(outputs))
-	outputQuery := strings.TrimSpace(r.URL.Query().Get("output"))
 	matchedOutputTemplateID := ""
 	var matchedOutput *db.DisplayOutput
 	for i := range outputs {
@@ -3496,7 +3505,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		}
 		collectTemplateAssets(tplSpec.Zones)
 	} else if activeTemplateID != "" {
-		if tpl, err := s.repo.GetTemplate(r.Context(), activeTemplateID); err == nil {
+		if tpl, err := s.repo.GetTemplate(ctx, activeTemplateID); err == nil {
 			tplSpec = protocol.TemplateSpec{
 				ID:     tpl.ID,
 				Name:   tpl.Name,
@@ -3523,7 +3532,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 			CropW:        cropW,
 			CropH:        cropH,
 		}
-	} else if walls, vwErr := s.repo.ListVideowalls(r.Context(), wsModel.ID); vwErr == nil && matchedOutputTemplateID == "" && (matchedOutput == nil || matchedOutput.PlaylistID == "") {
+	} else if walls, vwErr := s.repo.ListVideowalls(ctx, wsModel.ID); vwErr == nil && matchedOutputTemplateID == "" && (matchedOutput == nil || matchedOutput.PlaylistID == "") {
 		for _, wall := range walls {
 			wallForDevice := wall
 			if len(wall.Tiles) > 0 {
@@ -3599,7 +3608,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 
 	// Offline Wayfinder building graphs embedded in manifest
 	var wayfinderBuildings []wayfinder.Building
-	if bldgs, wfErr := s.repo.ListWayfinderBuildings(r.Context(), wsModel.ID); wfErr == nil {
+	if bldgs, wfErr := s.repo.ListWayfinderBuildings(ctx, wsModel.ID); wfErr == nil {
 		for _, b := range bldgs {
 			g := b.Graph
 			if g.ID == "" {
@@ -3612,7 +3621,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 	var extraTemplates []protocol.TemplateSpec
 	var tplSchedules []protocol.TemplateScheduleSpec
 	extraTplSeen := map[string]bool{tplSpec.ID: true}
-	if allScheds, err := s.repo.ListTemplateSchedules(r.Context(), wsModel.ID); err == nil {
+	if allScheds, err := s.repo.ListTemplateSchedules(ctx, wsModel.ID); err == nil {
 		for _, sc := range allScheds {
 			if !sc.Enabled {
 				continue
@@ -3640,7 +3649,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 				Enabled:    sc.Enabled,
 			})
 			if !extraTplSeen[sc.TemplateID] {
-				if extraTpl, err := s.repo.GetTemplate(r.Context(), sc.TemplateID); err == nil {
+				if extraTpl, err := s.repo.GetTemplate(ctx, sc.TemplateID); err == nil {
 					extraTplSeen[sc.TemplateID] = true
 					extraTemplates = append(extraTemplates, protocol.TemplateSpec{
 						ID:     extraTpl.ID,
@@ -3695,7 +3704,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		if o.TemplateID == "" || extraTplSeen[o.TemplateID] {
 			continue
 		}
-		if extraTpl, err := s.repo.GetTemplate(r.Context(), o.TemplateID); err == nil {
+		if extraTpl, err := s.repo.GetTemplate(ctx, o.TemplateID); err == nil {
 			extraTplSeen[o.TemplateID] = true
 			extraTemplates = append(extraTemplates, protocol.TemplateSpec{
 				ID:     extraTpl.ID,
@@ -3710,7 +3719,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 
 	// Include active Phase 2 ZoneOverrides targeting this device
 	var zoneOverrides []protocol.ZoneOverrideSpec
-	if allOverrides, err := s.repo.ListZoneOverrides(r.Context(), wsModel.ID); err == nil {
+	if allOverrides, err := s.repo.ListZoneOverrides(ctx, wsModel.ID); err == nil {
 		for _, ov := range allOverrides {
 			if !ov.Enabled {
 				continue
@@ -3725,7 +3734,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if ov.MediaID != "" {
-				if asset, err := s.repo.GetMediaAsset(r.Context(), ov.MediaID); err == nil {
+				if asset, err := s.repo.GetMediaAsset(ctx, ov.MediaID); err == nil {
 					apLow := strings.ToLower(strings.TrimSpace(asset.ApprovalStatus))
 					if asset.ArchivedAt != "" || apLow == "pending" || apLow == "rejected" {
 						continue
@@ -3767,7 +3776,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 				Enabled:        ov.Enabled,
 			})
 			if ov.TemplateID != "" && !extraTplSeen[ov.TemplateID] {
-				if extraTpl, tErr := s.repo.GetTemplate(r.Context(), ov.TemplateID); tErr == nil {
+				if extraTpl, tErr := s.repo.GetTemplate(ctx, ov.TemplateID); tErr == nil {
 					extraTplSeen[ov.TemplateID] = true
 					extraTemplates = append(extraTemplates, protocol.TemplateSpec{
 						ID:     extraTpl.ID,
@@ -3783,9 +3792,9 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	audioLayer := s.buildAudioLayerForDevice(r.Context(), wsModel.ID, dev, assetMap)
+	audioLayer := s.buildAudioLayerForDevice(ctx, wsModel.ID, dev, assetMap)
 
-	if doohConfigs, dErr := s.repo.ListAdvDOOHVastConfigs(r.Context(), wsModel.ID); dErr == nil {
+	if doohConfigs, dErr := s.repo.ListAdvDOOHVastConfigs(ctx, wsModel.ID); dErr == nil {
 		for _, dc := range doohConfigs {
 			if !dc.Enabled || dc.CachedCreative == nil || dc.CachedCreative.Blocked || dc.CachedCreative.CachedMediaSHA256 == "" {
 				continue
@@ -3817,10 +3826,10 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var devCfgSpec *protocol.DeviceConfigSpec
-	if devCfg, cfgErr := s.repo.GetDeviceConfig(r.Context(), dev.ID); cfgErr == nil {
+	if devCfg, cfgErr := s.repo.GetDeviceConfig(ctx, dev.ID); cfgErr == nil {
 		effectiveKioskHash := devCfg.KioskUnlockPasswordHash
 		if effectiveKioskHash == "" && dev.GroupID != "" {
-			if grp, grpErr := s.repo.GetGroup(r.Context(), dev.GroupID); grpErr == nil {
+			if grp, grpErr := s.repo.GetGroup(ctx, dev.GroupID); grpErr == nil {
 				effectiveKioskHash = grp.KioskUnlockPasswordHash
 			}
 		}
@@ -3848,7 +3857,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var bwSpec *protocol.BandwidthPolicySpec
-	if bwPol, bwErr := s.repo.GetBandwidthPolicy(r.Context(), dev.WorkspaceID); bwErr == nil {
+	if bwPol, bwErr := s.repo.GetBandwidthPolicy(ctx, dev.WorkspaceID); bwErr == nil {
 		if bwPol.MaxBytesPerSec > 0 || bwPol.WindowStartHHMM != "" || bwPol.PauseOutsideWindow {
 			bwSpec = &protocol.BandwidthPolicySpec{
 				WindowStartHHMM:    bwPol.WindowStartHHMM,
@@ -3862,7 +3871,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var pwrSpec *protocol.PowerScheduleSpec
-	if rawPwr, pwrErr := s.repo.GetDevicePowerSchedule(r.Context(), dev.ID); pwrErr == nil && len(rawPwr) > 2 {
+	if rawPwr, pwrErr := s.repo.GetDevicePowerSchedule(ctx, dev.ID); pwrErr == nil && len(rawPwr) > 2 {
 		var pwrDTO struct {
 			Enabled      bool   `json:"enabled"`
 			WakeHHMM     string `json:"wake_hhmm"`
@@ -3905,7 +3914,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		activeHashSet[strings.ToLower(a.SHA256Hash)] = struct{}{}
 	}
 	var purgedAssetHashes []string
-	if purgedList, pErr := s.repo.ListPurgedMediaHashes(r.Context(), wsModel.ID); pErr == nil {
+	if purgedList, pErr := s.repo.ListPurgedMediaHashes(ctx, wsModel.ID); pErr == nil {
 		for _, h := range purgedList {
 			nh := strings.ToLower(strings.TrimSpace(h))
 			if nh == "" {
@@ -3928,7 +3937,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 	if bp == nil {
 		bp = hooks.CommunityBrandingProvider{}
 	}
-	if brand, bErr := bp.ResolveBranding(r.Context(), wsModel.ID, r.Host); bErr == nil {
+	if brand, bErr := bp.ResolveBranding(ctx, wsModel.ID, requestHost); bErr == nil {
 		if strings.TrimSpace(brand.BrandName) != "" && brand.BrandName != "WhySignage" {
 			fallbackSpec.Label = brand.BrandName
 		}
@@ -3938,12 +3947,12 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		fallbackSpec.HidePoweredBy = brand.HidePoweredBy
 	}
 
-	s.appendOpsDataSources(r.Context(), wsModel.ID, &dataSources)
-	s.appendTrainDataSources(r.Context(), wsModel.ID, &dataSources)
-	s.appendAdvDataSources(r.Context(), wsModel.ID, &dataSources)
-	s.populateImplicitZonePluginPermissions(r.Context(), wsModel.ID, playlists, zoneOverrides, &tplSpec, extraTemplates)
+	s.appendOpsDataSources(ctx, wsModel.ID, &dataSources)
+	s.appendTrainDataSources(ctx, wsModel.ID, &dataSources)
+	s.appendAdvDataSources(ctx, wsModel.ID, &dataSources)
+	s.populateImplicitZonePluginPermissions(ctx, wsModel.ID, playlists, zoneOverrides, &tplSpec, extraTemplates)
 
-	manifest := protocol.Manifest{
+	return protocol.Manifest{
 		Version:           1,
 		ManifestID:        fmt.Sprintf("man-%d", time.Now().UTC().UnixMilli()),
 		WorkspaceID:       wsModel.ID,
@@ -3969,13 +3978,6 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		AudioLayer:         audioLayer,
 		DisplayOutputs:     displayOutputSpecs,
 	}
-
-	env, status, errMsg := s.dualSignManifestForDevice(r.Context(), wsModel, dev, manifest)
-	if errMsg != "" {
-		writeError(w, status, errMsg)
-		return
-	}
-	writeJSON(w, http.StatusOK, env)
 }
 
 func (s *Server) populateImplicitZonePluginPermissions(

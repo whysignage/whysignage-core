@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
@@ -376,14 +377,16 @@ func (s *Server) authenticateAgentRequest(r *http.Request, body []byte) (*db.Age
 		if exp, pErr := time.Parse(time.RFC3339, oauthTok.AccessExpiresAt); pErr != nil || time.Now().UTC().After(exp) {
 			return nil, &agentAuthError{Status: http.StatusUnauthorized, Code: "agent_token_expired", Msg: "OAuth 2.1 access token expired"}
 		}
+		if oauthTok.Resource != "" && !isRequestPathAllowedForResource(oauthTok.Resource, r.URL.Path) {
+			return nil, &agentAuthError{Status: http.StatusForbidden, Code: "invalid_token_audience", Msg: fmt.Sprintf("OAuth 2.1 token is bound to resource %q and cannot access %q", oauthTok.Resource, r.URL.Path)}
+		}
 		ag, agErr := s.repo.GetAgentIdentity(r.Context(), oauthTok.AgentID)
 		if agErr != nil {
 			return nil, &agentAuthError{Status: http.StatusUnauthorized, Code: "invalid_agent_token", Msg: "bound agent identity not found"}
 		}
 		agCopy := *ag
-		if len(oauthTok.Scopes) > 0 {
-			agCopy.Scopes = oauthTok.Scopes
-		}
+		// Always intersect live agent policy scopes with token scopes so scope reductions apply immediately.
+		agCopy.Scopes = intersectAgentScopes(ag.Scopes, oauthTok.Scopes)
 		if oauthTok.DelegatingUserID != "" {
 			agCopy.DelegatingUserID = oauthTok.DelegatingUserID
 		}
@@ -505,7 +508,11 @@ func sanitizeUntrustedText(raw string) string {
 	}
 	out := strings.TrimSpace(b.String())
 	if len(out) > 512 {
-		out = out[:512] + "..."
+		cut := 512
+		for cut > 0 && !utf8.RuneStart(out[cut]) {
+			cut--
+		}
+		out = out[:cut] + "..."
 	}
 	return out
 }
@@ -552,6 +559,8 @@ type palinsestoSimulation struct {
 	AffectedDeviceIDs       []string        `json:"affected_device_ids"`
 	AffectedDevices         int             `json:"affected_devices"`
 	AffectedGroupIDs        []string        `json:"affected_group_ids"`
+	TouchedTemplateIDs      []string        `json:"touched_template_ids,omitempty"`
+	HasNonTemplateOps       bool            `json:"has_non_template_ops,omitempty"`
 	EstimatedManifestPushes int             `json:"estimated_manifest_pushes"`
 	BlastRadiusOK           bool            `json:"blast_radius_ok"`
 	BlastRadiusReason       string          `json:"blast_radius_reason,omitempty"`
@@ -709,6 +718,16 @@ func (s *Server) validateAgentPlaylistItems(workspaceID string, items []protocol
 		if it.DurationMs < 0 {
 			errs = append(errs, fmt.Sprintf("item[%d] negative duration_ms", idx))
 		}
+		itemTypeLow := strings.ToLower(strings.TrimSpace(it.Type))
+		if itemTypeLow == "web" || itemTypeLow == "html" || itemTypeLow == "iframe" || itemTypeLow == "script" {
+			errs = append(errs, fmt.Sprintf("item[%d] type %q is forbidden for AI agents (no arbitrary web/HTML/JS rendering)", idx, it.Type))
+		}
+		if rawURL := strings.TrimSpace(it.URL); rawURL != "" {
+			lower := strings.ToLower(rawURL)
+			if !strings.HasPrefix(lower, "rtsp://") {
+				errs = append(errs, fmt.Sprintf("item[%d] arbitrary http(s) URL is forbidden for AI agents; reference an approved workspace media_id or capability-checked rtsp:// stream", idx))
+			}
+		}
 		if strings.TrimSpace(it.MediaID) != "" {
 			if msg := validateMediaReference(workspaceID, it.MediaID, mediaMap, now); msg != "" {
 				errs = append(errs, fmt.Sprintf("item[%d] %s", idx, msg))
@@ -845,7 +864,7 @@ func (s *Server) simulatePalinsestoPlan(ctx context.Context, agent *db.AgentIden
 		switch op.Type {
 		case "playlist.create":
 			var p opPlaylistCreateParams
-			if err := json.Unmarshal(op.Params, &p); err != nil || strings.TrimSpace(p.Name) == "" {
+			if err := decodeStrictJSON(op.Params, &p); err != nil || strings.TrimSpace(p.Name) == "" {
 				sim.Errors = append(sim.Errors, fmt.Sprintf("op[%d] playlist.create invalid params or missing name", idx))
 				continue
 			}
@@ -867,8 +886,8 @@ func (s *Server) simulatePalinsestoPlan(ctx context.Context, agent *db.AgentIden
 
 		case "playlist.update_items":
 			var p opPlaylistUpdateItemsParams
-			if err := json.Unmarshal(op.Params, &p); err != nil || strings.TrimSpace(p.PlaylistID) == "" {
-				sim.Errors = append(sim.Errors, fmt.Sprintf("op[%d] playlist.update_items missing playlist_id", idx))
+			if err := decodeStrictJSON(op.Params, &p); err != nil || strings.TrimSpace(p.PlaylistID) == "" {
+				sim.Errors = append(sim.Errors, fmt.Sprintf("op[%d] playlist.update_items invalid params or missing playlist_id", idx))
 				continue
 			}
 			pl, ok := playlistMap[p.PlaylistID]
@@ -894,8 +913,8 @@ func (s *Server) simulatePalinsestoPlan(ctx context.Context, agent *db.AgentIden
 
 		case "playlist.delete":
 			var p opPlaylistDeleteParams
-			if err := json.Unmarshal(op.Params, &p); err != nil || strings.TrimSpace(p.PlaylistID) == "" {
-				sim.Errors = append(sim.Errors, fmt.Sprintf("op[%d] playlist.delete missing playlist_id", idx))
+			if err := decodeStrictJSON(op.Params, &p); err != nil || strings.TrimSpace(p.PlaylistID) == "" {
+				sim.Errors = append(sim.Errors, fmt.Sprintf("op[%d] playlist.delete invalid params or missing playlist_id", idx))
 				continue
 			}
 			pl, ok := playlistMap[p.PlaylistID]
@@ -919,8 +938,8 @@ func (s *Server) simulatePalinsestoPlan(ctx context.Context, agent *db.AgentIden
 
 		case "template.upsert_zone_playlist":
 			var p opTemplateUpsertZonePlaylistParams
-			if err := json.Unmarshal(op.Params, &p); err != nil || p.TemplateID == "" || p.ZoneID == "" || p.PlaylistID == "" {
-				sim.Errors = append(sim.Errors, fmt.Sprintf("op[%d] template.upsert_zone_playlist requires template_id, zone_id, playlist_id", idx))
+			if err := decodeStrictJSON(op.Params, &p); err != nil || p.TemplateID == "" || p.ZoneID == "" || p.PlaylistID == "" {
+				sim.Errors = append(sim.Errors, fmt.Sprintf("op[%d] template.upsert_zone_playlist requires valid template_id, zone_id, playlist_id", idx))
 				continue
 			}
 			tpl, ok := templateMap[p.TemplateID]
@@ -958,14 +977,15 @@ func (s *Server) simulatePalinsestoPlan(ctx context.Context, agent *db.AgentIden
 		case "template_schedule.upsert":
 			sim.RequiresPublishScope = true
 			var p opTemplateScheduleUpsertParams
-			if err := json.Unmarshal(op.Params, &p); err != nil || strings.TrimSpace(p.Name) == "" || strings.TrimSpace(p.TemplateID) == "" {
-				sim.Errors = append(sim.Errors, fmt.Sprintf("op[%d] template_schedule.upsert requires name and template_id", idx))
+			if err := decodeStrictJSON(op.Params, &p); err != nil || strings.TrimSpace(p.Name) == "" || strings.TrimSpace(p.TemplateID) == "" {
+				sim.Errors = append(sim.Errors, fmt.Sprintf("op[%d] template_schedule.upsert requires valid name and template_id", idx))
 				continue
 			}
 			if _, ok := templateMap[p.TemplateID]; !ok {
 				sim.Errors = append(sim.Errors, fmt.Sprintf("op[%d] template %q not found", idx, p.TemplateID))
 				continue
 			}
+			touchedTemplates[p.TemplateID] = struct{}{}
 			if err := tagexpr.Validate(p.TargetTagExpr); err != nil {
 				sim.Errors = append(sim.Errors, fmt.Sprintf("op[%d] invalid target_tag_expr: %v", idx, err))
 			}
@@ -1021,14 +1041,17 @@ func (s *Server) simulatePalinsestoPlan(ctx context.Context, agent *db.AgentIden
 		case "template_schedule.delete":
 			sim.RequiresPublishScope = true
 			var p opTemplateScheduleDeleteParams
-			if err := json.Unmarshal(op.Params, &p); err != nil || strings.TrimSpace(p.ScheduleID) == "" {
-				sim.Errors = append(sim.Errors, fmt.Sprintf("op[%d] template_schedule.delete missing schedule_id", idx))
+			if err := decodeStrictJSON(op.Params, &p); err != nil || strings.TrimSpace(p.ScheduleID) == "" {
+				sim.Errors = append(sim.Errors, fmt.Sprintf("op[%d] template_schedule.delete invalid params or missing schedule_id", idx))
 				continue
 			}
 			existing, ok := schedMap[p.ScheduleID]
 			if !ok {
 				sim.Errors = append(sim.Errors, fmt.Sprintf("op[%d] template_schedule %q not found", idx, p.ScheduleID))
 				continue
+			}
+			if existing.TemplateID != "" {
+				touchedTemplates[existing.TemplateID] = struct{}{}
 			}
 			markDevicesByTarget(existing.TargetDeviceIDs, existing.TargetTagExpr)
 			delete(schedMap, p.ScheduleID)
@@ -1040,8 +1063,8 @@ func (s *Server) simulatePalinsestoPlan(ctx context.Context, agent *db.AgentIden
 		case "zone_override.upsert":
 			sim.RequiresPublishScope = true
 			var p opZoneOverrideUpsertParams
-			if err := json.Unmarshal(op.Params, &p); err != nil || strings.TrimSpace(p.Name) == "" {
-				sim.Errors = append(sim.Errors, fmt.Sprintf("op[%d] zone_override.upsert requires name", idx))
+			if err := decodeStrictJSON(op.Params, &p); err != nil || strings.TrimSpace(p.Name) == "" {
+				sim.Errors = append(sim.Errors, fmt.Sprintf("op[%d] zone_override.upsert requires valid name", idx))
 				continue
 			}
 			if err := tagexpr.Validate(p.TargetTagExpr); err != nil {
@@ -1053,13 +1076,23 @@ func (s *Server) simulatePalinsestoPlan(ctx context.Context, agent *db.AgentIden
 			if err := validateHHMMField("daily_end_hhmm", p.DailyEndHHMM); err != nil {
 				sim.Errors = append(sim.Errors, fmt.Sprintf("op[%d] %v", idx, err))
 			}
-			if strings.TrimSpace(p.MediaID) != "" {
-				if msg := validateMediaReference(wsID, p.MediaID, mediaMap, now); msg != "" {
-					sim.Errors = append(sim.Errors, fmt.Sprintf("op[%d] zone_override %s", idx, msg))
-				}
+			// SECURITY: Forbid arbitrary external web URLs / web media_type on agent zone overrides to prevent HTML/JS bypass.
+			mediaTypeLow := strings.ToLower(strings.TrimSpace(p.MediaType))
+			if mediaTypeLow == "web" || mediaTypeLow == "html" || mediaTypeLow == "iframe" || mediaTypeLow == "script" {
+				sim.Errors = append(sim.Errors, fmt.Sprintf("op[%d] zone_override media_type %q is forbidden for AI agents", idx, p.MediaType))
 			}
-			if strings.TrimSpace(p.MediaID) == "" && strings.TrimSpace(p.URL) == "" {
-				sim.Errors = append(sim.Errors, fmt.Sprintf("op[%d] zone_override requires media_id or url", idx))
+			if strings.TrimSpace(p.URL) != "" {
+				sim.Errors = append(sim.Errors, fmt.Sprintf("op[%d] zone_override url is forbidden for AI agents; reference an approved workspace media_id instead", idx))
+			}
+			if strings.TrimSpace(p.MediaID) == "" {
+				sim.Errors = append(sim.Errors, fmt.Sprintf("op[%d] zone_override requires an approved workspace media_id", idx))
+			} else if msg := validateMediaReference(wsID, p.MediaID, mediaMap, now); msg != "" {
+				sim.Errors = append(sim.Errors, fmt.Sprintf("op[%d] zone_override %s", idx, msg))
+			}
+			if strings.TrimSpace(p.TemplateID) != "" {
+				touchedTemplates[strings.TrimSpace(p.TemplateID)] = struct{}{}
+			} else {
+				sim.HasNonTemplateOps = true
 			}
 			for _, devID := range p.TargetDeviceIDs {
 				if _, ok := deviceMap[devID]; !ok {
@@ -1088,14 +1121,19 @@ func (s *Server) simulatePalinsestoPlan(ctx context.Context, agent *db.AgentIden
 		case "zone_override.delete":
 			sim.RequiresPublishScope = true
 			var p opZoneOverrideDeleteParams
-			if err := json.Unmarshal(op.Params, &p); err != nil || strings.TrimSpace(p.OverrideID) == "" {
-				sim.Errors = append(sim.Errors, fmt.Sprintf("op[%d] zone_override.delete missing override_id", idx))
+			if err := decodeStrictJSON(op.Params, &p); err != nil || strings.TrimSpace(p.OverrideID) == "" {
+				sim.Errors = append(sim.Errors, fmt.Sprintf("op[%d] zone_override.delete invalid params or missing override_id", idx))
 				continue
 			}
 			existing, ok := overrideMap[p.OverrideID]
 			if !ok {
 				sim.Errors = append(sim.Errors, fmt.Sprintf("op[%d] zone_override %q not found", idx, p.OverrideID))
 				continue
+			}
+			if existing.TemplateID != "" {
+				touchedTemplates[existing.TemplateID] = struct{}{}
+			} else {
+				sim.HasNonTemplateOps = true
 			}
 			markDevicesByTarget(existing.TargetDeviceIDs, existing.TargetTagExpr)
 			delete(overrideMap, p.OverrideID)
@@ -1107,8 +1145,8 @@ func (s *Server) simulatePalinsestoPlan(ctx context.Context, agent *db.AgentIden
 		case "device.assign_template":
 			sim.RequiresPublishScope = true
 			var p opDeviceAssignTemplateParams
-			if err := json.Unmarshal(op.Params, &p); err != nil || strings.TrimSpace(p.TemplateID) == "" {
-				sim.Errors = append(sim.Errors, fmt.Sprintf("op[%d] device.assign_template requires template_id", idx))
+			if err := decodeStrictJSON(op.Params, &p); err != nil || strings.TrimSpace(p.TemplateID) == "" {
+				sim.Errors = append(sim.Errors, fmt.Sprintf("op[%d] device.assign_template requires valid template_id", idx))
 				continue
 			}
 			tpl, ok := templateMap[p.TemplateID]
@@ -1116,6 +1154,7 @@ func (s *Server) simulatePalinsestoPlan(ctx context.Context, agent *db.AgentIden
 				sim.Errors = append(sim.Errors, fmt.Sprintf("op[%d] template %q not found", idx, p.TemplateID))
 				continue
 			}
+			touchedTemplates[p.TemplateID] = struct{}{}
 			if err := tagexpr.Validate(p.TagExpr); err != nil {
 				sim.Errors = append(sim.Errors, fmt.Sprintf("op[%d] invalid tag_expr: %v", idx, err))
 				continue
@@ -1146,7 +1185,7 @@ func (s *Server) simulatePalinsestoPlan(ctx context.Context, agent *db.AgentIden
 
 		case "slide.create":
 			var p declarativeSlideInput
-			if err := json.Unmarshal(op.Params, &p); err != nil {
+			if err := decodeStrictJSON(op.Params, &p); err != nil {
 				sim.Errors = append(sim.Errors, fmt.Sprintf("op[%d] slide.create invalid params", idx))
 				continue
 			}
@@ -1174,7 +1213,7 @@ func (s *Server) simulatePalinsestoPlan(ctx context.Context, agent *db.AgentIden
 
 		case "plugin.assign":
 			var p declarativeAssignPluginInput
-			if err := json.Unmarshal(op.Params, &p); err != nil {
+			if err := decodeStrictJSON(op.Params, &p); err != nil {
 				sim.Errors = append(sim.Errors, fmt.Sprintf("op[%d] plugin.assign invalid params", idx))
 				continue
 			}
@@ -1215,19 +1254,32 @@ func (s *Server) simulatePalinsestoPlan(ctx context.Context, agent *db.AgentIden
 		}
 	}
 
-	// Propagate indirect playlist -> template -> device blast radius.
+	// Propagate indirect playlist -> template -> device blast radius & record all touched templates.
 	for tplID, tpl := range templateMap {
 		if _, already := touchedTemplates[tplID]; already {
+			for _, z := range tpl.Zones {
+				if z.ApprovalPolicy != "" && z.ApprovalPolicy != "none" {
+					sim.PolicyRequiresApproval = true
+				}
+			}
 			continue
 		}
 		for _, z := range tpl.Zones {
 			if _, ok := touchedPlaylists[z.PlaylistID]; ok {
+				touchedTemplates[tplID] = struct{}{}
 				markDevicesForTemplate(tplID)
 				if z.ApprovalPolicy != "" && z.ApprovalPolicy != "none" {
 					sim.PolicyRequiresApproval = true
 				}
 			}
 		}
+	}
+	for tplID := range touchedTemplates {
+		sim.TouchedTemplateIDs = append(sim.TouchedTemplateIDs, tplID)
+	}
+	slices.Sort(sim.TouchedTemplateIDs)
+	if len(touchedPlaylists) > 0 && len(sim.TouchedTemplateIDs) == 0 {
+		sim.HasNonTemplateOps = true
 	}
 
 	allowedGroupSet := make(map[string]struct{}, len(agent.AllowedGroupIDs))
@@ -1351,6 +1403,84 @@ type changeSetRollbackSnapshot struct {
 	TouchedTemplateIDs        []string              `json:"touched_template_ids,omitempty"`
 	TouchedPlaylistIDs        []string              `json:"touched_playlist_ids,omitempty"`
 	AffectedDeviceIDs         []string              `json:"affected_device_ids,omitempty"`
+	PostCommitPlaylists       map[string]string     `json:"post_commit_playlists,omitempty"`
+	PostCommitTemplates       map[string]string     `json:"post_commit_templates,omitempty"`
+	PostCommitSchedules       map[string]string     `json:"post_commit_schedules,omitempty"`
+	PostCommitOverrides       map[string]string     `json:"post_commit_overrides,omitempty"`
+	PostCommitDeviceTemplates map[string]string     `json:"post_commit_device_templates,omitempty"`
+	PostCommitPlugins         map[string]string     `json:"post_commit_plugins,omitempty"`
+}
+
+func hashPlaylistContent(pl *db.Playlist) string {
+	if pl == nil {
+		return ""
+	}
+	raw, _ := json.Marshal(struct {
+		Name              string                      `json:"name"`
+		SyncEnabled       bool                        `json:"sync_enabled"`
+		DefaultTransition string                      `json:"default_transition"`
+		Items             []protocol.PlaylistItemSpec `json:"items"`
+	}{pl.Name, pl.SyncEnabled, pl.DefaultTransition, pl.Items})
+	return sha256HexString(string(raw))
+}
+
+func hashTemplateContent(t *db.Template) string {
+	if t == nil {
+		return ""
+	}
+	raw, _ := json.Marshal(struct {
+		Name   string              `json:"name"`
+		Width  int                 `json:"width"`
+		Height int                 `json:"height"`
+		Zones  []protocol.ZoneSpec `json:"zones"`
+	}{t.Name, t.Width, t.Height, t.Zones})
+	return sha256HexString(string(raw))
+}
+
+func hashScheduleContent(sc *db.TemplateSchedule) string {
+	if sc == nil {
+		return ""
+	}
+	raw, _ := json.Marshal(struct {
+		Name            string   `json:"name"`
+		TemplateID      string   `json:"template_id"`
+		TargetDeviceIDs []string `json:"target_device_ids"`
+		TargetTagExpr   string   `json:"target_tag_expr"`
+		StartDate       string   `json:"start_date"`
+		EndDate         string   `json:"end_date"`
+		DaysOfWeek      []int    `json:"days_of_week"`
+		StartHHMM       string   `json:"start_hhmm"`
+		EndHHMM         string   `json:"end_hhmm"`
+		Priority        int      `json:"priority"`
+		Enabled         bool     `json:"enabled"`
+	}{sc.Name, sc.TemplateID, sc.TargetDeviceIDs, sc.TargetTagExpr, sc.StartDate, sc.EndDate, sc.DaysOfWeek, sc.StartHHMM, sc.EndHHMM, sc.Priority, sc.Enabled})
+	return sha256HexString(string(raw))
+}
+
+func hashOverrideContent(ov *db.ZoneOverride) string {
+	if ov == nil {
+		return ""
+	}
+	raw, _ := json.Marshal(struct {
+		Name            string   `json:"name"`
+		ZoneID          string   `json:"zone_id"`
+		TemplateID      string   `json:"template_id"`
+		TargetDeviceIDs []string `json:"target_device_ids"`
+		TargetTagExpr   string   `json:"target_tag_expr"`
+		MediaID         string   `json:"media_id"`
+		MediaType       string   `json:"media_type"`
+		URL             string   `json:"url"`
+		Priority        int      `json:"priority"`
+		Enabled         bool     `json:"enabled"`
+	}{ov.Name, ov.ZoneID, ov.TemplateID, ov.TargetDeviceIDs, ov.TargetTagExpr, ov.MediaID, ov.MediaType, ov.URL, ov.Priority, ov.Enabled})
+	return sha256HexString(string(raw))
+}
+
+func hashPluginContent(p *db.InstalledPlugin) string {
+	if p == nil {
+		return ""
+	}
+	return sha256HexString(fmt.Sprintf("%v|%s", p.Enabled, p.ConfigJSON))
 }
 
 func (s *Server) stageAgentChangeSet(ctx context.Context, agent *db.AgentIdentity, protocolName, idempotencyKey, title, rationale string, ops []db.AgentOperation) (*db.AgentChangeSet, *palinsestoSimulation, error) {
@@ -1425,6 +1555,10 @@ func (s *Server) commitAgentChangeSet(ctx context.Context, agent *db.AgentIdenti
 	if err != nil || cs.WorkspaceID != agent.WorkspaceID {
 		return nil, nil, nil, errors.New("changeset not found")
 	}
+	if cs.AgentID != agent.ID {
+		s.recordAgentBlastRadiusAudit(ctx, agent, "commit_changeset", fmt.Sprintf("attempted commit of changeset %s owned by %s", cs.ID, cs.AgentID))
+		return nil, nil, nil, errors.New("forbidden: cannot commit a changeset belonging to another agent")
+	}
 	if cs.Status == "committed" || cs.Status == "pending_approval" {
 		sim := &palinsestoSimulation{}
 		_ = json.Unmarshal([]byte(cs.SimulationJSON), sim)
@@ -1436,6 +1570,18 @@ func (s *Server) commitAgentChangeSet(ctx context.Context, agent *db.AgentIdenti
 	}
 	if cs.Status != "staged" {
 		return nil, nil, nil, fmt.Errorf("changeset %s has status %q and cannot be committed", cs.ID, cs.Status)
+	}
+
+	// Re-check raw JSON anti-injection & content moderation before commit/escalation.
+	if texts, sErr := validateAgentRawJSONSafety([]byte(cs.OperationsJSON)); sErr != nil {
+		s.recordAgentValidationFailure(ctx, agent, sErr.Error())
+		return cs, nil, nil, sErr
+	} else {
+		texts = append(texts, cs.Title, cs.IntentReason, cs.Rationale)
+		if modErr := s.moderateAgentTexts(ctx, agent.WorkspaceID, agent.ID, texts); modErr != nil {
+			s.recordAgentValidationFailure(ctx, agent, modErr.Error())
+			return cs, nil, nil, modErr
+		}
 	}
 
 	usedToday, qErr := s.repo.CountAgentMutationsToday(ctx, agent.WorkspaceID, agent.ID)
@@ -1463,7 +1609,8 @@ func (s *Server) commitAgentChangeSet(ctx context.Context, agent *db.AgentIdenti
 		return cs, sim, nil, fmt.Errorf("pre-commit simulation failed: %s", cs.ErrorMessage)
 	}
 
-	if sim.PolicyRequiresApproval {
+	// Enforce §1.1 Draft-Only by default across stage+commit and A2A stage_and_commit identically to declarative drafts.
+	if !s.isAutoPublishAllowed(ctx, agent, sim, sim.TouchedTemplateIDs) {
 		if strings.TrimSpace(cs.DraftID) == "" {
 			cs.DraftID = "drf-" + uuid.NewString()[:8]
 		}
@@ -1545,7 +1692,7 @@ func (s *Server) commitAgentChangeSet(ctx context.Context, agent *db.AgentIdenti
 		s.recordAgentWriteAuditLog(ctx, agent, "AGENT_DRAFT_CREATED", cs, sim.Diffs)
 		s.hub.BroadcastWorkspace(agent.WorkspaceID, "approval_created", ar)
 		s.hub.BroadcastWorkspace(agent.WorkspaceID, "agent_changeset_updated", cs)
-		s.dispatchAgentDraftNotifications(ctx, nil, agent.WorkspaceID, ar, cs)
+		s.dispatchAgentDraftNotifications(ctx, agent.WorkspaceID, ar, cs)
 		return cs, sim, ar, nil
 	}
 
@@ -1557,7 +1704,13 @@ func (s *Server) commitAgentChangeSet(ctx context.Context, agent *db.AgentIdenti
 
 func (s *Server) executeChangeSetAtomic(ctx context.Context, cs *db.AgentChangeSet, sim *palinsestoSimulation, actorID string) error {
 	snap := changeSetRollbackSnapshot{
-		AffectedDeviceIDs: sim.AffectedDeviceIDs,
+		AffectedDeviceIDs:         sim.AffectedDeviceIDs,
+		PostCommitPlaylists:       map[string]string{},
+		PostCommitTemplates:       map[string]string{},
+		PostCommitSchedules:       map[string]string{},
+		PostCommitOverrides:       map[string]string{},
+		PostCommitDeviceTemplates: map[string]string{},
+		PostCommitPlugins:         map[string]string{},
 	}
 	seenPlaylists := map[string]struct{}{}
 	seenTemplates := map[string]struct{}{}
@@ -1604,6 +1757,7 @@ func (s *Server) executeChangeSetAtomic(ctx context.Context, cs *db.AgentChangeS
 				return failAndRestore(err)
 			}
 			snap.CreatedPlaylistIDs = append(snap.CreatedPlaylistIDs, pl.ID)
+			snap.PostCommitPlaylists[pl.ID] = hashPlaylistContent(pl)
 			touchedPlaylists[pl.ID] = struct{}{}
 			playlistIDAlias[fmt.Sprintf("pl-staged-%d", idx)] = pl.ID
 			if strings.TrimSpace(p.ID) != "" {
@@ -1640,6 +1794,7 @@ func (s *Server) executeChangeSetAtomic(ctx context.Context, cs *db.AgentChangeS
 			if err := s.repo.SavePlaylist(ctx, &updated); err != nil {
 				return failAndRestore(err)
 			}
+			snap.PostCommitPlaylists[updated.ID] = hashPlaylistContent(&updated)
 			touchedPlaylists[updated.ID] = struct{}{}
 
 		case "playlist.delete":
@@ -1685,6 +1840,7 @@ func (s *Server) executeChangeSetAtomic(ctx context.Context, cs *db.AgentChangeS
 			if err := s.repo.SaveTemplate(ctx, &updated); err != nil {
 				return failAndRestore(err)
 			}
+			snap.PostCommitTemplates[updated.ID] = hashTemplateContent(&updated)
 			touchedTemplates[updated.ID] = struct{}{}
 
 		case "template_schedule.upsert":
@@ -1728,6 +1884,7 @@ func (s *Server) executeChangeSetAtomic(ctx context.Context, cs *db.AgentChangeS
 			if err := s.repo.SaveTemplateSchedule(ctx, &ts); err != nil {
 				return failAndRestore(err)
 			}
+			snap.PostCommitSchedules[ts.ID] = hashScheduleContent(&ts)
 			if strings.TrimSpace(p.ID) == "" {
 				snap.CreatedScheduleIDs = append(snap.CreatedScheduleIDs, ts.ID)
 			}
@@ -1794,6 +1951,7 @@ func (s *Server) executeChangeSetAtomic(ctx context.Context, cs *db.AgentChangeS
 			if err := s.repo.SaveZoneOverride(ctx, &ov); err != nil {
 				return failAndRestore(err)
 			}
+			snap.PostCommitOverrides[ov.ID] = hashOverrideContent(&ov)
 			if strings.TrimSpace(p.ID) == "" {
 				snap.CreatedOverrideIDs = append(snap.CreatedOverrideIDs, ov.ID)
 			}
@@ -1835,6 +1993,7 @@ func (s *Server) executeChangeSetAtomic(ctx context.Context, cs *db.AgentChangeS
 				if err := s.repo.UpdateDeviceAssignment(ctx, dev.ID, dev.Name, dev.GroupID, p.TemplateID); err != nil {
 					return failAndRestore(err)
 				}
+				snap.PostCommitDeviceTemplates[dev.ID] = p.TemplateID
 				s.hub.SendToDevice(dev.ID, "manifest_update", map[string]string{
 					"template_id":  p.TemplateID,
 					"changeset_id": cs.ID,
@@ -1891,6 +2050,7 @@ func (s *Server) executeChangeSetAtomic(ctx context.Context, cs *db.AgentChangeS
 				if err := s.repo.SavePlaylist(ctx, &updatedPL); err != nil {
 					return failAndRestore(err)
 				}
+				snap.PostCommitPlaylists[updatedPL.ID] = hashPlaylistContent(&updatedPL)
 				touchedPlaylists[updatedPL.ID] = struct{}{}
 			}
 
@@ -1909,12 +2069,13 @@ func (s *Server) executeChangeSetAtomic(ctx context.Context, cs *db.AgentChangeS
 				if err := s.repo.UpsertInstalledPlugin(ctx, &updatedPlug); err != nil {
 					return failAndRestore(err)
 				}
+				snap.PostCommitPlugins[updatedPlug.ID] = hashPluginContent(&updatedPlug)
 			} else {
 				newPlug := &db.InstalledPlugin{
 					ID:               p.PluginID,
 					WorkspaceID:      cs.WorkspaceID,
 					Name:             canonicalPluginSlug(p.PluginID),
-					Version:          "2.54.0",
+					Version:          "2.54.1",
 					Author:           "WhySignage",
 					License:          "AGPL-3.0-or-later",
 					VerifiedOfficial: true,
@@ -1926,6 +2087,7 @@ func (s *Server) executeChangeSetAtomic(ctx context.Context, cs *db.AgentChangeS
 					return failAndRestore(err)
 				}
 				snap.CreatedPluginIDs = append(snap.CreatedPluginIDs, newPlug.ID)
+				snap.PostCommitPlugins[newPlug.ID] = hashPluginContent(newPlug)
 			}
 			touchedTemplates[p.TemplateID] = struct{}{}
 		}
@@ -1988,45 +2150,155 @@ func (s *Server) executeChangeSetAtomic(ctx context.Context, cs *db.AgentChangeS
 }
 
 func (s *Server) restoreRollbackSnapshot(ctx context.Context, workspaceID string, snap changeSetRollbackSnapshot) error {
+	_, err := s.restoreRollbackSnapshotWithOptions(ctx, workspaceID, snap, false)
+	return err
+}
+
+func (s *Server) restoreRollbackSnapshotWithOptions(ctx context.Context, workspaceID string, snap changeSetRollbackSnapshot, protectHumanEdits bool) ([]string, error) {
+	var errs []error
+	var preserved []string
+
 	for _, dev := range snap.PreviousDeviceAssignments {
-		_ = s.repo.UpdateDeviceAssignment(ctx, dev.ID, dev.Name, dev.GroupID, dev.TemplateID)
+		if protectHumanEdits {
+			if wantTpl, ok := snap.PostCommitDeviceTemplates[dev.ID]; ok && wantTpl != "" {
+				if cur, gErr := s.repo.GetDevice(ctx, dev.ID); gErr == nil && cur != nil && cur.TemplateID != wantTpl {
+					preserved = append(preserved, "device:"+dev.ID)
+					continue
+				}
+			}
+		}
+		if err := s.repo.UpdateDeviceAssignment(ctx, dev.ID, dev.Name, dev.GroupID, dev.TemplateID); err != nil {
+			errs = append(errs, fmt.Errorf("restore device %s: %w", dev.ID, err))
+			continue
+		}
 		s.hub.SendToDevice(dev.ID, "manifest_update", map[string]string{"rollback": "true"})
 	}
 	for i := range snap.PreviousTemplates {
 		t := snap.PreviousTemplates[i]
-		_ = s.repo.SaveTemplate(ctx, &t)
+		if protectHumanEdits {
+			if wantHash, ok := snap.PostCommitTemplates[t.ID]; ok && wantHash != "" {
+				if cur, gErr := s.repo.GetTemplate(ctx, t.ID); gErr == nil && cur != nil && hashTemplateContent(cur) != wantHash {
+					preserved = append(preserved, "template:"+t.ID)
+					continue
+				}
+			}
+		}
+		if err := s.repo.SaveTemplate(ctx, &t); err != nil {
+			errs = append(errs, fmt.Errorf("restore template %s: %w", t.ID, err))
+		}
 	}
 	for i := range snap.PreviousPlaylists {
 		pl := snap.PreviousPlaylists[i]
-		// Restore exact deleted or updated playlist (re-insert if deleted, overwrite if updated).
-		_ = s.restorePlaylistRow(ctx, &pl)
+		if protectHumanEdits {
+			if wantHash, ok := snap.PostCommitPlaylists[pl.ID]; ok && wantHash != "" {
+				if cur, gErr := s.repo.GetPlaylist(ctx, pl.ID); gErr == nil && cur != nil && hashPlaylistContent(cur) != wantHash {
+					preserved = append(preserved, "playlist:"+pl.ID)
+					continue
+				}
+			}
+		}
+		if err := s.restorePlaylistRow(ctx, &pl); err != nil {
+			errs = append(errs, fmt.Errorf("restore playlist %s: %w", pl.ID, err))
+		}
 	}
 	for i := range snap.PreviousSchedules {
 		sc := snap.PreviousSchedules[i]
-		_ = s.restoreTemplateScheduleRow(ctx, &sc)
+		if protectHumanEdits {
+			if wantHash, ok := snap.PostCommitSchedules[sc.ID]; ok && wantHash != "" {
+				if cur, gErr := s.repo.GetTemplateSchedule(ctx, sc.ID); gErr == nil && cur != nil && hashScheduleContent(cur) != wantHash {
+					preserved = append(preserved, "schedule:"+sc.ID)
+					continue
+				}
+			}
+		}
+		if err := s.restoreTemplateScheduleRow(ctx, &sc); err != nil {
+			errs = append(errs, fmt.Errorf("restore schedule %s: %w", sc.ID, err))
+		}
 	}
 	for i := range snap.PreviousOverrides {
 		ov := snap.PreviousOverrides[i]
-		_ = s.restoreZoneOverrideRow(ctx, &ov)
+		if protectHumanEdits {
+			if wantHash, ok := snap.PostCommitOverrides[ov.ID]; ok && wantHash != "" {
+				if cur, gErr := s.repo.GetZoneOverride(ctx, ov.ID); gErr == nil && cur != nil && hashOverrideContent(cur) != wantHash {
+					preserved = append(preserved, "override:"+ov.ID)
+					continue
+				}
+			}
+		}
+		if err := s.restoreZoneOverrideRow(ctx, &ov); err != nil {
+			errs = append(errs, fmt.Errorf("restore override %s: %w", ov.ID, err))
+		}
 	}
 	for _, id := range snap.CreatedPlaylistIDs {
-		_ = s.repo.DeletePlaylist(ctx, id)
+		if protectHumanEdits {
+			if wantHash, ok := snap.PostCommitPlaylists[id]; ok && wantHash != "" {
+				if cur, gErr := s.repo.GetPlaylist(ctx, id); gErr == nil && cur != nil && hashPlaylistContent(cur) != wantHash {
+					preserved = append(preserved, "playlist:"+id)
+					continue
+				}
+			}
+		}
+		if err := s.repo.DeletePlaylist(ctx, id); err != nil && !errors.Is(err, db.ErrNotFound) {
+			errs = append(errs, fmt.Errorf("delete created playlist %s: %w", id, err))
+		}
 	}
 	for _, id := range snap.CreatedScheduleIDs {
-		_ = s.repo.DeleteTemplateSchedule(ctx, id)
+		if protectHumanEdits {
+			if wantHash, ok := snap.PostCommitSchedules[id]; ok && wantHash != "" {
+				if cur, gErr := s.repo.GetTemplateSchedule(ctx, id); gErr == nil && cur != nil && hashScheduleContent(cur) != wantHash {
+					preserved = append(preserved, "schedule:"+id)
+					continue
+				}
+			}
+		}
+		if err := s.repo.DeleteTemplateSchedule(ctx, id); err != nil && !errors.Is(err, db.ErrNotFound) {
+			errs = append(errs, fmt.Errorf("delete created schedule %s: %w", id, err))
+		}
 	}
 	for _, id := range snap.CreatedOverrideIDs {
-		_ = s.repo.DeleteZoneOverride(ctx, id)
+		if protectHumanEdits {
+			if wantHash, ok := snap.PostCommitOverrides[id]; ok && wantHash != "" {
+				if cur, gErr := s.repo.GetZoneOverride(ctx, id); gErr == nil && cur != nil && hashOverrideContent(cur) != wantHash {
+					preserved = append(preserved, "override:"+id)
+					continue
+				}
+			}
+		}
+		if err := s.repo.DeleteZoneOverride(ctx, id); err != nil && !errors.Is(err, db.ErrNotFound) {
+			errs = append(errs, fmt.Errorf("delete created override %s: %w", id, err))
+		}
 	}
 	for _, id := range snap.CreatedMediaIDs {
-		_ = s.repo.DeleteMediaAsset(ctx, id)
+		if err := s.repo.DeleteMediaAsset(ctx, id); err != nil && !errors.Is(err, db.ErrNotFound) {
+			errs = append(errs, fmt.Errorf("delete created media %s: %w", id, err))
+		}
 	}
 	for i := range snap.PreviousInstalledPlugins {
 		p := snap.PreviousInstalledPlugins[i]
-		_ = s.repo.UpsertInstalledPlugin(ctx, &p)
+		if protectHumanEdits {
+			if wantHash, ok := snap.PostCommitPlugins[p.ID]; ok && wantHash != "" {
+				if cur, gErr := s.repo.GetInstalledPlugin(ctx, workspaceID, p.ID); gErr == nil && cur != nil && hashPluginContent(cur) != wantHash {
+					preserved = append(preserved, "plugin:"+p.ID)
+					continue
+				}
+			}
+		}
+		if err := s.repo.UpsertInstalledPlugin(ctx, &p); err != nil {
+			errs = append(errs, fmt.Errorf("restore plugin %s: %w", p.ID, err))
+		}
 	}
 	for _, id := range snap.CreatedPluginIDs {
-		_ = s.repo.DeleteInstalledPlugin(ctx, workspaceID, id)
+		if protectHumanEdits {
+			if wantHash, ok := snap.PostCommitPlugins[id]; ok && wantHash != "" {
+				if cur, gErr := s.repo.GetInstalledPlugin(ctx, workspaceID, id); gErr == nil && cur != nil && hashPluginContent(cur) != wantHash {
+					preserved = append(preserved, "plugin:"+id)
+					continue
+				}
+			}
+		}
+		if err := s.repo.DeleteInstalledPlugin(ctx, workspaceID, id); err != nil && !errors.Is(err, db.ErrNotFound) {
+			errs = append(errs, fmt.Errorf("delete created plugin %s: %w", id, err))
+		}
 	}
 
 	tplSet := make(map[string]struct{}, len(snap.TouchedTemplateIDs))
@@ -2041,7 +2313,7 @@ func (s *Server) restoreRollbackSnapshot(ctx context.Context, workspaceID string
 	for _, devID := range snap.AffectedDeviceIDs {
 		s.hub.SendToDevice(devID, "manifest_update", map[string]string{"rollback": "true"})
 	}
-	return nil
+	return preserved, errors.Join(errs...)
 }
 
 func (s *Server) restorePlaylistRow(ctx context.Context, pl *db.Playlist) error {
@@ -2057,6 +2329,10 @@ func (s *Server) restoreZoneOverrideRow(ctx context.Context, ov *db.ZoneOverride
 }
 
 func (s *Server) rollbackAgentChangeSet(ctx context.Context, workspaceID, csID, actorID string) (*db.AgentChangeSet, error) {
+	return s.rollbackAgentChangeSetWithOptions(ctx, workspaceID, csID, actorID, false)
+}
+
+func (s *Server) rollbackAgentChangeSetWithOptions(ctx context.Context, workspaceID, csID, actorID string, protectHumanEdits bool) (*db.AgentChangeSet, error) {
 	if err := s.checkWorkspaceBillingActive(ctx, workspaceID); err != nil {
 		return nil, err
 	}
@@ -2071,7 +2347,7 @@ func (s *Server) rollbackAgentChangeSet(ctx context.Context, workspaceID, csID, 
 	if err := json.Unmarshal([]byte(cs.RollbackSnapshotJSON), &snap); err != nil {
 		return nil, fmt.Errorf("invalid rollback snapshot: %w", err)
 	}
-	if err := s.restoreRollbackSnapshot(ctx, workspaceID, snap); err != nil {
+	if _, err := s.restoreRollbackSnapshotWithOptions(ctx, workspaceID, snap, protectHumanEdits); err != nil {
 		return nil, err
 	}
 	cs.Status = "rolled_back"

@@ -21,6 +21,7 @@ type AgentOAuthCode struct {
 	CodeChallenge       string   `json:"code_challenge"`
 	CodeChallengeMethod string   `json:"code_challenge_method"`
 	Scopes              []string `json:"scopes"`
+	Resource            string   `json:"resource,omitempty"`
 	ExpiresAt           string   `json:"expires_at"`
 	ConsumedAt          string   `json:"consumed_at,omitempty"`
 	CreatedAt           string   `json:"created_at"`
@@ -35,6 +36,7 @@ type AgentOAuthToken struct {
 	AccessTokenHash  string   `json:"-"`
 	RefreshTokenHash string   `json:"-"`
 	Scopes           []string `json:"scopes"`
+	Resource         string   `json:"resource,omitempty"`
 	AccessExpiresAt  string   `json:"access_expires_at"`
 	RefreshExpiresAt string   `json:"refresh_expires_at"`
 	RotatedAt        string   `json:"rotated_at,omitempty"`
@@ -80,7 +82,27 @@ func (r *Repository) UnquarantineAgentIdentity(ctx context.Context, workspaceID,
 		WHERE id = ? AND workspace_id = ?`,
 		now, agentID, workspaceID,
 	)
+	if err == nil {
+		_ = r.ClearAgentValidationEvents(ctx, workspaceID, agentID)
+		_ = r.ClearAgentMutationEvents(ctx, workspaceID, agentID)
+	}
 	return err
+}
+
+func (r *Repository) GetAgentIdentityByOAuthClientGlobal(ctx context.Context, clientID string) (*AgentIdentity, error) {
+	row := r.db.QueryRow(ctx, `
+		SELECT `+agentIdentitySelectCols+`
+		FROM agent_identities
+		WHERE id = ? OR oauth_client_id = ?
+		LIMIT 1`, clientID, clientID)
+	a, err := scanAgentIdentity(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &a, nil
 }
 
 func (r *Repository) GetAgentIdentityByOAuthClient(ctx context.Context, workspaceID, clientID string) (*AgentIdentity, error) {
@@ -202,10 +224,10 @@ func (r *Repository) CreateAgentOAuthCode(ctx context.Context, c *AgentOAuthCode
 	_, err := r.db.Exec(ctx, `
 		INSERT INTO agent_oauth_codes (
 			code_hash, workspace_id, agent_id, delegating_user_id, client_id, redirect_uri,
-			code_challenge, code_challenge_method, scopes_json, expires_at, consumed_at, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			code_challenge, code_challenge_method, scopes_json, resource, expires_at, consumed_at, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.CodeHash, c.WorkspaceID, c.AgentID, c.DelegatingUserID, c.ClientID, c.RedirectURI,
-		c.CodeChallenge, c.CodeChallengeMethod, string(scopesJSON), c.ExpiresAt, c.ConsumedAt, c.CreatedAt,
+		c.CodeChallenge, c.CodeChallengeMethod, string(scopesJSON), strings.TrimSpace(c.Resource), c.ExpiresAt, c.ConsumedAt, c.CreatedAt,
 	)
 	return err
 }
@@ -215,10 +237,10 @@ func (r *Repository) GetAgentOAuthCode(ctx context.Context, codeHash string) (*A
 	var scopesRaw string
 	err := r.db.QueryRow(ctx, `
 		SELECT code_hash, workspace_id, agent_id, COALESCE(delegating_user_id,''), client_id, redirect_uri,
-		       code_challenge, code_challenge_method, COALESCE(scopes_json,'[]'), expires_at, COALESCE(consumed_at,''), created_at
+		       code_challenge, code_challenge_method, COALESCE(scopes_json,'[]'), COALESCE(resource,''), expires_at, COALESCE(consumed_at,''), created_at
 		FROM agent_oauth_codes WHERE code_hash = ?`, codeHash).
 		Scan(&c.CodeHash, &c.WorkspaceID, &c.AgentID, &c.DelegatingUserID, &c.ClientID, &c.RedirectURI,
-			&c.CodeChallenge, &c.CodeChallengeMethod, &scopesRaw, &c.ExpiresAt, &c.ConsumedAt, &c.CreatedAt)
+			&c.CodeChallenge, &c.CodeChallengeMethod, &scopesRaw, &c.Resource, &c.ExpiresAt, &c.ConsumedAt, &c.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -250,10 +272,10 @@ func (r *Repository) CreateAgentOAuthToken(ctx context.Context, tok *AgentOAuthT
 	_, err := r.db.Exec(ctx, `
 		INSERT INTO agent_oauth_tokens (
 			id, workspace_id, agent_id, delegating_user_id, access_token_hash, refresh_token_hash,
-			scopes_json, access_expires_at, refresh_expires_at, rotated_at, revoked_at, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			scopes_json, resource, access_expires_at, refresh_expires_at, rotated_at, revoked_at, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		tok.ID, tok.WorkspaceID, tok.AgentID, tok.DelegatingUserID, tok.AccessTokenHash, tok.RefreshTokenHash,
-		string(scopesJSON), tok.AccessExpiresAt, tok.RefreshExpiresAt, tok.RotatedAt, tok.RevokedAt, tok.CreatedAt,
+		string(scopesJSON), strings.TrimSpace(tok.Resource), tok.AccessExpiresAt, tok.RefreshExpiresAt, tok.RotatedAt, tok.RevokedAt, tok.CreatedAt,
 	)
 	return err
 }
@@ -263,7 +285,7 @@ func scanAgentOAuthToken(sc interface{ Scan(...any) error }) (*AgentOAuthToken, 
 	var scopesRaw string
 	err := sc.Scan(
 		&t.ID, &t.WorkspaceID, &t.AgentID, &t.DelegatingUserID, &t.AccessTokenHash, &t.RefreshTokenHash,
-		&scopesRaw, &t.AccessExpiresAt, &t.RefreshExpiresAt, &t.RotatedAt, &t.RevokedAt, &t.CreatedAt,
+		&scopesRaw, &t.Resource, &t.AccessExpiresAt, &t.RefreshExpiresAt, &t.RotatedAt, &t.RevokedAt, &t.CreatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -278,7 +300,7 @@ func scanAgentOAuthToken(sc interface{ Scan(...any) error }) (*AgentOAuthToken, 
 func (r *Repository) GetAgentOAuthTokenByAccessHash(ctx context.Context, accessHash string) (*AgentOAuthToken, error) {
 	row := r.db.QueryRow(ctx, `
 		SELECT id, workspace_id, agent_id, COALESCE(delegating_user_id,''), access_token_hash, refresh_token_hash,
-		       COALESCE(scopes_json,'[]'), access_expires_at, refresh_expires_at, COALESCE(rotated_at,''), COALESCE(revoked_at,''), created_at
+		       COALESCE(scopes_json,'[]'), COALESCE(resource,''), access_expires_at, refresh_expires_at, COALESCE(rotated_at,''), COALESCE(revoked_at,''), created_at
 		FROM agent_oauth_tokens WHERE access_token_hash = ?`, accessHash)
 	return scanAgentOAuthToken(row)
 }
@@ -286,7 +308,7 @@ func (r *Repository) GetAgentOAuthTokenByAccessHash(ctx context.Context, accessH
 func (r *Repository) GetAgentOAuthTokenByRefreshHash(ctx context.Context, refreshHash string) (*AgentOAuthToken, error) {
 	row := r.db.QueryRow(ctx, `
 		SELECT id, workspace_id, agent_id, COALESCE(delegating_user_id,''), access_token_hash, refresh_token_hash,
-		       COALESCE(scopes_json,'[]'), access_expires_at, refresh_expires_at, COALESCE(rotated_at,''), COALESCE(revoked_at,''), created_at
+		       COALESCE(scopes_json,'[]'), COALESCE(resource,''), access_expires_at, refresh_expires_at, COALESCE(rotated_at,''), COALESCE(revoked_at,''), created_at
 		FROM agent_oauth_tokens WHERE refresh_token_hash = ?`, refreshHash)
 	return scanAgentOAuthToken(row)
 }
@@ -385,5 +407,53 @@ func (r *Repository) FailPendingA2ATasksForAgent(ctx context.Context, workspaceI
 		WHERE workspace_id = ? AND agent_id = ? AND state IN ('submitted', 'working', 'input-required')`,
 		reason, now, workspaceID, agentID,
 	)
+	return err
+}
+
+func (r *Repository) RecordAgentValidationEvent(ctx context.Context, workspaceID, agentID, reason string) error {
+	_, err := r.db.Exec(ctx, `
+		INSERT INTO agent_validation_events (id, workspace_id, agent_id, reason, created_at)
+		VALUES (?, ?, ?, ?, ?)`,
+		"ave-"+uuid.NewString(), workspaceID, agentID, strings.TrimSpace(reason), nowRFC3339(),
+	)
+	return err
+}
+
+func (r *Repository) CountAgentValidationEventsSince(ctx context.Context, workspaceID, agentID, sinceRFC3339 string) (int, error) {
+	var count int
+	err := r.db.QueryRow(ctx, `
+		SELECT COUNT(1) FROM agent_validation_events
+		WHERE workspace_id = ? AND agent_id = ? AND created_at >= ?`,
+		workspaceID, agentID, sinceRFC3339,
+	).Scan(&count)
+	return count, err
+}
+
+func (r *Repository) ClearAgentValidationEvents(ctx context.Context, workspaceID, agentID string) error {
+	_, err := r.db.Exec(ctx, `DELETE FROM agent_validation_events WHERE workspace_id = ? AND agent_id = ?`, workspaceID, agentID)
+	return err
+}
+
+func (r *Repository) RecordAgentMutationEvent(ctx context.Context, workspaceID, agentID, action string) error {
+	_, err := r.db.Exec(ctx, `
+		INSERT INTO agent_mutation_events (id, workspace_id, agent_id, action, created_at)
+		VALUES (?, ?, ?, ?, ?)`,
+		"ame-"+uuid.NewString(), workspaceID, agentID, strings.TrimSpace(action), nowRFC3339(),
+	)
+	return err
+}
+
+func (r *Repository) CountAgentMutationEventsSince(ctx context.Context, workspaceID, agentID, sinceRFC3339 string) (int, error) {
+	var count int
+	err := r.db.QueryRow(ctx, `
+		SELECT COUNT(1) FROM agent_mutation_events
+		WHERE workspace_id = ? AND agent_id = ? AND created_at >= ?`,
+		workspaceID, agentID, sinceRFC3339,
+	).Scan(&count)
+	return count, err
+}
+
+func (r *Repository) ClearAgentMutationEvents(ctx context.Context, workspaceID, agentID string) error {
+	_, err := r.db.Exec(ctx, `DELETE FROM agent_mutation_events WHERE workspace_id = ? AND agent_id = ?`, workspaceID, agentID)
 	return err
 }

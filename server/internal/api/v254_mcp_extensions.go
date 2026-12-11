@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -14,6 +15,8 @@ import (
 	"github.com/whysignage/whysignage-core/server/internal/pluginstore"
 	"github.com/whysignage/whysignage-core/server/internal/rbac"
 )
+
+var errAgentDeviceOutOfScope = errors.New("blast_radius_tag_denied: device is outside agent allowed tags/groups")
 
 func (s *Server) registerV254AgentSecurityRoutes(mux *http.ServeMux) {
 	// OAuth 2.1 with PKCE (S256) discovery & token endpoints
@@ -44,6 +47,18 @@ func (s *Server) registerV254AgentSecurityRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/agent/analytics/proof-of-play/summary", s.handleAgentRESTProofOfPlaySummary)
 	mux.HandleFunc("POST /api/v1/agent/drafts", s.handleAgentRESTCreateDraft)
 	mux.HandleFunc("GET /api/v1/agent/drafts/{draft_id}", s.handleAgentRESTGetDraft)
+}
+
+// buildDeviceCapabilitiesResourceForAgent builds the whysignage://devices/{id}/capabilities read-only payload scoped to agent visibility.
+func (s *Server) buildDeviceCapabilitiesResourceForAgent(ctx context.Context, agent *db.AgentIdentity, deviceID string) (map[string]any, error) {
+	dev, err := s.repo.GetDevice(ctx, deviceID)
+	if err != nil || dev == nil || dev.WorkspaceID != agent.WorkspaceID {
+		return nil, fmt.Errorf("device not found: %s", deviceID)
+	}
+	if !isDeviceVisibleToAgent(agent, *dev) {
+		return nil, errAgentDeviceOutOfScope
+	}
+	return s.buildDeviceCapabilitiesResource(ctx, agent.WorkspaceID, deviceID)
 }
 
 // buildDeviceCapabilitiesResource builds the whysignage://devices/{id}/capabilities read-only payload.
@@ -146,6 +161,18 @@ func (s *Server) buildPluginsCatalogResource(ctx context.Context, wsID string) (
 	}), nil
 }
 
+// buildDeviceScheduleResourceForAgent builds the whysignage://devices/{id}/schedule read-only payload scoped to agent visibility.
+func (s *Server) buildDeviceScheduleResourceForAgent(ctx context.Context, agent *db.AgentIdentity, deviceID string) (map[string]any, error) {
+	dev, err := s.repo.GetDevice(ctx, deviceID)
+	if err != nil || dev == nil || dev.WorkspaceID != agent.WorkspaceID {
+		return nil, fmt.Errorf("device not found: %s", deviceID)
+	}
+	if !isDeviceVisibleToAgent(agent, *dev) {
+		return nil, errAgentDeviceOutOfScope
+	}
+	return s.buildDeviceScheduleResource(ctx, agent.WorkspaceID, deviceID)
+}
+
 // buildDeviceScheduleResource builds the whysignage://devices/{id}/schedule read-only payload.
 func (s *Server) buildDeviceScheduleResource(ctx context.Context, wsID, deviceID string) (map[string]any, error) {
 	dev, err := s.repo.GetDevice(ctx, deviceID)
@@ -215,16 +242,32 @@ func (s *Server) buildDeviceScheduleResource(ctx context.Context, wsID, deviceID
 	}), nil
 }
 
-// buildProofOfPlaySummaryResource builds the whysignage://analytics/proof-of-play/summary read-only payload.
-func (s *Server) buildProofOfPlaySummaryResource(ctx context.Context, wsID string) (map[string]any, error) {
+// buildProofOfPlaySummaryResourceForAgent builds the whysignage://analytics/proof-of-play/summary read-only payload filtered to agent-visible devices.
+func (s *Server) buildProofOfPlaySummaryResourceForAgent(ctx context.Context, agent *db.AgentIdentity) (map[string]any, error) {
+	wsID := agent.WorkspaceID
+	devs, err := s.repo.ListDevices(ctx, wsID)
+	if err != nil {
+		return nil, err
+	}
+	visibleDevIDs := make(map[string]struct{}, len(devs))
+	for _, d := range devs {
+		if isDeviceVisibleToAgent(agent, d) {
+			visibleDevIDs[d.ID] = struct{}{}
+		}
+	}
 	records, err := s.repo.ListProofOfPlay(ctx, wsID, "", 1000)
 	if err != nil {
 		return nil, err
 	}
 	var totalPlayedMs int64
+	totalPlays := 0
 	byDevice := map[string]int{}
 	byMedia := map[string]int{}
 	for _, rec := range records {
+		if _, ok := visibleDevIDs[rec.DeviceID]; !ok {
+			continue
+		}
+		totalPlays++
 		totalPlayedMs += rec.PlayedMs
 		byDevice[rec.DeviceID]++
 		byMedia[rec.MediaID]++
@@ -249,7 +292,7 @@ func (s *Server) buildProofOfPlaySummaryResource(ctx context.Context, wsID strin
 		}
 	}
 	return wrapUntrustedResource("proof_of_play_summary", map[string]any{
-		"total_plays":       len(records),
+		"total_plays":       totalPlays,
 		"total_played_ms":   totalPlayedMs,
 		"plays_by_device":   byDevice,
 		"plays_by_media":    byMedia,

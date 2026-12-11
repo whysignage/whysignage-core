@@ -37,9 +37,12 @@ type AgentIdentity struct {
 	RateLimitRPM        int      `json:"rate_limit_rpm"`
 	MaxMutationsPerHour int      `json:"max_mutations_per_hour"`
 	DailyMutationQuota  int      `json:"daily_mutation_quota"`
-	DelegatingUserID    string   `json:"delegating_user_id,omitempty"`
-	OAuthClientID       string   `json:"oauth_client_id,omitempty"`
-	ExpiresAt           string   `json:"expires_at,omitempty"`
+	DelegatingUserID      string   `json:"delegating_user_id,omitempty"`
+	OAuthClientID         string   `json:"oauth_client_id,omitempty"`
+	OAuthRedirectURIs     []string `json:"oauth_redirect_uris"`
+	OAuthClientSecretHash string   `json:"-"`
+	HasOAuthClientSecret  bool     `json:"has_oauth_client_secret"`
+	ExpiresAt             string   `json:"expires_at,omitempty"`
 	RevokedAt           string   `json:"revoked_at,omitempty"`
 	LastUsedAt          string   `json:"last_used_at,omitempty"`
 	CreatedBy           string   `json:"created_by,omitempty"`
@@ -113,13 +116,14 @@ const agentIdentitySelectCols = `id, workspace_id, name, COALESCE(description,''
 	COALESCE(allowed_device_tags_json,'[]'), COALESCE(allowed_plugins_json,'[]'), COALESCE(allowed_template_ids_json,'[]'),
 	max_affected_devices, rate_limit_rpm, COALESCE(max_mutations_per_hour, 15), daily_mutation_quota,
 	COALESCE(delegating_user_id,''), COALESCE(oauth_client_id,''),
+	COALESCE(oauth_redirect_uris_json,'[]'), COALESCE(oauth_client_secret_hash,''),
 	COALESCE(expires_at,''), COALESCE(revoked_at,''), COALESCE(last_used_at,''), COALESCE(created_by,''),
 	created_at, updated_at`
 
 func scanAgentIdentity(sc interface{ Scan(...any) error }) (AgentIdentity, error) {
 	var a AgentIdentity
 	var reqSig flexBool
-	var scopesRaw, groupsRaw, tagsRaw, pluginsRaw, tplIDsRaw string
+	var scopesRaw, groupsRaw, tagsRaw, pluginsRaw, tplIDsRaw, redirectURIsRaw string
 	err := sc.Scan(
 		&a.ID, &a.WorkspaceID, &a.Name, &a.Description, &a.TokenPrefix, &a.TokenHash,
 		&a.SigningSecretEnc, &reqSig, &scopesRaw,
@@ -129,6 +133,7 @@ func scanAgentIdentity(sc interface{ Scan(...any) error }) (AgentIdentity, error
 		&tagsRaw, &pluginsRaw, &tplIDsRaw,
 		&a.MaxAffectedDevices, &a.RateLimitRPM, &a.MaxMutationsPerHour, &a.DailyMutationQuota,
 		&a.DelegatingUserID, &a.OAuthClientID,
+		&redirectURIsRaw, &a.OAuthClientSecretHash,
 		&a.ExpiresAt, &a.RevokedAt, &a.LastUsedAt, &a.CreatedBy,
 		&a.CreatedAt, &a.UpdatedAt,
 	)
@@ -137,6 +142,7 @@ func scanAgentIdentity(sc interface{ Scan(...any) error }) (AgentIdentity, error
 	}
 	a.RequireSignature = reqSig.val
 	a.HasSigningSecret = strings.TrimSpace(a.SigningSecretEnc) != ""
+	a.HasOAuthClientSecret = strings.TrimSpace(a.OAuthClientSecretHash) != ""
 	if strings.TrimSpace(a.PublishMode) == "" {
 		a.PublishMode = "draft_only"
 	}
@@ -155,6 +161,7 @@ func scanAgentIdentity(sc interface{ Scan(...any) error }) (AgentIdentity, error
 	_ = json.Unmarshal([]byte(tagsRaw), &a.AllowedDeviceTags)
 	_ = json.Unmarshal([]byte(pluginsRaw), &a.AllowedPlugins)
 	_ = json.Unmarshal([]byte(tplIDsRaw), &a.AllowedTemplateIDs)
+	_ = json.Unmarshal([]byte(redirectURIsRaw), &a.OAuthRedirectURIs)
 	if a.Scopes == nil {
 		a.Scopes = []string{}
 	}
@@ -169,6 +176,9 @@ func scanAgentIdentity(sc interface{ Scan(...any) error }) (AgentIdentity, error
 	}
 	if a.AllowedTemplateIDs == nil {
 		a.AllowedTemplateIDs = []string{}
+	}
+	if a.OAuthRedirectURIs == nil {
+		a.OAuthRedirectURIs = []string{}
 	}
 	if strings.TrimSpace(a.OAuthClientID) == "" {
 		a.OAuthClientID = a.ID
@@ -221,6 +231,9 @@ func (r *Repository) CreateAgentIdentity(ctx context.Context, a *AgentIdentity) 
 	if a.AllowedTemplateIDs == nil {
 		a.AllowedTemplateIDs = []string{}
 	}
+	if a.OAuthRedirectURIs == nil {
+		a.OAuthRedirectURIs = []string{}
+	}
 	if strings.TrimSpace(a.OAuthClientID) == "" {
 		a.OAuthClientID = a.ID
 	}
@@ -232,6 +245,7 @@ func (r *Repository) CreateAgentIdentity(ctx context.Context, a *AgentIdentity) 
 	tagsJSON, _ := json.Marshal(a.AllowedDeviceTags)
 	pluginsJSON, _ := json.Marshal(a.AllowedPlugins)
 	tplIDsJSON, _ := json.Marshal(a.AllowedTemplateIDs)
+	redirectURIsJSON, _ := json.Marshal(a.OAuthRedirectURIs)
 	reqSig := 0
 	if a.RequireSignature {
 		reqSig = 1
@@ -244,16 +258,16 @@ func (r *Repository) CreateAgentIdentity(ctx context.Context, a *AgentIdentity) 
 			allowed_group_ids_json, allowed_tag_expr,
 			allowed_device_tags_json, allowed_plugins_json, allowed_template_ids_json,
 			max_affected_devices, rate_limit_rpm, max_mutations_per_hour, daily_mutation_quota,
-			delegating_user_id, oauth_client_id,
+			delegating_user_id, oauth_client_id, oauth_redirect_uris_json, oauth_client_secret_hash,
 			expires_at, revoked_at, last_used_at, created_by, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		a.ID, a.WorkspaceID, a.Name, a.Description, a.TokenPrefix, a.TokenHash, a.SigningSecretEnc,
 		reqSig, string(scopesJSON), a.AutonomyMode, a.PublishMode, a.Status,
 		a.QuarantinedAt, a.QuarantineReason,
 		string(groupsJSON), a.AllowedTagExpr,
 		string(tagsJSON), string(pluginsJSON), string(tplIDsJSON),
 		a.MaxAffectedDevices, a.RateLimitRPM, a.MaxMutationsPerHour, a.DailyMutationQuota,
-		a.DelegatingUserID, a.OAuthClientID,
+		a.DelegatingUserID, a.OAuthClientID, string(redirectURIsJSON), a.OAuthClientSecretHash,
 		a.ExpiresAt, a.RevokedAt, a.LastUsedAt, a.CreatedBy, a.CreatedAt, a.UpdatedAt,
 	)
 	return err
@@ -317,6 +331,9 @@ func (r *Repository) UpdateAgentIdentityPolicy(ctx context.Context, a *AgentIden
 	if a.AllowedTemplateIDs == nil {
 		a.AllowedTemplateIDs = []string{}
 	}
+	if a.OAuthRedirectURIs == nil {
+		a.OAuthRedirectURIs = []string{}
+	}
 	if strings.TrimSpace(a.PublishMode) == "" {
 		a.PublishMode = "draft_only"
 	}
@@ -328,6 +345,7 @@ func (r *Repository) UpdateAgentIdentityPolicy(ctx context.Context, a *AgentIden
 	tagsJSON, _ := json.Marshal(a.AllowedDeviceTags)
 	pluginsJSON, _ := json.Marshal(a.AllowedPlugins)
 	tplIDsJSON, _ := json.Marshal(a.AllowedTemplateIDs)
+	redirectURIsJSON, _ := json.Marshal(a.OAuthRedirectURIs)
 	reqSig := 0
 	if a.RequireSignature {
 		reqSig = 1
@@ -337,15 +355,28 @@ func (r *Repository) UpdateAgentIdentityPolicy(ctx context.Context, a *AgentIden
 		SET name = ?, description = ?, require_signature = ?, scopes_json = ?, autonomy_mode = ?,
 		    publish_mode = ?, allowed_group_ids_json = ?, allowed_tag_expr = ?,
 		    allowed_device_tags_json = ?, allowed_plugins_json = ?, allowed_template_ids_json = ?,
+		    oauth_redirect_uris_json = ?,
 		    max_affected_devices = ?, rate_limit_rpm = ?, max_mutations_per_hour = ?,
 		    daily_mutation_quota = ?, expires_at = ?, updated_at = ?
 		WHERE id = ? AND workspace_id = ?`,
 		a.Name, a.Description, reqSig, string(scopesJSON), a.AutonomyMode,
 		a.PublishMode, string(groupsJSON), a.AllowedTagExpr,
 		string(tagsJSON), string(pluginsJSON), string(tplIDsJSON),
+		string(redirectURIsJSON),
 		a.MaxAffectedDevices, a.RateLimitRPM, a.MaxMutationsPerHour,
 		a.DailyMutationQuota, a.ExpiresAt, a.UpdatedAt,
 		a.ID, a.WorkspaceID,
+	)
+	return err
+}
+
+func (r *Repository) UpdateAgentOAuthClientSecretHash(ctx context.Context, workspaceID, agentID, secretHash string) error {
+	now := nowRFC3339()
+	_, err := r.db.Exec(ctx, `
+		UPDATE agent_identities
+		SET oauth_client_secret_hash = ?, updated_at = ?
+		WHERE id = ? AND workspace_id = ?`,
+		strings.TrimSpace(secretHash), now, agentID, workspaceID,
 	)
 	return err
 }

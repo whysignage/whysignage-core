@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"html"
 	"math"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -666,23 +667,118 @@ func (s *Server) applyApprovedPayload(ctx context.Context, ar *db.ApprovalReques
 		}
 	case "agent_changeset":
 		s.executeApprovedAgentChangeSet(ctx, ar)
+	case "agent_changeset_rollback":
+		s.executeApprovedAgentRollback(ctx, ar)
 	}
 }
 
-func (s *Server) publicBaseURL(r *http.Request) string {
-	if envURL := strings.TrimRight(strings.TrimSpace(os.Getenv("PUBLIC_BASE_URL")), "/"); envURL != "" {
-		return envURL
+func parseTrustedBaseURL(raw string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", false
 	}
-	if r != nil && strings.TrimSpace(r.Host) != "" {
-		scheme := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto"))
-		if scheme == "" {
-			if r.TLS != nil {
-				scheme = "https"
-			} else {
-				scheme = "http"
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || strings.TrimSpace(u.Host) == "" {
+		return "", false
+	}
+	host := sanitizePortalHost(u.Host)
+	if host == "" {
+		return "", false
+	}
+	return u.Scheme + "://" + host, true
+}
+
+func isLoopbackHostOnly(rawHost string) bool {
+	h := strings.TrimSpace(rawHost)
+	if h == "" {
+		return false
+	}
+	if splitH, _, err := net.SplitHostPort(h); err == nil {
+		h = splitH
+	}
+	h = strings.ToLower(strings.Trim(h, "[]"))
+	return h == "localhost" || h == "127.0.0.1" || h == "::1"
+}
+
+// configuredPublicBaseURL resolves the canonical public base URL strictly from trusted server-side configuration
+// (PUBLIC_BASE_URL, PUBLIC_ORIGIN, verified workspace branding domain, or explicit https CORS_ALLOWED_ORIGINS).
+// It NEVER trusts request Host or X-Forwarded-Proto headers.
+func (s *Server) configuredPublicBaseURL(ctx context.Context, workspaceID string) (string, bool) {
+	for _, envKey := range []string{"PUBLIC_BASE_URL", "PUBLIC_ORIGIN"} {
+		if base, ok := parseTrustedBaseURL(os.Getenv(envKey)); ok {
+			return base, true
+		}
+	}
+	if workspaceID != "" {
+		s.hooksMu.RLock()
+		bp := s.brandingProvider
+		s.hooksMu.RUnlock()
+		if bp != nil {
+			if b, err := bp.ResolveBranding(ctx, workspaceID, ""); err == nil {
+				if dom := sanitizePortalHost(b.Domain); dom != "" {
+					return "https://" + dom, true
+				}
 			}
 		}
-		return scheme + "://" + strings.TrimSpace(r.Host)
+	}
+	if corsRaw := strings.TrimSpace(os.Getenv("CORS_ALLOWED_ORIGINS")); corsRaw != "" {
+		for _, part := range strings.Split(corsRaw, ",") {
+			cand := strings.TrimSpace(part)
+			if cand == "" || cand == "*" || strings.Contains(cand, "*") {
+				continue
+			}
+			if base, ok := parseTrustedBaseURL(cand); ok && strings.HasPrefix(base, "https://") {
+				return base, true
+			}
+		}
+	}
+	return "", false
+}
+
+// discoveryBaseURL returns the canonical server base URL for unauthenticated discovery/metadata endpoints
+// (/.well-known/oauth-authorization-server, /.well-known/oauth-protected-resource, /.well-known/agent.json,
+// /api/v1/openapi.json, WWW-Authenticate). Never reflects untrusted non-loopback Host headers.
+func (s *Server) discoveryBaseURL(r *http.Request) string {
+	ctx := context.Background()
+	if r != nil {
+		ctx = r.Context()
+	}
+	if base, ok := s.configuredPublicBaseURL(ctx, ""); ok {
+		return base
+	}
+	if r != nil {
+		if host := sanitizePortalHost(r.Host); host != "" && isLoopbackHostOnly(host) {
+			scheme := "http"
+			if r.TLS != nil || (strings.EqualFold(strings.TrimSpace(os.Getenv("TRUST_PROXY_HEADERS")), "true") &&
+				strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")) {
+				scheme = "https"
+			}
+			return scheme + "://" + host
+		}
+	}
+	return "http://localhost:8080"
+}
+
+func (s *Server) publicBaseURL(r *http.Request) string {
+	ctx := context.Background()
+	if r != nil {
+		ctx = r.Context()
+	}
+	if base, ok := s.configuredPublicBaseURL(ctx, ""); ok {
+		return base
+	}
+	if r != nil {
+		if host := sanitizePortalHost(r.Host); host != "" {
+			scheme := "http"
+			if r.TLS != nil {
+				scheme = "https"
+			} else if strings.EqualFold(strings.TrimSpace(os.Getenv("TRUST_PROXY_HEADERS")), "true") {
+				if fp := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto"))); fp == "https" || fp == "http" {
+					scheme = fp
+				}
+			}
+			return scheme + "://" + host
+		}
 	}
 	return "http://localhost:8080"
 }

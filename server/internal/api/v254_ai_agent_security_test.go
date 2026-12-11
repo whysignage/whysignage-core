@@ -98,9 +98,10 @@ func TestV254AgentHardCodedDenylist(t *testing.T) {
 
 	// Create an agent with broad scopes; the hard-coded denylist must still block every forbidden action.
 	createRec := doJSON(t, h, http.MethodPost, "/api/v1/agents", adminToken, map[string]any{
-		"name":         "Denylist Probe Agent",
-		"scopes":       []string{"read:devices", "draft:playlists", "palinsesto:read", "palinsesto:write", "*"},
-		"publish_mode": "draft_only",
+		"name":                "Denylist Probe Agent",
+		"scopes":              []string{"read:devices", "draft:playlists", "palinsesto:read", "palinsesto:write", "*"},
+		"oauth_redirect_uris": []string{"https://orchestrator.example/cb"},
+		"publish_mode":        "draft_only",
 	})
 	if createRec.Code != http.StatusCreated {
 		t.Fatalf("create agent failed: %d %s", createRec.Code, createRec.Body.String())
@@ -260,6 +261,7 @@ func TestV254OAuth21PKCEBlastRadiusAndQuarantine(t *testing.T) {
 		"allowed_scopes":         []string{"read:devices", "read:capabilities", "draft:slides", "draft:playlists", "draft:plugins"},
 		"allowed_device_tags":    []string{"tag:promo-cassa"},
 		"allowed_plugins":        []string{"sheets-sync"},
+		"oauth_redirect_uris":    []string{"https://agent.example/cb"},
 		"publish_mode":           "draft_only",
 		"max_mutations_per_hour": 2,
 	})
@@ -727,7 +729,7 @@ func TestV254E2ERevokeAndRollbackPQC(t *testing.T) {
 	// 2. Create agent with controlled auto_publish on armored template + tag:promo-cassa
 	agRec := doJSON(t, h, http.MethodPost, "/api/v1/agents", adminToken, map[string]any{
 		"name":                 "CSV Price Sync Agent",
-		"allowed_scopes":       []string{"read:devices", "draft:playlists", "draft:slides", "palinsesto:write"},
+		"allowed_scopes":       []string{"read:devices", "draft:playlists", "draft:slides", "palinsesto:write", "palinsesto:publish"},
 		"allowed_device_tags":  []string{"tag:promo-cassa"},
 		"allowed_template_ids": []string{tpl.ID},
 		"publish_mode":         "auto_publish",

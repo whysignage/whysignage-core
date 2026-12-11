@@ -30,9 +30,11 @@ type agentPolicyPayload struct {
 	MaxAffectedDevices  int      `json:"max_affected_devices"`
 	RateLimitRPM        int      `json:"rate_limit_rpm"`
 	MaxMutationsPerHour int      `json:"max_mutations_per_hour"`
-	DailyMutationQuota  int      `json:"daily_mutation_quota"`
-	OAuthClientID       string   `json:"oauth_client_id"`
-	ExpiresAt           string   `json:"expires_at"`
+	DailyMutationQuota        int      `json:"daily_mutation_quota"`
+	OAuthClientID             string   `json:"oauth_client_id"`
+	OAuthRedirectURIs         []string `json:"oauth_redirect_uris"`
+	GenerateOAuthClientSecret bool     `json:"generate_oauth_client_secret"`
+	ExpiresAt                 string   `json:"expires_at"`
 }
 
 func validateAgentPolicyPayload(req *agentPolicyPayload) error {
@@ -49,17 +51,21 @@ func validateAgentPolicyPayload(req *agentPolicyPayload) error {
 	if req.Name == "" {
 		return fmt.Errorf("agent name is required")
 	}
-	if req.AutonomyMode == "" {
-		req.AutonomyMode = "approval_required"
-	}
-	if _, ok := validAutonomyModes[req.AutonomyMode]; !ok {
-		return fmt.Errorf("invalid autonomy_mode %q (expected read_only, approval_required, or autonomous_guarded)", req.AutonomyMode)
-	}
 	if req.PublishMode == "" {
 		req.PublishMode = "draft_only"
 	}
 	if req.PublishMode != "draft_only" && req.PublishMode != "auto_publish" {
 		return fmt.Errorf("invalid publish_mode %q (expected draft_only or auto_publish)", req.PublishMode)
+	}
+	if req.AutonomyMode == "" {
+		if req.PublishMode == "auto_publish" {
+			req.AutonomyMode = "autonomous_guarded"
+		} else {
+			req.AutonomyMode = "approval_required"
+		}
+	}
+	if _, ok := validAutonomyModes[req.AutonomyMode]; !ok {
+		return fmt.Errorf("invalid autonomy_mode %q (expected read_only, approval_required, or autonomous_guarded)", req.AutonomyMode)
 	}
 	if len(req.Scopes) == 0 {
 		req.Scopes = []string{"read:devices", "read:capabilities", "palinsesto:read", "palinsesto:simulate"}
@@ -112,6 +118,22 @@ func validateAgentPolicyPayload(req *agentPolicyPayload) error {
 	if req.AllowedTemplateIDs == nil {
 		req.AllowedTemplateIDs = []string{}
 	}
+	cleanRedirectURIs := make([]string, 0, len(req.OAuthRedirectURIs))
+	seenRedirect := make(map[string]struct{}, len(req.OAuthRedirectURIs))
+	for _, ru := range req.OAuthRedirectURIs {
+		ru = strings.TrimSpace(ru)
+		if ru == "" {
+			continue
+		}
+		if err := validateOAuthRedirectURIFormat(ru); err != nil {
+			return fmt.Errorf("invalid oauth_redirect_uri %q: %w", ru, err)
+		}
+		if _, dup := seenRedirect[ru]; !dup {
+			seenRedirect[ru] = struct{}{}
+			cleanRedirectURIs = append(cleanRedirectURIs, ru)
+		}
+	}
+	req.OAuthRedirectURIs = cleanRedirectURIs
 	return nil
 }
 
@@ -185,8 +207,21 @@ func (s *Server) handleCreateAgent(w http.ResponseWriter, r *http.Request) {
 		DailyMutationQuota:  req.DailyMutationQuota,
 		DelegatingUserID:    claims.UserID,
 		OAuthClientID:       req.OAuthClientID,
+		OAuthRedirectURIs:   req.OAuthRedirectURIs,
 		ExpiresAt:           req.ExpiresAt,
 		CreatedBy:           claims.UserID,
+	}
+
+	var plainOAuthSecret string
+	if req.GenerateOAuthClientSecret {
+		secHex, sErr := randomHexToken(24)
+		if sErr != nil {
+			writeError(w, http.StatusInternalServerError, "oauth client secret generation failed")
+			return
+		}
+		plainOAuthSecret = "wsacs_" + secHex
+		agent.OAuthClientSecretHash = sha256HexString(plainOAuthSecret)
+		agent.HasOAuthClientSecret = true
 	}
 
 	var plainSecret string
@@ -225,6 +260,9 @@ func (s *Server) handleCreateAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	if plainSecret != "" {
 		resp["signing_secret"] = plainSecret
+	}
+	if plainOAuthSecret != "" {
+		resp["oauth_client_secret"] = plainOAuthSecret
 	}
 	writeJSON(w, http.StatusCreated, resp)
 }
@@ -267,6 +305,23 @@ func (s *Server) handleUpdateAgent(w http.ResponseWriter, r *http.Request) {
 		rotatedSecret = plainSecret
 	}
 
+	var newOAuthSecret string
+	if req.GenerateOAuthClientSecret {
+		secHex, sErr := randomHexToken(24)
+		if sErr != nil {
+			writeError(w, http.StatusInternalServerError, "oauth client secret generation failed")
+			return
+		}
+		newOAuthSecret = "wsacs_" + secHex
+		newHash := sha256HexString(newOAuthSecret)
+		if err := s.repo.UpdateAgentOAuthClientSecretHash(r.Context(), claims.WorkspaceID, existing.ID, newHash); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		existing.OAuthClientSecretHash = newHash
+		existing.HasOAuthClientSecret = true
+	}
+
 	existing.Name = req.Name
 	existing.Description = req.Description
 	existing.RequireSignature = req.RequireSignature
@@ -278,6 +333,7 @@ func (s *Server) handleUpdateAgent(w http.ResponseWriter, r *http.Request) {
 	existing.AllowedDeviceTags = req.AllowedDeviceTags
 	existing.AllowedPlugins = req.AllowedPlugins
 	existing.AllowedTemplateIDs = req.AllowedTemplateIDs
+	existing.OAuthRedirectURIs = req.OAuthRedirectURIs
 	existing.MaxAffectedDevices = req.MaxAffectedDevices
 	existing.RateLimitRPM = req.RateLimitRPM
 	existing.MaxMutationsPerHour = req.MaxMutationsPerHour
@@ -301,6 +357,9 @@ func (s *Server) handleUpdateAgent(w http.ResponseWriter, r *http.Request) {
 	resp := map[string]any{"agent": existing}
 	if rotatedSecret != "" {
 		resp["signing_secret"] = rotatedSecret
+	}
+	if newOAuthSecret != "" {
+		resp["oauth_client_secret"] = newOAuthSecret
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -337,6 +396,19 @@ func (s *Server) handleRotateAgentToken(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	var rotatedOAuthSecret string
+	if existing.HasOAuthClientSecret {
+		secHex, sErr := randomHexToken(24)
+		if sErr != nil {
+			writeError(w, http.StatusInternalServerError, "oauth client secret generation failed")
+			return
+		}
+		rotatedOAuthSecret = "wsacs_" + secHex
+		if err := s.repo.UpdateAgentOAuthClientSecretHash(r.Context(), claims.WorkspaceID, existing.ID, sha256HexString(rotatedOAuthSecret)); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
 	updated, _ := s.repo.GetAgentIdentity(r.Context(), existing.ID)
 	_ = s.repo.AddAuditLog(r.Context(), &db.AuditLog{
 		WorkspaceID: claims.WorkspaceID,
@@ -349,6 +421,9 @@ func (s *Server) handleRotateAgentToken(w http.ResponseWriter, r *http.Request) 
 	resp := map[string]any{"agent": updated, "token": rawToken}
 	if plainSecret != "" {
 		resp["signing_secret"] = plainSecret
+	}
+	if rotatedOAuthSecret != "" {
+		resp["oauth_client_secret"] = rotatedOAuthSecret
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

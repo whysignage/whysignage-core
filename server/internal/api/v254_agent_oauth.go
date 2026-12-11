@@ -1,12 +1,15 @@
 package api
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -15,13 +18,13 @@ import (
 )
 
 const (
-	agentOAuthCodePrefix  = "wscode_"
-	agentOAuthCodeTTL     = 5 * time.Minute
-	agentOAuthAccessTTL   = 15 * time.Minute
-	agentOAuthRefreshTTL  = 7 * 24 * time.Hour
-	minPKCEChallengeLen   = 43
-	minPKCEVerifierLen    = 43
-	maxPKCEVerifierLen    = 128
+	agentOAuthCodePrefix = "wscode_"
+	agentOAuthCodeTTL    = 5 * time.Minute
+	agentOAuthAccessTTL  = 15 * time.Minute
+	agentOAuthRefreshTTL = 7 * 24 * time.Hour
+	minPKCEChallengeLen  = 43
+	minPKCEVerifierLen   = 43
+	maxPKCEVerifierLen   = 128
 )
 
 var allSupportedAgentScopes = []string{
@@ -47,8 +50,186 @@ func computePKCES256Challenge(verifier string) string {
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
+// intersectAgentScopes computes the live effective scopes (current agent policy ∩ OAuth token scopes)
+// so downscoping an agent immediately restricts all already-issued OAuth access and refresh tokens.
+func intersectAgentScopes(policyScopes, tokenScopes []string) []string {
+	if len(policyScopes) == 0 || len(tokenScopes) == 0 {
+		return []string{}
+	}
+	if slices.Contains(policyScopes, "*") {
+		return slices.Clone(tokenScopes)
+	}
+	if slices.Contains(tokenScopes, "*") {
+		return slices.Clone(policyScopes)
+	}
+	out := make([]string, 0, len(tokenScopes))
+	for _, sc := range tokenScopes {
+		if slices.Contains(policyScopes, sc) && !slices.Contains(out, sc) {
+			out = append(out, sc)
+		}
+	}
+	return out
+}
+
+func validateOAuthRedirectURIFormat(raw string) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return errors.New("redirect_uri is required")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return errors.New("redirect_uri must be an absolute URI")
+	}
+	if u.Fragment != "" {
+		return errors.New("redirect_uri must not contain a fragment")
+	}
+	if u.User != nil {
+		return errors.New("redirect_uri must not contain userinfo")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme == "https" {
+		return nil
+	}
+	if scheme == "http" && isLoopbackHostOnly(u.Host) {
+		return nil
+	}
+	return errors.New("redirect_uri must use https:// or RFC 8252 loopback http://127.0.0.1|localhost|[::1]")
+}
+
+func isRegisteredOAuthRedirectURI(agent *db.AgentIdentity, rawURI string) bool {
+	if agent == nil {
+		return false
+	}
+	if err := validateOAuthRedirectURIFormat(rawURI); err != nil {
+		return false
+	}
+	reqU, err := url.Parse(strings.TrimSpace(rawURI))
+	if err != nil {
+		return false
+	}
+	if len(agent.OAuthRedirectURIs) == 0 {
+		// Unregistered clients may ONLY use RFC 8252 native/CLI loopback redirects.
+		return strings.EqualFold(reqU.Scheme, "http") && isLoopbackHostOnly(reqU.Host)
+	}
+	for _, reg := range agent.OAuthRedirectURIs {
+		regTrim := strings.TrimSpace(reg)
+		if regTrim == strings.TrimSpace(rawURI) {
+			return true
+		}
+		// RFC 8252 §7.3: loopback redirect URI registered without port matches any ephemeral port on the same loopback host & path.
+		if regU, rErr := url.Parse(regTrim); rErr == nil &&
+			strings.EqualFold(regU.Scheme, "http") &&
+			strings.EqualFold(reqU.Scheme, "http") &&
+			regU.Port() == "" &&
+			isLoopbackHostOnly(regU.Host) &&
+			strings.EqualFold(regU.Hostname(), reqU.Hostname()) &&
+			regU.Path == reqU.Path &&
+			regU.RawQuery == reqU.RawQuery {
+			return true
+		}
+	}
+	return false
+}
+
+var allowedResourcePaths = map[string]struct{}{
+	"":              {},
+	"/":             {},
+	"/api/v1":       {},
+	"/api/v1/mcp":   {},
+	"/api/v1/a2a":   {},
+	"/api/v1/agent": {},
+}
+
+func (s *Server) validateOAuthResourceIndicator(ctx context.Context, raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Fragment != "" || u.RawQuery != "" || u.User != nil {
+		return "", errors.New("resource must be a valid absolute URI without query, fragment, or userinfo")
+	}
+	cleanPath := strings.TrimRight(u.Path, "/")
+	if _, ok := allowedResourcePaths[cleanPath]; !ok {
+		return "", fmt.Errorf("unsupported resource indicator path %q", u.Path)
+	}
+	if base, ok := s.configuredPublicBaseURL(ctx, ""); ok {
+		if baseU, bErr := url.Parse(base); bErr == nil && !strings.EqualFold(u.Host, baseU.Host) {
+			return "", fmt.Errorf("resource host %q does not match server host %q", u.Host, baseU.Host)
+		}
+	}
+	host := sanitizePortalHost(u.Host)
+	if host == "" {
+		return "", errors.New("invalid resource host")
+	}
+	return strings.ToLower(u.Scheme) + "://" + host + cleanPath, nil
+}
+
+func isResourceNarrowingAllowed(parentResource, requestedResource string) bool {
+	parentResource = strings.TrimRight(strings.TrimSpace(parentResource), "/")
+	requestedResource = strings.TrimRight(strings.TrimSpace(requestedResource), "/")
+	if requestedResource == "" || parentResource == "" {
+		return true
+	}
+	if parentResource == requestedResource {
+		return true
+	}
+	pu, err1 := url.Parse(parentResource)
+	ru, err2 := url.Parse(requestedResource)
+	if err1 != nil || err2 != nil || !strings.EqualFold(pu.Scheme, ru.Scheme) || !strings.EqualFold(pu.Host, ru.Host) {
+		return false
+	}
+	pPath := strings.TrimRight(pu.Path, "/")
+	rPath := strings.TrimRight(ru.Path, "/")
+	if pPath == "" || pPath == "/api/v1" {
+		_, ok := allowedResourcePaths[rPath]
+		return ok
+	}
+	return pPath == rPath
+}
+
+func isRequestPathAllowedForResource(boundResource, reqPath string) bool {
+	boundResource = strings.TrimRight(strings.TrimSpace(boundResource), "/")
+	if boundResource == "" {
+		return true
+	}
+	u, err := url.Parse(boundResource)
+	if err != nil {
+		return false
+	}
+	resPath := strings.TrimRight(u.Path, "/")
+	switch resPath {
+	case "", "/api/v1":
+		return true
+	case "/api/v1/mcp":
+		return reqPath == "/api/v1/mcp"
+	case "/api/v1/a2a":
+		return reqPath == "/api/v1/a2a"
+	case "/api/v1/agent":
+		return reqPath == "/api/v1/agent" || strings.HasPrefix(reqPath, "/api/v1/agent/") || strings.HasPrefix(reqPath, "/api/v1/agents/drafts/")
+	default:
+		return false
+	}
+}
+
+func verifyOAuthClientSecret(agent *db.AgentIdentity, providedSecret string) bool {
+	if agent == nil {
+		return false
+	}
+	providedSecret = strings.TrimSpace(providedSecret)
+	if agent.OAuthClientSecretHash == "" {
+		// Public PKCE client: reject unexpected client_secret values rather than ignoring them.
+		return providedSecret == ""
+	}
+	if providedSecret == "" {
+		return false
+	}
+	return hmac.Equal([]byte(sha256HexString(providedSecret)), []byte(agent.OAuthClientSecretHash))
+}
+
 func (s *Server) handleOAuthAuthorizationServerMetadata(w http.ResponseWriter, r *http.Request) {
-	base := s.publicBaseURL(r)
+	base := s.discoveryBaseURL(r)
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"issuer":                                base,
 		"authorization_endpoint":                base + "/api/v1/oauth/authorize",
@@ -58,6 +239,7 @@ func (s *Server) handleOAuthAuthorizationServerMetadata(w http.ResponseWriter, r
 		"grant_types_supported":                 []string{"authorization_code", "refresh_token"},
 		"code_challenge_methods_supported":      []string{"S256"},
 		"token_endpoint_auth_methods_supported": []string{"none", "client_secret_post"},
+		"resource_indicators_supported":         true,
 		"scopes_supported":                      allSupportedAgentScopes,
 		"mcp_protocol_version":                  mcpProtocolVersion,
 	})
@@ -70,6 +252,7 @@ func (s *Server) handleOAuthAuthorizeGet(w http.ResponseWriter, r *http.Request)
 	redirectURI := strings.TrimSpace(q.Get("redirect_uri"))
 	challenge := strings.TrimSpace(q.Get("code_challenge"))
 	method := strings.TrimSpace(q.Get("code_challenge_method"))
+	resourceParam := strings.TrimSpace(q.Get("resource"))
 	if respType != "code" || clientID == "" || redirectURI == "" || len(challenge) < minPKCEChallengeLen || method != "S256" {
 		writeJSON(w, http.StatusBadRequest, map[string]any{
 			"error":             "invalid_request",
@@ -77,11 +260,27 @@ func (s *Server) handleOAuthAuthorizeGet(w http.ResponseWriter, r *http.Request)
 		})
 		return
 	}
+	agent, err := s.repo.GetAgentIdentityByOAuthClientGlobal(r.Context(), clientID)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "unauthorized_client", "error_description": "unknown agent oauth client"})
+		return
+	}
+	if !isRegisteredOAuthRedirectURI(agent, redirectURI) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_request", "error_description": "redirect_uri is not registered for this agent client"})
+		return
+	}
+	canonResource, resErr := s.validateOAuthResourceIndicator(r.Context(), resourceParam)
+	if resErr != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_target", "error_description": resErr.Error()})
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":                "consent_required",
 		"client_id":             clientID,
 		"redirect_uri":          redirectURI,
 		"scope":                 strings.TrimSpace(q.Get("scope")),
+		"resource":              canonResource,
 		"state":                 strings.TrimSpace(q.Get("state")),
 		"code_challenge_method": "S256",
 		"approve_endpoint":      "/api/v1/oauth/authorize",
@@ -100,6 +299,7 @@ func (s *Server) handleOAuthAuthorizePost(w http.ResponseWriter, r *http.Request
 		RedirectURI         string   `json:"redirect_uri"`
 		Scope               string   `json:"scope"`
 		Scopes              []string `json:"scopes"`
+		Resource            string   `json:"resource"`
 		State               string   `json:"state"`
 		CodeChallenge       string   `json:"code_challenge"`
 		CodeChallengeMethod string   `json:"code_challenge_method"`
@@ -138,6 +338,21 @@ func (s *Server) handleOAuthAuthorizePost(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": "access_denied", "error_description": "agent identity is revoked or quarantined"})
 		return
 	}
+	if !isRegisteredOAuthRedirectURI(agent, redirectURI) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"error":             "invalid_request",
+			"error_description": "redirect_uri is not registered for this agent client",
+		})
+		return
+	}
+	canonResource, resErr := s.validateOAuthResourceIndicator(r.Context(), req.Resource)
+	if resErr != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"error":             "invalid_target",
+			"error_description": resErr.Error(),
+		})
+		return
+	}
 
 	requestedScopes := req.Scopes
 	if len(requestedScopes) == 0 && strings.TrimSpace(req.Scope) != "" {
@@ -173,6 +388,7 @@ func (s *Server) handleOAuthAuthorizePost(w http.ResponseWriter, r *http.Request
 		CodeChallenge:       strings.TrimSpace(req.CodeChallenge),
 		CodeChallengeMethod: "S256",
 		Scopes:              requestedScopes,
+		Resource:            canonResource,
 		ExpiresAt:           time.Now().UTC().Add(agentOAuthCodeTTL).Format(time.RFC3339),
 	}
 	if err := s.repo.CreateAgentOAuthCode(r.Context(), codeRec); err != nil {
@@ -185,12 +401,14 @@ func (s *Server) handleOAuthAuthorizePost(w http.ResponseWriter, r *http.Request
 		Action:      "AGENT_OAUTH_CODE_ISSUED",
 		TargetType:  "agent_identity",
 		TargetID:    agent.ID,
-		DetailsJSON: fmt.Sprintf(`{"agent_id":%q,"delegating_user_id":%q,"client_id":%q,"scopes":%q}`, agent.ID, claims.UserID, clientID, strings.Join(requestedScopes, " ")),
+		DetailsJSON: fmt.Sprintf(`{"agent_id":%q,"delegating_user_id":%q,"client_id":%q,"resource":%q,"scopes":%q}`, agent.ID, claims.UserID, clientID, canonResource, strings.Join(requestedScopes, " ")),
 	})
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"code":         rawCode,
 		"state":        req.State,
 		"redirect_uri": redirectURI,
+		"resource":     canonResource,
 		"expires_in":   int(agentOAuthCodeTTL.Seconds()),
 		"scope":        strings.Join(requestedScopes, " "),
 	})
@@ -228,6 +446,7 @@ func (s *Server) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 	case "authorization_code":
 		rawCode := params["code"]
 		clientID := params["client_id"]
+		clientSecret := params["client_secret"]
 		redirectURI := params["redirect_uri"]
 		codeVerifier := params["code_verifier"]
 		if rawCode == "" || clientID == "" || redirectURI == "" || len(codeVerifier) < minPKCEVerifierLen || len(codeVerifier) > maxPKCEVerifierLen {
@@ -265,12 +484,30 @@ func (s *Server) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_grant", "error_description": "agent is revoked or quarantined"})
 			return
 		}
+		if !verifyOAuthClientSecret(agent, clientSecret) {
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "invalid_client", "error_description": "client_secret_post authentication failed"})
+			return
+		}
+		effectiveResource := codeRec.Resource
+		if reqResRaw := strings.TrimSpace(params["resource"]); reqResRaw != "" {
+			canonRes, rErr := s.validateOAuthResourceIndicator(r.Context(), reqResRaw)
+			if rErr != nil || (effectiveResource != "" && !isResourceNarrowingAllowed(effectiveResource, canonRes)) {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_target", "error_description": "requested resource does not match authorization grant"})
+				return
+			}
+			effectiveResource = canonRes
+		}
+		effectiveScopes := intersectAgentScopes(agent.Scopes, codeRec.Scopes)
+		if len(effectiveScopes) == 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_scope", "error_description": "no authorized scopes remain under current agent policy"})
+			return
+		}
 		consumed, cErr := s.repo.ConsumeAgentOAuthCode(r.Context(), codeHash)
 		if cErr != nil || !consumed {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_grant", "error_description": "authorization code already used"})
 			return
 		}
-		s.issueOAuthTokenPair(w, r, agent, codeRec.DelegatingUserID, codeRec.Scopes)
+		s.issueOAuthTokenPair(w, r, agent, codeRec.DelegatingUserID, effectiveScopes, effectiveResource)
 
 	case "refresh_token":
 		rawRefresh := params["refresh_token"]
@@ -315,24 +552,46 @@ func (s *Server) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_grant", "error_description": "agent is revoked or quarantined"})
 			return
 		}
-		rotated, rotErr := s.repo.MarkAgentOAuthTokenRotated(r.Context(), tokRec.ID)
-		if rotErr != nil || !rotated {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_grant", "error_description": "refresh token already rotated"})
+		if cid := strings.TrimSpace(params["client_id"]); cid != "" && cid != agent.ID && cid != agent.OAuthClientID {
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "invalid_client", "error_description": "client_id mismatch"})
 			return
 		}
-		// Narrow scopes if requested scope is a subset of original scopes.
-		nextScopes := tokRec.Scopes
+		if !verifyOAuthClientSecret(agent, params["client_secret"]) {
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "invalid_client", "error_description": "client_secret_post authentication failed"})
+			return
+		}
+		nextResource := tokRec.Resource
+		if reqResRaw := strings.TrimSpace(params["resource"]); reqResRaw != "" {
+			canonRes, rErr := s.validateOAuthResourceIndicator(r.Context(), reqResRaw)
+			if rErr != nil || !isResourceNarrowingAllowed(tokRec.Resource, canonRes) {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_target", "error_description": "cannot widen or switch resource indicator on refresh"})
+				return
+			}
+			nextResource = canonRes
+		}
+		// Intersect original token scopes with CURRENT live agent policy scopes!
+		allowedScopes := intersectAgentScopes(agent.Scopes, tokRec.Scopes)
+		nextScopes := allowedScopes
 		if reqScope := strings.TrimSpace(params["scope"]); reqScope != "" {
 			narrowed := strings.Fields(reqScope)
 			for _, sc := range narrowed {
-				if !slices.Contains(tokRec.Scopes, sc) {
-					writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_scope", "error_description": "cannot widen scopes on refresh"})
+				if !slices.Contains(allowedScopes, sc) {
+					writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_scope", "error_description": "cannot widen scopes or re-acquire revoked scopes on refresh"})
 					return
 				}
 			}
 			nextScopes = narrowed
 		}
-		s.issueOAuthTokenPair(w, r, agent, tokRec.DelegatingUserID, nextScopes)
+		if len(nextScopes) == 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_scope", "error_description": "all previously granted scopes were removed from agent policy"})
+			return
+		}
+		rotated, rotErr := s.repo.MarkAgentOAuthTokenRotated(r.Context(), tokRec.ID)
+		if rotErr != nil || !rotated {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_grant", "error_description": "refresh token already rotated"})
+			return
+		}
+		s.issueOAuthTokenPair(w, r, agent, tokRec.DelegatingUserID, nextScopes, nextResource)
 
 	default:
 		writeJSON(w, http.StatusBadRequest, map[string]any{
@@ -342,7 +601,7 @@ func (s *Server) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) issueOAuthTokenPair(w http.ResponseWriter, r *http.Request, agent *db.AgentIdentity, delegatingUserID string, scopes []string) {
+func (s *Server) issueOAuthTokenPair(w http.ResponseWriter, r *http.Request, agent *db.AgentIdentity, delegatingUserID string, scopes []string, resource string) {
 	accHex, err1 := randomHexToken(24)
 	refHex, err2 := randomHexToken(24)
 	if err1 != nil || err2 != nil {
@@ -359,6 +618,7 @@ func (s *Server) issueOAuthTokenPair(w http.ResponseWriter, r *http.Request, age
 		AccessTokenHash:  sha256HexString(rawAccess),
 		RefreshTokenHash: sha256HexString(rawRefresh),
 		Scopes:           scopes,
+		Resource:         resource,
 		AccessExpiresAt:  now.Add(agentOAuthAccessTTL).Format(time.RFC3339),
 		RefreshExpiresAt: now.Add(agentOAuthRefreshTTL).Format(time.RFC3339),
 	}
@@ -368,7 +628,7 @@ func (s *Server) issueOAuthTokenPair(w http.ResponseWriter, r *http.Request, age
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")
-	writeJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"access_token":  rawAccess,
 		"token_type":    "Bearer",
 		"expires_in":    int(agentOAuthAccessTTL.Seconds()),
@@ -376,14 +636,33 @@ func (s *Server) issueOAuthTokenPair(w http.ResponseWriter, r *http.Request, age
 		"scope":         strings.Join(scopes, " "),
 		"agent_id":      agent.ID,
 		"publish_mode":  agent.PublishMode,
-	})
+	}
+	if resource != "" {
+		resp["resource"] = resource
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleOAuthRevoke(w http.ResponseWriter, r *http.Request) {
 	params := s.parseOAuthTokenParams(r)
 	rawTok := params["token"]
 	if rawTok != "" {
-		_ = s.repo.RevokeAgentOAuthTokenByHash(r.Context(), sha256HexString(rawTok))
+		tokHash := sha256HexString(rawTok)
+		var tokRec *db.AgentOAuthToken
+		if t, err := s.repo.GetAgentOAuthTokenByAccessHash(r.Context(), tokHash); err == nil {
+			tokRec = t
+		} else if t, err := s.repo.GetAgentOAuthTokenByRefreshHash(r.Context(), tokHash); err == nil {
+			tokRec = t
+		}
+		if tokRec != nil {
+			if ag, err := s.repo.GetAgentIdentity(r.Context(), tokRec.AgentID); err == nil {
+				if !verifyOAuthClientSecret(ag, params["client_secret"]) {
+					writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "invalid_client", "error_description": "client_secret_post authentication failed"})
+					return
+				}
+			}
+		}
+		_ = s.repo.RevokeAgentOAuthTokenByHash(r.Context(), tokHash)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"revoked": true})
 }

@@ -300,16 +300,17 @@ func (in *declarativeUpdatePlaylistInput) Validate() error {
 		if err := validateDeclarativeString(fmt.Sprintf("items[%d].type", idx), it.Type); err != nil {
 			return err
 		}
-		if strings.EqualFold(it.Type, "html") || strings.EqualFold(it.Type, "script") {
-			return fmt.Errorf("items[%d].type %q is forbidden for AI agents (declarative templates only)", idx, it.Type)
+		itemTypeLow := strings.ToLower(strings.TrimSpace(it.Type))
+		if itemTypeLow == "html" || itemTypeLow == "script" || itemTypeLow == "web" || itemTypeLow == "iframe" {
+			return fmt.Errorf("items[%d].type %q is forbidden for AI agents (declarative templates and approved media only)", idx, it.Type)
 		}
 		if err := validateDeclarativeString(fmt.Sprintf("items[%d].url", idx), it.URL); err != nil {
 			return err
 		}
 		if strings.TrimSpace(it.URL) != "" {
 			lower := strings.ToLower(strings.TrimSpace(it.URL))
-			if !strings.HasPrefix(lower, "https://") && !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "rtsp://") {
-				return fmt.Errorf("items[%d].url must use http(s):// or rtsp://", idx)
+			if !strings.HasPrefix(lower, "rtsp://") {
+				return fmt.Errorf("items[%d].url arbitrary http(s) web URLs are forbidden for AI agents; use an approved workspace media_id or capability-checked rtsp:// stream", idx)
 			}
 		}
 	}

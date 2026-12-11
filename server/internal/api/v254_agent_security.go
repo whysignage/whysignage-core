@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/whysignage/whysignage-core/pkg/pqc"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
+	"github.com/whysignage/whysignage-core/pkg/tagexpr"
 	"github.com/whysignage/whysignage-core/server/internal/db"
 	"github.com/whysignage/whysignage-core/server/internal/pluginstore"
 )
@@ -83,6 +84,26 @@ func isPluginAllowedForAgent(pluginID string, allowedPlugins []string) bool {
 		}
 	}
 	return false
+}
+
+// isDeviceVisibleToAgent enforces tag/group blast-radius visibility on all read resources and tools.
+func isDeviceVisibleToAgent(agent *db.AgentIdentity, d db.Device) bool {
+	if agent == nil {
+		return false
+	}
+	if len(agent.AllowedGroupIDs) > 0 && !slices.Contains(agent.AllowedGroupIDs, d.GroupID) {
+		return false
+	}
+	if strings.TrimSpace(agent.AllowedTagExpr) != "" {
+		ok, err := tagexpr.Matches(agent.AllowedTagExpr, d.Tags)
+		if err != nil || !ok {
+			return false
+		}
+	}
+	if len(agent.AllowedDeviceTags) > 0 && !matchesAllowedDeviceTags(d.Tags, agent.AllowedDeviceTags) {
+		return false
+	}
+	return true
 }
 
 // Circuit-breaker & hourly mutation quota helpers on agenticRuntime.
@@ -199,12 +220,25 @@ func (s *Server) recordAgentValidationFailure(ctx context.Context, agent *db.Age
 	if agent == nil {
 		return false
 	}
-	count := s.agentRuntime.recordValidationError(agent.ID)
+	_ = s.repo.RecordAgentValidationEvent(ctx, agent.WorkspaceID, agent.ID, reason)
+	cutoff := time.Now().UTC().Add(-agentValidationBreakerWindow).Format(time.RFC3339)
+	count, err := s.repo.CountAgentValidationEventsSince(ctx, agent.WorkspaceID, agent.ID, cutoff)
+	if err != nil {
+		count = s.agentRuntime.recordValidationError(agent.ID)
+	}
 	if count > agentValidationBreakerMaxErrors {
 		s.quarantineAgent(ctx, agent, fmt.Sprintf("consecutive_validation_errors_exceeded (%d in 2m): %s", count, reason))
 		return true
 	}
 	return false
+}
+
+func (s *Server) resetAgentValidationFailures(ctx context.Context, agent *db.AgentIdentity) {
+	if agent == nil {
+		return
+	}
+	_ = s.repo.ClearAgentValidationEvents(ctx, agent.WorkspaceID, agent.ID)
+	s.agentRuntime.resetValidationErrors(agent.ID)
 }
 
 func (s *Server) enforceAgentHourlyMutationLimit(ctx context.Context, agent *db.AgentIdentity) error {
@@ -215,11 +249,21 @@ func (s *Server) enforceAgentHourlyMutationLimit(ctx context.Context, agent *db.
 	if limit <= 0 {
 		limit = 15
 	}
-	_, ok := s.agentRuntime.recordHourlyMutation(agent.ID, limit)
-	if !ok {
+	cutoff := time.Now().UTC().Add(-1 * time.Hour).Format(time.RFC3339)
+	count, err := s.repo.CountAgentMutationEventsSince(ctx, agent.WorkspaceID, agent.ID, cutoff)
+	if err != nil {
+		_, ok := s.agentRuntime.recordHourlyMutation(agent.ID, limit)
+		if !ok {
+			s.quarantineAgent(ctx, agent, fmt.Sprintf("max_mutations_per_hour_exceeded (%d/hour)", limit))
+			return fmt.Errorf("agent_quarantined: exceeded max_mutations_per_hour (%d/h); token suspended", limit)
+		}
+		return nil
+	}
+	if count >= limit {
 		s.quarantineAgent(ctx, agent, fmt.Sprintf("max_mutations_per_hour_exceeded (%d/hour)", limit))
 		return fmt.Errorf("agent_quarantined: exceeded max_mutations_per_hour (%d/h); token suspended", limit)
 	}
+	_ = s.repo.RecordAgentMutationEvent(ctx, agent.WorkspaceID, agent.ID, "mutation")
 	return nil
 }
 
@@ -284,26 +328,39 @@ func (s *Server) validateAgentDeviceCapabilities(ctx context.Context, devices []
 }
 
 // isAutoPublishAllowed enforces §1.1: auto_publish is disabled by default and ONLY permitted when explicitly enabled
-// on the agent policy, targeting ONLY explicitly armored templates (allowed_template_ids), on non-critical groups (ApprovalPolicy == "none").
+// on the agent policy, with palinsesto:publish scope, autonomy_mode != approval_required, targeting ONLY explicitly
+// armored templates (allowed_template_ids), with zero zone ApprovalPolicy and zero group ApprovalPolicy.
 func (s *Server) isAutoPublishAllowed(ctx context.Context, agent *db.AgentIdentity, sim *palinsestoSimulation, touchedTemplateIDs []string) bool {
 	if agent == nil || sim == nil {
 		return false
 	}
-	if agent.PublishMode != "auto_publish" {
+	if agent.PublishMode != "auto_publish" || agent.AutonomyMode == "approval_required" {
 		return false
 	}
-	if len(agent.AllowedTemplateIDs) == 0 {
+	if !hasAgentScope(agent, "palinsesto:publish") {
 		return false
 	}
-	if len(touchedTemplateIDs) == 0 {
+	if sim.PolicyRequiresApproval || sim.HasNonTemplateOps {
+		return false
+	}
+	if len(agent.AllowedTemplateIDs) == 0 || len(touchedTemplateIDs) == 0 {
 		return false
 	}
 	for _, tid := range touchedTemplateIDs {
 		if !slices.Contains(agent.AllowedTemplateIDs, tid) {
 			return false
 		}
+		tpl, tErr := s.repo.GetTemplate(ctx, tid)
+		if tErr != nil || tpl == nil || tpl.WorkspaceID != agent.WorkspaceID {
+			return false
+		}
+		for _, z := range tpl.Zones {
+			if z.ApprovalPolicy != "" && z.ApprovalPolicy != "none" {
+				return false
+			}
+		}
 	}
-	// Never auto-publish if any affected group or template zone has a human approval policy (critical screens).
+	// Never auto-publish if any affected group has a human approval policy (critical screens).
 	for _, gid := range sim.AffectedGroupIDs {
 		if g, err := s.repo.GetGroup(ctx, gid); err == nil && g != nil && g.ApprovalPolicy != "" && g.ApprovalPolicy != "none" {
 			return false
@@ -330,9 +387,9 @@ type agentDraftResult struct {
 
 // submitAgentDeclarativeDraft is the unified Zero-Trust Draft-Only / Visual Dry-Run / HITL pipeline for
 // create_slide, update_playlist, and assign_plugin across MCP, A2A, and whysignage-cli.
+// Intentionally takes NO *http.Request so untrusted agent Host/X-Forwarded-Proto headers can never poison notification URLs.
 func (s *Server) submitAgentDeclarativeDraft(
 	ctx context.Context,
-	r *http.Request,
 	agent *db.AgentIdentity,
 	protocolName string,
 	action string,
@@ -620,8 +677,8 @@ func (s *Server) submitAgentDeclarativeDraft(
 		}, http.StatusUnprocessableEntity, "validation_failed", errors.New(strings.Join(sim.Errors, "; "))
 	}
 
-	// Validation succeeded -> reset consecutive validation error streak.
-	s.agentRuntime.resetValidationErrors(agent.ID)
+	// Validation succeeded -> reset consecutive validation error streak (DB + memory).
+	s.resetAgentValidationFailures(ctx, agent)
 
 	if dryRun {
 		return &agentDraftResult{
@@ -760,7 +817,7 @@ func (s *Server) submitAgentDeclarativeDraft(
 	s.recordAgentWriteAuditLog(ctx, agent, "AGENT_DRAFT_CREATED", cs, sim.Diffs)
 	s.hub.BroadcastWorkspace(wsID, "approval_created", ar)
 	s.hub.BroadcastWorkspace(wsID, "agent_changeset_updated", cs)
-	s.dispatchAgentDraftNotifications(ctx, r, wsID, ar, cs)
+	s.dispatchAgentDraftNotifications(ctx, wsID, ar, cs)
 
 	return &agentDraftResult{
 		DraftID:                cs.DraftID,
@@ -878,29 +935,156 @@ func (s *Server) recordAgentWriteAuditLog(ctx context.Context, agent *db.AgentId
 	})
 }
 
-func (s *Server) dispatchAgentDraftNotifications(ctx context.Context, r *http.Request, wsID string, ar *db.ApprovalRequest, cs *db.AgentChangeSet) {
+func (s *Server) dispatchAgentDraftNotifications(ctx context.Context, wsID string, ar *db.ApprovalRequest, cs *db.AgentChangeSet) {
 	if allowed, _ := s.checkFeatureAllowed(ctx, wsID, "ai-agents:visual_dry_run_hitl_notifications"); !allowed {
 		return
 	}
-	reviewURL, _ := s.buildQuickApprovalURL(r, ar)
-	quickTok, _ := s.signQuickApprovalToken(ar.ID, ar.WorkspaceID, 48*time.Hour)
-	previewPublicURL := fmt.Sprintf("%s/approvals/quick/%s/preview.png?token=%s", s.publicBaseURL(r), url.PathEscape(ar.ID), url.QueryEscape(quickTok))
+	// SECURITY: Never derive notification or quick-approval URLs from an agent's HTTP request headers.
+	// Only mint external signed quick-approval tokens when a trusted server-side PUBLIC_BASE_URL (or verified branding domain) is configured.
+	base, configured := s.configuredPublicBaseURL(ctx, wsID)
+	reviewURL := ""
+	previewPublicURL := cs.PreviewURL
+	if configured {
+		quickTok, _ := s.signQuickApprovalToken(ar.ID, ar.WorkspaceID, 48*time.Hour)
+		reviewURL = fmt.Sprintf("%s/approvals/quick/%s?token=%s", base, url.PathEscape(ar.ID), url.QueryEscape(quickTok))
+		previewPublicURL = fmt.Sprintf("%s/approvals/quick/%s/preview.png?token=%s", base, url.PathEscape(ar.ID), url.QueryEscape(quickTok))
+	}
 	payload := map[string]any{
-		"request_id":          ar.ID,
-		"draft_id":            cs.DraftID,
-		"changeset_id":        cs.ID,
-		"resource_type":       ar.ResourceType,
-		"resource_id":         cs.ID,
-		"agent_id":            cs.AgentID,
-		"agent_name":          cs.AgentName,
-		"title":               cs.Title,
-		"intent_reason":       cs.IntentReason,
-		"status":              ar.Status,
-		"review_url":          reviewURL,
-		"preview_url":         previewPublicURL,
-		"preview_resolution":  fmt.Sprintf("%dx%d (%s)", cs.PreviewWidth, cs.PreviewHeight, cs.PreviewOrientation),
+		"request_id":                 ar.ID,
+		"draft_id":                   cs.DraftID,
+		"changeset_id":               cs.ID,
+		"resource_type":              ar.ResourceType,
+		"resource_id":                cs.ID,
+		"agent_id":                   cs.AgentID,
+		"agent_name":                 cs.AgentName,
+		"title":                      cs.Title,
+		"intent_reason":              cs.IntentReason,
+		"status":                     ar.Status,
+		"review_url":                 reviewURL,
+		"preview_url":                previewPublicURL,
+		"public_base_url_configured": configured,
+		"preview_resolution":         fmt.Sprintf("%dx%d (%s)", cs.PreviewWidth, cs.PreviewHeight, cs.PreviewOrientation),
 	}
 	s.dispatchNotifications(wsID, "draft.awaiting_approval", payload)
+}
+
+// agentRollbackChangeSet enforces ownership, blast-radius, and Draft-Only HITL governance whenever an AI agent
+// invokes palinsesto_rollback_changeset (MCP) or rollback (A2A).
+func (s *Server) agentRollbackChangeSet(ctx context.Context, agent *db.AgentIdentity, protocolName, csID, intentReason string) (*db.AgentChangeSet, *db.ApprovalRequest, error) {
+	if err := s.checkWorkspaceBillingActive(ctx, agent.WorkspaceID); err != nil {
+		return nil, nil, err
+	}
+	if agent.Status == "quarantined" {
+		return nil, nil, errors.New("agent is quarantined")
+	}
+	if agent.AutonomyMode == "read_only" {
+		return nil, nil, errors.New("agent autonomy_mode is read_only; rollback is denied")
+	}
+	if !hasAgentScope(agent, "palinsesto:rollback") {
+		return nil, nil, errors.New("missing scope: palinsesto:rollback")
+	}
+	cs, err := s.repo.GetAgentChangeSet(ctx, csID)
+	if err != nil || cs.WorkspaceID != agent.WorkspaceID {
+		return nil, nil, errors.New("changeset not found")
+	}
+	if cs.AgentID != agent.ID {
+		s.recordAgentBlastRadiusAudit(ctx, agent, "rollback", fmt.Sprintf("attempted rollback of changeset %s owned by %s", cs.ID, cs.AgentID))
+		return nil, nil, errors.New("forbidden: an agent can only roll back its own changesets")
+	}
+	if cs.Status != "committed" {
+		return nil, nil, fmt.Errorf("only committed changesets can be rolled back (status=%q)", cs.Status)
+	}
+	if err := s.enforceAgentHourlyMutationLimit(ctx, agent); err != nil {
+		return nil, nil, err
+	}
+	var snap changeSetRollbackSnapshot
+	if err := json.Unmarshal([]byte(cs.RollbackSnapshotJSON), &snap); err != nil {
+		return nil, nil, fmt.Errorf("invalid rollback snapshot: %w", err)
+	}
+	// Verify current agent blast-radius covers all affected devices & plugins of this changeset.
+	affectedGroupSet := map[string]struct{}{}
+	for _, devID := range snap.AffectedDeviceIDs {
+		dev, dErr := s.repo.GetDevice(ctx, devID)
+		if dErr != nil || dev == nil {
+			continue
+		}
+		if !isDeviceVisibleToAgent(agent, *dev) {
+			s.recordAgentBlastRadiusAudit(ctx, agent, "rollback", fmt.Sprintf("device %s outside current agent blast-radius policy", dev.ID))
+			return nil, nil, fmt.Errorf("blast_radius_denied: device %q is outside current agent policy", dev.ID)
+		}
+		if dev.GroupID != "" {
+			affectedGroupSet[dev.GroupID] = struct{}{}
+		}
+	}
+	for _, pid := range snap.CreatedPluginIDs {
+		if !isPluginAllowedForAgent(pid, agent.AllowedPlugins) {
+			return nil, nil, fmt.Errorf("blast_radius_plugin_denied: plugin %q outside agent allowed_plugins", pid)
+		}
+	}
+	for _, p := range snap.PreviousInstalledPlugins {
+		if !isPluginAllowedForAgent(p.ID, agent.AllowedPlugins) {
+			return nil, nil, fmt.Errorf("blast_radius_plugin_denied: plugin %q outside agent allowed_plugins", p.ID)
+		}
+	}
+
+	simCheck := &palinsestoSimulation{
+		AffectedDeviceIDs: snap.AffectedDeviceIDs,
+		AffectedDevices:   len(snap.AffectedDeviceIDs),
+		HasNonTemplateOps: len(snap.TouchedTemplateIDs) == 0,
+	}
+	for gid := range affectedGroupSet {
+		simCheck.AffectedGroupIDs = append(simCheck.AffectedGroupIDs, gid)
+	}
+
+	// Human-approved changesets or draft_only agents CANNOT roll back live directly; escalate to HITL approval.
+	canDirectRollback := cs.ApprovalRequestID == "" && s.isAutoPublishAllowed(ctx, agent, simCheck, snap.TouchedTemplateIDs)
+	if !canDirectRollback {
+		reason := strings.TrimSpace(intentReason)
+		if reason == "" {
+			reason = "Agent requested rollback of changeset " + cs.ID
+		}
+		payloadRaw, _ := json.Marshal(map[string]any{
+			"changeset_id":       cs.ID,
+			"draft_id":           cs.DraftID,
+			"agent_id":           agent.ID,
+			"agent_name":         agent.Name,
+			"delegating_user_id": agent.DelegatingUserID,
+			"title":              "Rollback: " + cs.Title,
+			"intent_reason":      reason,
+			"protocol":           protocolName,
+			"affected_count":     cs.AffectedDevices,
+		})
+		ar := &db.ApprovalRequest{
+			WorkspaceID:       agent.WorkspaceID,
+			ResourceType:      "agent_changeset_rollback",
+			ResourceID:        cs.ID,
+			SubmittedBy:       "agent:" + agent.Name,
+			Status:            "pending_approval",
+			Policy:            "single",
+			RequiredApprovals: 1,
+			PayloadJSON:       string(payloadRaw),
+			Reviews:           []db.ApprovalReview{},
+		}
+		if err := s.repo.CreateApprovalRequest(ctx, ar); err != nil {
+			return nil, nil, err
+		}
+		s.hub.BroadcastWorkspace(agent.WorkspaceID, "approval_created", ar)
+		s.dispatchAgentDraftNotifications(ctx, agent.WorkspaceID, ar, cs)
+		return cs, ar, nil
+	}
+
+	rolled, rErr := s.rollbackAgentChangeSetWithOptions(ctx, agent.WorkspaceID, cs.ID, "agent:"+agent.ID, true)
+	if rErr != nil {
+		return nil, nil, rErr
+	}
+	return rolled, nil, nil
+}
+
+func (s *Server) executeApprovedAgentRollback(ctx context.Context, ar *db.ApprovalRequest) {
+	if ar == nil {
+		return
+	}
+	_, _ = s.rollbackAgentChangeSetWithOptions(ctx, ar.WorkspaceID, ar.ResourceID, "approval:"+ar.ID, true)
 }
 
 // handleUnquarantineAgent allows an admin to lift a quarantine status and reset circuit-breaker counters.
@@ -942,6 +1126,11 @@ func (s *Server) handleRevokeAndRollbackAgent(w http.ResponseWriter, r *http.Req
 	id := r.PathValue("id")
 	res, err := s.revokeAndRollbackAgent(r.Context(), claims.WorkspaceID, id, claims.UserID)
 	if err != nil {
+		if res != nil {
+			res["error"] = err.Error()
+			writeJSON(w, http.StatusInternalServerError, res)
+			return
+		}
 		writeError(w, http.StatusNotFound, err.Error())
 		return
 	}
@@ -965,72 +1154,124 @@ func (s *Server) revokeAndRollbackAgent(ctx context.Context, workspaceID, agentI
 	// 2. Delete all pending drafts (staged & pending_approval) and their pending HITL approval requests.
 	deletedDrafts, _ := s.repo.DeletePendingAgentDrafts(ctx, workspaceID, agentID)
 
-	// 3. Roll back all auto-published (non-human-approved) committed changesets in LIFO order to restore last human state.
+	// 3. Roll back all auto-published (non-human-approved) committed changesets in LIFO order to restore last human state,
+	//    preserving any human edits performed AFTER the agent's commit and NEVER marking a failed restore as rolled_back.
 	autoCommitted, _ := s.repo.ListAutoCommittedAgentChangeSetsDesc(ctx, workspaceID, agentID)
 	rolledBackCount := 0
+	var preservedHumanEdits []string
+	var rollbackErrs []string
 	for i := range autoCommitted {
 		cs := &autoCommitted[i]
 		var snap changeSetRollbackSnapshot
-		if uErr := json.Unmarshal([]byte(cs.RollbackSnapshotJSON), &snap); uErr == nil {
-			_ = s.restoreRollbackSnapshot(ctx, workspaceID, snap)
+		if uErr := json.Unmarshal([]byte(cs.RollbackSnapshotJSON), &snap); uErr != nil {
+			cs.ErrorMessage = "invalid rollback snapshot: " + uErr.Error()
+			_ = s.repo.SaveAgentChangeSet(ctx, cs)
+			rollbackErrs = append(rollbackErrs, fmt.Sprintf("%s: %s", cs.ID, cs.ErrorMessage))
+			continue
+		}
+		preserved, rErr := s.restoreRollbackSnapshotWithOptions(ctx, workspaceID, snap, true)
+		if len(preserved) > 0 {
+			preservedHumanEdits = append(preservedHumanEdits, preserved...)
+		}
+		if rErr != nil {
+			cs.ErrorMessage = "rollback restore failed: " + rErr.Error()
+			_ = s.repo.SaveAgentChangeSet(ctx, cs)
+			rollbackErrs = append(rollbackErrs, fmt.Sprintf("%s: %s", cs.ID, rErr.Error()))
+			continue
 		}
 		cs.Status = "rolled_back"
 		cs.RolledBackAt = time.Now().UTC().Format(time.RFC3339)
-		_ = s.repo.SaveAgentChangeSet(ctx, cs)
+		cs.ErrorMessage = ""
+		if saveErr := s.repo.SaveAgentChangeSet(ctx, cs); saveErr != nil {
+			rollbackErrs = append(rollbackErrs, fmt.Sprintf("%s: save status failed: %v", cs.ID, saveErr))
+			continue
+		}
 		rolledBackCount++
 	}
 
-	// 4. Ensure Hybrid PQC keys, monotonically increment workspace envelope_seq, sign verification PQC envelope,
-	//    and push manifest_update to all approved/connected devices so players fetch the restored human PQC manifest.
+	// 4. Rebuild, dual-sign with Hybrid PQC (Ed25519 + ML-DSA-65) at monotonically incremented sequence_number,
+	//    and push the actual restored human manifest envelope to every approved device.
 	var restoredSeq uint64
+	signedManifestCount := 0
 	if wsModel, wsErr := s.repo.GetWorkspaceByID(ctx, workspaceID); wsErr == nil && wsModel != nil {
 		kek := pqc.DeriveKEK(s.jwtSecret)
 		kp, keyID, kErr := s.repo.EnsureWorkspaceHybridKeys(ctx, wsModel, kek)
-		if seq, sErr := s.repo.NextWorkspaceEnvelopeSeq(ctx, workspaceID); sErr == nil {
-			restoredSeq = seq
-		}
-		if kErr == nil && kp != nil && restoredSeq > 0 {
-			var rotCert *pqc.SignedEnvelopeV2
-			if wsModel.KeyRotationCertJSON != "" {
-				var parsed pqc.SignedEnvelopeV2
-				if json.Unmarshal([]byte(wsModel.KeyRotationCertJSON), &parsed) == nil {
-					rotCert = &parsed
+		devs, dErr := s.repo.ListDevices(ctx, workspaceID)
+		if dErr == nil {
+			for i := range devs {
+				dev := &devs[i]
+				if dev.PairingStatus != "approved" {
+					continue
+				}
+				manifest := s.buildDeviceManifest(ctx, wsModel, dev, "", "")
+				var env protocol.SignedManifestEnvelope
+				var signStatus int
+				var signErr string
+				if dev.CryptoProfile == pqc.ProfileHybridV2 {
+					env, signStatus, signErr = s.dualSignManifestForDevice(ctx, wsModel, dev, manifest)
+				} else if kErr == nil && kp != nil {
+					if seq, sErr := s.repo.NextWorkspaceEnvelopeSeq(ctx, workspaceID); sErr == nil {
+						rotCert := parseKeyRotationCert(wsModel.KeyRotationCertJSON)
+						if signedEnv, hErr := protocol.SignManifestHybrid(manifest, kp, keyID, seq, rotCert); hErr == nil {
+							env = signedEnv
+							signStatus = http.StatusOK
+						}
+					}
+				}
+				if signStatus == http.StatusOK && signErr == "" {
+					if env.EnvelopeV2 != nil && env.EnvelopeV2.SequenceNumber > restoredSeq {
+						restoredSeq = env.EnvelopeV2.SequenceNumber
+					}
+					signedManifestCount++
+					s.hub.SendToDevice(dev.ID, "manifest_update", map[string]any{
+						"reason":          "agent_revoke_and_rollback",
+						"agent_id":        agentID,
+						"sequence_number": restoredSeq,
+						"crypto_profile":  pqc.ProfileHybridV2,
+						"signed_manifest": env,
+					})
+				} else {
+					s.hub.SendToDevice(dev.ID, "manifest_update", map[string]any{
+						"reason":          "agent_revoke_and_rollback",
+						"agent_id":        agentID,
+						"sequence_number": restoredSeq,
+						"crypto_profile":  pqc.ProfileHybridV2,
+					})
 				}
 			}
-			// Verify hybrid Ed25519 + ML-DSA-65 manifest signing readiness at the incremented sequence_number.
-			_, _ = protocol.SignManifestHybrid(protocol.Manifest{
-				Version:     2,
-				ManifestID:  fmt.Sprintf("rollback-%d", restoredSeq),
-				WorkspaceID: workspaceID,
-				IssuedAtUTC: time.Now().UTC().Format(time.RFC3339),
-			}, kp, keyID, restoredSeq, rotCert)
 		}
-	}
-
-	if devs, dErr := s.repo.ListDevices(ctx, workspaceID); dErr == nil {
-		for _, dev := range devs {
-			if dev.PairingStatus == "approved" {
-				s.hub.SendToDevice(dev.ID, "manifest_update", map[string]any{
-					"reason":          "agent_revoke_and_rollback",
-					"agent_id":        agentID,
-					"sequence_number": restoredSeq,
-					"crypto_profile":  pqc.ProfileHybridV2,
-				})
+		if restoredSeq == 0 {
+			if seq, sErr := s.repo.NextWorkspaceEnvelopeSeq(ctx, workspaceID); sErr == nil {
+				restoredSeq = seq
+			}
+			if kErr == nil && kp != nil && restoredSeq > 0 {
+				rotCert := parseKeyRotationCert(wsModel.KeyRotationCertJSON)
+				if _, hErr := protocol.SignManifestHybrid(protocol.Manifest{
+					Version:     2,
+					ManifestID:  fmt.Sprintf("rollback-%d", restoredSeq),
+					WorkspaceID: workspaceID,
+					IssuedAtUTC: time.Now().UTC().Format(time.RFC3339),
+				}, kp, keyID, restoredSeq, rotCert); hErr == nil {
+					signedManifestCount++
+				}
 			}
 		}
 	}
 
 	updatedAgent, _ := s.repo.GetAgentIdentity(ctx, agentID)
 	auditDetails, _ := json.Marshal(map[string]any{
-		"agent_id":                         agentID,
-		"agent_name":                       existing.Name,
-		"revoked_oauth_tokens":             revokedOAuth,
-		"closed_mcp_sessions":              closedSessions,
-		"deleted_pending_drafts":           deletedDrafts,
-		"rolled_back_changesets":           rolledBackCount,
+		"agent_id":                          agentID,
+		"agent_name":                        existing.Name,
+		"revoked_oauth_tokens":              revokedOAuth,
+		"closed_mcp_sessions":               closedSessions,
+		"deleted_pending_drafts":            deletedDrafts,
+		"rolled_back_changesets":            rolledBackCount,
+		"preserved_human_edits":             preservedHumanEdits,
+		"rollback_errors":                   rollbackErrs,
+		"signed_manifest_count":             signedManifestCount,
 		"restored_manifest_sequence_number": restoredSeq,
-		"crypto_profile":                   pqc.ProfileHybridV2,
-		"timestamp_utc":                    time.Now().UTC().Format(time.RFC3339),
+		"crypto_profile":                    pqc.ProfileHybridV2,
+		"timestamp_utc":                     time.Now().UTC().Format(time.RFC3339),
 	})
 	_ = s.repo.AddAuditLog(ctx, &db.AuditLog{
 		WorkspaceID: workspaceID,
@@ -1045,13 +1286,23 @@ func (s *Server) revokeAndRollbackAgent(ctx context.Context, workspaceID, agentI
 	s.hub.BroadcastWorkspace(workspaceID, "agent_changeset_updated", map[string]any{"agent_id": agentID, "rolled_back": rolledBackCount})
 	s.hub.BroadcastWorkspace(workspaceID, "approval_updated", map[string]any{"agent_id": agentID, "deleted_drafts": deletedDrafts})
 
-	return map[string]any{
+	if preservedHumanEdits == nil {
+		preservedHumanEdits = []string{}
+	}
+	res := map[string]any{
 		"agent":                             updatedAgent,
 		"revoked_oauth_tokens":              revokedOAuth,
 		"closed_mcp_sessions":               closedSessions,
 		"deleted_pending_drafts":            deletedDrafts,
 		"rolled_back_changesets":            rolledBackCount,
+		"preserved_human_edits":             preservedHumanEdits,
+		"signed_manifest_count":             signedManifestCount,
 		"restored_manifest_sequence_number": restoredSeq,
 		"crypto_profile":                    pqc.ProfileHybridV2,
-	}, nil
+	}
+	if len(rollbackErrs) > 0 {
+		res["rollback_errors"] = rollbackErrs
+		return res, fmt.Errorf("agent revoked but %d changeset rollback(s) failed: %s", len(rollbackErrs), strings.Join(rollbackErrs, "; "))
+	}
+	return res, nil
 }

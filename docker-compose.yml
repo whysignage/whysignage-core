@@ -13,6 +13,7 @@ services:
       DATABASE_URL: "${DATABASE_URL:-sqlite:///data/whysignage.db}"
       STORAGE_DIR: "${STORAGE_DIR:-/data/cas}"
       JWT_SECRET: "${JWT_SECRET:-CHANGE_ME_dev_only_replace_with_64_char_random_hex_secret}"
+      PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-}"
       CORS_ALLOWED_ORIGINS: "${CORS_ALLOWED_ORIGINS:-*}"
       TRUST_PROXY_HEADERS: "${TRUST_PROXY_HEADERS:-false}"
       RELAY_URL: "${RELAY_URL-wss://relay.whysignage.com}"
