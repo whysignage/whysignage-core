@@ -53,6 +53,7 @@ var (
 	ErrHybridVerifyFailed    = errors.New("pqc hybrid signature verification failed (Ed25519 AND ML-DSA-65 required)")
 	ErrInvalidPublicKey      = errors.New("pqc invalid public key dimensions")
 	ErrMalformedEnvelope     = errors.New("pqc malformed envelope header or version")
+	ErrKeyIDMismatch         = errors.New("pqc envelope key_id does not match pinned key_id")
 )
 
 var allowedDomains = map[string]bool{
@@ -351,6 +352,9 @@ func VerifyEnvelopeV2(env *SignedEnvelopeV2, pub PublicBundle, opts VerifyOption
 	if err != nil {
 		return nil, err
 	}
+	if pub.KeyID != "" && env.KeyID != pub.KeyID {
+		return nil, ErrKeyIDMismatch
+	}
 
 	// 2. Anti-downgrade check
 	minProfile := opts.MinCryptoProfile
@@ -516,6 +520,11 @@ func VerifyKeyRotationCert(cert *SignedEnvelopeV2, oldPub PublicBundle, opts Ver
 	var payload KeyRotationCertPayload
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		return nil, ErrMalformedEnvelope
+	}
+	if (oldPub.KeyID != "" && payload.OldKeyID != oldPub.KeyID) ||
+		payload.OldKeyID != cert.KeyID ||
+		strings.TrimSpace(payload.NewPublicKey.KeyID) == "" {
+		return nil, ErrKeyIDMismatch
 	}
 	if _, _, err := payload.NewPublicKey.DecodePublicKeys(); err != nil {
 		return nil, err

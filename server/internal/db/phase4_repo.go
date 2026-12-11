@@ -56,7 +56,7 @@ func (r *Repository) ListWorkspaces(ctx context.Context) ([]Workspace, error) {
 	defer rows.Close()
 	var out []Workspace
 	for rows.Next() {
-		w, err := scanWorkspace(rows)
+		w, err := r.scanWorkspace(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -67,7 +67,7 @@ func (r *Repository) ListWorkspaces(ctx context.Context) ([]Workspace, error) {
 
 func (r *Repository) GetWorkspaceByID(ctx context.Context, id string) (*Workspace, error) {
 	row := r.db.QueryRow(ctx, `SELECT `+workspaceSelectCols+` FROM workspaces WHERE id = ?`, id)
-	return scanWorkspace(row)
+	return r.scanWorkspace(row)
 }
 
 func (r *Repository) GetWorkspaceByServerID(ctx context.Context, serverID string) (*Workspace, error) {
@@ -76,7 +76,7 @@ func (r *Repository) GetWorkspaceByServerID(ctx context.Context, serverID string
 		return nil, ErrNotFound
 	}
 	row := r.db.QueryRow(ctx, `SELECT `+workspaceSelectCols+` FROM workspaces WHERE LOWER(server_id) = LOWER(?) LIMIT 1`, clean)
-	return scanWorkspace(row)
+	return r.scanWorkspace(row)
 }
 
 func (r *Repository) CountUsersByWorkspace(ctx context.Context, workspaceID string) (int, error) {

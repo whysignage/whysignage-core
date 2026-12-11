@@ -15,16 +15,27 @@ import (
 	"time"
 
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
+	"github.com/whysignage/whysignage-core/pkg/pqc"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
 )
 
-// State tracks the current A/B slot, active version, and rollback history.
+// State tracks the current A/B slot, active version, rollback history, and PQC v2 anti-downgrade/anti-replay pins.
 type State struct {
-	ActiveSlot    string `json:"active_slot"` // "slot_a" or "slot_b"
-	ActiveVersion string `json:"active_version"`
-	PreviousSlot  string `json:"previous_slot,omitempty"`
-	LastUpdated   string `json:"last_updated_utc"`
-	LastRollback  string `json:"last_rollback_reason,omitempty"`
+	ActiveSlot             string `json:"active_slot"` // "slot_a" or "slot_b"
+	ActiveVersion          string `json:"active_version"`
+	PreviousSlot           string `json:"previous_slot,omitempty"`
+	LastUpdated            string `json:"last_updated_utc"`
+	LastRollback           string `json:"last_rollback_reason,omitempty"`
+	MinCryptoProfile       string `json:"min_crypto_profile,omitempty"`
+	LastAcceptedOTASeq     uint64 `json:"last_accepted_ota_seq,omitempty"`
+	PinnedServerKeyID      string `json:"pinned_server_key_id,omitempty"`
+	PinnedServerEd25519B64 string `json:"pinned_server_ed25519_b64u,omitempty"`
+	PinnedServerMLDSA65B64 string `json:"pinned_server_mldsa65_b64u,omitempty"`
+}
+
+func requirePQCHybridEnv() bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv("REQUIRE_PQC_HYBRID")))
+	return v == "1" || v == "true" || v == "yes"
 }
 
 // ApplyResult reports the outcome of an A/B OTA update attempt.
@@ -134,6 +145,8 @@ func (u *ABUpdater) atomicSwapSymlink(targetSlot string) error {
 
 // ApplyUpdate verifies signature & SHA-256, writes to the inactive slot, swaps atomically,
 // and rolls back automatically if healthCheck fails or exceeds bootTimeout.
+// Delegates to ApplyUpdateHybrid so any persisted PQC v2 pin or REQUIRE_PQC_HYBRID=true
+// continues to block Ed25519-only downgrade attempts.
 func (u *ABUpdater) ApplyUpdate(
 	ctx context.Context,
 	env protocol.SignedOTAEnvelope,
@@ -141,9 +154,92 @@ func (u *ABUpdater) ApplyUpdate(
 	binaryBytes []byte,
 	healthCheck func(ctx context.Context, binPath string) error,
 ) (ApplyResult, error) {
-	manifest, err := protocol.VerifyOTAManifest(env, pinnedServerPub)
-	if err != nil {
-		return ApplyResult{}, fmt.Errorf("ota signature rejected: %w", err)
+	bundle := pqc.PublicBundle{}
+	if len(pinnedServerPub) == ed25519.PublicKeySize {
+		bundle.Ed25519PubB64u = pqc.EncodeBase64URL(pinnedServerPub)
+	}
+	return u.ApplyUpdateHybrid(ctx, env, bundle, "", binaryBytes, healthCheck)
+}
+
+// ApplyUpdateHybrid verifies a PQC v2 hybrid (Ed25519 AND ML-DSA-65) or legacy Ed25519 OTA envelope
+// with persistent anti-downgrade ratcheting, monotonic sequence anti-replay, and zero-downtime key rotation,
+// then stages to the inactive A/B slot with automatic health-check rollback.
+func (u *ABUpdater) ApplyUpdateHybrid(
+	ctx context.Context,
+	env protocol.SignedOTAEnvelope,
+	pinnedBundle pqc.PublicBundle,
+	minCryptoProfile string,
+	binaryBytes []byte,
+	healthCheck func(ctx context.Context, binPath string) error,
+) (ApplyResult, error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+
+	st := u.readStateLocked()
+
+	// Merge caller-supplied pinned bundle with persisted PQC v2 pins (preventing local downgrade omission).
+	effectiveBundle := pinnedBundle
+	if strings.TrimSpace(effectiveBundle.Ed25519PubB64u) == "" && st.PinnedServerEd25519B64 != "" {
+		effectiveBundle.Ed25519PubB64u = st.PinnedServerEd25519B64
+	}
+	if strings.TrimSpace(effectiveBundle.MLDSA65PubB64u) == "" && st.PinnedServerMLDSA65B64 != "" {
+		effectiveBundle.MLDSA65PubB64u = st.PinnedServerMLDSA65B64
+	}
+	if strings.TrimSpace(effectiveBundle.KeyID) == "" && st.PinnedServerKeyID != "" {
+		effectiveBundle.KeyID = st.PinnedServerKeyID
+	}
+
+	effectiveMinProfile := strings.TrimSpace(minCryptoProfile)
+	if pqc.ProfileRank(st.MinCryptoProfile) > pqc.ProfileRank(effectiveMinProfile) {
+		effectiveMinProfile = st.MinCryptoProfile
+	}
+	if strings.TrimSpace(effectiveBundle.MLDSA65PubB64u) != "" || requirePQCHybridEnv() {
+		effectiveMinProfile = pqc.ProfileHybridV2
+	}
+	if effectiveMinProfile == "" {
+		effectiveMinProfile = pqc.ProfileEd25519V1
+	}
+
+	lastAcceptedSeq := st.LastAcceptedOTASeq
+	if env.KeyRotationCert != nil && strings.TrimSpace(effectiveBundle.MLDSA65PubB64u) != "" {
+		rotPayload, rotErr := pqc.VerifyKeyRotationCert(env.KeyRotationCert, effectiveBundle, pqc.VerifyOptions{
+			MinCryptoProfile: pqc.ProfileHybridV2,
+			SkipReplayCheck:  true,
+		})
+		if rotErr != nil {
+			return ApplyResult{}, fmt.Errorf("ota key rotation cert rejected: %w", rotErr)
+		}
+		if rotPayload.NewPublicKey.KeyID != effectiveBundle.KeyID {
+			lastAcceptedSeq = 0
+		}
+		effectiveBundle = rotPayload.NewPublicKey
+	}
+
+	var manifest *protocol.OTAReleaseManifest
+	var err error
+	verifiedHybridV2 := false
+	if strings.TrimSpace(effectiveBundle.MLDSA65PubB64u) != "" ||
+		pqc.ProfileRank(effectiveMinProfile) >= pqc.ProfileRank(pqc.ProfileHybridV2) {
+		if strings.TrimSpace(effectiveBundle.MLDSA65PubB64u) == "" {
+			return ApplyResult{}, fmt.Errorf("ota signature rejected: %w (missing pinned server ML-DSA-65 public key)", pqc.ErrDowngradeRejected)
+		}
+		manifest, err = protocol.VerifyOTAManifestHybrid(env, effectiveBundle, pqc.VerifyOptions{
+			MinCryptoProfile: pqc.ProfileHybridV2,
+			LastAcceptedSeq:  lastAcceptedSeq,
+		})
+		if err != nil {
+			return ApplyResult{}, fmt.Errorf("ota hybrid pqc signature rejected: %w", err)
+		}
+		verifiedHybridV2 = env.EnvelopeV2 != nil
+	} else {
+		edRaw, decErr := pqc.DecodeStrictBase64URL(effectiveBundle.Ed25519PubB64u)
+		if decErr != nil || len(edRaw) != ed25519.PublicKeySize {
+			return ApplyResult{}, errors.New("ota signature rejected: invalid pinned server ed25519 public key")
+		}
+		manifest, err = protocol.VerifyOTAManifest(env, ed25519.PublicKey(edRaw))
+		if err != nil {
+			return ApplyResult{}, fmt.Errorf("ota signature rejected: %w", err)
+		}
 	}
 
 	actualSHA := wscrypto.SHA256Bytes(binaryBytes)
@@ -152,10 +248,17 @@ func (u *ABUpdater) ApplyUpdate(
 		return ApplyResult{}, fmt.Errorf("ota binary sha256 mismatch: got %s want %s", actualSHA, expectedSHA)
 	}
 
-	u.mu.Lock()
-	defer u.mu.Unlock()
+	if verifiedHybridV2 {
+		st.MinCryptoProfile = pqc.ProfileHybridV2
+		st.LastAcceptedOTASeq = env.EnvelopeV2.SequenceNumber
+		st.PinnedServerKeyID = effectiveBundle.KeyID
+		if st.PinnedServerKeyID == "" {
+			st.PinnedServerKeyID = env.EnvelopeV2.KeyID
+		}
+		st.PinnedServerEd25519B64 = effectiveBundle.Ed25519PubB64u
+		st.PinnedServerMLDSA65B64 = effectiveBundle.MLDSA65PubB64u
+	}
 
-	st := u.readStateLocked()
 	prevSlot := st.ActiveSlot
 	prevVersion := st.ActiveVersion
 	nextSlot := "slot_b"

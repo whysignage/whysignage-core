@@ -111,17 +111,28 @@ if payload.get("read_only_rootfs"):
             oc.write('overlayroot="tmpfs:swap=1,recurse=0"\n')
 
 pub_url = (payload.get("public_base_url") or "").strip()
+os.makedirs("/etc/whysignage", exist_ok=True)
+env_path = "/etc/whysignage/server.env"
+kek_path = "/var/lib/whysignage/kek.key"
+if not os.path.exists(kek_path):
+    with open(kek_path, "w", encoding="utf-8") as kf:
+        kf.write(os.urandom(32).hex() + "\n")
+    os.chmod(kek_path, 0o600)
+
+lines = []
+if os.path.exists(env_path):
+    with open(env_path, "r", encoding="utf-8") as ef:
+        lines = [
+            ln for ln in ef.readlines()
+            if not ln.startswith("WHYSIGNAGE_KEY_ENCRYPTION_KEY_FILE=")
+            and (not pub_url or not ln.startswith("PUBLIC_BASE_URL="))
+        ]
+lines.append(f"WHYSIGNAGE_KEY_ENCRYPTION_KEY_FILE={kek_path}\n")
 if pub_url and (pub_url.startswith("https://") or pub_url.startswith("http://")) and not any(c.isspace() for c in pub_url):
-    os.makedirs("/etc/whysignage", exist_ok=True)
-    env_path = "/etc/whysignage/server.env"
-    lines = []
-    if os.path.exists(env_path):
-        with open(env_path, "r", encoding="utf-8") as ef:
-            lines = [ln for ln in ef.readlines() if not ln.startswith("PUBLIC_BASE_URL=")]
     lines.append(f"PUBLIC_BASE_URL={pub_url}\n")
-    with open(env_path, "w", encoding="utf-8") as ef:
-        ef.writelines(lines)
-    os.chmod(env_path, 0o600)
+with open(env_path, "w", encoding="utf-8") as ef:
+    ef.writelines(lines)
+os.chmod(env_path, 0o600)
 PY
 
 echo "[whysignage-firstboot] Verified provisioning saved to ${PROVISION_OUT}"

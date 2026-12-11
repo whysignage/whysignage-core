@@ -1,5 +1,23 @@
 # Changelog — WhySignage Core
 
+## v2.54.3 (2026-12-11)
+### Hardening Crittografia Post-Quantum (PQC): OTA Supervisor Ibrido, Chiavi Private Cifrate a Riposo & KEK Dedicata Obbligatoria in Produzione
+
+> [!IMPORTANT]
+> **Avviso operativo pre-aggiornamento (Produzione)**
+>
+> A partire da **`v2.54.3`**, il server in modalità di produzione (`WHYSIGNAGE_ENV=production`, `TLS_CERT_FILE`, `REQUIRE_PQC_HYBRID=true`, `WORKSPACE_POLICY_URL` o `PUBLIC_BASE_URL=https://...` non locale) **rifiuta l'avvio se `WHYSIGNAGE_KEY_ENCRYPTION_KEY` (o `WHYSIGNAGE_KEY_ENCRYPTION_KEY_FILE`) non è impostata**, è inferiore a 32 caratteri, è un placeholder `CHANGE_ME*`, oppure coincide con `JWT_SECRET`.
+>
+> **Prima di aggiornare un'installazione di produzione esistente:**
+> 1. Generare una KEK dedicata distinta da `JWT_SECRET`: `openssl rand -hex 32`.
+> 2. Aggiungere `WHYSIGNAGE_KEY_ENCRYPTION_KEY=<64-hex>` in `.env` (`docker-compose.prod.yml` / `install-linux.sh`), `/etc/whysignage/server.env` (`systemd`), o nei values Helm (`secrets.keyEncryptionKey`; il nuovo chart Helm `2.54.3` la genera e la preserva automaticamente tra upgrade tramite `lookup`).
+> 3. **Migrazione automatica trasparente:** al primo avvio di `v2.54.3`, `MigrateWorkspaceKeysAtRest` decifra automaticamente eventuali chiavi workspace precedentemente sigillate con `JWT_SECRET` o salvate in chiaro (`server_priv_ed25519` / `server_priv_x25519`), le ri-cifra con AES-256-GCM sotto la nuova `WHYSIGNAGE_KEY_ENCRYPTION_KEY` e azzera le colonne plaintext nel DB senza rompere i player già accoppiati.
+
+- **Supervisor OTA ibrido PQC v2 (`supervisor/internal/ota/updater.go`, `supervisor/internal/daemon/cache_server.go`):** `ABUpdater` e `/local/v1/ota/apply` usano ora `VerifyOTAManifestHybrid` (`Ed25519 AND ML-DSA-65` su contesto `whysignage-ota-v2`), con persistenza del ratchet anti-downgrade (`min_crypto_profile`) e del contatore monotono anti-replay (`last_accepted_ota_seq`) in `ota_state.json`, oltre alla verifica di `KeyRotationCert` per rotazioni zero-downtime.
+- **Cifratura completa a riposo delle chiavi private workspace (`049_v2543_pqc_keys_at_rest.sql`, `server/internal/db/repository.go`, `v230_pqc_repo.go`):** cifrate con AES-256-GCM anche `server_priv_ed25519_enc` e `server_priv_x25519_enc` (oltre a `server_priv_mldsa65_enc`), azzerate (`''`) le vecchie colonne plaintext `server_priv_ed25519` e `server_priv_x25519` alla creazione workspace, in migrazione e a ogni rotazione delle chiavi.
+- **KEK dedicata obbligatoria in produzione (`pkg/pqc/keystore.go`, `server/cmd/whysignage-server/main.go`, `deploy/`):** eliminato l'uso della costante `DeriveKEK(nil)` alla creazione dei workspace; aggiunto `pqc.ResolveServerKEK` / `pqc.IsProductionEnv()` con fallback `JWT_SECRET` limitato alla sola modalità sviluppo; generata `WHYSIGNAGE_KEY_ENCRYPTION_KEY` in `install-linux.sh`, Helm chart, `docker-compose.prod.yml`, `systemd` e appliance (`/var/lib/whysignage/kek.key`).
+- **Verifica `KeyID` & `OldKeyID` e chiarimento TLS (`pkg/pqc/envelope.go`, `pkg/pqc/tls.go`):** `VerifyEnvelopeV2` verifica `env.KeyID == pub.KeyID` (`ErrKeyIDMismatch`), `VerifyKeyRotationCert` verifica `payload.OldKeyID == oldPub.KeyID == cert.KeyID`, e la documentazione TLS chiarisce la preferenza `X25519MLKEM768` con ripiego su `X25519`/`P-256` per client TLS 1.3 legacy.
+
 ## v2.54.2 (2026-12-11)
 ### Hardening Sicurezza Piattaforma: Origine Portale, Approvazioni 4-Eyes, OTP Atomico & SMTP STARTTLS Obbligatorio
 

@@ -3,7 +3,7 @@ set -euo pipefail
 
 MODE="server"
 INSTALL_DIR="/opt/whysignage"
-VERSION="v2.54.2"
+VERSION="v2.54.3"
 DOMAIN="signage.local"
 
 while [[ $# -gt 0 ]]; do
@@ -17,7 +17,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --version)
-      VERSION="${2:-v2.54.2}"
+      VERSION="${2:-v2.54.3}"
       shift 2
       ;;
     --domain)
@@ -25,7 +25,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     *)
-      echo "Usage: $0 [--mode server|helper] [--dir /opt/whysignage] [--version v2.54.2] [--domain signage.example.com]"
+      echo "Usage: $0 [--mode server|helper] [--dir /opt/whysignage] [--version v2.54.3] [--domain signage.example.com]"
       exit 1
       ;;
   esac
@@ -48,11 +48,13 @@ if [[ "${MODE}" == "server" ]]; then
   fi
   if [[ ! -f .env ]]; then
     JWT_SECRET="$(openssl rand -hex 32 2>/dev/null || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+    KEY_ENCRYPTION_KEY="$(openssl rand -hex 32 2>/dev/null || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
     POSTGRES_PASSWORD="$(openssl rand -hex 24 2>/dev/null || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
     S3_ACCESS_KEY="wsadmin_$(openssl rand -hex 4 2>/dev/null || echo 01)"
     S3_SECRET_KEY="$(openssl rand -hex 24 2>/dev/null || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
     cat > .env <<EOF
 WHYSIGNAGE_VERSION=${VERSION}
+WHYSIGNAGE_ENV=production
 DOMAIN=${DOMAIN}
 PUBLIC_BASE_URL=https://${DOMAIN}
 PORT=8080
@@ -60,6 +62,7 @@ POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
 S3_ACCESS_KEY=${S3_ACCESS_KEY}
 S3_SECRET_KEY=${S3_SECRET_KEY}
 JWT_SECRET=${JWT_SECRET}
+WHYSIGNAGE_KEY_ENCRYPTION_KEY=${KEY_ENCRYPTION_KEY}
 STORAGE_DRIVER=s3
 CORS_ALLOWED_ORIGINS=https://${DOMAIN}
 TRUST_PROXY_HEADERS=false

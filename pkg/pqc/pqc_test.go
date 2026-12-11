@@ -366,6 +366,95 @@ func TestKeystoreAESGCMAndKeyRotationCert(t *testing.T) {
 	if err != nil || certPayload.NewPublicKey.KeyID != "key_new" {
 		t.Fatalf("VerifyKeyRotationCert failed: payload=%+v err=%v", certPayload, err)
 	}
+
+	// VerifyEnvelopeV2 must reject mismatched pinned KeyID.
+	wrongIDBundle := oldBundle
+	wrongIDBundle.KeyID = "different_key_id"
+	if _, err := pqc.VerifyEnvelopeV2(certEnv, wrongIDBundle, pqc.VerifyOptions{
+		ExpectedDomainCtx: pqc.DomainKeyRotationV2,
+		LastAcceptedSeq:   9,
+		NowUTC:            now,
+	}); err != pqc.ErrKeyIDMismatch {
+		t.Fatalf("expected ErrKeyIDMismatch on envelope key_id mismatch, got: %v", err)
+	}
+
+	// VerifyKeyRotationCert must reject mismatched OldKeyID inside payload even when signed by oldKP.
+	forgedPayload := []byte(`{"old_key_id":"wrong_old_id","new_public_key":{"key_id":"key_new","ed25519_pub_b64u":"` +
+		newBundle.Ed25519PubB64u + `","mldsa65_pub_b64u":"` + newBundle.MLDSA65PubB64u + `"},"rotated_at_utc":"2026-12-07T12:00:00Z"}`)
+	forgedRotEnv, err := pqc.SignEnvelopeV2(oldKP, "key_old", pqc.DomainKeyRotationV2, 11, forgedPayload, now, now.Add(24*time.Hour))
+	if err != nil {
+		t.Fatalf("SignEnvelopeV2 forged rot: %v", err)
+	}
+	if _, err := pqc.VerifyKeyRotationCert(forgedRotEnv, oldBundle, pqc.VerifyOptions{
+		LastAcceptedSeq: 10,
+		NowUTC:          now,
+	}); err != pqc.ErrKeyIDMismatch {
+		t.Fatalf("expected ErrKeyIDMismatch on rotation old_key_id mismatch, got: %v", err)
+	}
+}
+
+func TestResolveServerKEKProductionEnforcementAndDevFallback(t *testing.T) {
+	t.Setenv("WHYSIGNAGE_KEY_ENCRYPTION_KEY", "")
+	t.Setenv("WHYSIGNAGE_KEY_ENCRYPTION_KEY_FILE", "")
+	t.Setenv("WHYSIGNAGE_ENV", "")
+	t.Setenv("APP_ENV", "")
+	t.Setenv("GO_ENV", "")
+	t.Setenv("REQUIRE_PQC_HYBRID", "")
+	t.Setenv("TLS_CERT_FILE", "")
+	t.Setenv("WORKSPACE_POLICY_URL", "")
+	t.Setenv("PUBLIC_BASE_URL", "")
+	t.Setenv("PUBLIC_ORIGIN", "")
+
+	jwtSecret := []byte("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef") //gitleaks:allow
+
+	if pqc.IsProductionEnv() {
+		t.Fatal("expected IsProductionEnv=false in clean local dev env")
+	}
+	// Dev mode permits JWT_SECRET fallback.
+	devKEK, src, err := pqc.ResolveServerKEK(jwtSecret, false)
+	if err != nil || src != "dev_jwt_fallback" || devKEK == pqc.LegacyBootstrapKEK() {
+		t.Fatalf("unexpected dev KEK result: src=%q err=%v", src, err)
+	}
+
+	// Production mode MUST refuse missing KEK.
+	if _, _, err := pqc.ResolveServerKEK(jwtSecret, true); err == nil {
+		t.Fatal("expected error when WHYSIGNAGE_KEY_ENCRYPTION_KEY is missing in production")
+	}
+
+	// Production mode detects WHYSIGNAGE_ENV=production or https PUBLIC_BASE_URL.
+	t.Setenv("PUBLIC_BASE_URL", "https://signage.example.com")
+	if !pqc.IsProductionEnv() {
+		t.Fatal("expected IsProductionEnv=true for non-loopback https PUBLIC_BASE_URL")
+	}
+	t.Setenv("WHYSIGNAGE_ENV", "development")
+	if pqc.IsProductionEnv() {
+		t.Fatal("expected explicit WHYSIGNAGE_ENV=development to override production detection")
+	}
+	t.Setenv("WHYSIGNAGE_ENV", "production")
+	if !pqc.IsProductionEnv() {
+		t.Fatal("expected explicit WHYSIGNAGE_ENV=production to enable production mode")
+	}
+
+	// Reject short KEK, CHANGE_ME placeholder, or KEK identical to JWT_SECRET.
+	t.Setenv("WHYSIGNAGE_KEY_ENCRYPTION_KEY", "too-short")
+	if _, _, err := pqc.ResolveServerKEK(jwtSecret, true); err == nil {
+		t.Fatal("expected error for short KEK")
+	}
+	t.Setenv("WHYSIGNAGE_KEY_ENCRYPTION_KEY", "CHANGE_ME_0123456789abcdef0123456789abcdef")
+	if _, _, err := pqc.ResolveServerKEK(jwtSecret, true); err == nil {
+		t.Fatal("expected error for CHANGE_ME placeholder KEK")
+	}
+	t.Setenv("WHYSIGNAGE_KEY_ENCRYPTION_KEY", string(jwtSecret))
+	if _, _, err := pqc.ResolveServerKEK(jwtSecret, true); err == nil {
+		t.Fatal("expected error when WHYSIGNAGE_KEY_ENCRYPTION_KEY equals JWT_SECRET")
+	}
+
+	// Valid dedicated 64-hex KEK succeeds and differs from JWT fallback.
+	t.Setenv("WHYSIGNAGE_KEY_ENCRYPTION_KEY", "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210") //gitleaks:allow
+	prodKEK, src, err := pqc.ResolveServerKEK(jwtSecret, true)
+	if err != nil || src != "dedicated_kek" || prodKEK == devKEK {
+		t.Fatalf("expected distinct dedicated KEK in production, src=%q err=%v", src, err)
+	}
 }
 
 func BenchmarkHybridSignVerify(b *testing.B) {

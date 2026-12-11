@@ -10,7 +10,8 @@ import (
 	"sync/atomic"
 )
 
-// CurvePreferences returns the mandatory FIPS 203 Hybrid Post-Quantum TLS 1.3 group preference order.
+// CurvePreferences returns the preferred FIPS 203 Hybrid Post-Quantum TLS 1.3 group order
+// (X25519MLKEM768 first, falling back to classical X25519/P-256 for older TLS 1.3 clients).
 func CurvePreferences() []tls.CurveID {
 	return []tls.CurveID{
 		tls.X25519MLKEM768,

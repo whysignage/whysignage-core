@@ -2,6 +2,8 @@ package db
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -64,6 +66,7 @@ type Workspace struct {
 	ServerPubMLDSA65        string `json:"server_pub_mldsa65,omitempty"`
 	ServerPrivMLDSA65Enc    string `json:"-"`
 	ServerPrivEd25519Enc    string `json:"-"`
+	ServerPrivX25519Enc     string `json:"-"`
 	KeyRotationCertJSON     string `json:"-"`
 	EnvelopeSeq             uint64 `json:"envelope_seq,omitempty"`
 	PairingWindowUntil      string `json:"pairing_window_until,omitempty"`
@@ -232,22 +235,51 @@ type AuditLog struct {
 }
 
 type Repository struct {
-	db     *DB
-	kekMu  sync.RWMutex
-	kek    [32]byte
-	hasKEK bool
+	db           *DB
+	kekMu        sync.RWMutex
+	kek          [32]byte
+	hasKEK       bool
+	ephemeralKEK bool
 }
 
 func NewRepository(database *DB) *Repository {
-	return &Repository{db: database}
+	r := &Repository{db: database}
+	if pqc.HasConfiguredEnvKEK() {
+		r.kek = pqc.DeriveKEK(nil)
+		r.hasKEK = true
+		r.ephemeralKEK = false
+	} else {
+		// Never encrypt keys with a static fallback constant: generate a fresh random
+		// per-instance ephemeral KEK until SetKEK configures the server's active KEK.
+		_, _ = rand.Read(r.kek[:])
+		r.hasKEK = true
+		r.ephemeralKEK = true
+	}
+	return r
 }
 
-// SetKEK configures the 32-byte AES-256-GCM key used to encrypt sensitive repository secrets at rest (e.g. SMTP credentials).
+// ActiveKEK returns the currently configured 32-byte AES-256-GCM key used to seal secrets at rest.
+func (r *Repository) ActiveKEK() [32]byte {
+	r.kekMu.RLock()
+	kek := r.kek
+	r.kekMu.RUnlock()
+	return kek
+}
+
+// SetKEK configures the 32-byte AES-256-GCM key used to encrypt sensitive repository secrets at rest
+// (workspace Ed25519/X25519/ML-DSA-65 private keys, SMTP credentials, etc.) and migrates any
+// workspace keys sealed under the previous in-memory KEK or legacy plaintext columns.
 func (r *Repository) SetKEK(kek [32]byte) {
 	r.kekMu.Lock()
+	prev := r.kek
+	had := r.hasKEK
 	r.kek = kek
 	r.hasKEK = true
+	r.ephemeralKEK = false
 	r.kekMu.Unlock()
+	if had && prev != kek && r.db != nil {
+		_ = r.MigrateWorkspaceKeysAtRest(context.Background(), prev)
+	}
 }
 
 func (r *Repository) sealSecret(aad, plain string) string {
@@ -334,12 +366,16 @@ func (r *Repository) insertWorkspaceWithKeys(ctx context.Context, id, name, loca
 	if err != nil {
 		return nil, err
 	}
-	kek := pqc.DeriveKEK(nil)
+	kek := r.ActiveKEK()
 	mlEnc, err := pqc.SealSecret(kek, kp.MLDSASeed[:])
 	if err != nil {
 		return nil, err
 	}
 	edEnc, err := pqc.SealSecret(kek, kp.EdSeed[:])
+	if err != nil {
+		return nil, err
+	}
+	xEnc, err := pqc.SealSecret(kek, xPriv.Bytes())
 	if err != nil {
 		return nil, err
 	}
@@ -359,20 +395,23 @@ func (r *Repository) insertWorkspaceWithKeys(ctx context.Context, id, name, loca
 		ServerPubMLDSA65:     pqc.EncodeBase64URL(kp.MLDSAPub.Bytes()),
 		ServerPrivMLDSA65Enc: mlEnc,
 		ServerPrivEd25519Enc: edEnc,
+		ServerPrivX25519Enc:  xEnc,
 		MaxPendingDevices:    20,
 		CreatedAt:            nowRFC3339(),
 	}
 
+	// Never store plaintext private keys in SQL: legacy server_priv_ed25519 and server_priv_x25519
+	// columns remain empty while AES-256-GCM sealed ciphertexts live in *_enc columns.
 	_, err = r.db.Exec(ctx, `
 		INSERT INTO workspaces (
 			id, name, server_id, ui_mode, default_locale,
 			server_pub_ed25519, server_priv_ed25519, server_pub_x25519, server_priv_x25519,
-			server_key_id, server_pub_mldsa65, server_priv_mldsa65_enc, server_priv_ed25519_enc,
+			server_key_id, server_pub_mldsa65, server_priv_mldsa65_enc, server_priv_ed25519_enc, server_priv_x25519_enc,
 			pairing_window_until, max_pending_devices, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, '', ?, '', ?, ?, ?, ?, ?, NULL, ?, ?)`,
 		ws.ID, ws.Name, ws.ServerID, ws.UIMode, ws.DefaultLocale,
-		ws.ServerPubEd25519, ws.ServerPrivEd25519, ws.ServerPubX25519, ws.ServerPrivX25519,
-		ws.ServerKeyID, ws.ServerPubMLDSA65, ws.ServerPrivMLDSA65Enc, ws.ServerPrivEd25519Enc,
+		ws.ServerPubEd25519, ws.ServerPubX25519,
+		ws.ServerKeyID, ws.ServerPubMLDSA65, ws.ServerPrivMLDSA65Enc, ws.ServerPrivEd25519Enc, ws.ServerPrivX25519Enc,
 		ws.MaxPendingDevices, ws.CreatedAt,
 	)
 	if err != nil {
@@ -386,19 +425,48 @@ func (r *Repository) insertWorkspaceWithKeys(ctx context.Context, id, name, loca
 
 const workspaceSelectCols = `id, name, server_id, ui_mode, default_locale,
 		       server_pub_ed25519, server_priv_ed25519, server_pub_x25519, server_priv_x25519,
-		       COALESCE(server_key_id, ''), COALESCE(server_pub_mldsa65, ''), COALESCE(server_priv_mldsa65_enc, ''), COALESCE(server_priv_ed25519_enc, ''),
+		       COALESCE(server_key_id, ''), COALESCE(server_pub_mldsa65, ''), COALESCE(server_priv_mldsa65_enc, ''), COALESCE(server_priv_ed25519_enc, ''), COALESCE(server_priv_x25519_enc, ''),
 		       COALESCE(key_rotation_cert_json, ''), COALESCE(envelope_seq, 0),
 		       COALESCE(pairing_window_until, ''), max_pending_devices,
 		       COALESCE(kiosk_unlock_password_hash, ''), COALESCE(map_tile_url, ''), COALESCE(retention_days, 30), COALESCE(agents_frozen, 0), created_at`
 
-func scanWorkspace(sc interface{ Scan(...any) error }) (*Workspace, error) {
+func (r *Repository) unsealWorkspaceInMemory(ws *Workspace) {
+	if ws == nil {
+		return
+	}
+	kek := r.ActiveKEK()
+	if ws.ServerPrivEd25519 == "" && ws.ServerPrivEd25519Enc != "" {
+		raw, err := pqc.OpenSecret(kek, ws.ServerPrivEd25519Enc)
+		if err != nil {
+			raw, err = pqc.OpenSecret(pqc.LegacyBootstrapKEK(), ws.ServerPrivEd25519Enc)
+		}
+		if err == nil {
+			if len(raw) == ed25519.SeedSize {
+				ws.ServerPrivEd25519 = wscrypto.EncodeBase64(ed25519.NewKeyFromSeed(raw))
+			} else if len(raw) == ed25519.PrivateKeySize {
+				ws.ServerPrivEd25519 = wscrypto.EncodeBase64(raw)
+			}
+		}
+	}
+	if ws.ServerPrivX25519 == "" && ws.ServerPrivX25519Enc != "" {
+		raw, err := pqc.OpenSecret(kek, ws.ServerPrivX25519Enc)
+		if err != nil {
+			raw, err = pqc.OpenSecret(pqc.LegacyBootstrapKEK(), ws.ServerPrivX25519Enc)
+		}
+		if err == nil && len(raw) == 32 {
+			ws.ServerPrivX25519 = wscrypto.EncodeBase64(raw)
+		}
+	}
+}
+
+func (r *Repository) scanWorkspace(sc interface{ Scan(...any) error }) (*Workspace, error) {
 	var ws Workspace
 	var frozen flexBool
 	var seqInt int64
 	err := sc.Scan(
 		&ws.ID, &ws.Name, &ws.ServerID, &ws.UIMode, &ws.DefaultLocale,
 		&ws.ServerPubEd25519, &ws.ServerPrivEd25519, &ws.ServerPubX25519, &ws.ServerPrivX25519,
-		&ws.ServerKeyID, &ws.ServerPubMLDSA65, &ws.ServerPrivMLDSA65Enc, &ws.ServerPrivEd25519Enc,
+		&ws.ServerKeyID, &ws.ServerPubMLDSA65, &ws.ServerPrivMLDSA65Enc, &ws.ServerPrivEd25519Enc, &ws.ServerPrivX25519Enc,
 		&ws.KeyRotationCertJSON, &seqInt,
 		&ws.PairingWindowUntil, &ws.MaxPendingDevices, &ws.KioskUnlockPasswordHash, &ws.MapTileURL, &ws.RetentionDays, &frozen, &ws.CreatedAt,
 	)
@@ -416,12 +484,13 @@ func scanWorkspace(sc interface{ Scan(...any) error }) (*Workspace, error) {
 	if ws.RetentionDays <= 0 {
 		ws.RetentionDays = 30
 	}
+	r.unsealWorkspaceInMemory(&ws)
 	return &ws, nil
 }
 
 func (r *Repository) GetDefaultWorkspace(ctx context.Context) (*Workspace, error) {
 	row := r.db.QueryRow(ctx, `SELECT `+workspaceSelectCols+` FROM workspaces ORDER BY created_at ASC LIMIT 1`)
-	return scanWorkspace(row)
+	return r.scanWorkspace(row)
 }
 
 // SetWorkspaceAgentsFrozen toggles the global emergency kill-switch blocking all MCP/A2A agent calls in a workspace.

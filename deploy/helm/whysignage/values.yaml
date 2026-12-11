@@ -5,11 +5,11 @@ replicaCount:
 image:
   server:
     repository: ghcr.io/whysignage/server
-    tag: "v2.54.2"
+    tag: "v2.54.3"
     pullPolicy: IfNotPresent
   relay:
     repository: ghcr.io/whysignage/relay
-    tag: "v2.54.2"
+    tag: "v2.54.3"
     pullPolicy: IfNotPresent
 
 service:
@@ -44,5 +44,7 @@ config:
 
 secrets:
   jwtSecret: ""
+  # Dedicated 32+ char KEK (64 hex chars recommended) distinct from jwtSecret for encrypting workspace Ed25519/X25519/ML-DSA-65 private keys at rest
+  keyEncryptionKey: ""
   smtpUser: ""
   smtpPass: ""

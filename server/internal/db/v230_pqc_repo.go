@@ -43,15 +43,15 @@ func (r *Repository) EnsureWorkspaceHybridKeys(ctx context.Context, ws *Workspac
 	if ws.ServerPrivMLDSA65Enc != "" && ws.ServerPubMLDSA65 != "" && ws.ServerKeyID != "" {
 		raw, err := pqc.OpenSecret(kek, ws.ServerPrivMLDSA65Enc)
 		if err != nil {
-			bootstrapKEK := pqc.DeriveKEK(nil)
+			bootstrapKEK := pqc.LegacyBootstrapKEK()
 			if kek != bootstrapKEK {
 				if bootRaw, bErr := pqc.OpenSecret(bootstrapKEK, ws.ServerPrivMLDSA65Enc); bErr == nil && len(bootRaw) == pqc.MLDSA65SeedSize {
 					raw = bootRaw
 					err = nil
-					// Re-seal bootstrap seeds under the active workspace KEK seamlessly.
+					// Re-seal legacy bootstrap seeds under the active workspace KEK and scrub any plaintext key.
 					if newMLEnc, sErr := pqc.SealSecret(kek, raw); sErr == nil {
 						edEnc, _ := pqc.SealSecret(kek, edSeed[:])
-						_, _ = r.db.Exec(ctx, `UPDATE workspaces SET server_priv_mldsa65_enc = ?, server_priv_ed25519_enc = ? WHERE id = ?`, newMLEnc, edEnc, ws.ID)
+						_, _ = r.db.Exec(ctx, `UPDATE workspaces SET server_priv_ed25519 = '', server_priv_mldsa65_enc = ?, server_priv_ed25519_enc = ? WHERE id = ?`, newMLEnc, edEnc, ws.ID)
 						ws.ServerPrivMLDSA65Enc = newMLEnc
 						ws.ServerPrivEd25519Enc = edEnc
 					}
@@ -86,7 +86,7 @@ func (r *Repository) EnsureWorkspaceHybridKeys(ctx context.Context, ws *Workspac
 	mlPubB64u := pqc.EncodeBase64URL(kp.MLDSAPub.Bytes())
 	_, err = r.db.Exec(ctx, `
 		UPDATE workspaces
-		SET server_key_id = ?, server_pub_mldsa65 = ?, server_priv_mldsa65_enc = ?, server_priv_ed25519_enc = ?
+		SET server_priv_ed25519 = '', server_key_id = ?, server_pub_mldsa65 = ?, server_priv_mldsa65_enc = ?, server_priv_ed25519_enc = ?
 		WHERE id = ?`,
 		keyID, mlPubB64u, mlEnc, edEnc, ws.ID,
 	)
@@ -152,12 +152,11 @@ func (r *Repository) RotateWorkspaceHybridKeys(ctx context.Context, workspaceID 
 	}
 	_, err = r.db.Exec(ctx, `
 		UPDATE workspaces
-		SET server_pub_ed25519 = ?, server_priv_ed25519 = ?,
+		SET server_pub_ed25519 = ?, server_priv_ed25519 = '',
 		    server_key_id = ?, server_pub_mldsa65 = ?, server_priv_mldsa65_enc = ?, server_priv_ed25519_enc = ?,
 		    key_rotation_cert_json = ?
 		WHERE id = ?`,
 		wscrypto.EncodeBase64(newKP.EdPub),
-		wscrypto.EncodeBase64(newKP.EdPriv),
 		newKeyID,
 		pqc.EncodeBase64URL(newKP.MLDSAPub.Bytes()),
 		mlEnc,
@@ -170,6 +169,141 @@ func (r *Repository) RotateWorkspaceHybridKeys(ctx context.Context, workspaceID 
 	}
 	updated, err := r.GetWorkspaceByID(ctx, workspaceID)
 	return updated, rotCert, err
+}
+
+// MigrateWorkspaceKeysAtRest seals any legacy plaintext server_priv_ed25519 / server_priv_x25519
+// columns into *_enc AES-256-GCM columns, wipes plaintext columns to empty string, and re-seals
+// any ciphertexts encrypted under prior KEKs (such as JWT_SECRET or LegacyBootstrapKEK) onto r.ActiveKEK().
+func (r *Repository) MigrateWorkspaceKeysAtRest(ctx context.Context, extraUnwrapKEKs ...[32]byte) error {
+	activeKEK := r.ActiveKEK()
+	unwrapKEKs := make([][32]byte, 0, len(extraUnwrapKEKs)+2)
+	unwrapKEKs = append(unwrapKEKs, activeKEK)
+	for _, k := range extraUnwrapKEKs {
+		if k != activeKEK {
+			unwrapKEKs = append(unwrapKEKs, k)
+		}
+	}
+	boot := pqc.LegacyBootstrapKEK()
+	if boot != activeKEK {
+		unwrapKEKs = append(unwrapKEKs, boot)
+	}
+
+	type rawRow struct {
+		id         string
+		plainEd    string
+		plainX     string
+		encML      string
+		encEd      string
+		encX       string
+	}
+	rows, err := r.db.Query(ctx, `
+		SELECT id,
+		       COALESCE(server_priv_ed25519, ''),
+		       COALESCE(server_priv_x25519, ''),
+		       COALESCE(server_priv_mldsa65_enc, ''),
+		       COALESCE(server_priv_ed25519_enc, ''),
+		       COALESCE(server_priv_x25519_enc, '')
+		FROM workspaces`)
+	if err != nil {
+		return err
+	}
+	var list []rawRow
+	for rows.Next() {
+		var rr rawRow
+		if sErr := rows.Scan(&rr.id, &rr.plainEd, &rr.plainX, &rr.encML, &rr.encEd, &rr.encX); sErr != nil {
+			_ = rows.Close()
+			return sErr
+		}
+		list = append(list, rr)
+	}
+	_ = rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	openAny := func(enc string) ([]byte, bool, bool) {
+		if enc == "" {
+			return nil, false, false
+		}
+		if raw, oErr := pqc.OpenSecret(activeKEK, enc); oErr == nil {
+			return raw, true, true
+		}
+		for _, k := range unwrapKEKs[1:] {
+			if raw, oErr := pqc.OpenSecret(k, enc); oErr == nil {
+				return raw, true, false
+			}
+		}
+		return nil, false, false
+	}
+
+	for _, rr := range list {
+		needUpdate := rr.plainEd != "" || rr.plainX != ""
+		newEdEnc := rr.encEd
+		newXEnc := rr.encX
+		newMLEnc := rr.encML
+
+		// Ed25519 seed (32 bytes)
+		if rawEd, ok, underActive := openAny(rr.encEd); ok {
+			if !underActive {
+				seed := rawEd
+				if len(seed) == ed25519.PrivateKeySize {
+					seed = ed25519.PrivateKey(seed).Seed()
+				}
+				if sealed, sErr := pqc.SealSecret(activeKEK, seed); sErr == nil {
+					newEdEnc = sealed
+					needUpdate = true
+				}
+			}
+		} else if rr.plainEd != "" {
+			if edPrivBytes, dErr := wscrypto.DecodeBase64(rr.plainEd); dErr == nil && len(edPrivBytes) == ed25519.PrivateKeySize {
+				if sealed, sErr := pqc.SealSecret(activeKEK, ed25519.PrivateKey(edPrivBytes).Seed()); sErr == nil {
+					newEdEnc = sealed
+					needUpdate = true
+				}
+			}
+		}
+
+		// X25519 private key (32 bytes)
+		if rawX, ok, underActive := openAny(rr.encX); ok {
+			if !underActive {
+				if sealed, sErr := pqc.SealSecret(activeKEK, rawX); sErr == nil {
+					newXEnc = sealed
+					needUpdate = true
+				}
+			}
+		} else if rr.plainX != "" {
+			if xPrivBytes, dErr := wscrypto.DecodeBase64(rr.plainX); dErr == nil && len(xPrivBytes) == 32 {
+				if sealed, sErr := pqc.SealSecret(activeKEK, xPrivBytes); sErr == nil {
+					newXEnc = sealed
+					needUpdate = true
+				}
+			}
+		}
+
+		// ML-DSA-65 seed (32 bytes)
+		if rawML, ok, underActive := openAny(rr.encML); ok && !underActive {
+			if sealed, sErr := pqc.SealSecret(activeKEK, rawML); sErr == nil {
+				newMLEnc = sealed
+				needUpdate = true
+			}
+		}
+
+		if needUpdate {
+			if _, uErr := r.db.Exec(ctx, `
+				UPDATE workspaces
+				SET server_priv_ed25519 = '',
+				    server_priv_x25519 = '',
+				    server_priv_ed25519_enc = ?,
+				    server_priv_x25519_enc = ?,
+				    server_priv_mldsa65_enc = ?
+				WHERE id = ?`,
+				newEdEnc, newXEnc, newMLEnc, rr.id,
+			); uErr != nil {
+				return uErr
+			}
+		}
+	}
+	return nil
 }
 
 func (r *Repository) SetDevicePairingCertV2(ctx context.Context, deviceID, certJSON string) error {

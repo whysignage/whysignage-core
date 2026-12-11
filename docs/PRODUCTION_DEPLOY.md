@@ -1,4 +1,4 @@
-# WhySignage v2.54.2 — Guida al Deploy in Produzione
+# WhySignage v2.54.3 — Guida al Deploy in Produzione
 
 ## 1. Stack Docker Compose + TLS Automatico (Caddy + PostgreSQL + MinIO S3 + Relay + EdgeCache)
 1. Copiare `deploy/.env.example` in `deploy/.env` e generare segreti robusti (`openssl rand -hex 32` per `JWT_SECRET`, password forti per `POSTGRES_PASSWORD`, `S3_SECRET_KEY`).
@@ -19,7 +19,7 @@ Il nuovo `.env` creato dall'installer Linux e l'esempio in `deploy/.env.example`
 - **Sicurezza & Proxy:** `PUBLIC_BASE_URL` (URL canonico pubblico, es. `https://signage.example.com`, **obbligatorio in produzione** per i link di reset password, conferma registrazione, approvazioni 1-clic HITL verso Slack/Email/Telegram e metadata OAuth 2.1 / OpenAPI 3.1 senza mai fidarsi dell'header `Host`), `JWT_SECRET`, `CORS_ALLOWED_ORIGINS`, `TRUST_PROXY_HEADERS`, `WHYSIGNAGE_ALLOW_PRIVATE_URLS`, `METRICS_TOKEN`.
 - **Servizi Opzionali:** `SNTP_LISTEN_ADDR` (es. `:123`), `GOTENBERG_URL`, `EDGECACHE_AUTH_TOKEN`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS` (`true`|`implicit` per TLS implicito su porta 465, `starttls` obbligatorio di default su host non-loopback, `none` solo opt-out esplicito per relay LAN legacy), `SMTP_INSECURE_SKIP_VERIFY`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`.
 - **MCP CLI Bridge:** `whysignage-mcp` usa `WHYSIGNAGE_SERVER_URL` (default `http://127.0.0.1:8080`), `WHYSIGNAGE_AGENT_TOKEN` e `WHYSIGNAGE_AGENT_SECRET`.
-- **Post-Quantum Hybrid Cryptography (PQC v2 — FIPS 203/204):** `REQUIRE_PQC_HYBRID` (`false`|`true` per bloccare dispositivi `ed25519-v1` legacy), `WHYSIGNAGE_KEY_ENCRYPTION_KEY`, `TLS_CERT_FILE`, `TLS_KEY_FILE`, `ALLOW_LEGACY_TLS12_DASHBOARD`. Vedi [`deploy/nginx-pqc.conf`](../deploy/nginx-pqc.conf) per TLS 1.3 `X25519MLKEM768` su Nginx e [`docs/PQC_V2_BENCHMARKS.md`](./PQC_V2_BENCHMARKS.md) per i benchmark.
+- **Post-Quantum Hybrid Cryptography (PQC v2 — FIPS 203/204):** `REQUIRE_PQC_HYBRID` (`false`|`true` per bloccare dispositivi `ed25519-v1` legacy), `WHYSIGNAGE_KEY_ENCRYPTION_KEY` (o `WHYSIGNAGE_KEY_ENCRYPTION_KEY_FILE`, **obbligatoria in produzione** e distinta da `JWT_SECRET`, `openssl rand -hex 32`), `TLS_CERT_FILE`, `TLS_KEY_FILE`, `ALLOW_LEGACY_TLS12_DASHBOARD`. TLS 1.3 preferisce `X25519MLKEM768` con ripiego automatico su `X25519`/`P-256` per client TLS 1.3 legacy (vedi [`deploy/nginx-pqc.conf`](../deploy/nginx-pqc.conf) e [`docs/PQC_V2_BENCHMARKS.md`](./PQC_V2_BENCHMARKS.md)).
 
 ## 3. Hardening Sicurezza Integrato
 - **JWT Algorithm Pinning:** accetta solo firme `HMAC-SHA256` valide (`alg=none` e downgrade asimmetrici bloccati).
@@ -43,3 +43,6 @@ Prima di aggiornare un'installazione self-hosted già esistente a **`v2.54.2`** 
 - **`systemd` & Appliance (`/etc/whysignage/server.env`):** vedere il template `deploy/systemd/server.env.example`, aggiungere `PUBLIC_BASE_URL=https://signage.example.com` (o `public_base_url` in `whysignage-init.json`) e riavviare `whysignage-server`.
 
 Senza `PUBLIC_BASE_URL` (e senza dominio white-label o `CORS_ALLOWED_ORIGINS` `https://` esplicito), i link di reset password / registrazione punteranno a `http://localhost:8080` e i link esterni di approvazione 1-clic non verranno generati.
+
+### Aggiornamento a `v2.54.3+`: KEK Dedicata (`WHYSIGNAGE_KEY_ENCRYPTION_KEY`)
+In produzione, prima di aggiornare a **`v2.54.3+`**, impostare anche una **`WHYSIGNAGE_KEY_ENCRYPTION_KEY`** dedicata (`openssl rand -hex 32`, distinta da `JWT_SECRET`): in sua assenza il server rifiuta l'avvio in produzione. Al primo avvio le chiavi workspace esistenti (Ed25519, X25519 e ML-DSA-65) vengono automaticamente migrate e ri-cifrate con la nuova KEK azzerando i campi plaintext nel DB.

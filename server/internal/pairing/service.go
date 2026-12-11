@@ -42,6 +42,7 @@ type Service struct {
 	limiter        *RateLimiter
 	tenantResolver hooks.TenantResolver
 	kek            [32]byte
+	hasExplicitKEK bool
 	activationMu   sync.Mutex
 }
 
@@ -51,13 +52,23 @@ func NewService(repo *db.Repository) *Service {
 		repo:           repo,
 		limiter:        NewRateLimiter(20, time.Minute),
 		tenantResolver: hooks.CommunityTenantResolver{},
-		kek:            pqc.DeriveKEK(nil),
 	}
 }
 
 // SetKEK configures the workspace Key Encryption Key used to unwrap PQC private seeds.
 func (s *Service) SetKEK(kek [32]byte) {
 	s.kek = kek
+	s.hasExplicitKEK = true
+}
+
+func (s *Service) effectiveKEK() [32]byte {
+	if s.hasExplicitKEK {
+		return s.kek
+	}
+	if s.repo != nil {
+		return s.repo.ActiveKEK()
+	}
+	return s.kek
 }
 
 // SetTenantResolver configures optional commercial billing and device-quota enforcement.
@@ -203,7 +214,7 @@ func (s *Service) HandlePairRequest(ctx context.Context, clientIP string, req pr
 	if isPQC {
 		cryptoProf = pqc.ProfileHybridV2
 		minProf = pqc.ProfileHybridV2
-		if kp, _, kErr := s.repo.EnsureWorkspaceHybridKeys(ctx, ws, s.kek); kErr == nil {
+		if kp, _, kErr := s.repo.EnsureWorkspaceHybridKeys(ctx, ws, s.effectiveKEK()); kErr == nil {
 			nonceBytes, nErr := pqc.DecodeStrictBase64URL(pairingNonce)
 			if nErr != nil || len(nonceBytes) == 0 {
 				nonceBytes = []byte(pairingNonce)
@@ -405,7 +416,7 @@ func (s *Service) issuePairingCertV2(ctx context.Context, ws *db.Workspace, dev 
 	if ws == nil || dev == nil {
 		return
 	}
-	kp, keyID, err := s.repo.EnsureWorkspaceHybridKeys(ctx, ws, s.kek)
+	kp, keyID, err := s.repo.EnsureWorkspaceHybridKeys(ctx, ws, s.effectiveKEK())
 	if err != nil {
 		return
 	}

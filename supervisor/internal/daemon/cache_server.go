@@ -24,6 +24,7 @@ import (
 
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
 	"github.com/whysignage/whysignage-core/pkg/ntp"
+	"github.com/whysignage/whysignage-core/pkg/pqc"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
 	"github.com/whysignage/whysignage-core/pkg/storage"
 	"github.com/whysignage/whysignage-core/supervisor/internal/ota"
@@ -774,9 +775,12 @@ func (cs *CacheServer) handleTamperEvents(w http.ResponseWriter, r *http.Request
 
 func (cs *CacheServer) handleOTAApply(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Envelope           protocol.SignedOTAEnvelope `json:"envelope"`
-		PinnedServerPubB64 string                     `json:"pinned_server_pub_b64"`
-		BinaryB64          string                     `json:"binary_b64,omitempty"`
+		Envelope                   protocol.SignedOTAEnvelope `json:"envelope"`
+		PinnedServerPubB64         string                     `json:"pinned_server_pub_b64"`
+		PinnedServerPubMLDSA65B64u string                     `json:"pinned_server_pub_mldsa65_b64u,omitempty"`
+		PinnedServerKeyID          string                     `json:"pinned_server_key_id,omitempty"`
+		MinCryptoProfile           string                     `json:"min_crypto_profile,omitempty"`
+		BinaryB64                  string                     `json:"binary_b64,omitempty"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 128<<20)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid ota apply json"})
@@ -796,7 +800,13 @@ func (cs *CacheServer) handleOTAApply(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		// Fallback to cached CAS blob matching manifest binary_sha256 if already downloaded.
-		if rawMan, decErr := wscrypto.DecodeBase64(req.Envelope.ManifestBytesB64); decErr == nil {
+		var rawMan []byte
+		if req.Envelope.EnvelopeV2 != nil && req.Envelope.EnvelopeV2.PayloadB64u != "" {
+			rawMan, _ = pqc.DecodeStrictBase64URL(req.Envelope.EnvelopeV2.PayloadB64u)
+		} else if req.Envelope.ManifestBytesB64 != "" {
+			rawMan, _ = wscrypto.DecodeBase64(req.Envelope.ManifestBytesB64)
+		}
+		if len(rawMan) > 0 {
 			var man protocol.OTAReleaseManifest
 			if json.Unmarshal(rawMan, &man) == nil && man.BinarySHA256 != "" {
 				if meta, stErr := cs.cas.Stat(r.Context(), man.BinarySHA256); stErr == nil {
@@ -814,7 +824,12 @@ func (cs *CacheServer) handleOTAApply(w http.ResponseWriter, r *http.Request) {
 	hc := cs.otaHealthCheck
 	cs.mu.RUnlock()
 
-	res, err := cs.ota.ApplyUpdate(r.Context(), req.Envelope, ed25519.PublicKey(pubBytes), binBytes, hc)
+	bundle := pqc.PublicBundle{
+		KeyID:          strings.TrimSpace(req.PinnedServerKeyID),
+		Ed25519PubB64u: pqc.EncodeBase64URL(pubBytes),
+		MLDSA65PubB64u: strings.TrimSpace(req.PinnedServerPubMLDSA65B64u),
+	}
+	res, err := cs.ota.ApplyUpdateHybrid(r.Context(), req.Envelope, bundle, strings.TrimSpace(req.MinCryptoProfile), binBytes, hc)
 	if err != nil {
 		cs.RecordLog("error", "ota", fmt.Sprintf("OTA apply failed: %v", err))
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})

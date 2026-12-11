@@ -68,6 +68,16 @@ func main() {
 		}
 	}
 
+	isProd := pqc.IsProductionEnv()
+	serverKEK, kekSource, kekErr := pqc.ResolveServerKEK([]byte(jwtSecret), isProd)
+	if kekErr != nil {
+		logger.Error("refusing startup: invalid key encryption key configuration", "production", isProd, "err", kekErr)
+		os.Exit(1)
+	}
+	if kekSource == "dev_jwt_fallback" {
+		logger.Warn("WHYSIGNAGE_KEY_ENCRYPTION_KEY not set; using JWT_SECRET-derived KEK in development mode only")
+	}
+
 	database, err := db.Open(ctx, dbURL)
 	if err != nil {
 		logger.Error("failed to open database", "err", err)
@@ -76,10 +86,17 @@ func main() {
 	defer database.Close()
 
 	repo := db.NewRepository(database)
+	repo.SetKEK(serverKEK)
 	wsModel, err := repo.EnsureDefaultWorkspace(ctx)
 	if err != nil {
 		logger.Error("failed to initialize workspace", "err", err)
 		os.Exit(1)
+	}
+	if mErr := repo.MigrateWorkspaceKeysAtRest(ctx, pqc.LegacyJWTSecretKEK([]byte(jwtSecret))); mErr != nil {
+		logger.Warn("workspace private key at-rest migration warning", "err", mErr)
+	}
+	if refreshedWS, rErr := repo.GetWorkspaceByID(ctx, wsModel.ID); rErr == nil && refreshedWS != nil {
+		wsModel = refreshedWS
 	}
 
 	cas, err := storage.NewStore(storage.Config{

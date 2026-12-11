@@ -49,11 +49,18 @@ spec:
               value: {{ .Values.config.gotenbergUrl | quote }}
             - name: RELAY_URL
               value: "ws://{{ .Release.Name }}-relay:{{ .Values.service.relayPort }}"
+            - name: WHYSIGNAGE_ENV
+              value: "production"
             - name: JWT_SECRET
               valueFrom:
                 secretKeyRef:
                   name: {{ .Release.Name }}-secrets
                   key: jwt-secret
+            - name: WHYSIGNAGE_KEY_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-secrets
+                  key: key-encryption-key
             - name: SMTP_HOST
               value: {{ .Values.config.smtpHost | quote }}
             - name: SMTP_PORT
