@@ -862,13 +862,17 @@ func (s *Scheduler) dispatchWorkspaceWebhooks(ctx context.Context, workspaceID, 
 		return
 	}
 	var targets []notify.WebhookTarget
+	var dottedTargets []notify.WebhookTarget
 	if hooks, err := s.repo.ListWebhooks(ctx, workspaceID); err == nil {
 		for _, h := range hooks {
 			if !h.Enabled {
 				continue
 			}
-			if len(h.Events) == 0 || hasString(h.Events, event) || hasString(h.Events, "*") {
-				targets = append(targets, notify.WebhookTarget{Name: h.Name, URL: h.URL})
+			t := notify.WebhookTarget{Name: h.Name, URL: h.URL, Secret: h.Secret}
+			if event == "device_offline" && hasString(h.Events, "device.offline") {
+				dottedTargets = append(dottedTargets, t)
+			} else if len(h.Events) == 0 || hasString(h.Events, event) || hasString(h.Events, "*") {
+				targets = append(targets, t)
 			}
 		}
 	}
@@ -891,6 +895,9 @@ func (s *Scheduler) dispatchWorkspaceWebhooks(ctx context.Context, workspaceID, 
 	hasEnvSMTP := strings.TrimSpace(envSMTP.Host) != "" && strings.TrimSpace(envSMTP.From) != "" && strings.TrimSpace(envSMTP.To) != ""
 	if len(targets) > 0 || smtpOverride != nil || hasEnvSMTP {
 		s.notifier.SendWithSMTP(ctx, targets, smtpOverride, event, payload)
+	}
+	if len(dottedTargets) > 0 {
+		s.notifier.SendWithSMTP(ctx, dottedTargets, nil, "device.offline", payload)
 	}
 }
 

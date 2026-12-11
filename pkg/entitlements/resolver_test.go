@@ -8,8 +8,8 @@ func TestEntitlementsSelfHostedUnlocksAll16Features(t *testing.T) {
 		t.Fatalf("NewDefaultResolver failed: %v", err)
 	}
 	rules := r.ListRules()
-	if len(rules) != 35 {
-		t.Fatalf("expected 35 declared feature rules across 18 plugins, got %d", len(rules))
+	if len(rules) != 40 {
+		t.Fatalf("expected 40 declared feature rules across 19 plugins, got %d", len(rules))
 	}
 
 	ctx := EntitlementContext{
@@ -139,5 +139,48 @@ func TestEntitlementsCloudTiersAddonsAndOverrides(t *testing.T) {
 		if ok, _ := r.CanUse(addonCtx, k); !ok {
 			t.Fatalf("expected active addon to unlock %s on business plan", k)
 		}
+	}
+
+	// v2.54 Zero-Trust AI Agents entitlements verification
+	aiStarterCases := []struct {
+		key         string
+		wantAllowed bool
+		wantTier    string
+	}{
+		{"ai-agents:mcp_read_and_draft", true, TierStarter},
+		{"ai-agents:cli_and_openapi", true, TierStarter},
+		{"ai-agents:oauth_blast_radius_granular", false, TierBusiness},
+		{"ai-agents:visual_dry_run_hitl_notifications", false, TierBusiness},
+		{"ai-agents:a2a_killswitch_and_audit_10y", false, TierEnterprise},
+	}
+	for _, tc := range aiStarterCases {
+		allowed, req := r.CanUse(starterCtx, tc.key)
+		if allowed != tc.wantAllowed || req != tc.wantTier {
+			t.Errorf("ai-agents starter %s: got (%v, %q), want (%v, %q)", tc.key, allowed, req, tc.wantAllowed, tc.wantTier)
+		}
+	}
+	if ok, _ := r.CanUse(businessCtx, "ai-agents:oauth_blast_radius_granular"); !ok {
+		t.Fatalf("expected business tier to unlock ai-agents:oauth_blast_radius_granular")
+	}
+	if ok, _ := r.CanUse(businessCtx, "ai-agents:visual_dry_run_hitl_notifications"); !ok {
+		t.Fatalf("expected business tier to unlock ai-agents:visual_dry_run_hitl_notifications")
+	}
+	if ok, req := r.CanUse(businessCtx, "ai-agents:a2a_killswitch_and_audit_10y"); ok || req != TierEnterprise {
+		t.Fatalf("expected ai-agents:a2a_killswitch_and_audit_10y locked on business without addon, got (%v, %q)", ok, req)
+	}
+	entCtx := EntitlementContext{
+		DeploymentMode: DeploymentCloud,
+		PlanTier:       TierEnterprise,
+	}
+	if ok, _ := r.CanUse(entCtx, "ai-agents:a2a_killswitch_and_audit_10y"); !ok {
+		t.Fatalf("expected enterprise tier to unlock ai-agents:a2a_killswitch_and_audit_10y")
+	}
+	aiAddonCtx := EntitlementContext{
+		DeploymentMode: DeploymentCloud,
+		PlanTier:       TierBusiness,
+		ActiveAddons:   []string{"addon_ai_governance"},
+	}
+	if ok, _ := r.CanUse(aiAddonCtx, "ai-agents:a2a_killswitch_and_audit_10y"); !ok {
+		t.Fatalf("expected addon_ai_governance to unlock ai-agents:a2a_killswitch_and_audit_10y")
 	}
 }

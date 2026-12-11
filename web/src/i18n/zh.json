@@ -1099,5 +1099,17 @@
   "updates.alertModeManagersAndCustom": "更新负责人 + 自定义邮箱",
   "updates.alertSendTest": "发送测试邮件",
   "updates.alertConfigSaved": "更新提醒设置已保存",
-  "updates.alertTestSent": "测试邮件已发送"
+  "updates.alertTestSent": "测试邮件已发送",
+  "agents.statusQuarantined": "已隔离",
+  "agents.unquarantine": "解除隔离",
+  "agents.unquarantined": "已解除智能体隔离",
+  "agents.revokeAndRollback": "吊销并 PQC 回滚",
+  "agents.revokedAndRolledBack": "已吊销令牌、清理草稿并恢复最新人工 PQC 清单",
+  "agents.publishMode": "发布模式",
+  "agents.allowedDeviceTags": "允许的设备标签 (CSV)",
+  "agents.allowedPlugins": "允许的插件 (CSV)",
+  "agents.allowedTemplateIds": "auto_publish 锁定模板 ID (CSV)",
+  "agents.maxMutationsPerHour": "每小时最大变更数",
+  "agents.visualDryRun": "Visual Dry-Run 预览",
+  "agents.intentReason": "操作意图说明"
 }

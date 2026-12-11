@@ -1099,5 +1099,17 @@
   "updates.alertModeManagersAndCustom": "مسؤولو التحديثات + مخصصة",
   "updates.alertSendTest": "إرسال بريد تجريبي",
   "updates.alertConfigSaved": "تم حفظ إعدادات تنبيهات التحديث",
-  "updates.alertTestSent": "تم إرسال البريد التجريبي"
+  "updates.alertTestSent": "تم إرسال البريد التجريبي",
+  "agents.statusQuarantined": "في الحجر",
+  "agents.unquarantine": "رفع الحجر",
+  "agents.unquarantined": "تم رفع الحجر عن الوكيل",
+  "agents.revokeAndRollback": "إلغاء وتراجع PQC",
+  "agents.revokedAndRolledBack": "تم إلغاء الرموز وحذف المسودات واستعادة آخر بيان PQC معتمد",
+  "agents.publishMode": "وضع النشر",
+  "agents.allowedDeviceTags": "وسوم الشاشات المسموحة (CSV)",
+  "agents.allowedPlugins": "الإضافات المسموحة (CSV)",
+  "agents.allowedTemplateIds": "معرّفات القوالب المحمية لـ auto_publish (CSV)",
+  "agents.maxMutationsPerHour": "الحد الأقصى للتعديلات / ساعة",
+  "agents.visualDryRun": "معاينة Visual Dry-Run",
+  "agents.intentReason": "سبب العملية"
 }

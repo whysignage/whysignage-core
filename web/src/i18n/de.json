@@ -1099,5 +1099,17 @@
   "updates.alertModeManagersAndCustom": "Update-Manager + Benutzerdefiniert",
   "updates.alertSendTest": "Test-E-Mail senden",
   "updates.alertConfigSaved": "Update-Warnungen gespeichert",
-  "updates.alertTestSent": "Test-E-Mail gesendet"
+  "updates.alertTestSent": "Test-E-Mail gesendet",
+  "agents.statusQuarantined": "Quarantäne",
+  "agents.unquarantine": "Quarantäne aufheben",
+  "agents.unquarantined": "Agenten-Quarantäne aufgehoben",
+  "agents.revokeAndRollback": "Widerrufen & PQC-Rollback",
+  "agents.revokedAndRolledBack": "Agent widerrufen, Entwürfe gelöscht und letztes PQC-Manifest wiederhergestellt",
+  "agents.publishMode": "Veröffentlichungsmodus",
+  "agents.allowedDeviceTags": "Erlaubte Geräte-Tags (CSV)",
+  "agents.allowedPlugins": "Erlaubte Plugins (CSV)",
+  "agents.allowedTemplateIds": "Geschützte Template-IDs für auto_publish (CSV)",
+  "agents.maxMutationsPerHour": "Max. Änderungen / Stunde",
+  "agents.visualDryRun": "Visual Dry-Run Vorschau",
+  "agents.intentReason": "Begründung"
 }

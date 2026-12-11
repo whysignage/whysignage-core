@@ -1099,5 +1099,17 @@
   "updates.alertModeManagersAndCustom": "更新担当者 + カスタムメール",
   "updates.alertSendTest": "テストメール送信",
   "updates.alertConfigSaved": "更新通知設定を保存しました",
-  "updates.alertTestSent": "テストメールを送信しました"
+  "updates.alertTestSent": "テストメールを送信しました",
+  "agents.statusQuarantined": "隔離中",
+  "agents.unquarantine": "隔離を解除",
+  "agents.unquarantined": "エージェントの隔離を解除しました",
+  "agents.revokeAndRollback": "失効・PQCロールバック",
+  "agents.revokedAndRolledBack": "エージェントを失効し、下書きを削除して最新の人間承認PQCマニフェストを復元しました",
+  "agents.publishMode": "公開モード",
+  "agents.allowedDeviceTags": "許可デバイスタグ (CSV)",
+  "agents.allowedPlugins": "許可プラグイン (CSV)",
+  "agents.allowedTemplateIds": "auto_publish 対象テンプレートID (CSV)",
+  "agents.maxMutationsPerHour": "最大変更回数 / 時間",
+  "agents.visualDryRun": "ビジュアル Dry-Run プレビュー",
+  "agents.intentReason": "変更理由"
 }

@@ -1099,5 +1099,17 @@
   "updates.alertModeManagersAndCustom": "Menedżerowie + Niestandardowe",
   "updates.alertSendTest": "Wyślij testowy e-mail",
   "updates.alertConfigSaved": "Zapisano ustawienia powiadomień",
-  "updates.alertTestSent": "Wysłano testowy e-mail"
+  "updates.alertTestSent": "Wysłano testowy e-mail",
+  "agents.statusQuarantined": "Kwarantanna",
+  "agents.unquarantine": "Zdejmij kwarantannę",
+  "agents.unquarantined": "Kwarantanna agenta zdjęta",
+  "agents.revokeAndRollback": "Unieważnij i Rollback PQC",
+  "agents.revokedAndRolledBack": "Agent unieważniony, szkice usunięte, przywrócono manifest PQC",
+  "agents.publishMode": "Tryb publikacji",
+  "agents.allowedDeviceTags": "Dozwolone tagi ekranów (CSV)",
+  "agents.allowedPlugins": "Dozwolone wtyczki (CSV)",
+  "agents.allowedTemplateIds": "Chronione ID szablonów dla auto_publish (CSV)",
+  "agents.maxMutationsPerHour": "Maks. zmian / godz.",
+  "agents.visualDryRun": "Podgląd Visual Dry-Run",
+  "agents.intentReason": "Powód zmiany"
 }

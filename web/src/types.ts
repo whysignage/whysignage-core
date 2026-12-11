@@ -446,6 +446,7 @@ export interface NotificationWebhook {
   name: string;
   url: string;
   events: string[];
+  has_secret?: boolean;
   enabled: boolean;
 }
 
@@ -983,6 +984,7 @@ export interface ApplianceInitResponse {
 }
 
 export type AgentAutonomyMode = 'read_only' | 'approval_required' | 'autonomous_guarded';
+export type AgentPublishMode = 'draft_only' | 'auto_publish';
 
 export interface AgentIdentity {
   id: string;
@@ -994,11 +996,20 @@ export interface AgentIdentity {
   has_signing_secret: boolean;
   scopes: string[];
   autonomy_mode: AgentAutonomyMode | string;
+  publish_mode?: AgentPublishMode | string;
+  status?: 'active' | 'quarantined' | 'revoked' | string;
+  quarantined_at?: string;
+  quarantine_reason?: string;
   allowed_group_ids: string[];
   allowed_tag_expr?: string;
+  allowed_device_tags?: string[];
+  allowed_plugins?: string[];
+  allowed_template_ids?: string[];
   max_affected_devices: number;
   rate_limit_rpm: number;
+  max_mutations_per_hour?: number;
   daily_mutation_quota: number;
+  oauth_client_id?: string;
   expires_at?: string;
   revoked_at?: string;
   last_used_at?: string;
@@ -1041,6 +1052,7 @@ export interface AgentSimulation {
 
 export interface AgentChangeSet {
   id: string;
+  draft_id?: string;
   workspace_id: string;
   agent_id: string;
   agent_name: string;
@@ -1048,10 +1060,17 @@ export interface AgentChangeSet {
   idempotency_key?: string;
   title: string;
   rationale?: string;
+  intent_reason?: string;
   operations: AgentOperation[];
   plan_hash: string;
   simulation_json?: string;
   simulation?: AgentSimulation;
+  preview_png_sha256?: string;
+  preview_width?: number;
+  preview_height?: number;
+  preview_orientation?: string;
+  preview_url?: string;
+  manifest_sequence_number?: number;
   status: 'staged' | 'pending_approval' | 'committed' | 'rejected' | 'rolled_back' | 'failed' | string;
   approval_request_id?: string;
   affected_devices: number;
@@ -1086,6 +1105,8 @@ export interface AgentsOverviewResponse {
     a2a_url: string;
     agent_card_url: string;
     oauth_metadata_url: string;
+    oauth_auth_server_url?: string;
+    openapi_url?: string;
   };
 }
 

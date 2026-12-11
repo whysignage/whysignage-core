@@ -6,8 +6,12 @@ import type { ApprovalRequest, DeviceGroup, NotificationWebhook, PQCStatusRespon
 
 const WEBHOOK_EVENT_OPTIONS: Array<{ id: string; label: string }> = [
   { id: 'approval', label: 'Approvazioni' },
+  { id: 'draft.awaiting_approval', label: 'AI Draft HITL' },
+  { id: 'agent.quarantined', label: 'AI Quarantena' },
+  { id: 'device.offline', label: 'Display Offline (Signed)' },
+  { id: 'weather_trigger.fired', label: 'Weather Trigger' },
   { id: 'tamper', label: 'Tamper Sicurezza' },
-  { id: 'device_offline', label: 'Display Offline' },
+  { id: 'device_offline', label: 'Display Offline (Legacy)' },
   { id: 'emergency', label: 'Emergenze CAP' },
   { id: 'media_expiring', label: 'Media in Scadenza' },
   { id: 'media_archived', label: 'Media Archiviati' },
@@ -75,6 +79,7 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
 
   const [hookName, setHookName] = useState('');
   const [hookUrl, setHookUrl] = useState('');
+  const [hookSecret, setHookSecret] = useState('');
   const [hookEvents, setHookEvents] = useState<string[]>([
     'approval',
     'tamper',
@@ -227,8 +232,14 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
                         changeset_id?: string;
                         agent_name?: string;
                         title?: string;
+                        draft_id?: string;
                         rationale?: string;
+                        intent_reason?: string;
                         affected_count?: number;
+                        preview_url?: string;
+                        preview_width?: number;
+                        preview_height?: number;
+                        preview_orientation?: string;
                         simulation?: {
                           blast_radius_ok?: boolean;
                           diffs?: Array<{ index: number; action: string; summary: string }>;
@@ -237,19 +248,42 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
                       };
                       if (ar.resource_type === 'agent_changeset') {
                         const diffs = parsed.simulation?.diffs || [];
+                        const reasonText = parsed.intent_reason || parsed.rationale;
                         return (
                           <div className="rounded-lg border border-slate-800 bg-[var(--ws-panel)] p-3 text-[11px] text-slate-300 space-y-2">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="font-semibold text-white">
                                 AI Agent: {parsed.agent_name || ar.submitted_by} —{' '}
                                 {parsed.title || ar.resource_id}
+                                {parsed.draft_id && (
+                                  <span className="ml-2 font-mono text-[10px] text-sky-300">
+                                    ({parsed.draft_id})
+                                  </span>
+                                )}
                               </div>
                               <span className="rounded-full border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-200">
                                 {parsed.affected_count ?? 0} display impattati
                               </span>
                             </div>
-                            {parsed.rationale && (
-                              <div className="text-slate-400">{parsed.rationale}</div>
+                            {reasonText && (
+                              <div className="rounded border border-slate-800 bg-slate-900/60 px-2.5 py-1.5 text-slate-300">
+                                <span className="font-semibold text-amber-300">Intent: </span>
+                                {reasonText}
+                              </div>
+                            )}
+                            {parsed.preview_url && (
+                              <div className="space-y-1">
+                                <div className="text-[10px] text-slate-400 ws-kpi-num">
+                                  Visual Dry-Run ({parsed.preview_width || 1920}x{parsed.preview_height || 1080}{' '}
+                                  {parsed.preview_orientation || 'landscape'})
+                                </div>
+                                <img
+                                  src={parsed.preview_url}
+                                  alt="Visual Dry-Run Preview"
+                                  data-testid="approval-visual-dry-run"
+                                  className="w-full max-w-md rounded-lg border border-slate-700 bg-black ws-keep-white"
+                                />
+                              </div>
                             )}
                             {diffs.length > 0 && (
                               <ul className="space-y-1 border-t border-slate-800 pt-2">
@@ -868,15 +902,29 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
                 onChange={(e) => setHookUrl(e.target.value)}
                 className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
               />
+              <input
+                aria-label="HMAC Secret webhook"
+                type="password"
+                placeholder="HMAC-SHA256 secret (opz.)"
+                value={hookSecret}
+                onChange={(e) => setHookSecret(e.target.value)}
+                className="w-44 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+              />
               <button
                 type="button"
                 aria-label="Aggiungi webhook"
                 onClick={async () => {
                   if (!hookUrl) return;
                   const chosen = hookEvents.length > 0 ? hookEvents : ['approval', 'tamper'];
-                  await api.createWebhook({ name: hookName || 'Webhook', url: hookUrl, events: chosen });
+                  await api.createWebhook({
+                    name: hookName || 'Webhook',
+                    url: hookUrl,
+                    events: chosen,
+                    secret: hookSecret.trim() || undefined,
+                  });
                   setHookName('');
                   setHookUrl('');
+                  setHookSecret('');
                   await onRefresh();
                   onNotify('Canale notifica salvato');
                 }}

@@ -201,3 +201,27 @@ plugins:
         default_self_hosted: true
         min_cloud_tier: business
         description: CSV/JSON pharmacy and medical duty-roster import automatically routing visitors to the nearest open venue.
+
+  ai-agents:
+    features:
+      - key: ai-agents:mcp_read_and_draft
+        default_self_hosted: true
+        min_cloud_tier: starter
+        description: MCP Streamable HTTP read-only resources and human-gated Draft-Only mutations.
+      - key: ai-agents:cli_and_openapi
+        default_self_hosted: true
+        min_cloud_tier: starter
+        description: Agent-friendly whysignage-cli integration, OpenAPI 3.1 strict schema, and base OAuth 2.1 PKCE.
+      - key: ai-agents:oauth_blast_radius_granular
+        default_self_hosted: true
+        min_cloud_tier: business
+        description: Granular OAuth 2.1 blast-radius scoping by device tags, plugin allowlists, and armored-template auto_publish.
+      - key: ai-agents:visual_dry_run_hitl_notifications
+        default_self_hosted: true
+        min_cloud_tier: business
+        description: Automated Visual Dry-Run 1-click HITL approval push notifications across Email, Slack, Telegram, and signed webhooks.
+      - key: ai-agents:a2a_killswitch_and_audit_10y
+        default_self_hosted: true
+        min_cloud_tier: enterprise
+        addon_key: addon_ai_governance
+        description: A2A async multi-step orchestrator protocol, 1-click PQC Revoke & Rollback kill-switch, and 10-year immutable audit trail.

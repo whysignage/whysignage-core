@@ -40,6 +40,15 @@ interface AgentsViewProps {
 }
 
 const ALL_AGENT_SCOPES = [
+  'read:devices',
+  'read:capabilities',
+  'read:schedules',
+  'read:plugins',
+  'read:analytics',
+  'draft:slides',
+  'draft:playlists',
+  'draft:media',
+  'draft:plugins',
   'palinsesto:read',
   'palinsesto:simulate',
   'palinsesto:stage',
@@ -52,11 +61,16 @@ const DEFAULT_AGENT_FORM = {
   name: '',
   description: '',
   autonomy_mode: 'approval_required' as AgentAutonomyMode,
-  scopes: ['palinsesto:read', 'palinsesto:simulate', 'palinsesto:stage', 'palinsesto:write'],
+  publish_mode: 'draft_only' as 'draft_only' | 'auto_publish',
+  scopes: ['read:devices', 'read:capabilities', 'draft:playlists', 'draft:slides', 'palinsesto:read', 'palinsesto:simulate', 'palinsesto:stage', 'palinsesto:write'],
   allowed_group_ids: [] as string[],
   allowed_tag_expr: '',
+  allowed_device_tags_csv: '',
+  allowed_plugins_csv: '',
+  allowed_template_ids_csv: '',
   max_affected_devices: 10,
   rate_limit_rpm: 60,
+  max_mutations_per_hour: 15,
   daily_mutation_quota: 50,
   require_signature: false,
   expires_at: '',
@@ -101,6 +115,8 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
     a2a_url: '',
     agent_card_url: '',
     oauth_metadata_url: '',
+    oauth_auth_server_url: '',
+    openapi_url: '',
   });
   const [changesets, setChangesets] = useState<AgentChangeSet[]>([]);
   const [logs, setLogs] = useState<AgentActionLog[]>([]);
@@ -126,14 +142,14 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
       ]);
       setAgents(overview.agents || []);
       setAgentsFrozen(Boolean(overview.agents_frozen));
-      setEndpoints(
-        overview.endpoints || {
-          mcp_url: `${window.location.origin}/api/v1/mcp`,
-          a2a_url: `${window.location.origin}/api/v1/a2a`,
-          agent_card_url: `${window.location.origin}/.well-known/agent-card.json`,
-          oauth_metadata_url: `${window.location.origin}/.well-known/oauth-protected-resource`,
-        }
-      );
+      setEndpoints({
+        mcp_url: overview.endpoints?.mcp_url || `${window.location.origin}/api/v1/mcp`,
+        a2a_url: overview.endpoints?.a2a_url || `${window.location.origin}/api/v1/a2a`,
+        agent_card_url: overview.endpoints?.agent_card_url || `${window.location.origin}/.well-known/agent.json`,
+        oauth_metadata_url: overview.endpoints?.oauth_metadata_url || `${window.location.origin}/.well-known/oauth-protected-resource`,
+        oauth_auth_server_url: overview.endpoints?.oauth_auth_server_url || `${window.location.origin}/.well-known/oauth-authorization-server`,
+        openapi_url: overview.endpoints?.openapi_url || `${window.location.origin}/api/v1/openapi.json`,
+      });
       setChangesets(csList || []);
       setLogs(logList || []);
     } catch (e) {
@@ -169,11 +185,16 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
       name: ag.name,
       description: ag.description || '',
       autonomy_mode: (ag.autonomy_mode as AgentAutonomyMode) || 'approval_required',
-      scopes: ag.scopes?.length ? ag.scopes : ['palinsesto:read'],
+      publish_mode: ag.publish_mode === 'auto_publish' ? 'auto_publish' : 'draft_only',
+      scopes: ag.scopes?.length ? ag.scopes : ['read:devices', 'palinsesto:read'],
       allowed_group_ids: ag.allowed_group_ids || [],
       allowed_tag_expr: ag.allowed_tag_expr || '',
+      allowed_device_tags_csv: (ag.allowed_device_tags || []).join(', '),
+      allowed_plugins_csv: (ag.allowed_plugins || []).join(', '),
+      allowed_template_ids_csv: (ag.allowed_template_ids || []).join(', '),
       max_affected_devices: ag.max_affected_devices ?? 10,
       rate_limit_rpm: ag.rate_limit_rpm ?? 60,
+      max_mutations_per_hour: ag.max_mutations_per_hour ?? 15,
       daily_mutation_quota: ag.daily_mutation_quota ?? 50,
       require_signature: Boolean(ag.require_signature),
       expires_at: ag.expires_at || '',
@@ -199,12 +220,36 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
     }));
   };
 
+  const splitCSV = (raw: string) =>
+    raw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
   const handleSaveAgent = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     try {
+      const payload = {
+        name: form.name,
+        description: form.description,
+        autonomy_mode: form.autonomy_mode,
+        publish_mode: form.publish_mode,
+        scopes: form.scopes,
+        allowed_group_ids: form.allowed_group_ids,
+        allowed_tag_expr: form.allowed_tag_expr,
+        allowed_device_tags: splitCSV(form.allowed_device_tags_csv),
+        allowed_plugins: splitCSV(form.allowed_plugins_csv),
+        allowed_template_ids: splitCSV(form.allowed_template_ids_csv),
+        max_affected_devices: form.max_affected_devices,
+        rate_limit_rpm: form.rate_limit_rpm,
+        max_mutations_per_hour: form.max_mutations_per_hour,
+        daily_mutation_quota: form.daily_mutation_quota,
+        require_signature: form.require_signature,
+        expires_at: form.expires_at,
+      };
       if (editingAgent) {
-        const res = await api.updateAgent(editingAgent.id, form);
+        const res = await api.updateAgent(editingAgent.id, payload);
         onNotify(t('agents.policySaved'));
         setFormOpen(false);
         if (res.signing_secret) {
@@ -215,7 +260,7 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
           });
         }
       } else {
-        const res = await api.createAgent(form);
+        const res = await api.createAgent(payload);
         onNotify(t('agents.created'));
         setFormOpen(false);
         setRevealedCreds(res);
@@ -248,6 +293,33 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
     try {
       await api.revokeAgent(ag.id);
       onNotify(t('agents.revoked'));
+      await loadData();
+    } catch (err) {
+      onNotify((err as Error).message);
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleRevokeAndRollback = async (ag: AgentIdentity) => {
+    setBusyId(ag.id);
+    try {
+      await api.revokeAndRollbackAgent(ag.id);
+      onNotify(t('agents.revokedAndRolledBack'));
+      await loadData();
+      await onRefresh();
+    } catch (err) {
+      onNotify((err as Error).message);
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleUnquarantine = async (ag: AgentIdentity) => {
+    setBusyId(ag.id);
+    try {
+      await api.unquarantineAgent(ag.id);
+      onNotify(t('agents.unquarantined'));
       await loadData();
     } catch (err) {
       onNotify((err as Error).message);
@@ -406,11 +478,12 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
         </div>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
         {[
           { key: 'mcp', label: 'MCP 2025-03-26 HTTP + SSE', value: endpoints.mcp_url },
           { key: 'a2a', label: 'A2A AgentCard', value: endpoints.agent_card_url },
-          { key: 'oauth', label: 'RFC 9728 Metadata', value: endpoints.oauth_metadata_url },
+          { key: 'oauth', label: 'OAuth 2.1 PKCE Metadata', value: endpoints.oauth_auth_server_url || endpoints.oauth_metadata_url },
+          { key: 'openapi', label: 'OpenAPI 3.1 Strict', value: endpoints.openapi_url },
         ].map((ep) => (
           <div
             key={ep.key}
@@ -506,7 +579,9 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
               </thead>
               <tbody className="divide-y divide-slate-800/80">
                 {agents.map((ag) => {
-                  const isRevoked = Boolean(ag.revoked_at);
+                  const isRevoked = Boolean(ag.revoked_at) || ag.status === 'revoked';
+                  const isQuarantined = !isRevoked && ag.status === 'quarantined';
+                  const publishMode = ag.publish_mode || 'draft_only';
                   return (
                     <tr key={ag.id} className="hover:bg-slate-900/40">
                       <td className="px-4 py-3 align-top">
@@ -521,15 +596,26 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
                         )}
                       </td>
                       <td className="px-4 py-3 align-top space-y-1">
-                        <span
-                          className={`inline-block rounded-full border px-2 py-0.5 text-[11px] font-medium ${
-                            AUTONOMY_BADGE[ag.autonomy_mode] || AUTONOMY_BADGE.read_only
-                          }`}
-                        >
-                          {ag.autonomy_mode}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1">
+                          <span
+                            className={`inline-block rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+                              AUTONOMY_BADGE[ag.autonomy_mode] || AUTONOMY_BADGE.read_only
+                            }`}
+                          >
+                            {ag.autonomy_mode}
+                          </span>
+                          <span
+                            className={`inline-block rounded-full border px-2 py-0.5 text-[10px] font-mono ${
+                              publishMode === 'auto_publish'
+                                ? 'border-amber-500/40 bg-amber-500/15 text-amber-200'
+                                : 'border-sky-500/40 bg-sky-500/15 text-sky-200'
+                            }`}
+                          >
+                            {publishMode}
+                          </span>
+                        </div>
                         {ag.require_signature && (
-                          <div className="inline-flex items-center gap-1 text-[11px] text-emerald-300 ml-1.5">
+                          <div className="inline-flex items-center gap-1 text-[11px] text-emerald-300">
                             <ShieldCheck className="w-3 h-3" />
                             HMAC-SHA256
                           </div>
@@ -540,11 +626,35 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
                           Max: <strong>{ag.max_affected_devices || '∞'}</strong> {t('agents.devicesUnit')}
                         </div>
                         <div className="text-[11px] text-slate-400">
-                          {ag.rate_limit_rpm} RPM • {ag.daily_mutation_quota}/day
+                          {ag.rate_limit_rpm} RPM • {ag.max_mutations_per_hour ?? 15}/h • {ag.daily_mutation_quota}/day
                         </div>
                         {ag.allowed_tag_expr && (
                           <div className="font-mono text-[11px] text-sky-300">
-                            tags: {ag.allowed_tag_expr}
+                            expr: {ag.allowed_tag_expr}
+                          </div>
+                        )}
+                        {ag.allowed_device_tags && ag.allowed_device_tags.length > 0 && (
+                          <div className="flex flex-wrap gap-1 pt-0.5">
+                            {ag.allowed_device_tags.map((tg) => (
+                              <span
+                                key={tg}
+                                className="rounded border border-sky-500/35 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[10px] text-sky-200"
+                              >
+                                {tg}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        {ag.allowed_plugins && ag.allowed_plugins.length > 0 && (
+                          <div className="flex flex-wrap gap-1 pt-0.5">
+                            {ag.allowed_plugins.map((pl) => (
+                              <span
+                                key={pl}
+                                className="rounded border border-violet-500/35 bg-violet-500/10 px-1.5 py-0.5 font-mono text-[10px] text-violet-200"
+                              >
+                                {pl}
+                              </span>
+                            ))}
                           </div>
                         )}
                       </td>
@@ -565,6 +675,20 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
                           <span className="rounded-full border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[11px] font-medium text-rose-200">
                             {t('agents.statusRevoked')}
                           </span>
+                        ) : isQuarantined ? (
+                          <div className="space-y-1">
+                            <span
+                              data-testid={`quarantined-badge-${ag.id}`}
+                              className="inline-block rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-300"
+                            >
+                              {t('agents.statusQuarantined')}
+                            </span>
+                            {ag.quarantine_reason && (
+                              <div className="text-[10px] text-amber-200 max-w-[160px] truncate" title={ag.quarantine_reason}>
+                                {ag.quarantine_reason}
+                              </div>
+                            )}
+                          </div>
                         ) : (
                           <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-200">
                             {t('agents.statusActive')}
@@ -577,7 +701,31 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
                         )}
                       </td>
                       <td className="px-4 py-3 align-top text-right">
-                        <div className="inline-flex items-center gap-1">
+                        <div className="inline-flex flex-wrap items-center justify-end gap-1">
+                          {isQuarantined && (
+                            <button
+                              type="button"
+                              disabled={busyId === ag.id}
+                              onClick={() => void handleUnquarantine(ag)}
+                              data-testid={`unquarantine-${ag.id}`}
+                              className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/20"
+                            >
+                              {t('agents.unquarantine')}
+                            </button>
+                          )}
+                          {!isRevoked && (
+                            <button
+                              type="button"
+                              disabled={busyId === ag.id}
+                              onClick={() => void handleRevokeAndRollback(ag)}
+                              data-testid={`revoke-rollback-${ag.id}`}
+                              title={t('agents.revokeAndRollback')}
+                              className="inline-flex items-center gap-1 rounded-lg border border-rose-500/50 bg-rose-600/20 px-2 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-600/30"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>{t('agents.revokeAndRollback')}</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => openEditModal(ag)}
@@ -670,7 +818,12 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
                       <div className="text-xs text-slate-400 ws-kpi-num">
                         {cs.agent_name} • {cs.operations?.length || 0} ops •{' '}
                         {cs.affected_devices} {t('agents.devicesUnit')} •{' '}
-                        <span className="font-mono">{cs.id}</span>
+                        <span className="font-mono">{cs.draft_id || cs.id}</span>
+                        {cs.manifest_sequence_number ? (
+                          <span className="ml-1.5 font-mono text-sky-300">
+                            • PQC seq #{cs.manifest_sequence_number}
+                          </span>
+                        ) : null}
                       </div>
                     </div>
 
@@ -690,8 +843,25 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
                     </div>
                   </div>
 
-                  {cs.rationale && (
-                    <p className="text-xs text-slate-300">{cs.rationale}</p>
+                  {(cs.intent_reason || cs.rationale) && (
+                    <p className="text-xs text-slate-300">
+                      <span className="font-semibold text-amber-300">{t('agents.intentReason')}: </span>
+                      {cs.intent_reason || cs.rationale}
+                    </p>
+                  )}
+
+                  {cs.preview_url && (
+                    <div className="space-y-1">
+                      <div className="text-[11px] text-slate-400 ws-kpi-num">
+                        {t('agents.visualDryRun')} ({cs.preview_width || 1920}x{cs.preview_height || 1080}{' '}
+                        {cs.preview_orientation || 'landscape'})
+                      </div>
+                      <img
+                        src={cs.preview_url}
+                        alt={t('agents.visualDryRun')}
+                        className="w-full max-w-md rounded-lg border border-slate-700 bg-black ws-keep-white"
+                      />
+                    </div>
                   )}
 
                   {cs.error_message && (
@@ -918,6 +1088,67 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
                 />
               </label>
             </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="space-y-1">
+                <span className="font-medium text-slate-300">{t('agents.publishMode')}</span>
+                <select
+                  value={form.publish_mode}
+                  onChange={(e) =>
+                    setForm({ ...form, publish_mode: e.target.value as 'draft_only' | 'auto_publish' })
+                  }
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                >
+                  <option value="draft_only">draft_only (Zero-Trust HITL default)</option>
+                  <option value="auto_publish">auto_publish (armored templates only)</option>
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="font-medium text-slate-300">{t('agents.maxMutationsPerHour')}</span>
+                <input
+                  type="number"
+                  min={1}
+                  value={form.max_mutations_per_hour}
+                  onChange={(e) =>
+                    setForm({ ...form, max_mutations_per_hour: Number(e.target.value) || 15 })
+                  }
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white ws-kpi-num"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="space-y-1">
+                <span className="font-medium text-slate-300">{t('agents.allowedDeviceTags')}</span>
+                <input
+                  value={form.allowed_device_tags_csv}
+                  onChange={(e) => setForm({ ...form, allowed_device_tags_csv: e.target.value })}
+                  placeholder="tag:promo-cassa, tag:sala-attesa"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-white"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-medium text-slate-300">{t('agents.allowedPlugins')}</span>
+                <input
+                  value={form.allowed_plugins_csv}
+                  onChange={(e) => setForm({ ...form, allowed_plugins_csv: e.target.value })}
+                  placeholder="sheets-sync, social-reviews, weather-triggers"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-white"
+                />
+              </label>
+            </div>
+
+            {form.publish_mode === 'auto_publish' && (
+              <label className="block space-y-1">
+                <span className="font-medium text-amber-300">{t('agents.allowedTemplateIds')}</span>
+                <input
+                  value={form.allowed_template_ids_csv}
+                  onChange={(e) => setForm({ ...form, allowed_template_ids_csv: e.target.value })}
+                  placeholder="tpl-armored-prices"
+                  className="w-full rounded-lg border border-amber-500/40 bg-slate-900 px-3 py-2 font-mono text-white"
+                />
+              </label>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
               <label className="space-y-1">

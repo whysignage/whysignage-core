@@ -1099,5 +1099,17 @@
   "updates.alertModeManagersAndCustom": "Responsables + Personalizados",
   "updates.alertSendTest": "Enviar correo de prueba",
   "updates.alertConfigSaved": "Configuración de alertas guardada",
-  "updates.alertTestSent": "Correo de prueba enviado"
+  "updates.alertTestSent": "Correo de prueba enviado",
+  "agents.statusQuarantined": "En Cuarentena",
+  "agents.unquarantine": "Quitar Cuarentena",
+  "agents.unquarantined": "Cuarentena del agente levantada",
+  "agents.revokeAndRollback": "Revocar y Rollback PQC",
+  "agents.revokedAndRolledBack": "Agente revocado, borradores eliminados y último manifiesto humano PQC restaurado",
+  "agents.publishMode": "Modo de Publicación",
+  "agents.allowedDeviceTags": "Etiquetas de Dispositivos Permitidas (CSV)",
+  "agents.allowedPlugins": "Plugins Permitidos (CSV)",
+  "agents.allowedTemplateIds": "IDs de Plantillas Blindadas para auto_publish (CSV)",
+  "agents.maxMutationsPerHour": "Máx. Mutaciones / Hora",
+  "agents.visualDryRun": "Vista Previa Visual Dry-Run",
+  "agents.intentReason": "Motivo Declarado"
 }

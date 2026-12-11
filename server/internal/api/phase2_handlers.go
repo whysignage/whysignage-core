@@ -363,13 +363,17 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 func (s *Server) dispatchNotifications(workspaceID, event string, payload map[string]any) {
 	ctx := context.Background()
 	var targets []notify.WebhookTarget
+	var aliasTargets []notify.WebhookTarget
 	if hooks, err := s.repo.ListWebhooks(ctx, workspaceID); err == nil {
 		for _, h := range hooks {
 			if !h.Enabled {
 				continue
 			}
+			t := notify.WebhookTarget{Name: h.Name, URL: h.URL, Secret: h.Secret}
 			if len(h.Events) == 0 || containsStr(h.Events, event) || containsStr(h.Events, "*") {
-				targets = append(targets, notify.WebhookTarget{Name: h.Name, URL: h.URL})
+				targets = append(targets, t)
+			} else if event == "draft.awaiting_approval" && containsStr(h.Events, "approval") {
+				aliasTargets = append(aliasTargets, t)
 			}
 		}
 	}
@@ -378,7 +382,7 @@ func (s *Server) dispatchNotifications(workspaceID, event string, payload map[st
 	if wsSMTP, err := s.repo.GetWorkspaceSMTPConfig(ctx, workspaceID); err == nil && wsSMTP != nil && wsSMTP.Enabled &&
 		strings.TrimSpace(wsSMTP.Host) != "" && strings.TrimSpace(wsSMTP.FromAddr) != "" {
 		toAddrs := strings.TrimSpace(wsSMTP.ToAddrs)
-		if toAddrs == "" && event == "approval" {
+		if toAddrs == "" && (event == "approval" || event == "draft.awaiting_approval") {
 			toAddrs = s.resolveApprovalRecipientEmails(ctx, workspaceID)
 		}
 		if toAddrs != "" {
@@ -398,6 +402,9 @@ func (s *Server) dispatchNotifications(workspaceID, event string, payload map[st
 	hasEnvSMTP := strings.TrimSpace(envSMTP.Host) != "" && strings.TrimSpace(envSMTP.From) != "" && strings.TrimSpace(envSMTP.To) != ""
 	if len(targets) > 0 || smtpOverride != nil || hasEnvSMTP {
 		go s.notifier.SendWithSMTP(ctx, targets, smtpOverride, event, payload)
+	}
+	if len(aliasTargets) > 0 {
+		go s.notifier.SendWithSMTP(ctx, aliasTargets, nil, "approval", payload)
 	}
 }
 
@@ -755,9 +762,39 @@ func (s *Server) handleGetApprovalQuickLink(w http.ResponseWriter, r *http.Reque
 	})
 }
 
-func renderQuickApprovalPreviewHTML(ar *db.ApprovalRequest) string {
+func renderQuickApprovalPreviewHTML(ar *db.ApprovalRequest, quickToken string) string {
 	if ar == nil || ar.PayloadJSON == "" || ar.PayloadJSON == "{}" {
 		return `<p class="muted">Nessun payload di anteprima allegato.</p>`
+	}
+	if ar.ResourceType == "agent_changeset" {
+		var agentPayload struct {
+			DraftID            string `json:"draft_id"`
+			AgentName          string `json:"agent_name"`
+			Title              string `json:"title"`
+			IntentReason       string `json:"intent_reason"`
+			Rationale          string `json:"rationale"`
+			AffectedCount      int    `json:"affected_count"`
+			PreviewURL         string `json:"preview_url"`
+			PreviewWidth       int    `json:"preview_width"`
+			PreviewHeight      int    `json:"preview_height"`
+			PreviewOrientation string `json:"preview_orientation"`
+		}
+		if err := json.Unmarshal([]byte(ar.PayloadJSON), &agentPayload); err == nil {
+			reason := agentPayload.IntentReason
+			if reason == "" {
+				reason = agentPayload.Rationale
+			}
+			imgHTML := ""
+			if agentPayload.PreviewURL != "" && quickToken != "" {
+				src := fmt.Sprintf("/approvals/quick/%s/preview.png?token=%s", url.PathEscape(ar.ID), url.QueryEscape(quickToken))
+				imgHTML = fmt.Sprintf(`<div style="margin-top:10px"><img src="%s" alt="Visual Dry-Run Preview" style="width:100%%;border-radius:8px;border:1px solid #334155" /></div>`, html.EscapeString(src))
+			}
+			return fmt.Sprintf(`<div class="preview-box"><div><strong>AI Agent Draft:</strong> %s (%s)</div><div class="muted">Agent: %s • %d display • %dx%d %s</div><div style="margin-top:8px;padding:8px;background:#0f172a;border-radius:8px;font-size:12px"><strong>Intent:</strong> %s</div>%s</div>`,
+				html.EscapeString(agentPayload.Title), html.EscapeString(agentPayload.DraftID),
+				html.EscapeString(agentPayload.AgentName), agentPayload.AffectedCount,
+				agentPayload.PreviewWidth, agentPayload.PreviewHeight, html.EscapeString(agentPayload.PreviewOrientation),
+				html.EscapeString(reason), imgHTML)
+		}
 	}
 	var parsed struct {
 		Name         string `json:"name"`
@@ -864,7 +901,7 @@ func (s *Server) handleQuickApprovalPage(w http.ResponseWriter, r *http.Request)
 			approvedCount++
 		}
 	}
-	previewHTML := renderQuickApprovalPreviewHTML(ar)
+	previewHTML := renderQuickApprovalPreviewHTML(ar, token)
 	zoneHTML := ""
 	if ar.ZoneID != "" {
 		zoneHTML = fmt.Sprintf(`<span class="chip">Zona/Gruppo: %s</span>`, html.EscapeString(ar.ZoneID))
@@ -1091,6 +1128,7 @@ func (s *Server) handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
 		Name    string   `json:"name"`
 		URL     string   `json:"url"`
 		Events  []string `json:"events"`
+		Secret  string   `json:"secret"`
 		Enabled *bool    `json:"enabled"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.URL == "" {
@@ -1109,6 +1147,7 @@ func (s *Server) handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
 		Name:        req.Name,
 		URL:         req.URL,
 		Events:      req.Events,
+		Secret:      strings.TrimSpace(req.Secret),
 		Enabled:     enabled,
 	}
 	if err := s.repo.CreateWebhook(r.Context(), hook); err != nil {

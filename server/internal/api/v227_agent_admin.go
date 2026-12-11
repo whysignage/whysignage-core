@@ -15,25 +15,37 @@ import (
 )
 
 type agentPolicyPayload struct {
-	Name               string   `json:"name"`
-	Description        string   `json:"description"`
-	RequireSignature   bool     `json:"require_signature"`
-	Scopes             []string `json:"scopes"`
-	AutonomyMode       string   `json:"autonomy_mode"`
-	AllowedGroupIDs    []string `json:"allowed_group_ids"`
-	AllowedTagExpr     string   `json:"allowed_tag_expr"`
-	MaxAffectedDevices int      `json:"max_affected_devices"`
-	RateLimitRPM       int      `json:"rate_limit_rpm"`
-	DailyMutationQuota int      `json:"daily_mutation_quota"`
-	ExpiresAt          string   `json:"expires_at"`
+	Name                string   `json:"name"`
+	Description         string   `json:"description"`
+	RequireSignature    bool     `json:"require_signature"`
+	Scopes              []string `json:"scopes"`
+	AllowedScopes       []string `json:"allowed_scopes"`
+	AutonomyMode        string   `json:"autonomy_mode"`
+	PublishMode         string   `json:"publish_mode"`
+	AllowedGroupIDs     []string `json:"allowed_group_ids"`
+	AllowedTagExpr      string   `json:"allowed_tag_expr"`
+	AllowedDeviceTags   []string `json:"allowed_device_tags"`
+	AllowedPlugins      []string `json:"allowed_plugins"`
+	AllowedTemplateIDs  []string `json:"allowed_template_ids"`
+	MaxAffectedDevices  int      `json:"max_affected_devices"`
+	RateLimitRPM        int      `json:"rate_limit_rpm"`
+	MaxMutationsPerHour int      `json:"max_mutations_per_hour"`
+	DailyMutationQuota  int      `json:"daily_mutation_quota"`
+	OAuthClientID       string   `json:"oauth_client_id"`
+	ExpiresAt           string   `json:"expires_at"`
 }
 
 func validateAgentPolicyPayload(req *agentPolicyPayload) error {
 	req.Name = strings.TrimSpace(req.Name)
 	req.Description = strings.TrimSpace(req.Description)
 	req.AutonomyMode = strings.TrimSpace(req.AutonomyMode)
+	req.PublishMode = strings.TrimSpace(req.PublishMode)
 	req.AllowedTagExpr = strings.TrimSpace(req.AllowedTagExpr)
+	req.OAuthClientID = strings.TrimSpace(req.OAuthClientID)
 	req.ExpiresAt = strings.TrimSpace(req.ExpiresAt)
+	if len(req.Scopes) == 0 && len(req.AllowedScopes) > 0 {
+		req.Scopes = req.AllowedScopes
+	}
 	if req.Name == "" {
 		return fmt.Errorf("agent name is required")
 	}
@@ -43,8 +55,14 @@ func validateAgentPolicyPayload(req *agentPolicyPayload) error {
 	if _, ok := validAutonomyModes[req.AutonomyMode]; !ok {
 		return fmt.Errorf("invalid autonomy_mode %q (expected read_only, approval_required, or autonomous_guarded)", req.AutonomyMode)
 	}
+	if req.PublishMode == "" {
+		req.PublishMode = "draft_only"
+	}
+	if req.PublishMode != "draft_only" && req.PublishMode != "auto_publish" {
+		return fmt.Errorf("invalid publish_mode %q (expected draft_only or auto_publish)", req.PublishMode)
+	}
 	if len(req.Scopes) == 0 {
-		req.Scopes = []string{"palinsesto:read", "palinsesto:simulate"}
+		req.Scopes = []string{"read:devices", "read:capabilities", "palinsesto:read", "palinsesto:simulate"}
 	}
 	cleanScopes := make([]string, 0, len(req.Scopes))
 	seen := make(map[string]struct{}, len(req.Scopes))
@@ -71,6 +89,9 @@ func validateAgentPolicyPayload(req *agentPolicyPayload) error {
 	if req.RateLimitRPM <= 0 {
 		req.RateLimitRPM = 60
 	}
+	if req.MaxMutationsPerHour <= 0 {
+		req.MaxMutationsPerHour = 15
+	}
 	if req.DailyMutationQuota <= 0 {
 		req.DailyMutationQuota = 100
 	}
@@ -81,6 +102,15 @@ func validateAgentPolicyPayload(req *agentPolicyPayload) error {
 	}
 	if req.AllowedGroupIDs == nil {
 		req.AllowedGroupIDs = []string{}
+	}
+	if req.AllowedDeviceTags == nil {
+		req.AllowedDeviceTags = []string{}
+	}
+	if req.AllowedPlugins == nil {
+		req.AllowedPlugins = []string{}
+	}
+	if req.AllowedTemplateIDs == nil {
+		req.AllowedTemplateIDs = []string{}
 	}
 	return nil
 }
@@ -99,10 +129,12 @@ func (s *Server) handleListAgents(w http.ResponseWriter, r *http.Request) {
 		"agents":        agents,
 		"agents_frozen": frozen,
 		"endpoints": map[string]string{
-			"mcp_url":            base + "/api/v1/mcp",
-			"a2a_url":            base + "/api/v1/a2a",
-			"agent_card_url":     base + "/.well-known/agent-card.json",
-			"oauth_metadata_url": base + "/.well-known/oauth-protected-resource",
+			"mcp_url":                  base + "/api/v1/mcp",
+			"a2a_url":                  base + "/api/v1/a2a",
+			"agent_card_url":           base + "/.well-known/agent.json",
+			"oauth_metadata_url":       base + "/.well-known/oauth-protected-resource",
+			"oauth_auth_server_url":    base + "/.well-known/oauth-authorization-server",
+			"openapi_url":              base + "/api/v1/openapi.json",
 		},
 	})
 }
@@ -118,6 +150,11 @@ func (s *Server) handleCreateAgent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if len(req.AllowedDeviceTags) > 1 || len(req.AllowedPlugins) > 0 || req.PublishMode == "auto_publish" {
+		if !s.requireEntitlement(w, r, claims.WorkspaceID, "ai-agents:oauth_blast_radius_granular") {
+			return
+		}
+	}
 
 	hexPart, err := randomHexToken(24)
 	if err != nil {
@@ -126,22 +163,30 @@ func (s *Server) handleCreateAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	rawToken := agentTokenPrefix + hexPart
 	agent := &db.AgentIdentity{
-		ID:                 "agt-" + uuid.NewString()[:8],
-		WorkspaceID:        claims.WorkspaceID,
-		Name:               req.Name,
-		Description:        req.Description,
-		TokenPrefix:        rawToken[:12],
-		TokenHash:          sha256HexString(rawToken),
-		RequireSignature:   req.RequireSignature,
-		Scopes:             req.Scopes,
-		AutonomyMode:       req.AutonomyMode,
-		AllowedGroupIDs:    req.AllowedGroupIDs,
-		AllowedTagExpr:     req.AllowedTagExpr,
-		MaxAffectedDevices: req.MaxAffectedDevices,
-		RateLimitRPM:       req.RateLimitRPM,
-		DailyMutationQuota: req.DailyMutationQuota,
-		ExpiresAt:          req.ExpiresAt,
-		CreatedBy:          claims.UserID,
+		ID:                  "agt-" + uuid.NewString()[:8],
+		WorkspaceID:         claims.WorkspaceID,
+		Name:                req.Name,
+		Description:         req.Description,
+		TokenPrefix:         rawToken[:12],
+		TokenHash:           sha256HexString(rawToken),
+		RequireSignature:    req.RequireSignature,
+		Scopes:              req.Scopes,
+		AutonomyMode:        req.AutonomyMode,
+		PublishMode:         req.PublishMode,
+		Status:              "active",
+		AllowedGroupIDs:     req.AllowedGroupIDs,
+		AllowedTagExpr:      req.AllowedTagExpr,
+		AllowedDeviceTags:   req.AllowedDeviceTags,
+		AllowedPlugins:      req.AllowedPlugins,
+		AllowedTemplateIDs:  req.AllowedTemplateIDs,
+		MaxAffectedDevices:  req.MaxAffectedDevices,
+		RateLimitRPM:        req.RateLimitRPM,
+		MaxMutationsPerHour: req.MaxMutationsPerHour,
+		DailyMutationQuota:  req.DailyMutationQuota,
+		DelegatingUserID:    claims.UserID,
+		OAuthClientID:       req.OAuthClientID,
+		ExpiresAt:           req.ExpiresAt,
+		CreatedBy:           claims.UserID,
 	}
 
 	var plainSecret string
@@ -227,10 +272,15 @@ func (s *Server) handleUpdateAgent(w http.ResponseWriter, r *http.Request) {
 	existing.RequireSignature = req.RequireSignature
 	existing.Scopes = req.Scopes
 	existing.AutonomyMode = req.AutonomyMode
+	existing.PublishMode = req.PublishMode
 	existing.AllowedGroupIDs = req.AllowedGroupIDs
 	existing.AllowedTagExpr = req.AllowedTagExpr
+	existing.AllowedDeviceTags = req.AllowedDeviceTags
+	existing.AllowedPlugins = req.AllowedPlugins
+	existing.AllowedTemplateIDs = req.AllowedTemplateIDs
 	existing.MaxAffectedDevices = req.MaxAffectedDevices
 	existing.RateLimitRPM = req.RateLimitRPM
+	existing.MaxMutationsPerHour = req.MaxMutationsPerHour
 	existing.DailyMutationQuota = req.DailyMutationQuota
 	existing.ExpiresAt = req.ExpiresAt
 

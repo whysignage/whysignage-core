@@ -108,6 +108,8 @@ type NotificationWebhook struct {
 	Name        string   `json:"name"`
 	URL         string   `json:"url"`
 	Events      []string `json:"events"`
+	Secret      string   `json:"-"`
+	HasSecret   bool     `json:"has_secret"`
 	Enabled     bool     `json:"enabled"`
 	CreatedAt   string   `json:"created_at"`
 }
@@ -853,17 +855,18 @@ func (r *Repository) CreateWebhook(ctx context.Context, w *NotificationWebhook) 
 		w.ID = "whk-" + uuid.NewString()[:8]
 	}
 	w.CreatedAt = nowRFC3339()
+	w.HasSecret = strings.TrimSpace(w.Secret) != ""
 	evRaw, _ := json.Marshal(w.Events)
 	_, err := r.db.Exec(ctx, `
-		INSERT INTO notification_webhooks (id, workspace_id, name, url, events_json, enabled, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		w.ID, w.WorkspaceID, w.Name, w.URL, string(evRaw), w.Enabled, w.CreatedAt)
+		INSERT INTO notification_webhooks (id, workspace_id, name, url, events_json, secret, enabled, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		w.ID, w.WorkspaceID, w.Name, w.URL, string(evRaw), w.Secret, w.Enabled, w.CreatedAt)
 	return err
 }
 
 func (r *Repository) ListWebhooks(ctx context.Context, workspaceID string) ([]NotificationWebhook, error) {
 	rows, err := r.db.Query(ctx, `
-		SELECT id, workspace_id, name, url, events_json, enabled, created_at
+		SELECT id, workspace_id, name, url, events_json, COALESCE(secret, ''), enabled, created_at
 		FROM notification_webhooks WHERE workspace_id = ? ORDER BY created_at DESC`, workspaceID)
 	if err != nil {
 		return nil, err
@@ -873,9 +876,10 @@ func (r *Repository) ListWebhooks(ctx context.Context, workspaceID string) ([]No
 	for rows.Next() {
 		var w NotificationWebhook
 		var evRaw string
-		if err := rows.Scan(&w.ID, &w.WorkspaceID, &w.Name, &w.URL, &evRaw, &w.Enabled, &w.CreatedAt); err != nil {
+		if err := rows.Scan(&w.ID, &w.WorkspaceID, &w.Name, &w.URL, &evRaw, &w.Secret, &w.Enabled, &w.CreatedAt); err != nil {
 			return nil, err
 		}
+		w.HasSecret = strings.TrimSpace(w.Secret) != ""
 		_ = json.Unmarshal([]byte(evRaw), &w.Events)
 		out = append(out, w)
 	}
@@ -886,15 +890,16 @@ func (r *Repository) GetWebhook(ctx context.Context, id string) (*NotificationWe
 	var w NotificationWebhook
 	var evRaw string
 	err := r.db.QueryRow(ctx, `
-		SELECT id, workspace_id, name, url, events_json, enabled, created_at
+		SELECT id, workspace_id, name, url, events_json, COALESCE(secret, ''), enabled, created_at
 		FROM notification_webhooks WHERE id = ?`, id).
-		Scan(&w.ID, &w.WorkspaceID, &w.Name, &w.URL, &evRaw, &w.Enabled, &w.CreatedAt)
+		Scan(&w.ID, &w.WorkspaceID, &w.Name, &w.URL, &evRaw, &w.Secret, &w.Enabled, &w.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
+	w.HasSecret = strings.TrimSpace(w.Secret) != ""
 	_ = json.Unmarshal([]byte(evRaw), &w.Events)
 	return &w, nil
 }

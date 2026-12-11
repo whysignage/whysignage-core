@@ -1,0 +1,5 @@
+# Verified historical false positives (unit test dummy literals & PQC domain constant)
+416fbf1a0ca1cfe001ade11fffe838043e31054e:server/internal/api/v253_governance_updates_and_version_guards_test.go:generic-api-key:168
+3543819652a2f5afae152dffc8996d5fc6d6fe34:server/internal/api/v252_smart_updates_test.go:generic-api-key:227
+b36cc536bfe66043ae03c066db7ae869b942565c:server/internal/db/v237_ai_repo_test.go:generic-api-key:28
+4ff43d2fd7ca67deef965042e04dd5e9bde358ab:pkg/pqc/envelope.go:generic-api-key:30

@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/whysignage/whysignage-core/pkg/pqc"
 	"github.com/whysignage/whysignage-core/pkg/tagexpr"
+	"github.com/whysignage/whysignage-core/pkg/version"
 	"github.com/whysignage/whysignage-core/server/internal/db"
 	"github.com/whysignage/whysignage-core/server/internal/rbac"
 )
@@ -47,18 +49,13 @@ func (s *Server) handleOAuthProtectedResource(w http.ResponseWriter, r *http.Req
 	writeJSON(w, http.StatusOK, map[string]any{
 		"resource":                 base + "/api/v1/mcp",
 		"resource_name":            "WhySignage Palinsesto Control Plane",
+		"authorization_servers":    []string{base},
 		"bearer_methods_supported": []string{"header"},
-		"scopes_supported": []string{
-			"palinsesto:read",
-			"palinsesto:simulate",
-			"palinsesto:stage",
-			"palinsesto:write",
-			"palinsesto:publish",
-			"palinsesto:rollback",
-		},
-		"mcp_protocol_version": mcpProtocolVersion,
-		"a2a_agent_card":       base + "/.well-known/agent-card.json",
-		"documentation":        base + "/.well-known/agent-card.json",
+		"scopes_supported":         allSupportedAgentScopes,
+		"mcp_protocol_version":     mcpProtocolVersion,
+		"a2a_agent_card":           base + "/.well-known/agent.json",
+		"openapi_url":              base + "/api/v1/openapi.json",
+		"documentation":            base + "/.well-known/agent.json",
 	})
 }
 
@@ -66,22 +63,41 @@ func (s *Server) handleAgentCard(w http.ResponseWriter, r *http.Request) {
 	base := s.publicBaseURL(r)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"name":         "WhySignage Palinsesto Agent",
-		"description":  "Zero-Trust Digital Signage control plane for playlist scheduling, zone overrides, DOOH Share-of-Voice planning, simulation, and atomic rollback.",
+		"description":  "Zero-Trust Digital Signage control plane for playlist scheduling, declarative slides, plugin orchestration, Visual Dry-Run HITL drafts, and Hybrid PQC rollback.",
 		"url":          base + "/api/v1/a2a",
 		"mcp_endpoint": base + "/api/v1/mcp",
-		"version":      "2.27.0",
+		"openapi_url":  base + "/api/v1/openapi.json",
+		"version":      version.Normalized(),
 		"capabilities": map[string]any{
 			"streaming":              true,
-			"pushNotifications":      false,
+			"pushNotifications":      true,
 			"stateTransitionHistory": true,
+			"asyncTasks":             true,
 		},
 		"authentication": map[string]any{
-			"schemes": []string{"Bearer", "HMAC-SHA256"},
+			"schemes": []string{"OAuth2", "Bearer", "HMAC-SHA256"},
+			"oauth2": map[string]any{
+				"authorizationUrl":     base + "/api/v1/oauth/authorize",
+				"tokenUrl":             base + "/api/v1/oauth/token",
+				"revocationUrl":        base + "/api/v1/oauth/revoke",
+				"codeChallengeMethods": []string{"S256"},
+				"scopes":               allSupportedAgentScopes,
+			},
+		},
+		"securityPolicy": map[string]any{
+			"defaultPublishMode":    "draft_only",
+			"humanInTheLoop":        true,
+			"visualDryRun":          true,
+			"pqcRollback":           pqc.ProfileHybridV2,
+			"intentReasonMinLength": minAgentIntentReasonRunes,
 		},
 		"defaultInputModes":  []string{"application/json", "text/plain"},
 		"defaultOutputModes": []string{"application/json", "text/plain"},
 		"skills": []map[string]any{
-			{"id": "palinsesto.inspect", "name": "Inspect Palinsesto", "description": "Read fleet devices, approved media, playlists, templates, schedules, and DOOH SoV campaigns."},
+			{"id": "signage.create_slide", "name": "Create Declarative Slide Draft", "description": "Propose a strict JSON slide on pre-approved presets with Visual Dry-Run PNG preview (Draft-Only)."},
+			{"id": "signage.update_playlist", "name": "Update Playlist Draft", "description": "Propose capability-checked playlist updates routed to Human-in-the-Loop approval."},
+			{"id": "signage.assign_plugin", "name": "Assign Scoped Plugin", "description": "Assign allowlisted plugins with strict Easy/Pro declarative schemas."},
+			{"id": "palinsesto.inspect", "name": "Inspect Palinsesto", "description": "Read fleet devices, capabilities, approved media, playlists, templates, schedules, and Proof-of-Play summaries."},
 			{"id": "palinsesto.simulate", "name": "Simulate Palinsesto Plan", "description": "Dry-run conflict detection, media validity checks, and blast-radius verification."},
 			{"id": "palinsesto.stage_commit", "name": "Stage & Commit ChangeSet", "description": "Transactional two-phase palinsesto deployment with human governance escalation."},
 			{"id": "palinsesto.rollback", "name": "Rollback ChangeSet", "description": "Atomic 1-click restoration of prior palinsesto state."},
@@ -149,6 +165,9 @@ func (s *Server) handleMCPPost(w http.ResponseWriter, r *http.Request) {
 	agent, authErr := s.authenticateAgentRequest(r, body)
 	if authErr != nil {
 		s.writeAgentAuthFailure(w, r, authErr)
+		return
+	}
+	if !s.requireEntitlement(w, r, agent.WorkspaceID, "ai-agents:mcp_read_and_draft") {
 		return
 	}
 
@@ -333,9 +352,9 @@ func (s *Server) dispatchMCPRequest(ctx context.Context, agent *db.AgentIdentity
 		if err := json.Unmarshal(req.Params, &params); err != nil || strings.TrimSpace(params.URI) == "" {
 			return jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Error: &jsonRPCError{Code: -32602, Message: "uri required"}}, "", false
 		}
-		if !hasAgentScope(agent, "palinsesto:read") {
-			s.logAgentAction(ctx, agent, sessionID, "mcp", "resources/read:"+params.URI, "", "denied", "missing scope palinsesto:read", 0, started)
-			return jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Error: &jsonRPCError{Code: -32003, Message: "missing scope: palinsesto:read"}}, "", false
+		if !hasAgentResourceReadScope(agent, params.URI) {
+			s.logAgentAction(ctx, agent, sessionID, "mcp", "resources/read:"+params.URI, "", "denied", "missing read scope for resource", 0, started)
+			return jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Error: &jsonRPCError{Code: -32003, Message: "missing read scope for resource"}}, "", false
 		}
 		payload, readErr := s.readMCPResource(ctx, agent.WorkspaceID, params.URI)
 		if readErr != nil {
@@ -425,7 +444,28 @@ type planInputArgs struct {
 	IdempotencyKey string              `json:"idempotency_key,omitempty"`
 	Title          string              `json:"title"`
 	Rationale      string              `json:"rationale,omitempty"`
+	IntentReason   string              `json:"intent_reason,omitempty"`
 	Operations     []db.AgentOperation `json:"operations"`
+}
+
+func hasAgentResourceReadScope(agent *db.AgentIdentity, uri string) bool {
+	if hasAgentScope(agent, "palinsesto:read") {
+		return true
+	}
+	switch {
+	case strings.HasSuffix(uri, "/capabilities"):
+		return hasAgentScope(agent, "read:capabilities", "read:devices")
+	case strings.HasSuffix(uri, "/schedule"):
+		return hasAgentScope(agent, "read:schedules", "read:devices")
+	case uri == "whysignage://plugins/catalog":
+		return hasAgentScope(agent, "read:plugins", "read:capabilities")
+	case uri == "whysignage://analytics/proof-of-play/summary":
+		return hasAgentScope(agent, "read:analytics")
+	case strings.HasPrefix(uri, "whysignage://devices"):
+		return hasAgentScope(agent, "read:devices")
+	default:
+		return hasAgentScope(agent, "read:devices")
+	}
 }
 
 func (s *Server) executeMCPTool(ctx context.Context, agent *db.AgentIdentity, toolName string, rawArgs json.RawMessage) (map[string]any, string, string, int, error) {
@@ -434,7 +474,39 @@ func (s *Server) executeMCPTool(ctx context.Context, agent *db.AgentIdentity, to
 	}
 	wsID := agent.WorkspaceID
 
+	if cat, denied := isHardDenylistedAgentOperation(toolName); denied {
+		err := fmt.Errorf("agent_denylist_forbidden: tool %q permanently forbidden (%s)", toolName, cat)
+		_ = s.repo.AddAuditLog(ctx, &db.AuditLog{
+			WorkspaceID: wsID,
+			ActorID:     "agent:" + agent.ID,
+			Action:      "AGENT_DENYLIST_BLOCKED",
+			TargetType:  "mcp_tool",
+			TargetID:    toolName,
+			Severity:    "critical",
+			DetailsJSON: fmt.Sprintf(`{"agent_id":%q,"tool":%q,"category":%q}`, agent.ID, toolName, cat),
+		})
+		return mcpErrorResult(err.Error()), "", "denied", 0, err
+	}
+
 	switch toolName {
+	case "create_slide", "update_playlist", "assign_plugin":
+		res, _, _, err := s.submitAgentDeclarativeDraft(ctx, nil, agent, "mcp", toolName, rawArgs)
+		if err != nil {
+			dec := "denied"
+			if strings.Contains(err.Error(), "schema") || strings.Contains(err.Error(), "anti-injection") || strings.Contains(err.Error(), "intent_reason") || strings.Contains(err.Error(), "capability_mismatch") {
+				dec = "error"
+			}
+			return mcpErrorResult(err.Error()), "", dec, 0, err
+		}
+		dec := "allowed"
+		if res.Status == "pending_approval" {
+			dec = "pending_approval"
+		}
+		affected := 0
+		if res.Simulation != nil {
+			affected = res.Simulation.AffectedDevices
+		}
+		return mcpToolResult(res, false), res.ChangesetID, dec, affected, nil
 	case "palinsesto_get_summary":
 		if !hasAgentScope(agent, "palinsesto:read") {
 			err := fmt.Errorf("missing scope: palinsesto:read")
@@ -575,11 +647,20 @@ func (s *Server) executeMCPTool(ctx context.Context, agent *db.AgentIdentity, to
 			err := fmt.Errorf("missing scope: palinsesto:simulate")
 			return mcpErrorResult(err.Error()), "", "denied", 0, err
 		}
+		if _, sErr := validateAgentRawJSONSafety(rawArgs); sErr != nil {
+			s.recordAgentValidationFailure(ctx, agent, sErr.Error())
+			return mcpErrorResult(sErr.Error()), "", "error", 0, sErr
+		}
 		var args planInputArgs
 		if err := json.Unmarshal(rawArgs, &args); err != nil {
+			s.recordAgentValidationFailure(ctx, agent, err.Error())
 			return mcpErrorResult("invalid simulate arguments"), "", "error", 0, err
 		}
-		sim, err := s.simulatePalinsestoPlan(ctx, agent, args.Title, args.Rationale, args.Operations)
+		reason := args.IntentReason
+		if strings.TrimSpace(reason) == "" {
+			reason = args.Rationale
+		}
+		sim, err := s.simulatePalinsestoPlan(ctx, agent, args.Title, reason, args.Operations)
 		if err != nil {
 			return mcpErrorResult(err.Error()), "", "error", 0, err
 		}
@@ -590,14 +671,30 @@ func (s *Server) executeMCPTool(ctx context.Context, agent *db.AgentIdentity, to
 		return mcpToolResult(sim, !sim.Valid), "", dec, sim.AffectedDevices, nil
 
 	case "palinsesto_stage_changeset":
+		if _, sErr := validateAgentRawJSONSafety(rawArgs); sErr != nil {
+			s.recordAgentValidationFailure(ctx, agent, sErr.Error())
+			return mcpErrorResult(sErr.Error()), "", "error", 0, sErr
+		}
 		var args planInputArgs
 		if err := json.Unmarshal(rawArgs, &args); err != nil {
+			s.recordAgentValidationFailure(ctx, agent, err.Error())
 			return mcpErrorResult("invalid stage arguments"), "", "error", 0, err
+		}
+		reason := strings.TrimSpace(args.IntentReason)
+		if reason == "" {
+			reason = strings.TrimSpace(args.Rationale)
+		}
+		if _, rErr := validateIntentReason(reason); rErr != nil {
+			s.recordAgentValidationFailure(ctx, agent, rErr.Error())
+			return mcpErrorResult(rErr.Error()), "", "error", 0, rErr
+		}
+		if err := s.enforceAgentHourlyMutationLimit(ctx, agent); err != nil {
+			return mcpErrorResult(err.Error()), "", "denied", 0, err
 		}
 		if strings.TrimSpace(args.Title) == "" {
 			args.Title = "Agent staged palinsesto update"
 		}
-		cs, sim, err := s.stageAgentChangeSet(ctx, agent, "mcp", args.IdempotencyKey, args.Title, args.Rationale, args.Operations)
+		cs, sim, err := s.stageAgentChangeSet(ctx, agent, "mcp", args.IdempotencyKey, args.Title, reason, args.Operations)
 		if err != nil {
 			return mcpErrorResult(err.Error()), "", "denied", 0, err
 		}
@@ -605,7 +702,7 @@ func (s *Server) executeMCPTool(ctx context.Context, agent *db.AgentIdentity, to
 		if !sim.Valid {
 			dec = "denied"
 		}
-		return mcpToolResult(map[string]any{"changeset": cs, "simulation": sim}, !sim.Valid), cs.ID, dec, sim.AffectedDevices, nil
+		return mcpToolResult(map[string]any{"draft_id": cs.DraftID, "changeset": cs, "simulation": sim}, !sim.Valid), cs.ID, dec, sim.AffectedDevices, nil
 
 	case "palinsesto_commit_changeset":
 		var args struct {
@@ -801,6 +898,10 @@ func (s *Server) readMCPResource(ctx context.Context, wsID, uri string) (any, er
 			return nil, err
 		}
 		return map[string]any{"changesets": items}, nil
+	case "whysignage://plugins/catalog":
+		return s.buildPluginsCatalogResource(ctx, wsID)
+	case "whysignage://analytics/proof-of-play/summary":
+		return s.buildProofOfPlaySummaryResource(ctx, wsID)
 	}
 
 	if id, ok := strings.CutPrefix(uri, "whysignage://playlists/"); ok {
@@ -817,10 +918,16 @@ func (s *Server) readMCPResource(ctx context.Context, wsID, uri string) (any, er
 		}
 		return wrapUntrustedResource("template", tpl), nil
 	}
-	if id, ok := strings.CutPrefix(uri, "whysignage://devices/"); ok {
-		dev, err := s.repo.GetDevice(ctx, id)
+	if rest, ok := strings.CutPrefix(uri, "whysignage://devices/"); ok {
+		if devID, isCap := strings.CutSuffix(rest, "/capabilities"); isCap && devID != "" {
+			return s.buildDeviceCapabilitiesResource(ctx, wsID, devID)
+		}
+		if devID, isSched := strings.CutSuffix(rest, "/schedule"); isSched && devID != "" {
+			return s.buildDeviceScheduleResource(ctx, wsID, devID)
+		}
+		dev, err := s.repo.GetDevice(ctx, rest)
 		if err != nil || dev.WorkspaceID != wsID {
-			return nil, fmt.Errorf("device not found: %s", id)
+			return nil, fmt.Errorf("device not found: %s", rest)
 		}
 		return wrapUntrustedResource("device", sanitizeDeviceForAgent(*dev)), nil
 	}
@@ -832,6 +939,58 @@ func (s *Server) readMCPResource(ctx context.Context, wsID, uri string) (any, er
 		return cs, nil
 	}
 	return nil, fmt.Errorf("unknown resource uri: %s", uri)
+}
+
+func (s *Server) persistA2ATask(ctx context.Context, rec *a2aTaskRecord) {
+	s.agentRuntime.saveTask(rec)
+	shRaw, _ := json.Marshal(rec.StatusHistory)
+	hRaw, _ := json.Marshal(rec.History)
+	aRaw, _ := json.Marshal(rec.Artifacts)
+	_ = s.repo.SaveAgentA2ATask(ctx, &db.AgentA2ATask{
+		ID:                rec.ID,
+		ContextID:         rec.ContextID,
+		WorkspaceID:       rec.WorkspaceID,
+		AgentID:           rec.AgentID,
+		ChangesetID:       rec.ChangesetID,
+		DraftID:           rec.DraftID,
+		State:             rec.Status.State,
+		Message:           rec.Status.Message,
+		IntentReason:      rec.IntentReason,
+		StatusHistoryJSON: string(shRaw),
+		HistoryJSON:       string(hRaw),
+		ArtifactsJSON:     string(aRaw),
+	})
+}
+
+func (s *Server) loadA2ATask(ctx context.Context, id, workspaceID string) (*a2aTaskRecord, bool) {
+	if rec, ok := s.agentRuntime.getTask(id, workspaceID); ok {
+		return rec, true
+	}
+	row, err := s.repo.GetAgentA2ATask(ctx, workspaceID, id)
+	if err != nil || row == nil {
+		return nil, false
+	}
+	rec := &a2aTaskRecord{
+		ID:           row.ID,
+		ContextID:    row.ContextID,
+		WorkspaceID:  row.WorkspaceID,
+		AgentID:      row.AgentID,
+		ChangesetID:  row.ChangesetID,
+		DraftID:      row.DraftID,
+		IntentReason: row.IntentReason,
+		Status:       a2aTaskStatus{State: row.State, Message: row.Message, Timestamp: row.UpdatedAt},
+	}
+	_ = json.Unmarshal([]byte(row.StatusHistoryJSON), &rec.StatusHistory)
+	_ = json.Unmarshal([]byte(row.HistoryJSON), &rec.History)
+	_ = json.Unmarshal([]byte(row.ArtifactsJSON), &rec.Artifacts)
+	return rec, true
+}
+
+func (rec *a2aTaskRecord) transition(state, msg string) {
+	st := a2aTaskStatus{State: state, Message: msg, Timestamp: time.Now().UTC().Format(time.RFC3339)}
+	rec.Status = st
+	rec.StatusHistory = append(rec.StatusHistory, st)
+	rec.UpdatedAt = time.Now().UTC()
 }
 
 func (s *Server) handleA2APost(w http.ResponseWriter, r *http.Request) {
@@ -846,6 +1005,9 @@ func (s *Server) handleA2APost(w http.ResponseWriter, r *http.Request) {
 		s.writeAgentAuthFailure(w, r, authErr)
 		return
 	}
+	if !s.requireEntitlement(w, r, agent.WorkspaceID, "ai-agents:a2a_killswitch_and_audit_10y") {
+		return
+	}
 
 	var req jsonRPCRequest
 	if err := json.Unmarshal(body, &req); err != nil {
@@ -858,6 +1020,7 @@ func (s *Server) handleA2APost(w http.ResponseWriter, r *http.Request) {
 		var params struct {
 			ID        string     `json:"id"`
 			ContextID string     `json:"contextId"`
+			Async     bool       `json:"async"`
 			Message   a2aMessage `json:"message"`
 		}
 		if err := json.Unmarshal(req.Params, &params); err != nil {
@@ -868,7 +1031,6 @@ func (s *Server) handleA2APost(w http.ResponseWriter, r *http.Request) {
 		if taskID == "" {
 			taskID = "a2a-" + uuid.NewString()[:8]
 		}
-		nowStr := time.Now().UTC().Format(time.RFC3339)
 		rec := &a2aTaskRecord{
 			ID:          taskID,
 			ContextID:   params.ContextID,
@@ -878,126 +1040,219 @@ func (s *Server) handleA2APost(w http.ResponseWriter, r *http.Request) {
 			CreatedAt:   time.Now().UTC(),
 			UpdatedAt:   time.Now().UTC(),
 		}
+		rec.transition("submitted", "Task accepted by WhySignage A2A orchestrator")
 
 		var actionData struct {
 			Action         string              `json:"action"`
+			Async          bool                `json:"async"`
 			Title          string              `json:"title"`
 			Rationale      string              `json:"rationale"`
+			IntentReason   string              `json:"intent_reason"`
 			IdempotencyKey string              `json:"idempotency_key"`
 			Operations     []db.AgentOperation `json:"operations"`
 			ChangesetID    string              `json:"changeset_id"`
+			Payload        json.RawMessage     `json:"payload"`
 		}
+		var rawDataPart []byte
 		for _, part := range params.Message.Parts {
 			if part.Data != nil {
-				rawPart, _ := json.Marshal(part.Data)
-				_ = json.Unmarshal(rawPart, &actionData)
+				rawDataPart, _ = json.Marshal(part.Data)
+				_ = json.Unmarshal(rawDataPart, &actionData)
 				break
 			}
 		}
 		if actionData.Action == "" {
 			actionData.Action = "inspect"
 		}
+		isAsync := params.Async || actionData.Async
+		effectiveReason := strings.TrimSpace(actionData.IntentReason)
+		if effectiveReason == "" {
+			effectiveReason = strings.TrimSpace(actionData.Rationale)
+		}
+		rec.IntentReason = effectiveReason
 
-		decision := "allowed"
-		reason := ""
-		affected := 0
-
-		switch actionData.Action {
-		case "inspect":
-			if !hasAgentScope(agent, "palinsesto:read") {
-				decision, reason = "denied", "missing scope: palinsesto:read"
-				rec.Status = a2aTaskStatus{State: "failed", Message: reason, Timestamp: nowStr}
-			} else if sum, err := s.buildWorkspacePalinsestoSummary(r.Context(), agent.WorkspaceID); err != nil {
-				decision, reason = "error", err.Error()
-				rec.Status = a2aTaskStatus{State: "failed", Message: reason, Timestamp: nowStr}
-			} else {
-				rec.Status = a2aTaskStatus{State: "completed", Message: "Workspace palinsesto summary ready", Timestamp: nowStr}
-				rec.Artifacts = []a2aArtifact{{Name: "palinsesto_summary", Parts: []a2aPart{{Type: "data", Data: sum}}}}
-			}
-
-		case "simulate":
-			if !hasAgentScope(agent, "palinsesto:simulate", "palinsesto:read", "palinsesto:stage", "palinsesto:write") {
-				decision, reason = "denied", "missing scope: palinsesto:simulate"
-				rec.Status = a2aTaskStatus{State: "failed", Message: reason, Timestamp: nowStr}
-			} else if sim, err := s.simulatePalinsestoPlan(r.Context(), agent, actionData.Title, actionData.Rationale, actionData.Operations); err != nil {
-				decision, reason = "error", err.Error()
-				rec.Status = a2aTaskStatus{State: "failed", Message: reason, Timestamp: nowStr}
-			} else {
-				affected = sim.AffectedDevices
-				if !sim.BlastRadiusOK {
-					decision = "denied"
-				}
-				rec.Status = a2aTaskStatus{State: "completed", Message: fmt.Sprintf("Simulated %d operations across %d devices", len(sim.Diffs), sim.AffectedDevices), Timestamp: nowStr}
-				rec.Artifacts = []a2aArtifact{{Name: "simulation", Parts: []a2aPart{{Type: "data", Data: structToMap(sim)}}}}
-			}
-
-		case "stage_and_commit":
-			if strings.TrimSpace(actionData.Title) == "" {
-				actionData.Title = "A2A palinsesto task"
-			}
-			cs, sim, err := s.stageAgentChangeSet(r.Context(), agent, "a2a", actionData.IdempotencyKey, actionData.Title, actionData.Rationale, actionData.Operations)
-			if err != nil {
-				decision, reason = "denied", err.Error()
-				rec.Status = a2aTaskStatus{State: "failed", Message: reason, Timestamp: nowStr}
-				break
-			}
-			rec.ChangesetID = cs.ID
-			if !sim.Valid {
-				decision, reason = "denied", cs.ErrorMessage
-				rec.Status = a2aTaskStatus{State: "failed", Message: cs.ErrorMessage, Timestamp: nowStr}
-				rec.Artifacts = []a2aArtifact{{Name: "simulation", Parts: []a2aPart{{Type: "data", Data: structToMap(sim)}}}}
-				break
-			}
-			csCommitted, simCommitted, ar, cErr := s.commitAgentChangeSet(r.Context(), agent, cs.ID)
-			if simCommitted != nil {
-				affected = simCommitted.AffectedDevices
-			}
-			if cErr != nil {
-				decision, reason = "denied", cErr.Error()
-				rec.Status = a2aTaskStatus{State: "failed", Message: reason, Timestamp: nowStr}
-				break
-			}
-			rec.ChangesetID = csCommitted.ID
-			if csCommitted.Status == "pending_approval" {
-				decision = "pending_approval"
-				msg := "Human governance approval required before committing palinsesto changeset"
-				if ar != nil {
-					msg += " (approval_id=" + ar.ID + ")"
-				}
-				rec.Status = a2aTaskStatus{State: "input-required", Message: msg, Timestamp: nowStr}
-			} else {
-				rec.Status = a2aTaskStatus{State: "completed", Message: "Palinsesto changeset committed", Timestamp: nowStr}
-			}
-			rec.Artifacts = []a2aArtifact{{
-				Name: "changeset",
-				Parts: []a2aPart{{Type: "data", Data: map[string]any{
-					"changeset":        csCommitted,
-					"simulation":       simCommitted,
-					"approval_request": ar,
-				}}},
-			}}
-
-		case "rollback":
-			if !hasAgentScope(agent, "palinsesto:rollback") {
-				decision, reason = "denied", "missing scope: palinsesto:rollback"
-				rec.Status = a2aTaskStatus{State: "failed", Message: reason, Timestamp: nowStr}
-			} else if cs, err := s.rollbackAgentChangeSet(r.Context(), agent.WorkspaceID, actionData.ChangesetID, "agent:"+agent.ID); err != nil {
-				decision, reason = "error", err.Error()
-				rec.Status = a2aTaskStatus{State: "failed", Message: reason, Timestamp: nowStr}
-			} else {
-				rec.ChangesetID = cs.ID
-				affected = cs.AffectedDevices
-				rec.Status = a2aTaskStatus{State: "completed", Message: "Changeset rolled back", Timestamp: nowStr}
-				rec.Artifacts = []a2aArtifact{{Name: "changeset", Parts: []a2aPart{{Type: "data", Data: structToMap(cs)}}}}
-			}
-
-		default:
-			decision, reason = "error", fmt.Sprintf("unsupported a2a action %q", actionData.Action)
-			rec.Status = a2aTaskStatus{State: "failed", Message: reason, Timestamp: nowStr}
+		if cat, denied := isHardDenylistedAgentOperation(actionData.Action); denied {
+			reason := fmt.Sprintf("agent_denylist_forbidden: action %q permanently forbidden (%s)", actionData.Action, cat)
+			rec.transition("failed", reason)
+			s.persistA2ATask(r.Context(), rec)
+			s.logAgentAction(r.Context(), agent, rec.ID, "a2a", "tasks/send:"+actionData.Action, "", "denied", reason, 0, started)
+			writeJSON(w, http.StatusOK, jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: rec})
+			return
 		}
 
-		s.agentRuntime.saveTask(rec)
-		s.logAgentAction(r.Context(), agent, rec.ID, "a2a", "tasks/send:"+actionData.Action, rec.ChangesetID, decision, reason, affected, started)
+		executeTask := func(execCtx context.Context, taskRec *a2aTaskRecord) (string, string, int) {
+			taskRec.transition("working", "Processing A2A action "+actionData.Action)
+			s.persistA2ATask(execCtx, taskRec)
+
+			decision := "allowed"
+			reason := ""
+			affected := 0
+
+			switch actionData.Action {
+			case "inspect":
+				if !hasAgentScope(agent, "palinsesto:read", "read:devices") {
+					decision, reason = "denied", "missing scope: palinsesto:read"
+					taskRec.transition("failed", reason)
+				} else if sum, err := s.buildWorkspacePalinsestoSummary(execCtx, agent.WorkspaceID); err != nil {
+					decision, reason = "error", err.Error()
+					taskRec.transition("failed", reason)
+				} else {
+					taskRec.transition("completed", "Workspace palinsesto summary ready")
+					taskRec.Artifacts = []a2aArtifact{{Name: "palinsesto_summary", Parts: []a2aPart{{Type: "data", Data: wrapUntrustedResource("summary", sum)}}}}
+				}
+
+			case "simulate":
+				if !hasAgentScope(agent, "palinsesto:simulate", "palinsesto:read", "palinsesto:stage", "palinsesto:write") {
+					decision, reason = "denied", "missing scope: palinsesto:simulate"
+					taskRec.transition("failed", reason)
+				} else if _, sErr := validateAgentRawJSONSafety(rawDataPart); sErr != nil {
+					s.recordAgentValidationFailure(execCtx, agent, sErr.Error())
+					decision, reason = "error", sErr.Error()
+					taskRec.transition("failed", reason)
+				} else if sim, err := s.simulatePalinsestoPlan(execCtx, agent, actionData.Title, effectiveReason, actionData.Operations); err != nil {
+					decision, reason = "error", err.Error()
+					taskRec.transition("failed", reason)
+				} else {
+					affected = sim.AffectedDevices
+					if !sim.BlastRadiusOK {
+						decision = "denied"
+					}
+					taskRec.transition("completed", fmt.Sprintf("Simulated %d operations across %d devices", len(sim.Diffs), sim.AffectedDevices))
+					taskRec.Artifacts = []a2aArtifact{{Name: "simulation", Parts: []a2aPart{{Type: "data", Data: structToMap(sim)}}}}
+				}
+
+			case "create_slide", "update_playlist", "assign_plugin":
+				payloadBytes := actionData.Payload
+				if len(payloadBytes) == 0 {
+					var flat map[string]any
+					_ = json.Unmarshal(rawDataPart, &flat)
+					delete(flat, "action")
+					delete(flat, "async")
+					payloadBytes, _ = json.Marshal(flat)
+				}
+				res, _, _, dErr := s.submitAgentDeclarativeDraft(execCtx, nil, agent, "a2a", actionData.Action, payloadBytes)
+				if dErr != nil {
+					decision, reason = "denied", dErr.Error()
+					taskRec.transition("failed", reason)
+					break
+				}
+				taskRec.ChangesetID = res.ChangesetID
+				taskRec.DraftID = res.DraftID
+				if res.Simulation != nil {
+					affected = res.Simulation.AffectedDevices
+				}
+				if res.Status == "pending_approval" {
+					decision = "pending_approval"
+					taskRec.transition("input-required", fmt.Sprintf("Draft %s awaiting human approval (approval_id=%s)", res.DraftID, res.ApprovalRequestID))
+				} else {
+					taskRec.transition("completed", "Action completed ("+res.Status+")")
+				}
+				taskRec.Artifacts = []a2aArtifact{{Name: "draft", Parts: []a2aPart{{Type: "data", Data: structToMap(res)}}}}
+
+			case "stage_and_commit":
+				if _, sErr := validateAgentRawJSONSafety(rawDataPart); sErr != nil {
+					s.recordAgentValidationFailure(execCtx, agent, sErr.Error())
+					decision, reason = "error", sErr.Error()
+					taskRec.transition("failed", reason)
+					break
+				}
+				if _, rErr := validateIntentReason(effectiveReason); rErr != nil {
+					s.recordAgentValidationFailure(execCtx, agent, rErr.Error())
+					decision, reason = "error", rErr.Error()
+					taskRec.transition("failed", reason)
+					break
+				}
+				if err := s.enforceAgentHourlyMutationLimit(execCtx, agent); err != nil {
+					decision, reason = "denied", err.Error()
+					taskRec.transition("failed", reason)
+					break
+				}
+				if strings.TrimSpace(actionData.Title) == "" {
+					actionData.Title = "A2A palinsesto task"
+				}
+				cs, sim, err := s.stageAgentChangeSet(execCtx, agent, "a2a", actionData.IdempotencyKey, actionData.Title, effectiveReason, actionData.Operations)
+				if err != nil {
+					decision, reason = "denied", err.Error()
+					taskRec.transition("failed", reason)
+					break
+				}
+				taskRec.ChangesetID = cs.ID
+				taskRec.DraftID = cs.DraftID
+				if !sim.Valid {
+					decision, reason = "denied", cs.ErrorMessage
+					taskRec.transition("failed", cs.ErrorMessage)
+					taskRec.Artifacts = []a2aArtifact{{Name: "simulation", Parts: []a2aPart{{Type: "data", Data: structToMap(sim)}}}}
+					break
+				}
+				csCommitted, simCommitted, ar, cErr := s.commitAgentChangeSet(execCtx, agent, cs.ID)
+				if simCommitted != nil {
+					affected = simCommitted.AffectedDevices
+				}
+				if cErr != nil {
+					decision, reason = "denied", cErr.Error()
+					taskRec.transition("failed", reason)
+					break
+				}
+				taskRec.ChangesetID = csCommitted.ID
+				taskRec.DraftID = csCommitted.DraftID
+				if csCommitted.Status == "pending_approval" {
+					decision = "pending_approval"
+					msg := "Human governance approval required before committing palinsesto changeset"
+					if ar != nil {
+						msg += " (approval_id=" + ar.ID + ")"
+					}
+					taskRec.transition("input-required", msg)
+				} else {
+					taskRec.transition("completed", "Palinsesto changeset committed")
+				}
+				taskRec.Artifacts = []a2aArtifact{{
+					Name: "changeset",
+					Parts: []a2aPart{{Type: "data", Data: map[string]any{
+						"draft_id":         csCommitted.DraftID,
+						"changeset":        csCommitted,
+						"simulation":       simCommitted,
+						"approval_request": ar,
+					}}},
+				}}
+
+			case "rollback":
+				if !hasAgentScope(agent, "palinsesto:rollback") {
+					decision, reason = "denied", "missing scope: palinsesto:rollback"
+					taskRec.transition("failed", reason)
+				} else if cs, err := s.rollbackAgentChangeSet(execCtx, agent.WorkspaceID, actionData.ChangesetID, "agent:"+agent.ID); err != nil {
+					decision, reason = "error", err.Error()
+					taskRec.transition("failed", reason)
+				} else {
+					taskRec.ChangesetID = cs.ID
+					taskRec.DraftID = cs.DraftID
+					affected = cs.AffectedDevices
+					taskRec.transition("completed", "Changeset rolled back")
+					taskRec.Artifacts = []a2aArtifact{{Name: "changeset", Parts: []a2aPart{{Type: "data", Data: structToMap(cs)}}}}
+				}
+
+			default:
+				decision, reason = "error", fmt.Sprintf("unsupported a2a action %q", actionData.Action)
+				taskRec.transition("failed", reason)
+			}
+
+			s.persistA2ATask(execCtx, taskRec)
+			s.logAgentAction(execCtx, agent, taskRec.ID, "a2a", "tasks/send:"+actionData.Action, taskRec.ChangesetID, decision, reason, affected, started)
+			return decision, reason, affected
+		}
+
+		if isAsync {
+			s.persistA2ATask(r.Context(), rec)
+			cp := *rec
+			go func() {
+				bgCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				executeTask(bgCtx, &cp)
+			}()
+			writeJSON(w, http.StatusOK, jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: rec})
+			return
+		}
+
+		executeTask(r.Context(), rec)
 		writeJSON(w, http.StatusOK, jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: rec})
 
 	case "tasks/get":
@@ -1008,23 +1263,30 @@ func (s *Server) handleA2APost(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Error: &jsonRPCError{Code: -32602, Message: "task id required"}})
 			return
 		}
-		rec, ok := s.agentRuntime.getTask(params.ID, agent.WorkspaceID)
+		rec, ok := s.loadA2ATask(r.Context(), params.ID, agent.WorkspaceID)
 		if !ok {
 			writeJSON(w, http.StatusOK, jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Error: &jsonRPCError{Code: -32004, Message: "task not found"}})
 			return
 		}
 		if rec.ChangesetID != "" {
 			if cs, err := s.repo.GetAgentChangeSet(r.Context(), rec.ChangesetID); err == nil {
-				nowStr := time.Now().UTC().Format(time.RFC3339)
 				switch cs.Status {
 				case "committed":
-					rec.Status = a2aTaskStatus{State: "completed", Message: "Approved and committed", Timestamp: nowStr}
+					if rec.Status.State != "completed" {
+						rec.transition("completed", "Approved and committed")
+						s.persistA2ATask(r.Context(), rec)
+					}
 				case "rejected", "failed":
-					rec.Status = a2aTaskStatus{State: "failed", Message: "Changeset " + cs.Status, Timestamp: nowStr}
+					if rec.Status.State != "failed" {
+						rec.transition("failed", "Changeset "+cs.Status)
+						s.persistA2ATask(r.Context(), rec)
+					}
 				case "rolled_back":
-					rec.Status = a2aTaskStatus{State: "completed", Message: "Changeset rolled back", Timestamp: nowStr}
+					if rec.Status.State != "completed" {
+						rec.transition("completed", "Changeset rolled back")
+						s.persistA2ATask(r.Context(), rec)
+					}
 				}
-				s.agentRuntime.saveTask(rec)
 			}
 		}
 		writeJSON(w, http.StatusOK, jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: rec})
@@ -1037,13 +1299,13 @@ func (s *Server) handleA2APost(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Error: &jsonRPCError{Code: -32602, Message: "task id required"}})
 			return
 		}
-		rec, ok := s.agentRuntime.getTask(params.ID, agent.WorkspaceID)
+		rec, ok := s.loadA2ATask(r.Context(), params.ID, agent.WorkspaceID)
 		if !ok {
 			writeJSON(w, http.StatusOK, jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Error: &jsonRPCError{Code: -32004, Message: "task not found"}})
 			return
 		}
-		rec.Status = a2aTaskStatus{State: "canceled", Message: "Canceled by peer agent", Timestamp: time.Now().UTC().Format(time.RFC3339)}
-		s.agentRuntime.saveTask(rec)
+		rec.transition("canceled", "Canceled by peer agent")
+		s.persistA2ATask(r.Context(), rec)
 		writeJSON(w, http.StatusOK, jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: rec})
 
 	default:
@@ -1087,6 +1349,9 @@ func mcpToolCatalog() []map[string]any {
 		{"name": "palinsesto_commit_changeset", "description": "Commit a staged changeset atomically or escalate to human Approval Governance according to policy.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"changeset_id": map[string]any{"type": "string"}}, "required": []string{"changeset_id"}}, "annotations": mut},
 		{"name": "palinsesto_rollback_changeset", "description": "Atomically restore workspace playlists, templates, schedules, overrides, and device assignments to their pre-commit snapshot.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"changeset_id": map[string]any{"type": "string"}}, "required": []string{"changeset_id"}}, "annotations": mut},
 		{"name": "palinsesto_list_changesets", "description": "List recent agent changesets and their status.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"limit": map[string]any{"type": "integer"}}}, "annotations": ro},
+		{"name": "create_slide", "description": "Create a strict declarative slide Draft on pre-approved presets with Visual Dry-Run PNG preview (Draft-Only HITL by default).", "inputSchema": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{"intent_reason": map[string]any{"type": "string", "minLength": 10}, "title": map[string]any{"type": "string"}, "template_preset": map[string]any{"type": "string", "enum": []string{"promo_card", "price_board", "announcement", "event_poster", "kpi_metric", "qr_cta"}}, "headline": map[string]any{"type": "string"}, "subheadline": map[string]any{"type": "string"}, "body": map[string]any{"type": "string"}, "price_badge": map[string]any{"type": "string"}, "cta_label": map[string]any{"type": "string"}, "qr_url": map[string]any{"type": "string"}, "accent_color": map[string]any{"type": "string"}, "duration_ms": map[string]any{"type": "integer"}, "target_playlist_id": map[string]any{"type": "string"}, "target_template_id": map[string]any{"type": "string"}, "target_zone_id": map[string]any{"type": "string"}, "target_device_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}, "target_tags": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}, "dry_run": map[string]any{"type": "boolean"}}, "required": []string{"intent_reason", "headline"}}, "annotations": stageAnn},
+		{"name": "update_playlist", "description": "Propose a capability-checked declarative playlist Draft with Visual Dry-Run PNG preview (Draft-Only HITL by default).", "inputSchema": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{"intent_reason": map[string]any{"type": "string", "minLength": 10}, "playlist_id": map[string]any{"type": "string"}, "name": map[string]any{"type": "string"}, "items": map[string]any{"type": "array", "items": map[string]any{"type": "object"}}, "target_tags": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}, "dry_run": map[string]any{"type": "boolean"}}, "required": []string{"intent_reason", "playlist_id", "items"}}, "annotations": stageAnn},
+		{"name": "assign_plugin", "description": "Propose a scoped plugin assignment Draft validated against Easy/Pro declarative schemas and allowed_plugins policy.", "inputSchema": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{"intent_reason": map[string]any{"type": "string", "minLength": 10}, "plugin_id": map[string]any{"type": "string"}, "template_id": map[string]any{"type": "string"}, "zone_id": map[string]any{"type": "string"}, "mode": map[string]any{"type": "string", "enum": []string{"easy", "pro"}}, "config": map[string]any{"type": "object"}, "target_device_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}, "target_tags": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}, "dry_run": map[string]any{"type": "boolean"}}, "required": []string{"intent_reason", "plugin_id", "template_id", "zone_id", "config"}}, "annotations": stageAnn},
 	}
 }
 
@@ -1101,6 +1366,8 @@ func mcpStaticResources() []map[string]any {
 		{"uri": "whysignage://schedules", "name": "Template Schedules", "mimeType": "application/json"},
 		{"uri": "whysignage://overrides", "name": "Zone Overrides", "mimeType": "application/json"},
 		{"uri": "whysignage://changesets", "name": "Agent ChangeSets", "mimeType": "application/json"},
+		{"uri": "whysignage://plugins/catalog", "name": "Plugins Catalog (Easy/Pro Schemas & Entitlements)", "mimeType": "application/json"},
+		{"uri": "whysignage://analytics/proof-of-play/summary", "name": "Proof-of-Play & DOOH Summary", "mimeType": "application/json"},
 	}
 }
 
@@ -1109,6 +1376,8 @@ func mcpResourceTemplates() []map[string]any {
 		{"uriTemplate": "whysignage://playlists/{id}", "name": "Playlist by ID", "mimeType": "application/json"},
 		{"uriTemplate": "whysignage://templates/{id}", "name": "Template by ID", "mimeType": "application/json"},
 		{"uriTemplate": "whysignage://devices/{id}", "name": "Device by ID", "mimeType": "application/json"},
+		{"uriTemplate": "whysignage://devices/{id}/capabilities", "name": "Device Hardware & Codec Capabilities", "mimeType": "application/json"},
+		{"uriTemplate": "whysignage://devices/{id}/schedule", "name": "Device Active Schedule & Online Status", "mimeType": "application/json"},
 		{"uriTemplate": "whysignage://changesets/{id}", "name": "Agent ChangeSet by ID", "mimeType": "application/json"},
 	}
 }

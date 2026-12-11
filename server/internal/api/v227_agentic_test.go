@@ -244,8 +244,8 @@ func TestV227AgenticControlPlaneZeroTrustMCPAndA2A(t *testing.T) {
 		} `json:"result"`
 	}
 	_ = json.Unmarshal(toolsRec.Body.Bytes(), &toolsResp)
-	if len(toolsResp.Result.Tools) != 11 {
-		t.Fatalf("expected 11 MCP tools, got %d (%s)", len(toolsResp.Result.Tools), toolsRec.Body.String())
+	if len(toolsResp.Result.Tools) != 14 {
+		t.Fatalf("expected 14 MCP tools, got %d (%s)", len(toolsResp.Result.Tools), toolsRec.Body.String())
 	}
 
 	resReadRec := doAgentRPC(t, h, "/api/v1/mcp", agentToken, mcpSessionID, agentSecret, "n-res", map[string]any{
@@ -464,8 +464,9 @@ func TestV227AgenticControlPlaneZeroTrustMCPAndA2A(t *testing.T) {
 					{
 						"type": "data",
 						"data": map[string]any{
-							"action": "stage_and_commit",
-							"title":  "Human gated playlist update",
+							"action":        "stage_and_commit",
+							"title":         "Human gated playlist update",
+							"intent_reason": "Human gated afternoon playlist update",
 							"operations": []map[string]any{
 								{
 									"type": "playlist.update_items",

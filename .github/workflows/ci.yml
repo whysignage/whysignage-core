@@ -47,6 +47,8 @@ jobs:
           --health-retries 10
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v8
         with:
           name: webui-dist
@@ -55,7 +57,8 @@ jobs:
         with:
           go-version: "1.26"
       - run: |
-          go test -race -v ./pkg/... ./server/... ./relay/... ./supervisor/... ./edgecache/...
+          go test -race -timeout 20m -v ./pkg/... ./server/... ./relay/... ./supervisor/... ./edgecache/...
+          go test -v -run TestV254MCPResourcesA2AAsyncOpenAPI31AndSignedWebhooks ./server/internal/api
           go test -fuzz=FuzzParseAndVerifyEnvelopeV2 -fuzztime=30s ./pkg/pqc
           go test -fuzz=FuzzPairingHandshake -fuzztime=30s ./server/internal/pairing
           go test -fuzz=FuzzManifestAndMetadata -fuzztime=30s ./pkg/protocol
@@ -65,6 +68,10 @@ jobs:
           CGO_ENABLED=0 go build ./relay/cmd/whysignage-relay
           CGO_ENABLED=0 go build ./supervisor/cmd/whysignage-helper
           CGO_ENABLED=0 go build ./edgecache/cmd/whysignage-edge-cache
+      - name: Secret scan (gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   docker:
     needs: go

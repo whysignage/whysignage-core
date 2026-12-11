@@ -343,6 +343,16 @@ func (s *Server) handleEvaluateWeatherTriggers(w http.ResponseWriter, r *http.Re
 					details = fmt.Sprintf("matched temp=%.1fC cond=%s", snap.TempC, snap.Condition)
 					s.notifyOverrideDevices(r.Context(), wt.WorkspaceID, targets, ov.ID)
 					s.hub.BroadcastWorkspace(wt.WorkspaceID, "manifest_update", map[string]any{"reason": "weather_trigger_activated", "trigger_id": wt.ID})
+					s.dispatchNotifications(wt.WorkspaceID, "weather_trigger.fired", map[string]any{
+						"trigger_id":  wt.ID,
+						"name":        wt.Name,
+						"device_id":   wt.DeviceID,
+						"playlist_id": wt.PlaylistID,
+						"media_id":    wt.MediaID,
+						"temp_c":      snap.TempC,
+						"condition":   snap.Condition,
+						"precip_mm":   precip,
+					})
 				}
 			}
 		} else {

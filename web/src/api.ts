@@ -546,7 +546,7 @@ export const api = {
     ),
 
   listWebhooks: () => request<NotificationWebhook[]>('/api/v1/webhooks'),
-  createWebhook: (payload: { name: string; url: string; events: string[] }) =>
+  createWebhook: (payload: { name: string; url: string; events: string[]; secret?: string }) =>
     request<NotificationWebhook>('/api/v1/webhooks', { method: 'POST', body: JSON.stringify(payload) }),
   testWebhook: (id: string) =>
     request<{ status: string; channel: string; http_status: number; error?: string }>(
@@ -1123,10 +1123,15 @@ export const api = {
     require_signature?: boolean;
     scopes: string[];
     autonomy_mode: string;
+    publish_mode?: string;
     allowed_group_ids?: string[];
     allowed_tag_expr?: string;
+    allowed_device_tags?: string[];
+    allowed_plugins?: string[];
+    allowed_template_ids?: string[];
     max_affected_devices?: number;
     rate_limit_rpm?: number;
+    max_mutations_per_hour?: number;
     daily_mutation_quota?: number;
     expires_at?: string;
   }) =>
@@ -1142,10 +1147,15 @@ export const api = {
       require_signature?: boolean;
       scopes: string[];
       autonomy_mode: string;
+      publish_mode?: string;
       allowed_group_ids?: string[];
       allowed_tag_expr?: string;
+      allowed_device_tags?: string[];
+      allowed_plugins?: string[];
+      allowed_template_ids?: string[];
       max_affected_devices?: number;
       rate_limit_rpm?: number;
+      max_mutations_per_hour?: number;
       daily_mutation_quota?: number;
       expires_at?: string;
     }
@@ -1165,6 +1175,23 @@ export const api = {
   revokeAgent: (id: string) =>
     request<import('./types').AgentIdentity>(
       `/api/v1/agents/${encodeURIComponent(id)}/revoke`,
+      { method: 'POST', body: '{}' }
+    ),
+  revokeAndRollbackAgent: (id: string) =>
+    request<{
+      agent: import('./types').AgentIdentity;
+      revoked_oauth_tokens: number;
+      deleted_pending_drafts: number;
+      rolled_back_changesets: number;
+      restored_manifest_sequence_number: number;
+      crypto_profile: string;
+    }>(`/api/v1/agents/${encodeURIComponent(id)}/revoke-and-rollback`, {
+      method: 'POST',
+      body: '{}',
+    }),
+  unquarantineAgent: (id: string) =>
+    request<import('./types').AgentIdentity>(
+      `/api/v1/agents/${encodeURIComponent(id)}/unquarantine`,
       { method: 'POST', body: '{}' }
     ),
   deleteAgent: (id: string) =>

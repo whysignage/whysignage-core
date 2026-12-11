@@ -13,28 +13,38 @@ import (
 
 // AgentIdentity defines a Zero-Trust AI Agent credential, autonomy boundary, and blast-radius policy.
 type AgentIdentity struct {
-	ID                 string   `json:"id"`
-	WorkspaceID        string   `json:"workspace_id"`
-	Name               string   `json:"name"`
-	Description        string   `json:"description,omitempty"`
-	TokenPrefix        string   `json:"token_prefix"`
-	TokenHash          string   `json:"-"`
-	SigningSecretEnc   string   `json:"-"`
-	RequireSignature   bool     `json:"require_signature"`
-	HasSigningSecret   bool     `json:"has_signing_secret"`
-	Scopes             []string `json:"scopes"`
-	AutonomyMode       string   `json:"autonomy_mode"` // read_only | approval_required | autonomous_guarded
-	AllowedGroupIDs    []string `json:"allowed_group_ids"`
-	AllowedTagExpr     string   `json:"allowed_tag_expr,omitempty"`
-	MaxAffectedDevices int      `json:"max_affected_devices"`
-	RateLimitRPM       int      `json:"rate_limit_rpm"`
-	DailyMutationQuota int      `json:"daily_mutation_quota"`
-	ExpiresAt          string   `json:"expires_at,omitempty"`
-	RevokedAt          string   `json:"revoked_at,omitempty"`
-	LastUsedAt         string   `json:"last_used_at,omitempty"`
-	CreatedBy          string   `json:"created_by,omitempty"`
-	CreatedAt          string   `json:"created_at"`
-	UpdatedAt          string   `json:"updated_at"`
+	ID                  string   `json:"id"`
+	WorkspaceID         string   `json:"workspace_id"`
+	Name                string   `json:"name"`
+	Description         string   `json:"description,omitempty"`
+	TokenPrefix         string   `json:"token_prefix"`
+	TokenHash           string   `json:"-"`
+	SigningSecretEnc    string   `json:"-"`
+	RequireSignature    bool     `json:"require_signature"`
+	HasSigningSecret    bool     `json:"has_signing_secret"`
+	Scopes              []string `json:"scopes"`
+	AutonomyMode        string   `json:"autonomy_mode"` // read_only | approval_required | autonomous_guarded
+	PublishMode         string   `json:"publish_mode"`  // draft_only (default) | auto_publish
+	Status              string   `json:"status"`        // active | quarantined | revoked
+	QuarantinedAt       string   `json:"quarantined_at,omitempty"`
+	QuarantineReason    string   `json:"quarantine_reason,omitempty"`
+	AllowedGroupIDs     []string `json:"allowed_group_ids"`
+	AllowedTagExpr      string   `json:"allowed_tag_expr,omitempty"`
+	AllowedDeviceTags   []string `json:"allowed_device_tags"`
+	AllowedPlugins      []string `json:"allowed_plugins"`
+	AllowedTemplateIDs  []string `json:"allowed_template_ids"`
+	MaxAffectedDevices  int      `json:"max_affected_devices"`
+	RateLimitRPM        int      `json:"rate_limit_rpm"`
+	MaxMutationsPerHour int      `json:"max_mutations_per_hour"`
+	DailyMutationQuota  int      `json:"daily_mutation_quota"`
+	DelegatingUserID    string   `json:"delegating_user_id,omitempty"`
+	OAuthClientID       string   `json:"oauth_client_id,omitempty"`
+	ExpiresAt           string   `json:"expires_at,omitempty"`
+	RevokedAt           string   `json:"revoked_at,omitempty"`
+	LastUsedAt          string   `json:"last_used_at,omitempty"`
+	CreatedBy           string   `json:"created_by,omitempty"`
+	CreatedAt           string   `json:"created_at"`
+	UpdatedAt           string   `json:"updated_at"`
 }
 
 // AgentOperation represents a typed declarative palinsesto mutation proposed by an AI agent.
@@ -45,28 +55,37 @@ type AgentOperation struct {
 
 // AgentChangeSet tracks a staged, simulated, committed, pending-approval, or rolled-back palinsesto transaction.
 type AgentChangeSet struct {
-	ID                   string           `json:"id"`
-	WorkspaceID          string           `json:"workspace_id"`
-	AgentID              string           `json:"agent_id"`
-	AgentName            string           `json:"agent_name"`
-	Protocol             string           `json:"protocol"`
-	IdempotencyKey       string           `json:"idempotency_key,omitempty"`
-	Title                string           `json:"title"`
-	Rationale            string           `json:"rationale,omitempty"`
-	Operations           []AgentOperation `json:"operations"`
-	OperationsJSON       string           `json:"-"`
-	PlanHash             string           `json:"plan_hash"`
-	SimulationJSON       string           `json:"simulation_json,omitempty"`
-	Simulation           json.RawMessage  `json:"simulation,omitempty"`
-	RollbackSnapshotJSON string           `json:"-"`
-	Status               string           `json:"status"` // staged | pending_approval | committed | rejected | rolled_back | failed
-	ApprovalRequestID    string           `json:"approval_request_id,omitempty"`
-	AffectedDevices      int              `json:"affected_devices"`
-	CommittedAt          string           `json:"committed_at,omitempty"`
-	RolledBackAt         string           `json:"rolled_back_at,omitempty"`
-	ErrorMessage         string           `json:"error_message,omitempty"`
-	CreatedAt            string           `json:"created_at"`
-	UpdatedAt            string           `json:"updated_at"`
+	ID                     string           `json:"id"`
+	DraftID                string           `json:"draft_id,omitempty"`
+	WorkspaceID            string           `json:"workspace_id"`
+	AgentID                string           `json:"agent_id"`
+	AgentName              string           `json:"agent_name"`
+	Protocol               string           `json:"protocol"`
+	IdempotencyKey         string           `json:"idempotency_key,omitempty"`
+	Title                  string           `json:"title"`
+	Rationale              string           `json:"rationale,omitempty"`
+	IntentReason           string           `json:"intent_reason,omitempty"`
+	DelegatingUserID       string           `json:"delegating_user_id,omitempty"`
+	Operations             []AgentOperation `json:"operations"`
+	OperationsJSON         string           `json:"-"`
+	PlanHash               string           `json:"plan_hash"`
+	SimulationJSON         string           `json:"simulation_json,omitempty"`
+	Simulation             json.RawMessage  `json:"simulation,omitempty"`
+	RollbackSnapshotJSON   string           `json:"-"`
+	PreviewPNGSHA256       string           `json:"preview_png_sha256,omitempty"`
+	PreviewWidth           int              `json:"preview_width,omitempty"`
+	PreviewHeight          int              `json:"preview_height,omitempty"`
+	PreviewOrientation     string           `json:"preview_orientation,omitempty"`
+	PreviewURL             string           `json:"preview_url,omitempty"`
+	ManifestSequenceNumber uint64           `json:"manifest_sequence_number,omitempty"`
+	Status                 string           `json:"status"` // staged | pending_approval | committed | rejected | rolled_back | failed
+	ApprovalRequestID      string           `json:"approval_request_id,omitempty"`
+	AffectedDevices        int              `json:"affected_devices"`
+	CommittedAt            string           `json:"committed_at,omitempty"`
+	RolledBackAt           string           `json:"rolled_back_at,omitempty"`
+	ErrorMessage           string           `json:"error_message,omitempty"`
+	CreatedAt              string           `json:"created_at"`
+	UpdatedAt              string           `json:"updated_at"`
 }
 
 // AgentActionLog records an immutable forensic trace entry for every MCP/A2A agent call.
@@ -88,20 +107,28 @@ type AgentActionLog struct {
 
 const agentIdentitySelectCols = `id, workspace_id, name, COALESCE(description,''), token_prefix, token_hash,
 	COALESCE(signing_secret_enc,''), COALESCE(require_signature, 0), COALESCE(scopes_json,'[]'),
-	autonomy_mode, COALESCE(allowed_group_ids_json,'[]'), COALESCE(allowed_tag_expr,''),
-	max_affected_devices, rate_limit_rpm, daily_mutation_quota,
+	autonomy_mode, COALESCE(publish_mode,'draft_only'), COALESCE(status,'active'),
+	COALESCE(quarantined_at,''), COALESCE(quarantine_reason,''),
+	COALESCE(allowed_group_ids_json,'[]'), COALESCE(allowed_tag_expr,''),
+	COALESCE(allowed_device_tags_json,'[]'), COALESCE(allowed_plugins_json,'[]'), COALESCE(allowed_template_ids_json,'[]'),
+	max_affected_devices, rate_limit_rpm, COALESCE(max_mutations_per_hour, 15), daily_mutation_quota,
+	COALESCE(delegating_user_id,''), COALESCE(oauth_client_id,''),
 	COALESCE(expires_at,''), COALESCE(revoked_at,''), COALESCE(last_used_at,''), COALESCE(created_by,''),
 	created_at, updated_at`
 
 func scanAgentIdentity(sc interface{ Scan(...any) error }) (AgentIdentity, error) {
 	var a AgentIdentity
 	var reqSig flexBool
-	var scopesRaw, groupsRaw string
+	var scopesRaw, groupsRaw, tagsRaw, pluginsRaw, tplIDsRaw string
 	err := sc.Scan(
 		&a.ID, &a.WorkspaceID, &a.Name, &a.Description, &a.TokenPrefix, &a.TokenHash,
 		&a.SigningSecretEnc, &reqSig, &scopesRaw,
-		&a.AutonomyMode, &groupsRaw, &a.AllowedTagExpr,
-		&a.MaxAffectedDevices, &a.RateLimitRPM, &a.DailyMutationQuota,
+		&a.AutonomyMode, &a.PublishMode, &a.Status,
+		&a.QuarantinedAt, &a.QuarantineReason,
+		&groupsRaw, &a.AllowedTagExpr,
+		&tagsRaw, &pluginsRaw, &tplIDsRaw,
+		&a.MaxAffectedDevices, &a.RateLimitRPM, &a.MaxMutationsPerHour, &a.DailyMutationQuota,
+		&a.DelegatingUserID, &a.OAuthClientID,
 		&a.ExpiresAt, &a.RevokedAt, &a.LastUsedAt, &a.CreatedBy,
 		&a.CreatedAt, &a.UpdatedAt,
 	)
@@ -110,13 +137,41 @@ func scanAgentIdentity(sc interface{ Scan(...any) error }) (AgentIdentity, error
 	}
 	a.RequireSignature = reqSig.val
 	a.HasSigningSecret = strings.TrimSpace(a.SigningSecretEnc) != ""
+	if strings.TrimSpace(a.PublishMode) == "" {
+		a.PublishMode = "draft_only"
+	}
+	if strings.TrimSpace(a.Status) == "" {
+		if strings.TrimSpace(a.RevokedAt) != "" {
+			a.Status = "revoked"
+		} else {
+			a.Status = "active"
+		}
+	}
+	if a.MaxMutationsPerHour <= 0 {
+		a.MaxMutationsPerHour = 15
+	}
 	_ = json.Unmarshal([]byte(scopesRaw), &a.Scopes)
 	_ = json.Unmarshal([]byte(groupsRaw), &a.AllowedGroupIDs)
+	_ = json.Unmarshal([]byte(tagsRaw), &a.AllowedDeviceTags)
+	_ = json.Unmarshal([]byte(pluginsRaw), &a.AllowedPlugins)
+	_ = json.Unmarshal([]byte(tplIDsRaw), &a.AllowedTemplateIDs)
 	if a.Scopes == nil {
 		a.Scopes = []string{}
 	}
 	if a.AllowedGroupIDs == nil {
 		a.AllowedGroupIDs = []string{}
+	}
+	if a.AllowedDeviceTags == nil {
+		a.AllowedDeviceTags = []string{}
+	}
+	if a.AllowedPlugins == nil {
+		a.AllowedPlugins = []string{}
+	}
+	if a.AllowedTemplateIDs == nil {
+		a.AllowedTemplateIDs = []string{}
+	}
+	if strings.TrimSpace(a.OAuthClientID) == "" {
+		a.OAuthClientID = a.ID
 	}
 	return a, nil
 }
@@ -133,11 +188,20 @@ func (r *Repository) CreateAgentIdentity(ctx context.Context, a *AgentIdentity) 
 	if a.AutonomyMode == "" {
 		a.AutonomyMode = "approval_required"
 	}
+	if strings.TrimSpace(a.PublishMode) == "" {
+		a.PublishMode = "draft_only"
+	}
+	if strings.TrimSpace(a.Status) == "" {
+		a.Status = "active"
+	}
 	if a.MaxAffectedDevices < 0 {
 		a.MaxAffectedDevices = 0
 	}
 	if a.RateLimitRPM <= 0 {
 		a.RateLimitRPM = 60
+	}
+	if a.MaxMutationsPerHour <= 0 {
+		a.MaxMutationsPerHour = 15
 	}
 	if a.DailyMutationQuota <= 0 {
 		a.DailyMutationQuota = 100
@@ -148,8 +212,26 @@ func (r *Repository) CreateAgentIdentity(ctx context.Context, a *AgentIdentity) 
 	if a.AllowedGroupIDs == nil {
 		a.AllowedGroupIDs = []string{}
 	}
+	if a.AllowedDeviceTags == nil {
+		a.AllowedDeviceTags = []string{}
+	}
+	if a.AllowedPlugins == nil {
+		a.AllowedPlugins = []string{}
+	}
+	if a.AllowedTemplateIDs == nil {
+		a.AllowedTemplateIDs = []string{}
+	}
+	if strings.TrimSpace(a.OAuthClientID) == "" {
+		a.OAuthClientID = a.ID
+	}
+	if strings.TrimSpace(a.DelegatingUserID) == "" {
+		a.DelegatingUserID = a.CreatedBy
+	}
 	scopesJSON, _ := json.Marshal(a.Scopes)
 	groupsJSON, _ := json.Marshal(a.AllowedGroupIDs)
+	tagsJSON, _ := json.Marshal(a.AllowedDeviceTags)
+	pluginsJSON, _ := json.Marshal(a.AllowedPlugins)
+	tplIDsJSON, _ := json.Marshal(a.AllowedTemplateIDs)
 	reqSig := 0
 	if a.RequireSignature {
 		reqSig = 1
@@ -157,13 +239,21 @@ func (r *Repository) CreateAgentIdentity(ctx context.Context, a *AgentIdentity) 
 	_, err := r.db.Exec(ctx, `
 		INSERT INTO agent_identities (
 			id, workspace_id, name, description, token_prefix, token_hash, signing_secret_enc,
-			require_signature, scopes_json, autonomy_mode, allowed_group_ids_json, allowed_tag_expr,
-			max_affected_devices, rate_limit_rpm, daily_mutation_quota,
+			require_signature, scopes_json, autonomy_mode, publish_mode, status,
+			quarantined_at, quarantine_reason,
+			allowed_group_ids_json, allowed_tag_expr,
+			allowed_device_tags_json, allowed_plugins_json, allowed_template_ids_json,
+			max_affected_devices, rate_limit_rpm, max_mutations_per_hour, daily_mutation_quota,
+			delegating_user_id, oauth_client_id,
 			expires_at, revoked_at, last_used_at, created_by, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		a.ID, a.WorkspaceID, a.Name, a.Description, a.TokenPrefix, a.TokenHash, a.SigningSecretEnc,
-		reqSig, string(scopesJSON), a.AutonomyMode, string(groupsJSON), a.AllowedTagExpr,
-		a.MaxAffectedDevices, a.RateLimitRPM, a.DailyMutationQuota,
+		reqSig, string(scopesJSON), a.AutonomyMode, a.PublishMode, a.Status,
+		a.QuarantinedAt, a.QuarantineReason,
+		string(groupsJSON), a.AllowedTagExpr,
+		string(tagsJSON), string(pluginsJSON), string(tplIDsJSON),
+		a.MaxAffectedDevices, a.RateLimitRPM, a.MaxMutationsPerHour, a.DailyMutationQuota,
+		a.DelegatingUserID, a.OAuthClientID,
 		a.ExpiresAt, a.RevokedAt, a.LastUsedAt, a.CreatedBy, a.CreatedAt, a.UpdatedAt,
 	)
 	return err
@@ -218,8 +308,26 @@ func (r *Repository) UpdateAgentIdentityPolicy(ctx context.Context, a *AgentIden
 	if a.AllowedGroupIDs == nil {
 		a.AllowedGroupIDs = []string{}
 	}
+	if a.AllowedDeviceTags == nil {
+		a.AllowedDeviceTags = []string{}
+	}
+	if a.AllowedPlugins == nil {
+		a.AllowedPlugins = []string{}
+	}
+	if a.AllowedTemplateIDs == nil {
+		a.AllowedTemplateIDs = []string{}
+	}
+	if strings.TrimSpace(a.PublishMode) == "" {
+		a.PublishMode = "draft_only"
+	}
+	if a.MaxMutationsPerHour <= 0 {
+		a.MaxMutationsPerHour = 15
+	}
 	scopesJSON, _ := json.Marshal(a.Scopes)
 	groupsJSON, _ := json.Marshal(a.AllowedGroupIDs)
+	tagsJSON, _ := json.Marshal(a.AllowedDeviceTags)
+	pluginsJSON, _ := json.Marshal(a.AllowedPlugins)
+	tplIDsJSON, _ := json.Marshal(a.AllowedTemplateIDs)
 	reqSig := 0
 	if a.RequireSignature {
 		reqSig = 1
@@ -227,12 +335,16 @@ func (r *Repository) UpdateAgentIdentityPolicy(ctx context.Context, a *AgentIden
 	_, err := r.db.Exec(ctx, `
 		UPDATE agent_identities
 		SET name = ?, description = ?, require_signature = ?, scopes_json = ?, autonomy_mode = ?,
-		    allowed_group_ids_json = ?, allowed_tag_expr = ?, max_affected_devices = ?,
-		    rate_limit_rpm = ?, daily_mutation_quota = ?, expires_at = ?, updated_at = ?
+		    publish_mode = ?, allowed_group_ids_json = ?, allowed_tag_expr = ?,
+		    allowed_device_tags_json = ?, allowed_plugins_json = ?, allowed_template_ids_json = ?,
+		    max_affected_devices = ?, rate_limit_rpm = ?, max_mutations_per_hour = ?,
+		    daily_mutation_quota = ?, expires_at = ?, updated_at = ?
 		WHERE id = ? AND workspace_id = ?`,
 		a.Name, a.Description, reqSig, string(scopesJSON), a.AutonomyMode,
-		string(groupsJSON), a.AllowedTagExpr, a.MaxAffectedDevices,
-		a.RateLimitRPM, a.DailyMutationQuota, a.ExpiresAt, a.UpdatedAt,
+		a.PublishMode, string(groupsJSON), a.AllowedTagExpr,
+		string(tagsJSON), string(pluginsJSON), string(tplIDsJSON),
+		a.MaxAffectedDevices, a.RateLimitRPM, a.MaxMutationsPerHour,
+		a.DailyMutationQuota, a.ExpiresAt, a.UpdatedAt,
 		a.ID, a.WorkspaceID,
 	)
 	return err
@@ -257,7 +369,10 @@ func (r *Repository) RotateAgentCredentials(ctx context.Context, workspaceID, id
 
 func (r *Repository) RevokeAgentIdentity(ctx context.Context, workspaceID, id string) error {
 	now := nowRFC3339()
-	_, err := r.db.Exec(ctx, `UPDATE agent_identities SET revoked_at = ?, updated_at = ? WHERE id = ? AND workspace_id = ?`, now, now, id, workspaceID)
+	_, err := r.db.Exec(ctx, `UPDATE agent_identities SET revoked_at = ?, status = 'revoked', updated_at = ? WHERE id = ? AND workspace_id = ?`, now, now, id, workspaceID)
+	if err == nil {
+		_, _ = r.RevokeAllAgentOAuthTokens(ctx, workspaceID, id)
+	}
 	return err
 }
 
@@ -268,27 +383,45 @@ func (r *Repository) DeleteAgentIdentity(ctx context.Context, workspaceID, id st
 
 func (r *Repository) RevokeAllWorkspaceAgents(ctx context.Context, workspaceID string) error {
 	now := nowRFC3339()
-	_, err := r.db.Exec(ctx, `UPDATE agent_identities SET revoked_at = ?, updated_at = ? WHERE workspace_id = ? AND revoked_at = ''`, now, now, workspaceID)
+	_, err := r.db.Exec(ctx, `UPDATE agent_identities SET revoked_at = ?, status = 'revoked', updated_at = ? WHERE workspace_id = ? AND revoked_at = ''`, now, now, workspaceID)
+	if err == nil {
+		_, _ = r.db.Exec(ctx, `UPDATE agent_oauth_tokens SET revoked_at = ? WHERE workspace_id = ? AND revoked_at = ''`, now, workspaceID)
+	}
 	return err
 }
 
-const agentChangeSetSelectCols = `id, workspace_id, agent_id, agent_name, protocol, COALESCE(idempotency_key,''),
-	title, COALESCE(rationale,''), operations_json, plan_hash, COALESCE(simulation_json,'{}'),
-	COALESCE(rollback_snapshot_json,'{}'), status, COALESCE(approval_request_id,''),
+const agentChangeSetSelectCols = `id, COALESCE(draft_id,''), workspace_id, agent_id, agent_name, protocol, COALESCE(idempotency_key,''),
+	title, COALESCE(rationale,''), COALESCE(intent_reason,''), COALESCE(delegating_user_id,''),
+	operations_json, plan_hash, COALESCE(simulation_json,'{}'),
+	COALESCE(rollback_snapshot_json,'{}'),
+	COALESCE(preview_png_sha256,''), COALESCE(preview_width, 1920), COALESCE(preview_height, 1080), COALESCE(preview_orientation,'landscape'),
+	COALESCE(manifest_sequence_number, 0),
+	status, COALESCE(approval_request_id,''),
 	affected_devices, COALESCE(committed_at,''), COALESCE(rolled_back_at,''), COALESCE(error_message,''),
 	created_at, updated_at`
 
 func scanAgentChangeSet(sc interface{ Scan(...any) error }) (AgentChangeSet, error) {
 	var cs AgentChangeSet
+	var seqInt int64
 	err := sc.Scan(
-		&cs.ID, &cs.WorkspaceID, &cs.AgentID, &cs.AgentName, &cs.Protocol, &cs.IdempotencyKey,
-		&cs.Title, &cs.Rationale, &cs.OperationsJSON, &cs.PlanHash, &cs.SimulationJSON,
-		&cs.RollbackSnapshotJSON, &cs.Status, &cs.ApprovalRequestID,
+		&cs.ID, &cs.DraftID, &cs.WorkspaceID, &cs.AgentID, &cs.AgentName, &cs.Protocol, &cs.IdempotencyKey,
+		&cs.Title, &cs.Rationale, &cs.IntentReason, &cs.DelegatingUserID,
+		&cs.OperationsJSON, &cs.PlanHash, &cs.SimulationJSON,
+		&cs.RollbackSnapshotJSON,
+		&cs.PreviewPNGSHA256, &cs.PreviewWidth, &cs.PreviewHeight, &cs.PreviewOrientation,
+		&seqInt,
+		&cs.Status, &cs.ApprovalRequestID,
 		&cs.AffectedDevices, &cs.CommittedAt, &cs.RolledBackAt, &cs.ErrorMessage,
 		&cs.CreatedAt, &cs.UpdatedAt,
 	)
 	if err != nil {
 		return cs, err
+	}
+	if seqInt > 0 {
+		cs.ManifestSequenceNumber = uint64(seqInt)
+	}
+	if cs.DraftID != "" && cs.PreviewPNGSHA256 != "" {
+		cs.PreviewURL = "/api/v1/agents/drafts/" + cs.DraftID + "/preview.png"
 	}
 	if cs.OperationsJSON != "" {
 		_ = json.Unmarshal([]byte(cs.OperationsJSON), &cs.Operations)
@@ -305,6 +438,9 @@ func scanAgentChangeSet(sc interface{ Scan(...any) error }) (AgentChangeSet, err
 func (r *Repository) SaveAgentChangeSet(ctx context.Context, cs *AgentChangeSet) error {
 	if cs.ID == "" {
 		cs.ID = "acs-" + uuid.NewString()[:8]
+	}
+	if strings.TrimSpace(cs.DraftID) == "" {
+		cs.DraftID = "drf-" + uuid.NewString()[:8]
 	}
 	now := nowRFC3339()
 	if cs.CreatedAt == "" {
@@ -327,20 +463,42 @@ func (r *Repository) SaveAgentChangeSet(ctx context.Context, cs *AgentChangeSet)
 	if cs.RollbackSnapshotJSON == "" {
 		cs.RollbackSnapshotJSON = "{}"
 	}
+	if cs.PreviewWidth <= 0 {
+		cs.PreviewWidth = 1920
+	}
+	if cs.PreviewHeight <= 0 {
+		cs.PreviewHeight = 1080
+	}
+	if strings.TrimSpace(cs.PreviewOrientation) == "" {
+		cs.PreviewOrientation = "landscape"
+	}
+	if cs.PreviewPNGSHA256 != "" {
+		cs.PreviewURL = "/api/v1/agents/drafts/" + cs.DraftID + "/preview.png"
+	}
 	_, err := r.db.Exec(ctx, `
 		INSERT INTO agent_changesets (
-			id, workspace_id, agent_id, agent_name, protocol, idempotency_key,
-			title, rationale, operations_json, plan_hash, simulation_json,
-			rollback_snapshot_json, status, approval_request_id, affected_devices,
+			id, draft_id, workspace_id, agent_id, agent_name, protocol, idempotency_key,
+			title, rationale, intent_reason, delegating_user_id,
+			operations_json, plan_hash, simulation_json,
+			rollback_snapshot_json, preview_png_sha256, preview_width, preview_height, preview_orientation,
+			manifest_sequence_number, status, approval_request_id, affected_devices,
 			committed_at, rolled_back_at, error_message, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
+			draft_id = excluded.draft_id,
 			title = excluded.title,
 			rationale = excluded.rationale,
+			intent_reason = excluded.intent_reason,
+			delegating_user_id = excluded.delegating_user_id,
 			operations_json = excluded.operations_json,
 			plan_hash = excluded.plan_hash,
 			simulation_json = excluded.simulation_json,
 			rollback_snapshot_json = excluded.rollback_snapshot_json,
+			preview_png_sha256 = excluded.preview_png_sha256,
+			preview_width = excluded.preview_width,
+			preview_height = excluded.preview_height,
+			preview_orientation = excluded.preview_orientation,
+			manifest_sequence_number = excluded.manifest_sequence_number,
 			status = excluded.status,
 			approval_request_id = excluded.approval_request_id,
 			affected_devices = excluded.affected_devices,
@@ -348,9 +506,11 @@ func (r *Repository) SaveAgentChangeSet(ctx context.Context, cs *AgentChangeSet)
 			rolled_back_at = excluded.rolled_back_at,
 			error_message = excluded.error_message,
 			updated_at = excluded.updated_at`,
-		cs.ID, cs.WorkspaceID, cs.AgentID, cs.AgentName, cs.Protocol, cs.IdempotencyKey,
-		cs.Title, cs.Rationale, cs.OperationsJSON, cs.PlanHash, cs.SimulationJSON,
-		cs.RollbackSnapshotJSON, cs.Status, cs.ApprovalRequestID, cs.AffectedDevices,
+		cs.ID, cs.DraftID, cs.WorkspaceID, cs.AgentID, cs.AgentName, cs.Protocol, cs.IdempotencyKey,
+		cs.Title, cs.Rationale, cs.IntentReason, cs.DelegatingUserID,
+		cs.OperationsJSON, cs.PlanHash, cs.SimulationJSON,
+		cs.RollbackSnapshotJSON, cs.PreviewPNGSHA256, cs.PreviewWidth, cs.PreviewHeight, cs.PreviewOrientation,
+		int64(cs.ManifestSequenceNumber), cs.Status, cs.ApprovalRequestID, cs.AffectedDevices,
 		cs.CommittedAt, cs.RolledBackAt, cs.ErrorMessage, cs.CreatedAt, cs.UpdatedAt,
 	)
 	return err

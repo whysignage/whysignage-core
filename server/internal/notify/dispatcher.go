@@ -3,7 +3,10 @@ package notify
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,16 +18,19 @@ import (
 	"net/smtp"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/whysignage/whysignage-core/pkg/netguard"
 )
 
 // WebhookTarget represents an enabled notification webhook destination.
 type WebhookTarget struct {
-	Name string
-	URL  string
+	Name   string
+	URL    string
+	Secret string
 }
 
 // SMTPConfig holds optional SMTP email relay settings for critical/approval alerts.
@@ -192,6 +198,13 @@ func (d *Dispatcher) SetSMTP(cfg SMTPConfig) {
 	d.smtp = cfg
 }
 
+// SetHTTPClient overrides the HTTP client used for webhook delivery (useful for in-memory tests).
+func (d *Dispatcher) SetHTTPClient(c *http.Client) {
+	if c != nil {
+		d.client = c
+	}
+}
+
 // EnvSMTP returns the environment/default SMTP configuration loaded by this dispatcher.
 func (d *Dispatcher) EnvSMTP() SMTPConfig {
 	return d.smtp
@@ -211,6 +224,15 @@ func (d *Dispatcher) SendOne(ctx context.Context, target WebhookTarget, event st
 		return channel, 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	ts := strconv.FormatInt(time.Now().UTC().Unix(), 10)
+	req.Header.Set("X-WhySignage-Event", event)
+	req.Header.Set("X-WhySignage-Timestamp", ts)
+	req.Header.Set("X-WhySignage-Delivery", "whd-"+uuid.NewString()[:8])
+	if sec := strings.TrimSpace(target.Secret); sec != "" {
+		mac := hmac.New(sha256.New, []byte(sec))
+		_, _ = mac.Write([]byte(ts + "." + string(body)))
+		req.Header.Set("X-WhySignage-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	}
 	resp, err := d.client.Do(req)
 	if err != nil {
 		return channel, 0, err

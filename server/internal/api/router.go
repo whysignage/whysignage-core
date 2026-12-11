@@ -88,6 +88,7 @@ type Server struct {
 	logger                *slog.Logger
 	upgrader              websocket.Upgrader
 	agentRuntime          *agenticRuntime
+	agentModerator        AgentContentModerator
 	tlsStats              *pqc.TLSStats
 	advSchedMu            sync.Mutex
 	ecoPowerLastState       map[string]string
@@ -477,6 +478,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerV250AuthRecoveryRoutes(mux)
 	s.registerV252SmartUpdatesRoutes(mux)
 	s.registerV253Routes(mux)
+	s.registerV254AgentSecurityRoutes(mux)
 
 	// Authenticated Device endpoints
 	mux.HandleFunc("GET /api/v1/device/manifest", s.requireDevice(false, s.handleDeviceManifest))
@@ -514,7 +516,7 @@ func (s *Server) Handler() http.Handler {
 	// Embedded Web Dashboard SPA
 	mux.Handle("/", webui.Handler())
 
-	return s.withTorGuard(s.withSecurityHeaders(s.withCORS(mux)))
+	return s.withTorGuard(s.withSecurityHeaders(s.withCORS(s.withAgentHardDenylist(mux))))
 }
 
 func (s *Server) isTorBlockEnabled() bool {
