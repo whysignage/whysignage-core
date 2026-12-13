@@ -4383,13 +4383,16 @@ func (s *Server) handleDeviceBlob(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("X-Content-SHA256", meta.SHA256)
 	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	if effectiveRate > 0 {
+		w.Header().Set("X-RateLimit-BytesPerSec", strconv.FormatInt(effectiveRate, 10))
+	}
 	if r.Header.Get("X-WhySignage-Authorize-Only") == "1" {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	var contentReader io.ReadSeeker = rc
 	if effectiveRate > 0 {
-		w.Header().Set("X-RateLimit-BytesPerSec", strconv.FormatInt(effectiveRate, 10))
 		contentReader = &throttledReadSeeker{
 			tr: storage.NewThrottledReader(r.Context(), rc, effectiveRate),
 			rs: rc,

@@ -49,8 +49,6 @@ type lruEntry struct {
 type inflightCall struct {
 	done   chan struct{}
 	err    error
-	code   int
-	body   []byte
 	digest string
 	mime   string
 }
@@ -403,7 +401,7 @@ func (ec *EdgeCache) handleAll(w http.ResponseWriter, r *http.Request) {
 }
 
 func forwardAuthHeaders(dst, src *http.Request) {
-	for _, h := range []string{"Authorization", "X-Device-ID", "X-Device-Timestamp", "X-Device-Signature"} {
+	for _, h := range []string{"Authorization", "Cookie", "X-Device-ID", "X-Device-Timestamp", "X-Device-Signature"} {
 		if v := src.Header.Get(h); v != "" {
 			dst.Header.Set(h, v)
 		}
@@ -447,7 +445,7 @@ func (ec *EdgeCache) handleMediaContentMiss(w http.ResponseWriter, r *http.Reque
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		raw, _ := io.ReadAll(resp.Body)
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		w.WriteHeader(resp.StatusCode)
 		_, _ = w.Write(raw)
 		return
@@ -481,14 +479,26 @@ func (ec *EdgeCache) handleMediaContentMiss(w http.ResponseWriter, r *http.Reque
 	_, _ = tmp.Seek(0, io.SeekStart)
 	w.Header().Set("X-WhySignage-Cache", "MISS")
 	w.Header().Set("X-Content-SHA256", digest)
-	if ct := resp.Header.Get("Content-Type"); ct != "" {
-		w.Header().Set("Content-Type", ct)
-	}
+	copyCachedContentPolicy(w, resp.Header)
 	http.ServeContent(w, r, digest, time.Time{}, tmp)
 }
 
 // A digest identifies bytes, never permission to read them.
-func (ec *EdgeCache) authorizeCachedRequest(w http.ResponseWriter, r *http.Request) bool {
+// Keep the edge's browser-facing response at least as restrictive as the origin.
+func copyCachedContentPolicy(w http.ResponseWriter, headers http.Header) {
+	for _, h := range []string{"Content-Type", "Content-Disposition", "Content-Security-Policy"} {
+		if v := headers.Get(h); v != "" {
+			w.Header().Set(h, v)
+		}
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if w.Header().Get("Content-Security-Policy") == "" {
+		w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	}
+}
+
+func (ec *EdgeCache) authorizeCachedRequest(w http.ResponseWriter, r *http.Request, digest string) bool {
 	target := ec.upstreamURL.String() + r.URL.RequestURI()
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, target, nil)
 	if err != nil {
@@ -508,6 +518,20 @@ func (ec *EdgeCache) authorizeCachedRequest(w http.ResponseWriter, r *http.Reque
 	defer resp.Body.Close()
 	switch resp.StatusCode {
 	case http.StatusNoContent, http.StatusPartialContent, http.StatusOK:
+		if current := resp.Header.Get("X-Content-SHA256"); current != "" && !strings.EqualFold(current, digest) {
+			if contentRoutePattern.MatchString(r.URL.Path) {
+				ec.handleMediaContentMiss(w, r)
+			} else {
+				http.Error(w, "upstream content changed", http.StatusBadGateway)
+			}
+			return false
+		}
+		if resp.Header.Get("X-RateLimit-BytesPerSec") != "" {
+			w.Header().Set("X-WhySignage-Cache", "BYPASS")
+			ec.reverseProxy.ServeHTTP(w, r)
+			return false
+		}
+		copyCachedContentPolicy(w, resp.Header)
 		return true
 	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusTooManyRequests:
 		http.Error(w, "cache access denied by origin", resp.StatusCode)
@@ -519,7 +543,7 @@ func (ec *EdgeCache) authorizeCachedRequest(w http.ResponseWriter, r *http.Reque
 
 func (ec *EdgeCache) handleCachedBlob(w http.ResponseWriter, r *http.Request, digest string) {
 	if _, err := ec.cas.Stat(r.Context(), digest); err == nil {
-		if !ec.authorizeCachedRequest(w, r) || ec.serveFromCAS(w, r, digest, true) {
+		if !ec.authorizeCachedRequest(w, r, digest) || ec.serveFromCAS(w, r, digest, true) {
 			return
 		}
 	}
@@ -529,12 +553,15 @@ func (ec *EdgeCache) handleCachedBlob(w http.ResponseWriter, r *http.Request, di
 	if call, ok := ec.inflight[digest]; ok {
 		ec.deduped.Add(1)
 		ec.inflightMu.Unlock()
-		<-call.done
-		if call.err == nil && (!ec.authorizeCachedRequest(w, r) || ec.serveFromCAS(w, r, digest, true)) {
+		select {
+		case <-call.done:
+		case <-r.Context().Done():
 			return
 		}
-		if call.code != 0 {
-			http.Error(w, string(call.body), call.code)
+		if !ec.authorizeCachedRequest(w, r, digest) {
+			return
+		}
+		if call.err == nil && ec.serveFromCAS(w, r, digest, true) {
 			return
 		}
 		http.Error(w, "upstream fetch failed", http.StatusBadGateway)
@@ -570,9 +597,8 @@ func (ec *EdgeCache) handleCachedBlob(w http.ResponseWriter, r *http.Request, di
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		raw, _ := io.ReadAll(resp.Body)
-		call.code = resp.StatusCode
-		call.body = raw
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		call.err = fmt.Errorf("upstream fetch returned status %d", resp.StatusCode)
 		w.Header().Set("X-WhySignage-Cache", "MISS")
 		w.WriteHeader(resp.StatusCode)
 		_, _ = w.Write(raw)
@@ -620,6 +646,7 @@ func (ec *EdgeCache) handleCachedBlob(w http.ResponseWriter, r *http.Request, di
 	_, _ = tmp.Seek(0, io.SeekStart)
 	w.Header().Set("X-WhySignage-Cache", "MISS")
 	w.Header().Set("X-Content-SHA256", digest)
+	copyCachedContentPolicy(w, resp.Header)
 	w.Header().Set("Content-Type", call.mime)
 	http.ServeContent(w, r, digest, time.Time{}, tmp)
 }
@@ -670,7 +697,9 @@ func (ec *EdgeCache) serveFromCAS(w http.ResponseWriter, r *http.Request, digest
 	w.Header().Set("ETag", `"`+digest+`"`)
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Accept-Ranges", "bytes")
-	w.Header().Set("Content-Type", "application/octet-stream")
+	if w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "application/octet-stream")
+	}
 	http.ServeContent(w, r, digest, modTime, f)
 	return true
 }
