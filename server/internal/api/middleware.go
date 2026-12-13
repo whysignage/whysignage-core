@@ -581,9 +581,13 @@ func (s *Server) authenticateDevice(r *http.Request, allowPending bool) (*db.Dev
 
 	var body []byte
 	if r.Body != nil {
-		body, err = io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		const maxSignedDeviceBody = 1 << 20
+		body, err = io.ReadAll(io.LimitReader(r.Body, maxSignedDeviceBody+1))
 		if err != nil {
 			return nil, nil, http.StatusBadRequest, "failed to read request body"
+		}
+		if len(body) > maxSignedDeviceBody {
+			return nil, nil, http.StatusRequestEntityTooLarge, "device request body too large"
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 	}
@@ -594,6 +598,19 @@ func (s *Server) authenticateDevice(r *http.Request, allowPending bool) (*db.Dev
 	return dev, body, http.StatusOK, ""
 }
 
+// These discrete signed actions produce side effects which should execute
+// once per signed request. Continuous telemetry and playback retain legacy semantics.
+func isDiscreteSignedDeviceAction(method, path string) bool {
+	if method != http.MethodPost {
+		return false
+	}
+	switch path {
+	case "/api/v1/triggers/hid", "/api/v1/device/tamper-alert", "/api/v1/device/ota/report", "/api/v1/device/edge-ai/events":
+		return true
+	}
+	return false
+}
+
 // requireDevice authenticates paired or pending devices using Ed25519 request signatures.
 func (s *Server) requireDevice(allowPending bool, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -602,6 +619,27 @@ func (s *Server) requireDevice(allowPending bool, next http.HandlerFunc) http.Ha
 		if dev == nil {
 			writeError(w, code, errMsg)
 			return
+		}
+		if isDiscreteSignedDeviceAction(r.Method, r.URL.Path) {
+			signature := strings.TrimSpace(r.Header.Get("X-Device-Signature"))
+			if signature == "" {
+				signature = strings.TrimSpace(r.URL.Query().Get("sig"))
+			}
+			rawSig, err := wscrypto.DecodeBase64(signature)
+			if err != nil {
+				writeError(w, http.StatusUnauthorized, "invalid device signature")
+				return
+			}
+			fingerprint := sha256.Sum256(append([]byte(dev.ID+"\x00"), rawSig...))
+			fresh, err := s.repo.ConsumeReplayNonce(r.Context(), "device:"+hex.EncodeToString(fingerprint[:]), 10*time.Minute+time.Second)
+			if err != nil {
+				writeError(w, http.StatusServiceUnavailable, "device action temporarily unavailable")
+				return
+			}
+			if !fresh {
+				writeJSON(w, http.StatusAccepted, map[string]string{"status": "already_received"})
+				return
+			}
 		}
 		ctx := context.WithValue(r.Context(), ctxDevice, dev)
 		ctx = context.WithValue(ctx, ctxRawBody, body)

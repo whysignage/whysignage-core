@@ -64,17 +64,17 @@ type CAPAlertRecord struct {
 }
 
 type IntegrationRecord struct {
-	ID         string         `json:"id"`
-	WorkspaceID string        `json:"workspace_id"`
-	Kind       string         `json:"kind"`
-	Name       string         `json:"name"`
-	BaseURL    string         `json:"base_url"`
-	Config     map[string]any `json:"config"`
-	Enabled    bool           `json:"enabled"`
-	LastSyncAt string         `json:"last_sync_at"`
-	LastStatus string         `json:"last_status"`
-	LastError  string         `json:"last_error"`
-	CreatedAt  string         `json:"created_at"`
+	ID          string         `json:"id"`
+	WorkspaceID string         `json:"workspace_id"`
+	Kind        string         `json:"kind"`
+	Name        string         `json:"name"`
+	BaseURL     string         `json:"base_url"`
+	Config      map[string]any `json:"config"`
+	Enabled     bool           `json:"enabled"`
+	LastSyncAt  string         `json:"last_sync_at"`
+	LastStatus  string         `json:"last_status"`
+	LastError   string         `json:"last_error"`
+	CreatedAt   string         `json:"created_at"`
 }
 
 type MetricsSnapshot struct {
@@ -267,22 +267,18 @@ func (r *Repository) DeleteTriggerRule(ctx context.Context, id string) error {
 // ConsumeReplayNonce inserts nonce atomically; returns false if nonce was already used.
 func (r *Repository) ConsumeReplayNonce(ctx context.Context, nonce string, ttl time.Duration) (bool, error) {
 	now := time.Now().UTC()
-	_, _ = r.db.Exec(ctx, `DELETE FROM trigger_replay_nonces WHERE expires_at_unix < ?`, now.Unix())
-	var count int
-	if err := r.db.QueryRow(ctx, `SELECT COUNT(1) FROM trigger_replay_nonces WHERE nonce = ?`, nonce).Scan(&count); err != nil {
+	if _, err := r.db.Exec(ctx, `DELETE FROM trigger_replay_nonces WHERE expires_at_unix < ?`, now.Unix()); err != nil {
 		return false, err
 	}
-	if count > 0 {
-		return false, nil
-	}
-	_, err := r.db.Exec(ctx, `
-		INSERT INTO trigger_replay_nonces (nonce, expires_at_unix, created_at) VALUES (?, ?, ?)`,
+	res, err := r.db.Exec(ctx, `
+		INSERT INTO trigger_replay_nonces (nonce, expires_at_unix, created_at) VALUES (?, ?, ?)
+		ON CONFLICT (nonce) DO NOTHING`,
 		nonce, now.Add(ttl).Unix(), now.Format(time.RFC3339))
 	if err != nil {
-		// Unique violation from concurrent caller means replay
-		return false, nil
+		return false, err
 	}
-	return true, nil
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 // CAP 1.2 Alerts
