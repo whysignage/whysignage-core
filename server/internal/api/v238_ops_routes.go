@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -258,6 +259,21 @@ func (s *Server) safeFetchURL(ctx context.Context, rawURL string, headers map[st
 		if strings.TrimSpace(k) != "" && strings.TrimSpace(v) != "" {
 			req.Header.Set(k, v)
 		}
+	}
+	if len(headers) != 0 {
+		scoped := *c
+		originalCheck := c.CheckRedirect
+		origin := func(u *url.URL) string { return strings.ToLower(u.Scheme + "://" + u.Host) }
+		scoped.CheckRedirect = func(next *http.Request, prior []*http.Request) error {
+			if origin(next.URL) != origin(req.URL) || len(prior) >= 10 {
+				return errors.New("redirect blocked for authenticated integration")
+			}
+			if originalCheck != nil {
+				return originalCheck(next, prior)
+			}
+			return nil
+		}
+		c = &scoped
 	}
 	resp, err := c.Do(req)
 	if err != nil {

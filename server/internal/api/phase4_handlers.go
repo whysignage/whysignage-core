@@ -241,14 +241,17 @@ func (s *Server) handleCreateDataBoundSource(w http.ResponseWriter, r *http.Requ
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	var req struct {
 		db.DataBoundSourceRecord
-		Rows    []map[string]any `json:"rows"`
-		CSVText string           `json:"csv_text"`
+		Headers map[string]string `json:"headers"`
+		Rows    []map[string]any  `json:"rows"`
+		CSVText string            `json:"csv_text"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" {
 		writeError(w, http.StatusBadRequest, "name required")
 		return
 	}
 	src := req.DataBoundSourceRecord
+	src.Headers = req.Headers
+	src.ID = ""
 	src.WorkspaceID = claims.WorkspaceID
 	if strings.TrimSpace(src.Kind) == "" {
 		if strings.TrimSpace(src.URL) == "" {
@@ -279,7 +282,7 @@ func (s *Server) handleCreateDataBoundSource(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.hub.BroadcastWorkspace(claims.WorkspaceID, "databound_updated", src)
+	s.hub.BroadcastDashboardPermission(claims.WorkspaceID, rbac.PermPlaylistsRead, "databound_updated", map[string]string{"source_id": src.ID})
 	writeJSON(w, http.StatusCreated, src)
 }
 
@@ -325,7 +328,7 @@ func (s *Server) handleUpdateDataBoundRows(w http.ResponseWriter, r *http.Reques
 	}
 	updated, _ := s.repo.GetDataBoundSource(r.Context(), src.ID)
 	s.notifyDataBoundDevices(r.Context(), claims.WorkspaceID, src.ID)
-	s.hub.BroadcastWorkspace(claims.WorkspaceID, "databound_updated", map[string]any{"source_id": src.ID, "count": len(rows)})
+	s.hub.BroadcastDashboardPermission(claims.WorkspaceID, rbac.PermPlaylistsRead, "databound_updated", map[string]any{"source_id": src.ID, "count": len(rows)})
 	writeJSON(w, http.StatusOK, map[string]any{"source": updated, "rows": rows, "count": len(rows)})
 }
 
@@ -417,7 +420,7 @@ func (s *Server) handleSyncDataBoundSource(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	s.notifyDataBoundDevices(r.Context(), src.WorkspaceID, src.ID)
-	s.hub.BroadcastWorkspace(src.WorkspaceID, "databound_updated", map[string]any{"source_id": src.ID, "count": len(rows)})
+	s.hub.BroadcastDashboardPermission(src.WorkspaceID, rbac.PermPlaylistsRead, "databound_updated", map[string]any{"source_id": src.ID, "count": len(rows)})
 	writeJSON(w, http.StatusOK, map[string]any{"rows": rows, "count": len(rows)})
 }
 

@@ -120,6 +120,57 @@ func (s *Server) handleListRoles(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, roles)
 }
 
+// mayDelegateRole enforces the acting administrator's privilege and group ceilings.
+func (s *Server) mayDelegateRole(r *http.Request, claims *UserClaims, role *db.Role) bool {
+	if role == nil || role.WorkspaceID != claims.WorkspaceID || strings.EqualFold(role.Slug, "super_admin") {
+		return false
+	}
+	perms := s.resolveUserPermissions(r.Context(), claims)
+	for _, perm := range role.Permissions {
+		if !rbac.HasPermission(perms, perm) {
+			return false
+		}
+	}
+	groups := s.resolveUserAllowedGroups(r.Context(), r, claims)
+	if len(groups) != 0 && len(role.AllowedGroupIDs) == 0 {
+		return false
+	}
+	for _, group := range role.AllowedGroupIDs {
+		if !canAccessDeviceGroup(groups, group) {
+			return false
+		}
+		g, err := s.repo.GetGroup(r.Context(), group)
+		if err != nil || g.WorkspaceID != claims.WorkspaceID {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) resolveAssignableRole(r *http.Request, claims *UserClaims, slug, id string) *db.Role {
+	var role *db.Role
+	var err error
+	if id = strings.TrimSpace(id); id != "" {
+		role, err = s.repo.GetRole(r.Context(), id)
+		if err == nil && strings.TrimSpace(slug) != "" && slug != role.Slug {
+			return nil
+		}
+	} else {
+		role, err = s.repo.GetRoleBySlug(r.Context(), claims.WorkspaceID, strings.TrimSpace(slug))
+	}
+	if err != nil || !s.mayDelegateRole(r, claims, role) {
+		return nil
+	}
+	return role
+}
+
+func (s *Server) mayManageTargetUser(r *http.Request, claims *UserClaims, target *db.User) bool {
+	if target == nil || target.WorkspaceID != claims.WorkspaceID || strings.EqualFold(target.Role, "super_admin") {
+		return false
+	}
+	return s.resolveAssignableRole(r, claims, target.Role, target.RoleID) != nil
+}
+
 func (s *Server) handleCreateRole(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	var req struct {
@@ -142,6 +193,10 @@ func (s *Server) handleCreateRole(w http.ResponseWriter, r *http.Request) {
 		Slug:            slug,
 		Permissions:     req.Permissions,
 		AllowedGroupIDs: compactTrimmedList(req.AllowedGroupIDs),
+	}
+	if !s.mayDelegateRole(r, claims, role) {
+		writeError(w, http.StatusForbidden, "role exceeds delegable privileges")
+		return
 	}
 	if err := s.repo.SaveRole(r.Context(), role); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -166,7 +221,7 @@ func (s *Server) handleUpdateRole(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "role not found")
 		return
 	}
-	if role.WorkspaceID != claims.WorkspaceID {
+	if !s.mayDelegateRole(r, claims, role) {
 		writeError(w, http.StatusForbidden, "forbidden workspace")
 		return
 	}
@@ -188,6 +243,10 @@ func (s *Server) handleUpdateRole(w http.ResponseWriter, r *http.Request) {
 	if req.AllowedGroupIDs != nil {
 		role.AllowedGroupIDs = compactTrimmedList(*req.AllowedGroupIDs)
 	}
+	if !s.mayDelegateRole(r, claims, role) {
+		writeError(w, http.StatusForbidden, "role exceeds delegable privileges")
+		return
+	}
 	if err := s.repo.SaveRole(r.Context(), role); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -203,7 +262,7 @@ func (s *Server) handleDeleteRole(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "role not found")
 		return
 	}
-	if role.WorkspaceID != claims.WorkspaceID {
+	if !s.mayDelegateRole(r, claims, role) {
 		writeError(w, http.StatusForbidden, "forbidden workspace")
 		return
 	}
@@ -260,19 +319,13 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	roleSlug := req.Role
-	roleID := req.RoleID
-	if roleID != "" {
-		if roleObj, err := s.repo.GetRole(r.Context(), roleID); err == nil {
-			roleSlug = roleObj.Slug
-		}
-	} else if roleSlug != "" {
-		if roleObj, err := s.repo.GetRoleBySlug(r.Context(), claims.WorkspaceID, roleSlug); err == nil {
-			roleID = roleObj.ID
-		}
+	if strings.TrimSpace(req.Role) == "" && strings.TrimSpace(req.RoleID) == "" {
+		req.Role = "viewer"
 	}
-	if roleSlug == "" {
-		roleSlug = "viewer"
+	role := s.resolveAssignableRole(r, claims, req.Role, req.RoleID)
+	if role == nil {
+		writeError(w, http.StatusForbidden, "role cannot be assigned")
+		return
 	}
 	if req.Locale == "" {
 		req.Locale = "it"
@@ -282,8 +335,8 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		Email:        strings.ToLower(strings.TrimSpace(req.Email)),
 		Name:         strings.TrimSpace(req.Name),
 		PasswordHash: hash,
-		Role:         roleSlug,
-		RoleID:       roleID,
+		Role:         role.Slug,
+		RoleID:       role.ID,
 		Locale:       req.Locale,
 	}
 	if err := s.repo.CreateUser(r.Context(), u); err != nil {
@@ -301,7 +354,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "user not found")
 		return
 	}
-	if targetUser.WorkspaceID != claims.WorkspaceID {
+	if !s.mayManageTargetUser(r, claims, targetUser) {
 		writeError(w, http.StatusForbidden, "forbidden workspace")
 		return
 	}
@@ -314,16 +367,14 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	roleSlug := req.Role
-	roleID := req.RoleID
-	if roleID != "" {
-		if roleObj, err := s.repo.GetRole(r.Context(), roleID); err == nil {
-			roleSlug = roleObj.Slug
+	roleSlug, roleID := "", ""
+	if strings.TrimSpace(req.Role) != "" || strings.TrimSpace(req.RoleID) != "" {
+		role := s.resolveAssignableRole(r, claims, req.Role, req.RoleID)
+		if role == nil {
+			writeError(w, http.StatusForbidden, "role cannot be assigned")
+			return
 		}
-	} else if roleSlug != "" {
-		if roleObj, err := s.repo.GetRoleBySlug(r.Context(), claims.WorkspaceID, roleSlug); err == nil {
-			roleID = roleObj.ID
-		}
+		roleSlug, roleID = role.Slug, role.ID
 	}
 	if err := s.repo.UpdateUserRole(r.Context(), id, roleSlug, roleID, req.Name); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -349,7 +400,7 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "user not found")
 		return
 	}
-	if targetUser.WorkspaceID != claims.WorkspaceID {
+	if !s.mayManageTargetUser(r, claims, targetUser) {
 		writeError(w, http.StatusForbidden, "forbidden workspace")
 		return
 	}
@@ -926,11 +977,11 @@ func renderQuickApprovalPreviewHTML(ar *db.ApprovalRequest, quickToken string) s
 		}
 	}
 	var parsed struct {
-		Name         string `json:"name"`
-		Width        int    `json:"width"`
-		Height       int    `json:"height"`
-		TemplateName string `json:"template_name"`
-		GroupName    string `json:"group_name"`
+		Name         string   `json:"name"`
+		Width        int      `json:"width"`
+		Height       int      `json:"height"`
+		TemplateName string   `json:"template_name"`
+		GroupName    string   `json:"group_name"`
 		DeviceIDs    []string `json:"device_ids"`
 		Zones        []struct {
 			ID          string  `json:"id"`
@@ -1402,6 +1453,10 @@ func (s *Server) handleCreateOverride(w http.ResponseWriter, r *http.Request) {
 	if ov.Priority <= 0 {
 		ov.Priority = protocol.PriorityTimedSlot
 	}
+	if !s.workspaceTemplateAllowed(r.Context(), claims.WorkspaceID, ov.TemplateID) || !s.workspaceItemAllowed(r.Context(), claims.WorkspaceID, protocol.PlaylistItemSpec{MediaID: ov.MediaID}) {
+		writeError(w, http.StatusBadRequest, "invalid workspace content reference")
+		return
+	}
 	if err := s.repo.SaveZoneOverride(r.Context(), &ov); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1445,6 +1500,10 @@ func (s *Server) handleUpdateOverride(w http.ResponseWriter, r *http.Request) {
 	ov.TargetTagExpr = strings.TrimSpace(ov.TargetTagExpr)
 	if err := tagexpr.Validate(ov.TargetTagExpr); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid target_tag_expr: "+err.Error())
+		return
+	}
+	if !s.workspaceTemplateAllowed(r.Context(), claims.WorkspaceID, ov.TemplateID) || !s.workspaceItemAllowed(r.Context(), claims.WorkspaceID, protocol.PlaylistItemSpec{MediaID: ov.MediaID}) {
+		writeError(w, http.StatusBadRequest, "invalid workspace content reference")
 		return
 	}
 	if err := s.repo.SaveZoneOverride(r.Context(), &ov); err != nil {
@@ -2318,6 +2377,32 @@ func (s *Server) handlePluginStoreCatalog(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, out)
 }
 
+func redactPluginConfigJSON(raw string) string {
+	var cfg map[string]any
+	if json.Unmarshal([]byte(raw), &cfg) != nil || cfg == nil {
+		return "{}"
+	}
+	clean, err := json.Marshal(publicPluginConfig(cfg))
+	if err != nil {
+		return "{}"
+	}
+	return string(clean)
+}
+
+func preservePluginSecrets(current, next map[string]any) {
+	for k, v := range current {
+		if pluginSecretKey(k) {
+			if _, provided := next[k]; !provided {
+				next[k] = v
+			}
+		} else if a, ok := v.(map[string]any); ok {
+			if b, ok := next[k].(map[string]any); ok {
+				preservePluginSecrets(a, b)
+			}
+		}
+	}
+}
+
 func (s *Server) handleListInstalledPlugins(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	items, err := s.repo.ListInstalledPlugins(r.Context(), claims.WorkspaceID)
@@ -2327,6 +2412,9 @@ func (s *Server) handleListInstalledPlugins(w http.ResponseWriter, r *http.Reque
 	}
 	if items == nil {
 		items = []db.InstalledPlugin{}
+	}
+	for i := range items {
+		items[i].ConfigJSON = redactPluginConfigJSON(items[i].ConfigJSON)
 	}
 	writeJSON(w, http.StatusOK, items)
 }
@@ -2345,8 +2433,9 @@ func (s *Server) handleInstallPlugin(w http.ResponseWriter, r *http.Request) {
 	verifiedOfficial := false
 	if req.Manifest != nil {
 		man = *req.Manifest
-		if entry, ok := pluginstore.FindByID(man.ID); ok && entry.VerifiedOfficial {
-			verifiedOfficial = true
+		if man.Layers.BackendWASM != nil && strings.TrimSpace(man.Layers.BackendWASM.SHA256) != "" {
+			writeError(w, http.StatusBadRequest, "install the WASM through its package")
+			return
 		}
 	} else if req.PluginID != "" {
 		entry, ok := pluginstore.FindByID(req.PluginID)
@@ -2377,7 +2466,7 @@ func (s *Server) handleInstallPlugin(w http.ResponseWriter, r *http.Request) {
 	if man.Layers.BackendWASM != nil {
 		wasmSHA = man.Layers.BackendWASM.SHA256
 	}
-	if s.cas != nil {
+	if s.cas != nil && req.Manifest == nil {
 		if entry, ok := pluginstore.FindByID(man.ID); ok {
 			for _, f := range pluginstore.CatalogPluginAssets(entry) {
 				if meta, pErr := s.cas.Put(r.Context(), bytes.NewReader(f.Content)); pErr == nil {
@@ -2443,13 +2532,15 @@ func (s *Server) handleInstallPlugin(w http.ResponseWriter, r *http.Request) {
 		TargetID:    installed.ID,
 		DetailsJSON: detailsJSON,
 	})
+	installed.ConfigJSON = redactPluginConfigJSON(installed.ConfigJSON)
 	writeJSON(w, http.StatusCreated, installed)
 }
 
 func (s *Server) handleUpdatePluginConfig(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	id := r.PathValue("id")
-	if _, err := s.repo.GetInstalledPlugin(r.Context(), claims.WorkspaceID, id); err != nil {
+	existing, err := s.repo.GetInstalledPlugin(r.Context(), claims.WorkspaceID, id)
+	if err != nil {
 		writeError(w, http.StatusNotFound, "plugin not installed")
 		return
 	}
@@ -2460,7 +2551,19 @@ func (s *Server) handleUpdatePluginConfig(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "config json required")
 		return
 	}
-	if err := s.repo.UpdatePluginConfig(r.Context(), claims.WorkspaceID, id, string(req.Config)); err != nil {
+	var next, current map[string]any
+	if err := json.Unmarshal(req.Config, &next); err != nil || next == nil {
+		writeError(w, http.StatusBadRequest, "config object required")
+		return
+	}
+	_ = json.Unmarshal([]byte(existing.ConfigJSON), &current)
+	preservePluginSecrets(current, next)
+	cfg, err := json.Marshal(next)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid plugin config")
+		return
+	}
+	if err := s.repo.UpdatePluginConfig(r.Context(), claims.WorkspaceID, id, string(cfg)); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

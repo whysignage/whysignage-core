@@ -367,22 +367,35 @@ func isWithinRemoteHours(sr *db.OpsStoreRemote, now time.Time) bool {
 	return hhmm >= sr.ActiveHoursStart || hhmm < sr.ActiveHoursEnd
 }
 
-func (s *Server) resolveRemoteTargetDeviceIDs(r *http.Request, sr *db.OpsStoreRemote) []string {
-	if sr.TargetType == "device" && sr.TargetID != "" && sr.TargetID != "*" {
-		return []string{sr.TargetID}
+func (s *Server) resolveRemoteTargetDeviceIDs(r *http.Request, sr *db.OpsStoreRemote) ([]string, bool) {
+	kind, id := strings.TrimSpace(sr.TargetType), strings.TrimSpace(sr.TargetID)
+	if kind == "all" && (id == "*" || id == "") {
+		return nil, true
 	}
-	if sr.TargetType == "group" && sr.TargetID != "" && sr.TargetID != "*" {
-		if devs, err := s.repo.ListDevices(r.Context(), sr.WorkspaceID); err == nil {
-			var ids []string
-			for _, d := range devs {
-				if d.GroupID == sr.TargetID {
-					ids = append(ids, d.ID)
-				}
-			}
-			return ids
+	if kind == "device" && id != "" && id != "*" {
+		dev, err := s.repo.GetDevice(r.Context(), id)
+		if err == nil && dev.WorkspaceID == sr.WorkspaceID && dev.PairingStatus == "approved" {
+			return []string{id}, true
 		}
 	}
-	return nil
+	if kind == "group" && id != "" && id != "*" {
+		group, err := s.repo.GetGroup(r.Context(), id)
+		if err != nil || group.WorkspaceID != sr.WorkspaceID {
+			return nil, false
+		}
+		devs, err := s.repo.ListDevices(r.Context(), sr.WorkspaceID)
+		if err != nil {
+			return nil, false
+		}
+		var ids []string
+		for _, dev := range devs {
+			if dev.GroupID == id && dev.PairingStatus == "approved" {
+				ids = append(ids, dev.ID)
+			}
+		}
+		return ids, len(ids) != 0
+	}
+	return nil, false
 }
 
 func (s *Server) handlePublicRemoteActivate(w http.ResponseWriter, r *http.Request) {
@@ -443,7 +456,11 @@ func (s *Server) handlePublicRemoteActivate(w http.ResponseWriter, r *http.Reque
 	}
 
 	now := time.Now().UTC()
-	targetIDs := s.resolveRemoteTargetDeviceIDs(r, sr)
+	targetIDs, targetOK := s.resolveRemoteTargetDeviceIDs(r, sr)
+	if !targetOK {
+		writeError(w, http.StatusConflict, "remote target unavailable")
+		return
+	}
 	ov := &db.ZoneOverride{
 		WorkspaceID:     sr.WorkspaceID,
 		Name:            "STORE REMOTE: " + sr.Name,
@@ -475,11 +492,11 @@ func (s *Server) handlePublicRemoteActivate(w http.ResponseWriter, r *http.Reque
 		ClientIP:    clientIP(r),
 	})
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"override":    ov,
-		"message":     msg,
+		"override":     ov,
+		"message":      msg,
 		"duration_min": dur,
-		"expires_at":  ov.EndTimeUTC,
-		"pin_label":   pinRec.Label,
+		"expires_at":   ov.EndTimeUTC,
+		"pin_label":    pinRec.Label,
 	})
 }
 

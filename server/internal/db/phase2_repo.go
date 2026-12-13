@@ -695,7 +695,7 @@ func (r *Repository) UpsertInstalledPlugin(ctx context.Context, p *InstalledPlug
 			    enabled = ?, manifest_json = ?, config_json = ?, wasm_sha256 = ?, updated_at = ?
 			WHERE workspace_id = ? AND id = ?`,
 			p.Name, p.Version, p.Author, p.License, p.VerifiedOfficial,
-			p.Enabled, p.ManifestJSON, p.ConfigJSON, p.WASMSHA256, p.UpdatedAt, p.WorkspaceID, p.ID)
+			p.Enabled, p.ManifestJSON, r.sealSecret("plugin-config:"+p.WorkspaceID+":"+p.ID, p.ConfigJSON), p.WASMSHA256, p.UpdatedAt, p.WorkspaceID, p.ID)
 		return err
 	}
 	p.InstalledAt = now
@@ -706,7 +706,7 @@ func (r *Repository) UpsertInstalledPlugin(ctx context.Context, p *InstalledPlug
 			enabled, manifest_json, config_json, wasm_sha256, installed_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		p.ID, p.WorkspaceID, p.Name, p.Version, p.Author, p.License, p.VerifiedOfficial,
-		p.Enabled, p.ManifestJSON, p.ConfigJSON, p.WASMSHA256, p.InstalledAt, p.UpdatedAt)
+		p.Enabled, p.ManifestJSON, r.sealSecret("plugin-config:"+p.WorkspaceID+":"+p.ID, p.ConfigJSON), p.WASMSHA256, p.InstalledAt, p.UpdatedAt)
 	return err
 }
 
@@ -726,6 +726,7 @@ func (r *Repository) ListInstalledPlugins(ctx context.Context, workspaceID strin
 			&p.Enabled, &p.ManifestJSON, &p.ConfigJSON, &p.WASMSHA256, &p.InstalledAt, &p.UpdatedAt); err != nil {
 			return nil, err
 		}
+		p.ConfigJSON = r.openSecret("plugin-config:"+p.WorkspaceID+":"+p.ID, p.ConfigJSON)
 		out = append(out, p)
 	}
 	return out, rows.Err()
@@ -745,11 +746,12 @@ func (r *Repository) GetInstalledPlugin(ctx context.Context, workspaceID, id str
 	if err != nil {
 		return nil, err
 	}
+	p.ConfigJSON = r.openSecret("plugin-config:"+p.WorkspaceID+":"+p.ID, p.ConfigJSON)
 	return &p, nil
 }
 
 func (r *Repository) UpdatePluginConfig(ctx context.Context, workspaceID, id, configJSON string) error {
-	_, err := r.db.Exec(ctx, `UPDATE installed_plugins SET config_json = ?, updated_at = ? WHERE workspace_id = ? AND id = ?`, configJSON, nowRFC3339(), workspaceID, id)
+	_, err := r.db.Exec(ctx, `UPDATE installed_plugins SET config_json = ?, updated_at = ? WHERE workspace_id = ? AND id = ?`, r.sealSecret("plugin-config:"+workspaceID+":"+id, configJSON), nowRFC3339(), workspaceID, id)
 	return err
 }
 

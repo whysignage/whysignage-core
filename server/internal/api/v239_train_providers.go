@@ -122,7 +122,7 @@ func (s *Server) getTrainHTTPClient() *http.Client {
 	if s.trainHTTP != nil {
 		return s.trainHTTP
 	}
-	return &http.Client{Timeout: 8 * time.Second}
+	return netguard.NewHTTPClient(8*time.Second, netguard.AllowPrivateURLs())
 }
 
 func (s *Server) encryptTrainKey(workspaceID, boardID, raw string) (string, error) {
@@ -846,14 +846,14 @@ func (s *Server) fetchNSBYOTrains(ctx context.Context, b *db.TrainBoard) (*db.Tr
 	var payload struct {
 		Payload struct {
 			Departures []struct {
-				Direction        string `json:"direction"`
-				Name             string `json:"name"`
-				PlannedDateTime  string `json:"plannedDateTime"`
-				ActualDateTime   string `json:"actualDateTime"`
-				PlannedTrack     string `json:"plannedTrack"`
-				ActualTrack      string `json:"actualTrack"`
-				TrainCategory    string `json:"trainCategory"`
-				Cancelled        bool   `json:"cancelled"`
+				Direction       string `json:"direction"`
+				Name            string `json:"name"`
+				PlannedDateTime string `json:"plannedDateTime"`
+				ActualDateTime  string `json:"actualDateTime"`
+				PlannedTrack    string `json:"plannedTrack"`
+				ActualTrack     string `json:"actualTrack"`
+				TrainCategory   string `json:"trainCategory"`
+				Cancelled       bool   `json:"cancelled"`
 			} `json:"departures"`
 		} `json:"payload"`
 	}

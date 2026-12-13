@@ -110,38 +110,38 @@ type DeviceGroup struct {
 }
 
 type Device struct {
-	ID             string `json:"id"`
-	WorkspaceID    string `json:"workspace_id"`
-	Name           string `json:"name"`
-	Hostname       string `json:"hostname"`
-	OSType         string `json:"os_type"`
-	Resolution     string `json:"resolution"`
-	AppVersion     string `json:"app_version"`
-	PairingStatus  string `json:"pairing_status"`
-	PubEd25519     string `json:"pub_ed25519"`
-	PubX25519      string `json:"pub_x25519"`
-	PubMLDSA65     string `json:"pub_mldsa65,omitempty"`
-	CryptoProfile  string `json:"crypto_profile"`
-	MinCryptoProfile string `json:"min_crypto_profile"`
-	PairingNonce   string `json:"pairing_nonce,omitempty"`
-	PairingCertV2JSON string `json:"-"`
-	CodeCommitment string `json:"-"`
-	CodeExpiresAt  string `json:"code_expires_at,omitempty"`
-	SAS            string `json:"sas,omitempty"`
-	GroupID        string `json:"group_id,omitempty"`
-	TemplateID     string `json:"template_id,omitempty"`
-	DeviceMode     string `json:"device_mode"`
-	BillingProfile string `json:"billing_profile"`
-	AudioProfileID string `json:"audio_profile_id,omitempty"`
-	Status           string   `json:"status"`
-	LastHeartbeat    string   `json:"last_heartbeat,omitempty"`
-	TelemetryJSON    string   `json:"telemetry_json"`
-	Lat              *float64 `json:"lat,omitempty"`
-	Lng              *float64 `json:"lng,omitempty"`
-	LocationLabel    string   `json:"location_label,omitempty"`
-	OTAChannel       string   `json:"ota_channel"`
-	LastScreenshotAt string   `json:"last_screenshot_at,omitempty"`
-	CreatedAt        string   `json:"created_at"`
+	ID                 string                               `json:"id"`
+	WorkspaceID        string                               `json:"workspace_id"`
+	Name               string                               `json:"name"`
+	Hostname           string                               `json:"hostname"`
+	OSType             string                               `json:"os_type"`
+	Resolution         string                               `json:"resolution"`
+	AppVersion         string                               `json:"app_version"`
+	PairingStatus      string                               `json:"pairing_status"`
+	PubEd25519         string                               `json:"pub_ed25519"`
+	PubX25519          string                               `json:"pub_x25519"`
+	PubMLDSA65         string                               `json:"pub_mldsa65,omitempty"`
+	CryptoProfile      string                               `json:"crypto_profile"`
+	MinCryptoProfile   string                               `json:"min_crypto_profile"`
+	PairingNonce       string                               `json:"pairing_nonce,omitempty"`
+	PairingCertV2JSON  string                               `json:"-"`
+	CodeCommitment     string                               `json:"-"`
+	CodeExpiresAt      string                               `json:"code_expires_at,omitempty"`
+	SAS                string                               `json:"sas,omitempty"`
+	GroupID            string                               `json:"group_id,omitempty"`
+	TemplateID         string                               `json:"template_id,omitempty"`
+	DeviceMode         string                               `json:"device_mode"`
+	BillingProfile     string                               `json:"billing_profile"`
+	AudioProfileID     string                               `json:"audio_profile_id,omitempty"`
+	Status             string                               `json:"status"`
+	LastHeartbeat      string                               `json:"last_heartbeat,omitempty"`
+	TelemetryJSON      string                               `json:"telemetry_json"`
+	Lat                *float64                             `json:"lat,omitempty"`
+	Lng                *float64                             `json:"lng,omitempty"`
+	LocationLabel      string                               `json:"location_label,omitempty"`
+	OTAChannel         string                               `json:"ota_channel"`
+	LastScreenshotAt   string                               `json:"last_screenshot_at,omitempty"`
+	CreatedAt          string                               `json:"created_at"`
 	AssignmentLocked   bool                                 `json:"assignment_locked"`
 	Tags               []string                             `json:"tags"`
 	Platform           string                               `json:"platform,omitempty"`
@@ -1480,8 +1480,32 @@ func (r *Repository) WorkspaceReferencesSHA256(ctx context.Context, workspaceID,
 		return false, nil
 	}
 	var cnt int
-	if err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM media_assets WHERE workspace_id = ? AND (LOWER(sha256_hash) = ? OR LOWER(COALESCE(variants_json, '')) LIKE ?)`, workspaceID, norm, "%"+norm+"%").Scan(&cnt); err == nil && cnt > 0 {
+	if err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM media_assets WHERE workspace_id = ? AND LOWER(sha256_hash) = ?`, workspaceID, norm).Scan(&cnt); err == nil && cnt > 0 {
 		return true, nil
+	}
+	// The text filter only narrows candidates; only a typed, exact variant digest grants access.
+	rows, err := r.db.Query(ctx, `SELECT variants_json FROM media_assets WHERE workspace_id = ? AND LOWER(COALESCE(variants_json, '')) LIKE ?`, workspaceID, "%"+norm+"%")
+	if err == nil {
+		found := false
+		for rows.Next() {
+			var raw string
+			var variants []MediaVariant
+			if rows.Scan(&raw) == nil && json.Unmarshal([]byte(raw), &variants) == nil {
+				for _, v := range variants {
+					if strings.EqualFold(v.SHA256Hash, norm) {
+						found = true
+						break
+					}
+				}
+			}
+			if found {
+				break
+			}
+		}
+		rows.Close()
+		if found {
+			return true, nil
+		}
 	}
 	if err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM html5_bundle_assets h JOIN media_assets m ON m.id = h.media_id WHERE m.workspace_id = ? AND LOWER(h.sha256) = ?`, workspaceID, norm).Scan(&cnt); err == nil && cnt > 0 {
 		return true, nil
@@ -1489,17 +1513,23 @@ func (r *Repository) WorkspaceReferencesSHA256(ctx context.Context, workspaceID,
 	if err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM ota_releases WHERE (workspace_id = ? OR workspace_id = '' OR workspace_id = 'global' OR workspace_id = 'default') AND LOWER(COALESCE(binary_sha256, '')) = ?`, workspaceID, norm).Scan(&cnt); err == nil && cnt > 0 {
 		return true, nil
 	}
-	if err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM wayfinder_buildings WHERE workspace_id = ? AND LOWER(COALESCE(graph_json, '')) LIKE ?`, workspaceID, "%"+norm+"%").Scan(&cnt); err == nil && cnt > 0 {
-		return true, nil
-	}
-	if err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM installed_plugins WHERE workspace_id = ? AND (LOWER(COALESCE(manifest_json, '')) LIKE ? OR LOWER(COALESCE(wasm_sha256, '')) = ?)`, workspaceID, "%"+norm+"%", norm).Scan(&cnt); err == nil && cnt > 0 {
-		return true, nil
-	}
 	if err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM plugin_assets WHERE workspace_id = ? AND LOWER(COALESCE(sha256, '')) = ?`, workspaceID, norm).Scan(&cnt); err == nil && cnt > 0 {
 		return true, nil
 	}
-	if err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM adv_dooh_vast_configs WHERE workspace_id = ? AND LOWER(COALESCE(cached_creative_json, '')) LIKE ?`, workspaceID, "%"+norm+"%").Scan(&cnt); err == nil && cnt > 0 {
-		return true, nil
+
+	// Only the server-generated, validated cache metadata can grant DOOH bytes.
+	creativeRows, err := r.db.Query(ctx, `SELECT cached_creative_json FROM adv_dooh_vast_configs WHERE workspace_id = ? AND LOWER(COALESCE(cached_creative_json, '')) LIKE ?`, workspaceID, "%"+norm+"%")
+	if err == nil {
+		defer creativeRows.Close()
+		for creativeRows.Next() {
+			var raw string
+			var creative AdvDOOHCreativeSnapshot
+			if creativeRows.Scan(&raw) == nil && json.Unmarshal([]byte(raw), &creative) == nil &&
+				!creative.Blocked && strings.EqualFold(creative.CachedMediaSHA256, norm) {
+				return true, nil
+			}
+		}
 	}
+
 	return false, nil
 }

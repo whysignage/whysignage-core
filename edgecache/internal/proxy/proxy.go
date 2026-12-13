@@ -113,7 +113,7 @@ func New(cacheDir string, upstream string, maxRateBPS int64) (*EdgeCache, error)
 		cas:          cas,
 		cacheDir:     cacheDir,
 		upstreamURL:  u,
-		httpClient:   &http.Client{Timeout: 2 * time.Minute},
+		httpClient:   &http.Client{Timeout: 2 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		reverseProxy: rp,
 		maxRateBPS:   maxRateBPS,
 		authToken:    strings.TrimSpace(os.Getenv("EDGECACHE_AUTH_TOKEN")),
@@ -260,7 +260,13 @@ func (ec *EdgeCache) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", ec.handleHealthz)
 	mux.HandleFunc("GET /metrics", ec.requireEdgeAuth(ec.handleMetrics))
-	mux.HandleFunc("POST /api/cache/purge", ec.requireEdgeAuth(ec.handlePurge))
+	mux.HandleFunc("POST /api/cache/purge", ec.requireEdgeAuth(func(w http.ResponseWriter, r *http.Request) {
+		if ec.authToken == "" {
+			http.Error(w, "edge management token required", http.StatusUnauthorized)
+			return
+		}
+		ec.handlePurge(w, r)
+	}))
 	mux.HandleFunc("/", ec.requireEdgeAuth(ec.handleAll))
 	return mux
 }
@@ -481,9 +487,41 @@ func (ec *EdgeCache) handleMediaContentMiss(w http.ResponseWriter, r *http.Reque
 	http.ServeContent(w, r, digest, time.Time{}, tmp)
 }
 
+// A digest identifies bytes, never permission to read them.
+func (ec *EdgeCache) authorizeCachedRequest(w http.ResponseWriter, r *http.Request) bool {
+	target := ec.upstreamURL.String() + r.URL.RequestURI()
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, target, nil)
+	if err != nil {
+		http.Error(w, "could not validate cache authorization", http.StatusBadGateway)
+		return false
+	}
+	forwardAuthHeaders(req, r)
+	req.Header.Set("Range", "bytes=0-0")
+	req.Header.Set("X-WhySignage-Authorize-Only", "1")
+	client := *ec.httpClient
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
+	if err != nil {
+		http.Error(w, "upstream authorization unavailable", http.StatusBadGateway)
+		return false
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusNoContent, http.StatusPartialContent, http.StatusOK:
+		return true
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusTooManyRequests:
+		http.Error(w, "cache access denied by origin", resp.StatusCode)
+	default:
+		http.Error(w, "upstream authorization unavailable", http.StatusBadGateway)
+	}
+	return false
+}
+
 func (ec *EdgeCache) handleCachedBlob(w http.ResponseWriter, r *http.Request, digest string) {
-	if ec.serveFromCAS(w, r, digest, true) {
-		return
+	if _, err := ec.cas.Stat(r.Context(), digest); err == nil {
+		if !ec.authorizeCachedRequest(w, r) || ec.serveFromCAS(w, r, digest, true) {
+			return
+		}
 	}
 
 	// Singleflight deduplication per SHA-256 digest
@@ -492,7 +530,7 @@ func (ec *EdgeCache) handleCachedBlob(w http.ResponseWriter, r *http.Request, di
 		ec.deduped.Add(1)
 		ec.inflightMu.Unlock()
 		<-call.done
-		if call.err == nil && ec.serveFromCAS(w, r, digest, true) {
+		if call.err == nil && (!ec.authorizeCachedRequest(w, r) || ec.serveFromCAS(w, r, digest, true)) {
 			return
 		}
 		if call.code != 0 {
@@ -630,7 +668,7 @@ func (ec *EdgeCache) serveFromCAS(w http.ResponseWriter, r *http.Request, digest
 	w.Header().Set("X-WhySignage-Cache", "HIT")
 	w.Header().Set("X-Content-SHA256", digest)
 	w.Header().Set("ETag", `"`+digest+`"`)
-	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("Content-Type", "application/octet-stream")
 	http.ServeContent(w, r, digest, modTime, f)

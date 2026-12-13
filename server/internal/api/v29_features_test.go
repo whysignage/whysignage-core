@@ -114,8 +114,8 @@ func TestV29RebootCommandWayfinderHebrewRTLAndDataBoundHeaders(t *testing.T) {
 	}
 	var src db.DataBoundSourceRecord
 	_ = json.Unmarshal(dbCreate.Body.Bytes(), &src)
-	if src.Kind != "google_sheets" || src.RootPath != "data.items" || src.Headers["Authorization"] != "Bearer v29-secret" {
-		t.Fatalf("expected kind/root_path/headers persisted, got %+v", src)
+	if src.Kind != "google_sheets" || src.RootPath != "data.items" || strings.Contains(dbCreate.Body.String(), "v29-secret") {
+		t.Fatalf("expected kind/root_path, but not credentials in response, got %+v", src)
 	}
 
 	syncRec := doJSON(t, h, http.MethodPost, "/api/v1/databound/sources/"+src.ID+"/sync", token, nil)

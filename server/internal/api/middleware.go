@@ -427,7 +427,10 @@ func (s *Server) resolveUserRoleID(ctx context.Context, claims *UserClaims) stri
 		return ""
 	}
 	if strings.TrimSpace(claims.RoleID) != "" {
-		return claims.RoleID
+		if role, err := s.repo.GetRole(ctx, claims.RoleID); err == nil && role.WorkspaceID == claims.WorkspaceID {
+			return role.ID
+		}
+		return ""
 	}
 	if strings.TrimSpace(claims.Role) != "" {
 		if roleObj, err := s.repo.GetRoleBySlug(ctx, claims.WorkspaceID, claims.Role); err == nil {
@@ -442,7 +445,7 @@ func (s *Server) isAdminUser(r *http.Request, claims *UserClaims) bool {
 		return true
 	}
 	if claims.RoleID != "" {
-		if roleObj, err := s.repo.GetRole(r.Context(), claims.RoleID); err == nil {
+		if roleObj, err := s.repo.GetRole(r.Context(), claims.RoleID); err == nil && roleObj.WorkspaceID == claims.WorkspaceID {
 			return rbac.HasPermission(roleObj.Permissions, rbac.PermAll) || rbac.HasPermission(roleObj.Permissions, rbac.PermUsersManage)
 		}
 	}
@@ -454,7 +457,7 @@ func (s *Server) resolveUserAllowedGroups(ctx context.Context, r *http.Request, 
 		return nil
 	}
 	if strings.TrimSpace(claims.RoleID) != "" {
-		if roleObj, err := s.repo.GetRole(ctx, claims.RoleID); err == nil {
+		if roleObj, err := s.repo.GetRole(ctx, claims.RoleID); err == nil && roleObj.WorkspaceID == claims.WorkspaceID {
 			return roleObj.AllowedGroupIDs
 		}
 	}
@@ -482,7 +485,7 @@ func (s *Server) resolveUserPermissions(ctx context.Context, claims *UserClaims)
 		return []string{rbac.PermAll}
 	}
 	if claims.RoleID != "" {
-		if roleObj, err := s.repo.GetRole(ctx, claims.RoleID); err == nil {
+		if roleObj, err := s.repo.GetRole(ctx, claims.RoleID); err == nil && roleObj.WorkspaceID == claims.WorkspaceID {
 			return roleObj.Permissions
 		}
 	}

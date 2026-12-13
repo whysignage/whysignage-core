@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
@@ -26,10 +27,10 @@ type EdgeAIEvent struct {
 }
 
 type EdgeAISummary struct {
-	TotalEvents       int     `json:"total_events"`
-	AvgOccupancy      float64 `json:"avg_occupancy"`
-	AvgDwellMs        float64 `json:"avg_dwell_ms"`
-	TotalVoiceIntents int     `json:"total_voice_intents"`
+	TotalEvents       int           `json:"total_events"`
+	AvgOccupancy      float64       `json:"avg_occupancy"`
+	AvgDwellMs        float64       `json:"avg_dwell_ms"`
+	TotalVoiceIntents int           `json:"total_voice_intents"`
 	RecentEvents      []EdgeAIEvent `json:"recent_events"`
 }
 
@@ -40,7 +41,7 @@ type DataBoundSourceRecord struct {
 	Kind           string            `json:"kind"`
 	URL            string            `json:"url"`
 	RootPath       string            `json:"root_path"`
-	Headers        map[string]string `json:"headers"`
+	Headers        map[string]string `json:"-"`
 	CachedRowsJSON string            `json:"cached_rows_json"`
 	LastSyncAt     string            `json:"last_sync_at"`
 	LastError      string            `json:"last_error"`
@@ -142,11 +143,18 @@ func (r *Repository) SaveDataBoundSource(ctx context.Context, src *DataBoundSour
 		src.CachedRowsJSON = "[]"
 	}
 	src.CreatedAt = nowRFC3339()
-	hdrsRaw, _ := json.Marshal(src.Headers)
-	_, err := r.db.Exec(ctx, `
+	hdrsRaw, err := json.Marshal(src.Headers)
+	if err != nil {
+		return err
+	}
+	sealed := r.sealSecret("databound-headers:"+src.WorkspaceID+":"+src.ID, string(hdrsRaw))
+	if len(src.Headers) != 0 && !strings.HasPrefix(sealed, "enc:v1:") {
+		return fmt.Errorf("databound credentials could not be sealed")
+	}
+	_, err = r.db.Exec(ctx, `
 		INSERT INTO databound_sources (id, workspace_id, name, kind, url, root_path, headers_json, cached_rows_json, last_sync_at, last_error, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		src.ID, src.WorkspaceID, src.Name, src.Kind, src.URL, src.RootPath, string(hdrsRaw), src.CachedRowsJSON, src.LastSyncAt, src.LastError, src.CreatedAt)
+		src.ID, src.WorkspaceID, src.Name, src.Kind, src.URL, src.RootPath, sealed, src.CachedRowsJSON, src.LastSyncAt, src.LastError, src.CreatedAt)
 	return err
 }
 
@@ -165,7 +173,7 @@ func (r *Repository) ListDataBoundSources(ctx context.Context, workspaceID strin
 		if err := rows.Scan(&s.ID, &s.WorkspaceID, &s.Name, &s.Kind, &s.URL, &s.RootPath, &hRaw, &s.CachedRowsJSON, &s.LastSyncAt, &s.LastError, &s.CreatedAt); err != nil {
 			return nil, err
 		}
-		_ = json.Unmarshal([]byte(hRaw), &s.Headers)
+		_ = json.Unmarshal([]byte(r.openSecret("databound-headers:"+s.WorkspaceID+":"+s.ID, hRaw)), &s.Headers)
 		out = append(out, s)
 	}
 	return out, rows.Err()
@@ -184,7 +192,7 @@ func (r *Repository) GetDataBoundSource(ctx context.Context, id string) (*DataBo
 	if err != nil {
 		return nil, err
 	}
-	_ = json.Unmarshal([]byte(hRaw), &s.Headers)
+	_ = json.Unmarshal([]byte(r.openSecret("databound-headers:"+s.WorkspaceID+":"+s.ID, hRaw)), &s.Headers)
 	return &s, nil
 }
 

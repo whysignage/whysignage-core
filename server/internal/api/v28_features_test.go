@@ -262,7 +262,7 @@ func TestV28WASMPluginSandboxInvokeEndpoint(t *testing.T) {
 		"author":           "WhySignage QA",
 		"license":          "MIT",
 		"min_core_version": "1.0.0",
-		"permissions":      []string{"kv:read"},
+		"permissions":      []string{"storage.kv"},
 		"layers": map[string]any{
 			"backend_wasm": map[string]any{
 				"entrypoint":      "plugin.wasm",

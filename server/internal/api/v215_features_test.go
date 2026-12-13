@@ -52,7 +52,7 @@ func TestV215SignedRegistryOneClickInstallAndConfigPreservation(t *testing.T) {
 	t.Setenv("WHYSIGNAGE_ALLOW_PRIVATE_URLS", "true")
 	pubReg, privReg, _ := wscrypto.GenerateEd25519KeyPair()
 	t.Setenv("WHYSIGNAGE_OFFICIAL_REGISTRY_PUBKEY_B64", wscrypto.EncodeBase64(pubReg))
-	h, _, _ := newTestServer(t)
+	h, repo, wsModel := newTestServer(t)
 	token := setupAdminToken(t, h)
 
 	zipV1, shaV1 := buildTestPluginZip(t, "1.0.0", "<html><body>Dash v1</body></html>")
@@ -144,8 +144,12 @@ func TestV215SignedRegistryOneClickInstallAndConfigPreservation(t *testing.T) {
 	}
 	var instV2 db.InstalledPlugin
 	_ = json.Unmarshal(upRec.Body.Bytes(), &instV2)
-	if instV2.Version != "2.0.0" || !strings.Contains(instV2.ConfigJSON, "secret-123") {
-		t.Fatalf("expected v2.0.0 with preserved config_json, got %+v", instV2)
+	if instV2.Version != "2.0.0" || strings.Contains(instV2.ConfigJSON, "secret-123") {
+		t.Fatalf("expected v2.0.0 without returning the credential, got %+v", instV2)
+	}
+	storedConfig, err := repo.GetInstalledPlugin(t.Context(), wsModel.ID, "com.acme.registrypanel")
+	if err != nil || !strings.Contains(storedConfig.ConfigJSON, "secret-123") {
+		t.Fatalf("expected stored configuration to preserve the credential: %v", err)
 	}
 }
 

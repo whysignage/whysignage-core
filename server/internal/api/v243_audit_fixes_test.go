@@ -9,8 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -323,14 +321,7 @@ func TestV243AuditFixesAllEndpointsAndScheduler(t *testing.T) {
 		t.Fatalf("expected real OpenAI call preserving glossary, got %d hits=%d %s", oaResp.Code, openAIHits, oaResp.Body.String())
 	}
 
-	// Item #20: Smart Web Clipper using executable mock Chromium script -> real image/png capture
-	tmpScriptDir := t.TempDir()
-	fakeChrome := filepath.Join(tmpScriptDir, "fake-chrome.sh")
-	scriptBody := "#!/bin/sh\nfor a in \"$@\"; do\n  case \"$a\" in --screenshot=*) out=\"${a#--screenshot=}\"; printf '\\x89PNG\\r\\n\\x1a\\nMOCKPNGDATA1234567890' > \"$out\"; exit 0 ;; esac\ndone\nexit 1\n"
-	if err := os.WriteFile(fakeChrome, []byte(scriptBody), 0755); err != nil {
-		t.Fatalf("write fake chrome: %v", err)
-	}
-	t.Setenv("CHROMIUM_BIN", fakeChrome)
+	// Item #20: Smart Web Clipper renders HTML as an inert summary.
 	wcRec := doJSON(t, h, http.MethodPost, "/api/v1/adv/clippers", adminToken, map[string]any{
 		"name": "Chromium Clipper", "slug": "chromium-clip", "target_url": "https://93.184.216.34/clipper/chromium.html", "refresh_interval_min": 5,
 	})
@@ -378,10 +369,10 @@ func TestV243AuditFixesAllEndpointsAndScheduler(t *testing.T) {
 		t.Fatalf("transit protobuf + calendar filter + live epoch failed: %d %s", trPub.Code, trBody)
 	}
 
-	// Verify Clipper produced PNG via Chromium mock binary
+	// Verify Clipper produced an inert SVG summary
 	wcPub := doJSON(t, h, http.MethodGet, "/api/v1/public/adv/clippers/chromium-clip/snapshot", "", nil)
-	if !strings.Contains(wcPub.Body.String(), `"snapshot_mime":"image/png"`) {
-		t.Fatalf("expected PNG snapshot from headless chromium, got %s", wcPub.Body.String())
+	if !strings.Contains(wcPub.Body.String(), `"snapshot_mime":"image/svg+xml"`) {
+		t.Fatalf("expected inert SVG snapshot, got %s", wcPub.Body.String())
 	}
 
 	// Verify Teams Graph (ignoring systemEventMessage, stripping HTML) & SharePoint Graph ingested via scheduler

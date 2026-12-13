@@ -19,8 +19,8 @@ import (
 
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
 	"github.com/whysignage/whysignage-core/pkg/netguard"
-	"github.com/whysignage/whysignage-core/pkg/pqc"
 	"github.com/whysignage/whysignage-core/pkg/plugin"
+	"github.com/whysignage/whysignage-core/pkg/pqc"
 	"github.com/whysignage/whysignage-core/pkg/version"
 	"github.com/whysignage/whysignage-core/server/internal/db"
 )
@@ -103,6 +103,7 @@ func (s *Server) installPluginZipBytes(
 			return nil, http.StatusBadRequest, "wasm sha256 mismatch with plugin.json"
 		}
 		rt := plugin.NewRuntime()
+		rt.RestrictCapabilities(nil)
 		if _, err := rt.LoadAndInit(ctx, man.ID, wasmBytes, man.Layers.BackendWASM.MemoryLimitMB); err != nil {
 			return nil, http.StatusBadRequest, "wasm sandbox validation failed: " + err.Error()
 		}
@@ -206,16 +207,17 @@ func (s *Server) handleUploadPluginZip(w http.ResponseWriter, r *http.Request) {
 		writeError(w, code, errMsg)
 		return
 	}
+	installed.ConfigJSON = redactPluginConfigJSON(installed.ConfigJSON)
 	writeJSON(w, http.StatusCreated, installed)
 }
 
 func (s *Server) handleInstallRegistryPlugin(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	var req struct {
-		PluginID         string                       `json:"plugin_id"`
-		DownloadURL      string                       `json:"download_url"`
-		ZipSHA256        string                       `json:"zip_sha256"`
-		VerifiedOfficial bool                         `json:"verified_official"`
+		PluginID         string                         `json:"plugin_id"`
+		DownloadURL      string                         `json:"download_url"`
+		ZipSHA256        string                         `json:"zip_sha256"`
+		VerifiedOfficial bool                           `json:"verified_official"`
 		SignedRegistry   *plugin.SignedRegistryEnvelope `json:"signed_registry,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -301,5 +303,6 @@ func (s *Server) handleInstallRegistryPlugin(w http.ResponseWriter, r *http.Requ
 		writeError(w, code, errMsg)
 		return
 	}
+	installed.ConfigJSON = redactPluginConfigJSON(installed.ConfigJSON)
 	writeJSON(w, http.StatusCreated, installed)
 }

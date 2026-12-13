@@ -19,6 +19,10 @@ func TestEdgeCacheSupportsRange206AndETag304(t *testing.T) {
 
 	upstreamHits := 0
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-WhySignage-Authorize-Only") == "1" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		upstreamHits++
 		w.Header().Set("Content-Type", "video/mp4")
 		_, _ = w.Write(payload)

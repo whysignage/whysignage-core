@@ -96,9 +96,9 @@ func (s *Server) handleListWayfinderBuildings(w http.ResponseWriter, r *http.Req
 }
 
 var (
-	svgDangerousTagsRe  = regexp.MustCompile(`(?is)<\s*(script|iframe|object|embed)\b[^>]*>.*?<\s*/\s*(script|iframe|object|embed)\s*>|<\s*(script|iframe|object|embed)\b[^>]*/>`)
-	svgEventAttrRe      = regexp.MustCompile(`(?is)\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)`)
-	svgJavascriptURIRe  = regexp.MustCompile(`(?is)javascript\s*:`)
+	svgDangerousTagsRe = regexp.MustCompile(`(?is)<\s*(script|iframe|object|embed)\b[^>]*>.*?<\s*/\s*(script|iframe|object|embed)\s*>|<\s*(script|iframe|object|embed)\b[^>]*/>`)
+	svgEventAttrRe     = regexp.MustCompile(`(?is)\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)`)
+	svgJavascriptURIRe = regexp.MustCompile(`(?is)javascript\s*:`)
 )
 
 func sanitizeFloorSVG(raw string) string {
@@ -1389,7 +1389,7 @@ func (s *Server) handleSyncIntegrationToDataBound(w http.ResponseWriter, r *http
 
 	_ = s.repo.UpdateIntegrationSyncStatus(r.Context(), rec.ID, "ok", "")
 	s.notifyOverrideDevices(r.Context(), claims.WorkspaceID, nil, src.ID)
-	s.hub.BroadcastWorkspace(claims.WorkspaceID, "databound_updated", src)
+	s.hub.BroadcastDashboardPermission(claims.WorkspaceID, rbac.PermPlaylistsRead, "databound_updated", map[string]string{"source_id": src.ID})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"source": src,
 		"count":  len(rows),

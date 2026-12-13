@@ -259,7 +259,7 @@ func TestV213PluginWASMPersistentKVAndEvents(t *testing.T) {
 		"license":"MIT",
 		"min_core_version":"1.0.0",
 		"categories":["utilities"],
-		"permissions":["events.emit"],
+		"permissions":["events.emit","storage.kv"],
 		"layers":{
 			"backend_wasm":{"entrypoint":"backend/plugin.wasm","sha256":%q,"memory_limit_mb":16}
 		}

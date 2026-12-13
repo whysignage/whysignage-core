@@ -58,6 +58,10 @@ func (s *Server) handleCreateTemplateSchedule(w http.ResponseWriter, r *http.Req
 	req.WorkspaceID = claims.WorkspaceID
 	req.Enabled = true
 	req.TimeMode = protocol.NormalizeTimeMode(req.TimeMode)
+	if !s.workspaceTemplateAllowed(r.Context(), claims.WorkspaceID, req.TemplateID) {
+		writeError(w, http.StatusBadRequest, "invalid workspace content reference")
+		return
+	}
 	if err := s.repo.SaveTemplateSchedule(r.Context(), &req); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -92,6 +96,10 @@ func (s *Server) handleUpdateTemplateSchedule(w http.ResponseWriter, r *http.Req
 	req.WorkspaceID = claims.WorkspaceID
 	req.CreatedAt = prev.CreatedAt
 	req.TimeMode = protocol.NormalizeTimeMode(req.TimeMode)
+	if !s.workspaceTemplateAllowed(r.Context(), claims.WorkspaceID, req.TemplateID) {
+		writeError(w, http.StatusBadRequest, "invalid workspace content reference")
+		return
+	}
 	if err := s.repo.SaveTemplateSchedule(r.Context(), &req); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

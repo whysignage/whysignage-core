@@ -36,8 +36,8 @@ import (
 )
 
 const (
-	defaultReleasesAPIBase    = "https://api.github.com"
-	defaultPluginRegistryURL  = "https://github.com/whysignage/whysignage-sdk/releases/latest/download/registry.signed.json"
+	defaultReleasesAPIBase   = "https://api.github.com"
+	defaultPluginRegistryURL = "https://github.com/whysignage/whysignage-sdk/releases/latest/download/registry.signed.json"
 )
 
 // SetUpstreamUpdateURLs overrides the GitHub Releases API base URL and Plugin Registry URL (useful for tests & air-gapped mirrors).
@@ -1450,17 +1450,17 @@ func (s *Server) handleListStagedPluginUpdates(w http.ResponseWriter, r *http.Re
 func (s *Server) handleStagePluginUpdate(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	var req struct {
-		PluginID                 string                        `json:"plugin_id"`
-		DownloadURL              string                        `json:"download_url"`
-		ZipSHA256                string                        `json:"zip_sha256"`
+		PluginID                 string                         `json:"plugin_id"`
+		DownloadURL              string                         `json:"download_url"`
+		ZipSHA256                string                         `json:"zip_sha256"`
 		SignedRegistry           *plugin.SignedRegistryEnvelope `json:"signed_registry,omitempty"`
-		Manifest                 *plugin.Manifest              `json:"manifest,omitempty"`
-		InlineFiles              map[string]string             `json:"inline_files,omitempty"`
-		TargetGroupIDs           []string                      `json:"target_group_ids"`
-		WavesPct                 []int                         `json:"waves_pct"`
-		SoakMinutes              *int                          `json:"soak_minutes"`
-		RespectMaintenanceWindow *bool                         `json:"respect_maintenance_window"`
-		ScheduledStartUTC        string                        `json:"scheduled_start_utc"`
+		Manifest                 *plugin.Manifest               `json:"manifest,omitempty"`
+		InlineFiles              map[string]string              `json:"inline_files,omitempty"`
+		TargetGroupIDs           []string                       `json:"target_group_ids"`
+		WavesPct                 []int                          `json:"waves_pct"`
+		SoakMinutes              *int                           `json:"soak_minutes"`
+		RespectMaintenanceWindow *bool                          `json:"respect_maintenance_window"`
+		ScheduledStartUTC        string                         `json:"scheduled_start_utc"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -1632,7 +1632,11 @@ func (s *Server) unpackAndValidatePluginZip(ctx context.Context, zipBytes []byte
 		if !hasWASM {
 			return plugin.Manifest{}, nil, nil, "", http.StatusBadRequest, "missing wasm entrypoint"
 		}
+		if man.Layers.BackendWASM.SHA256 != "" && !strings.EqualFold(man.Layers.BackendWASM.SHA256, wscrypto.SHA256Bytes(wasmBytes)) {
+			return plugin.Manifest{}, nil, nil, "", http.StatusBadRequest, "wasm digest does not match manifest"
+		}
 		rt := plugin.NewRuntime()
+		rt.RestrictCapabilities(nil)
 		if _, err := rt.LoadAndInit(ctx, man.ID, wasmBytes, man.Layers.BackendWASM.MemoryLimitMB); err != nil {
 			return plugin.Manifest{}, nil, nil, "", http.StatusBadRequest, "wasm sandbox validation failed: " + err.Error()
 		}
