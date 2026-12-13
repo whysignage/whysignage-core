@@ -81,7 +81,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
   const [typeFilter, setTypeFilter] = useState<'all' | 'video' | 'image' | 'pdf' | 'audio' | 'html5' | 'office'>('all');
   const [selectedTagFilter, setSelectedTagFilter] = useState<string>('');
   const [newTagDrafts, setNewTagDrafts] = useState<Record<string, string>>({});
-  const [html5PreviewAsset, setHtml5PreviewAsset] = useState<MediaAsset | null>(null);
+  const [html5PreviewAsset, setHtml5PreviewAsset] = useState<{ asset: MediaAsset; url: string } | null>(null);
   const [transcodingId, setTranscodingId] = useState<string | null>(null);
   const [transcodeProfiles, setTranscodeProfiles] = useState<Record<string, string>>({});
   const [transcodeJobs, setTranscodeJobs] = useState<TranscodeJob[]>([]);
@@ -959,7 +959,13 @@ export const MediaView: React.FC<MediaViewProps> = ({
                       <button
                         type="button"
                         aria-label={`Anteprima HTML5 ${m.filename}`}
-                        onClick={() => setHtml5PreviewAsset(m)}
+                        onClick={async () => {
+                          try {
+                            setHtml5PreviewAsset({ asset: m, url: await getHTML5BundleUrl(m.id) });
+                          } catch (err) {
+                            onNotify(err instanceof Error ? err.message : 'Impossibile aprire l’anteprima HTML5');
+                          }
+                        }}
                         className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-sky-500/45 bg-sky-500/15 hover:bg-sky-500/25 px-2.5 py-1.5 text-xs font-semibold text-sky-200 transition"
                       >
                         <Eye className="w-3.5 h-3.5 text-sky-300" />
@@ -1301,14 +1307,14 @@ export const MediaView: React.FC<MediaViewProps> = ({
         <div
           role="dialog"
           aria-modal="true"
-          aria-label={`Anteprima HTML5 ${html5PreviewAsset.filename}`}
+          aria-label={`Anteprima HTML5 ${html5PreviewAsset.asset.filename}`}
           className="fixed inset-0 z-50 flex items-center justify-center ws-backdrop p-4"
         >
           <div className="w-full max-w-3xl rounded-2xl border border-slate-700 bg-slate-900 p-4 space-y-3 shadow-2xl">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-white flex items-center gap-2">
                 <Globe className="w-4 h-4 text-sky-400" />
-                Anteprima Pacchetto HTML5 Offline — {html5PreviewAsset.filename}
+                Anteprima Pacchetto HTML5 Offline — {html5PreviewAsset.asset.filename}
               </h3>
               <button
                 type="button"
@@ -1320,9 +1326,10 @@ export const MediaView: React.FC<MediaViewProps> = ({
               </button>
             </div>
             <iframe
-              title={`Anteprima HTML5 ${html5PreviewAsset.filename}`}
+              title={`Anteprima HTML5 ${html5PreviewAsset.asset.filename}`}
               sandbox="allow-scripts"
-              src={getHTML5BundleUrl(html5PreviewAsset.id)}
+              referrerPolicy="no-referrer"
+              src={html5PreviewAsset.url}
               className="w-full h-[420px] rounded-xl border border-slate-800 bg-white"
             />
           </div>

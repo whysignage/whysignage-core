@@ -62,8 +62,13 @@ func TestV211ExternalPluginUpgradePreservesConfigAndBulkReboot(t *testing.T) {
 	}
 	var updatedPlugin db.InstalledPlugin
 	_ = json.Unmarshal(upRec.Body.Bytes(), &updatedPlugin)
-	if updatedPlugin.Version != "2.0.0" || !strings.Contains(updatedPlugin.ConfigJSON, `"api_key":"secret"`) {
-		t.Fatalf("expected upgraded plugin v2.0.0 with preserved config, got %+v", updatedPlugin)
+	if updatedPlugin.Version != "2.0.0" || strings.Contains(updatedPlugin.ConfigJSON, `"api_key":"secret"`) {
+		t.Fatalf("expected upgraded plugin v2.0.0 without returning the credential, got %+v", updatedPlugin)
+	}
+
+	storedConfig, err := repo.GetInstalledPlugin(t.Context(), ws.ID, v2Manifest.ID)
+	if err != nil || !strings.Contains(storedConfig.ConfigJSON, "secret") {
+		t.Fatalf("expected stored configuration to preserve the credential: %v", err)
 	}
 
 	// 2. Bulk reboot action on approved devices

@@ -17,9 +17,14 @@ func TestEdgeCacheMissHitAndSingleflight(t *testing.T) {
 	sum := sha256.Sum256(payload)
 	digest := hex.EncodeToString(sum[:])
 
-	var upstreamHits atomic.Int32
+	var upstreamHits, authorizationHits atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/device/blobs/"+digest {
+			if r.Header.Get("X-WhySignage-Authorize-Only") == "1" {
+				authorizationHits.Add(1)
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
 			upstreamHits.Add(1)
 			time.Sleep(60 * time.Millisecond) // allow concurrent requests to coalesce
 			w.Header().Set("Content-Type", "video/mp4")
@@ -61,7 +66,8 @@ func TestEdgeCacheMissHitAndSingleflight(t *testing.T) {
 		t.Fatalf("expected exactly 1 upstream fetch due to singleflight, got %d", upstreamHits.Load())
 	}
 
-	// Subsequent sequential fetch -> deterministic HIT
+	// Subsequent sequential fetch -> deterministic HIT with a fresh origin authorization.
+	authorizationsBefore := authorizationHits.Load()
 	resp, err := http.Get(ts.URL + "/api/v1/device/blobs/" + digest)
 	if err != nil {
 		t.Fatalf("sequential GET failed: %v", err)
@@ -71,6 +77,10 @@ func TestEdgeCacheMissHitAndSingleflight(t *testing.T) {
 		t.Fatalf("expected X-WhySignage-Cache=HIT, got %q", gotHeader)
 	}
 	if upstreamHits.Load() != 1 {
-		t.Fatalf("expected cached HIT without hitting upstream, hits=%d", upstreamHits.Load())
+		t.Fatalf("expected cached HIT without fetching upstream asset, hits=%d", upstreamHits.Load())
 	}
+	if authorizationHits.Load() != authorizationsBefore+1 {
+		t.Fatalf("cached request did not independently verify authorization")
+	}
+
 }

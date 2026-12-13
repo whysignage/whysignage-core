@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"os"
 	"os/exec"
 	"runtime"
 	"strconv"
@@ -149,8 +148,8 @@ func (cs *CacheServer) ClosePTYSession(sessionID string) bool {
 }
 
 func (cs *CacheServer) handlePTYOpen(w http.ResponseWriter, r *http.Request) {
-	if os.Getenv("WHYSIGNAGE_DISABLE_REMOTE_SHELL") == "1" {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "remote shell disabled by local policy (WHYSIGNAGE_DISABLE_REMOTE_SHELL=1)"})
+	if !remoteShellEnabled() {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "remote shell not enabled by local policy"})
 		return
 	}
 	var req struct {

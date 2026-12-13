@@ -58,6 +58,10 @@ func (s *Server) handleCreateTemplateSchedule(w http.ResponseWriter, r *http.Req
 	req.WorkspaceID = claims.WorkspaceID
 	req.Enabled = true
 	req.TimeMode = protocol.NormalizeTimeMode(req.TimeMode)
+	if !s.workspaceTemplateAllowed(r.Context(), claims.WorkspaceID, req.TemplateID) {
+		writeError(w, http.StatusBadRequest, "invalid workspace content reference")
+		return
+	}
 	if err := s.repo.SaveTemplateSchedule(r.Context(), &req); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -92,6 +96,10 @@ func (s *Server) handleUpdateTemplateSchedule(w http.ResponseWriter, r *http.Req
 	req.WorkspaceID = claims.WorkspaceID
 	req.CreatedAt = prev.CreatedAt
 	req.TimeMode = protocol.NormalizeTimeMode(req.TimeMode)
+	if !s.workspaceTemplateAllowed(r.Context(), claims.WorkspaceID, req.TemplateID) {
+		writeError(w, http.StatusBadRequest, "invalid workspace content reference")
+		return
+	}
 	if err := s.repo.SaveTemplateSchedule(r.Context(), &req); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -270,12 +278,16 @@ func (s *Server) serveHTML5BundleAsset(w http.ResponseWriter, r *http.Request, w
 	defer rc.Close()
 
 	if sandboxFrame {
-		w.Header().Set("Content-Security-Policy", "sandbox allow-scripts; default-src 'self' 'unsafe-inline' data:")
+		w.Header().Set("Content-Security-Policy", "sandbox allow-scripts; default-src 'self' 'unsafe-inline' data:; frame-ancestors 'self'")
 	}
 	if entry.MimeType != "" {
 		w.Header().Set("Content-Type", entry.MimeType)
 	}
-	w.Header().Set("Cache-Control", "private, max-age=300")
+	if sandboxFrame {
+		w.Header().Set("Cache-Control", "private, no-store")
+	} else {
+		w.Header().Set("Cache-Control", "private, max-age=300")
+	}
 	http.ServeContent(w, r, path.Base(cleanPath), time.Time{}, rc)
 }
 

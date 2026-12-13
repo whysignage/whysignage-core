@@ -6,45 +6,53 @@ on:
       - "v*"
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
+
+env:
+  GOTOOLCHAIN: local
 
 jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "24"
           cache: npm
           cache-dependency-path: web/package-lock.json
       - working-directory: web
         run: |
-          npm ci || npm install
+          npm ci
           npm run typecheck
           npm test
           npm run build
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
-          go-version: "1.26"
+          go-version: "1.26.12"
       - run: go test -race -timeout 25m -count=1 ./pkg/... ./server/... ./relay/... ./supervisor/... ./edgecache/...
 
   release-binaries:
+    permissions:
+      contents: write
     needs: verify
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "24"
       - working-directory: web
         run: |
-          npm ci || npm install
+          npm ci
           npm run build
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
-          go-version: "1.26"
+          go-version: "1.26.12"
       - run: |
           mkdir -p dist
           for os_arch in linux/amd64 linux/arm64 darwin/arm64 windows/amd64; do
@@ -64,6 +72,9 @@ jobs:
               CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build -ldflags="-s -w -X github.com/whysignage/whysignage-core/pkg/version.CoreVersion=${CORE_VER}" -o "dist/${bin}-${GOOS}-${GOARCH}${EXT}" "$PKG"
             done
           done
+          for bin in dist/*; do
+            test "$(go version "$bin" | awk '{ print $2 }')" = "go1.26.12"
+          done
           (cd dist && sha256sum * > SHA256SUMS.txt)
       - name: Extract release notes from CHANGELOG.md
         run: |
@@ -75,7 +86,7 @@ jobs:
           if [ ! -s RELEASE_NOTES.md ]; then
             echo "WhySignage Core ${GITHUB_REF_NAME}" > RELEASE_NOTES.md
           fi
-      - uses: softprops/action-gh-release@v3
+      - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
         with:
           name: WhySignage Core ${{ github.ref_name }}
           body_path: RELEASE_NOTES.md
@@ -83,43 +94,54 @@ jobs:
           files: dist/*
 
   release-containers:
+    permissions:
+      contents: read
+      packages: write
     needs: verify
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: docker/setup-qemu-action@v4
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
+      - name: Resolve release version for containers
+        id: version
+        run: echo "value=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v7
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           file: deploy/Dockerfile.server
           platforms: linux/amd64,linux/arm64
           push: true
+          build-args: CORE_VERSION=${{ steps.version.outputs.value }}
           tags: ghcr.io/whysignage/server:${{ github.ref_name }},ghcr.io/whysignage/server:latest
           labels: |
             org.opencontainers.image.source=https://github.com/whysignage/whysignage-core
             org.opencontainers.image.licenses=AGPL-3.0-or-later
-      - uses: docker/build-push-action@v7
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           file: deploy/Dockerfile.relay
           platforms: linux/amd64,linux/arm64
           push: true
+          build-args: CORE_VERSION=${{ steps.version.outputs.value }}
           tags: ghcr.io/whysignage/relay:${{ github.ref_name }},ghcr.io/whysignage/relay:latest
           labels: |
             org.opencontainers.image.source=https://github.com/whysignage/whysignage-core
             org.opencontainers.image.licenses=AGPL-3.0-or-later
-      - uses: docker/build-push-action@v7
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           file: deploy/Dockerfile.edge-cache
           platforms: linux/amd64,linux/arm64
           push: true
+          build-args: CORE_VERSION=${{ steps.version.outputs.value }}
           tags: ghcr.io/whysignage/edge-cache:${{ github.ref_name }},ghcr.io/whysignage/edge-cache:latest
           labels: |
             org.opencontainers.image.source=https://github.com/whysignage/whysignage-core

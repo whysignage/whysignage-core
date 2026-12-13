@@ -369,7 +369,7 @@ func (s *Server) handleAgentDraftPreviewPNG(w http.ResponseWriter, r *http.Reque
 		}
 		wsID = agent.WorkspaceID
 	} else {
-		claims, statusCode, errMsg := s.authenticateUserRequest(r)
+		claims, statusCode, errMsg := s.authenticateBrowserRead(r)
 		if claims == nil {
 			if statusCode == 0 {
 				statusCode = http.StatusUnauthorized
@@ -392,6 +392,7 @@ func (s *Server) handleAgentDraftPreviewPNG(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusNotFound, "draft preview not found")
 		return
 	}
+	w.Header().Set("Cache-Control", "private, no-store")
 	s.serveCASPNG(w, r, cs.PreviewPNGSHA256)
 }
 
@@ -429,7 +430,9 @@ func (s *Server) serveCASPNG(w http.ResponseWriter, r *http.Request, shaHex stri
 	}
 	defer rc.Close()
 	w.Header().Set("Content-Type", "image/png")
-	w.Header().Set("Cache-Control", "private, max-age=300")
+	if w.Header().Get("Cache-Control") == "" {
+		w.Header().Set("Cache-Control", "private, max-age=300")
+	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.Copy(w, rc)
 }

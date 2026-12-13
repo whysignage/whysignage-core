@@ -115,8 +115,13 @@ func (l *limitedBuffer) Write(p []byte) (int, error) {
 	return l.buf.Write(p)
 }
 
+func remoteShellEnabled() bool {
+	return os.Getenv("WHYSIGNAGE_ENABLE_REMOTE_SHELL") == "1" &&
+		os.Getenv("WHYSIGNAGE_DISABLE_REMOTE_SHELL") != "1"
+}
+
 func (cs *CacheServer) handleShellExec(w http.ResponseWriter, r *http.Request) {
-	if os.Getenv("WHYSIGNAGE_DISABLE_REMOTE_SHELL") == "1" {
+	if !remoteShellEnabled() {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "remote shell disabled by local appliance policy"})
 		return
 	}

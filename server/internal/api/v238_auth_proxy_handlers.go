@@ -1,12 +1,17 @@
 package api
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"image"
+	_ "image/jpeg"
+	"image/png"
+	"mime"
 	"net/http"
 	"strconv"
 	"strings"
@@ -216,15 +221,18 @@ func (s *Server) handleDeleteOpsAuthProxy(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
-func (s *Server) signProxyToken(slug string, expUnix int64) string {
-	msg := fmt.Sprintf("%s:%d", slug, expUnix)
+func (s *Server) signProxyToken(p *db.OpsAuthProxy, expUnix int64) string {
+	msg := fmt.Sprintf("%s:%s:%s:%d", p.WorkspaceID, p.ID, p.Slug, expUnix)
 	mac := hmac.New(sha256.New, s.jwtSecret)
 	_, _ = mac.Write([]byte("ops-proxy:" + msg))
 	sig := hex.EncodeToString(mac.Sum(nil))
 	return fmt.Sprintf("%d.%s", expUnix, sig)
 }
 
-func (s *Server) verifyProxyToken(slug, token string) bool {
+func (s *Server) verifyProxyToken(p *db.OpsAuthProxy, token string) bool {
+	if p == nil {
+		return false
+	}
 	parts := strings.SplitN(strings.TrimSpace(token), ".", 2)
 	if len(parts) != 2 {
 		return false
@@ -233,7 +241,7 @@ func (s *Server) verifyProxyToken(slug, token string) bool {
 	if err != nil || time.Now().UTC().Unix() > exp {
 		return false
 	}
-	expected := s.signProxyToken(slug, exp)
+	expected := s.signProxyToken(p, exp)
 	return hmac.Equal([]byte(token), []byte(expected))
 }
 
@@ -246,12 +254,56 @@ func (s *Server) handleIssueAuthProxyToken(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	exp := time.Now().UTC().Add(1 * time.Hour).Unix()
-	tok := s.signProxyToken(p.Slug, exp)
+	tok := s.signProxyToken(p, exp)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"token":      tok,
-		"expires_at": time.Unix(exp, 0).UTC().Format(time.RFC3339),
-		"proxy_path": fmt.Sprintf("/api/v1/public/ops/proxy/%s?token=%s", p.Slug, tok),
+		"token":         tok,
+		"expires_at":    time.Unix(exp, 0).UTC().Format(time.RFC3339),
+		"proxy_path":    fmt.Sprintf("/api/v1/public/ops/proxy/%s?token=%s", p.Slug, tok),
+		"snapshot_path": fmt.Sprintf("/api/v1/public/ops/proxy/%s/snapshot?token=%s", p.Slug, tok),
 	})
+}
+
+const maxOpsSnapshot = 8 << 20
+
+func safeOpsSnapshot(raw []byte) ([]byte, bool) {
+	if len(raw) == 0 || len(raw) > maxOpsSnapshot {
+		return nil, false
+	}
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil || (format != "png" && format != "jpeg") ||
+		cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 4096 || cfg.Height > 4096 {
+		return nil, false
+	}
+	img, _, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return nil, false
+	}
+	var out bytes.Buffer
+	if err := png.Encode(&out, img); err != nil || out.Len() > maxOpsSnapshot {
+		return nil, false
+	}
+	return out.Bytes(), true
+}
+
+func writeOpsSnapshot(w http.ResponseWriter, encoded string) bool {
+	if len(encoded) > base64.StdEncoding.EncodedLen(maxOpsSnapshot) {
+		return false
+	}
+	raw, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return false
+	}
+	safe, ok := safeOpsSnapshot(raw)
+	if !ok {
+		return false
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("X-WhySignage-Fallback", "snapshot")
+	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("X-Content-SHA256", sha256HexBytes(safe))
+	_, _ = w.Write(safe)
+	return true
 }
 
 func (s *Server) handleUploadAuthProxySnapshot(w http.ResponseWriter, r *http.Request) {
@@ -268,7 +320,7 @@ func (s *Server) handleUploadAuthProxySnapshot(w http.ResponseWriter, r *http.Re
 	var req struct {
 		SnapshotB64 string `json:"snapshot_b64"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, int64(base64.StdEncoding.EncodedLen(maxOpsSnapshot))+4096)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
@@ -277,8 +329,13 @@ func (s *Server) handleUploadAuthProxySnapshot(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, "valid base64 snapshot required")
 		return
 	}
-	p.SnapshotB64 = strings.TrimSpace(req.SnapshotB64)
-	p.SnapshotSHA256 = sha256HexBytes(raw)
+	safe, ok := safeOpsSnapshot(raw)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "valid bounded PNG or JPEG snapshot required")
+		return
+	}
+	p.SnapshotB64 = base64.StdEncoding.EncodeToString(safe)
+	p.SnapshotSHA256 = sha256HexBytes(safe)
 	p.SnapshotAt = time.Now().UTC().Format(time.RFC3339)
 	if err := s.repo.UpdateOpsAuthProxy(r.Context(), p); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -294,13 +351,9 @@ func (s *Server) handleUploadAuthProxySnapshot(w http.ResponseWriter, r *http.Re
 func (s *Server) handlePublicOpsAuthProxyFetch(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	tok := r.URL.Query().Get("token")
-	if !s.verifyProxyToken(slug, tok) {
-		writeError(w, http.StatusUnauthorized, "invalid or expired proxy token")
-		return
-	}
 	p, err := s.repo.GetOpsAuthProxyBySlug(r.Context(), slug)
-	if err != nil || p == nil {
-		writeError(w, http.StatusNotFound, "auth proxy not found")
+	if err != nil || !s.verifyProxyToken(p, tok) {
+		writeError(w, http.StatusUnauthorized, "invalid or expired proxy token")
 		return
 	}
 
@@ -359,15 +412,8 @@ func (s *Server) handlePublicOpsAuthProxyFetch(w http.ResponseWriter, r *http.Re
 				"error":       errMsg,
 			})
 		}
-		if p.SnapshotB64 != "" {
-			if rawSnap, decErr := base64.StdEncoding.DecodeString(p.SnapshotB64); decErr == nil {
-				w.Header().Set("X-WhySignage-Fallback", "snapshot")
-				w.Header().Set("X-Content-SHA256", p.SnapshotSHA256)
-				w.Header().Set("Content-Type", http.DetectContentType(rawSnap))
-				w.WriteHeader(http.StatusOK)
-				_, _ = w.Write(rawSnap)
-				return
-			}
+		if p.SnapshotB64 != "" && writeOpsSnapshot(w, p.SnapshotB64) {
+			return
 		}
 		w.Header().Set("X-WhySignage-Auth-Alert", "true")
 		writeError(w, http.StatusBadGateway, errMsg)
@@ -377,21 +423,18 @@ func (s *Server) handlePublicOpsAuthProxyFetch(w http.ResponseWriter, r *http.Re
 	p.LastError = ""
 	_ = s.repo.UpdateOpsAuthProxy(r.Context(), p)
 
-	for k, vals := range upHeaders {
-		kl := strings.ToLower(k)
-		if p.StripFrameHeaders && (kl == "x-frame-options" || kl == "content-security-policy") {
-			continue
-		}
-		if kl == "set-cookie" || kl == "content-length" || kl == "transfer-encoding" {
-			continue
-		}
-		for _, v := range vals {
-			w.Header().Add(k, v)
-		}
+	// External active content must never inherit the console origin or its API access.
+	ct, _, _ := mime.ParseMediaType(upHeaders.Get("Content-Type"))
+	switch ct {
+	case "text/html", "text/plain", "image/png", "image/jpeg", "image/gif", "image/webp":
+	default:
+		ct = "application/octet-stream"
+		w.Header().Set("Content-Disposition", "attachment")
 	}
-	if w.Header().Get("Content-Type") == "" {
-		w.Header().Set("Content-Type", http.DetectContentType(body))
-	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:")
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Content-SHA256", sha256HexBytes(body))
 	w.WriteHeader(status)
 	_, _ = w.Write(body)
@@ -400,17 +443,11 @@ func (s *Server) handlePublicOpsAuthProxyFetch(w http.ResponseWriter, r *http.Re
 func (s *Server) handlePublicOpsAuthProxySnapshot(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	p, err := s.repo.GetOpsAuthProxyBySlug(r.Context(), slug)
-	if err != nil || p == nil || p.SnapshotB64 == "" {
+	if err != nil || !s.verifyProxyToken(p, r.URL.Query().Get("token")) {
+		writeError(w, http.StatusUnauthorized, "invalid or expired proxy token")
+		return
+	}
+	if !writeOpsSnapshot(w, p.SnapshotB64) {
 		writeError(w, http.StatusNotFound, "snapshot not available")
-		return
 	}
-	raw, err := base64.StdEncoding.DecodeString(p.SnapshotB64)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "corrupt snapshot")
-		return
-	}
-	w.Header().Set("Content-Type", http.DetectContentType(raw))
-	w.Header().Set("X-Content-SHA256", p.SnapshotSHA256)
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(raw)
 }

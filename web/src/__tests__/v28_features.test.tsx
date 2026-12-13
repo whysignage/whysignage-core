@@ -23,6 +23,7 @@ vi.mock('../api', async () => {
   const actual = await vi.importActual<typeof import('../api')>('../api');
   return {
     ...actual,
+    getHTML5BundleUrl: vi.fn(async (id: string) => `/api/v1/browser/bundles/html5/${id}/test-grant/index.html`),
     api: {
       ...actual.api,
       createEnrollmentToken: vi.fn().mockResolvedValue({
@@ -300,7 +301,7 @@ describe('v2.8 Planned Features Completion', () => {
     );
   });
 
-  it('MediaView filters HTML5 .ZIP bundles and opens sandboxed preview modal; PlaylistsView inserts installed client plugin widgets', () => {
+  it('MediaView filters HTML5 .ZIP bundles and opens sandboxed preview modal; PlaylistsView inserts installed client plugin widgets', async () => {
     const onRefresh = vi.fn().mockResolvedValue(undefined);
     const onNotify = vi.fn();
     render(
@@ -337,8 +338,8 @@ describe('v2.8 Planned Features Completion', () => {
     expect(screen.getByText('menu-interattivo.zip')).toBeInTheDocument();
 
     fireEvent.click(screen.getByLabelText('Anteprima HTML5 menu-interattivo.zip'));
-    const iframe = screen.getByTitle('Anteprima HTML5 menu-interattivo.zip') as HTMLIFrameElement;
-    expect(iframe.getAttribute('src')).toContain('/api/v1/media/html5/med-html5/index.html');
+    const iframe = await screen.findByTitle('Anteprima HTML5 menu-interattivo.zip') as HTMLIFrameElement;
+    expect(iframe.getAttribute('src')).toContain('/api/v1/browser/bundles/html5/med-html5/test-grant/index.html');
 
     render(
       <PlaylistsView

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/subtle"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -47,51 +49,51 @@ import (
 
 // Server exposes the HTTP + WebSocket API and embedded web dashboard.
 type Server struct {
-	repo           *db.Repository
-	cas            storage.CASStore
-	pairing        *pairing.Service
-	hub            *ws.Hub
-	notifier       *notify.Dispatcher
-	jwtSecret      []byte
-	loginLimiter      *ipRateLimiter
-	recoveryLimiter   *ipRateLimiter
-	otpLimiter        *ipRateLimiter
-	pairLimiter       *ipRateLimiter
-	queueLimiter      *ipRateLimiter
-	queueSSE          *queueSSEBroker
-	menuLimiter       *ipRateLimiter
-	menuSSE           *menuSSEBroker
-	qrLimiter         *ipRateLimiter
-	qrSecuritySSE     *menuSSEBroker
-	airportSSE        *menuSSEBroker
-	trainSSE          *menuSSEBroker
-	weatherHTTP       *http.Client
-	airportHTTP       *http.Client
-	trainHTTP         *http.Client
-	bookingLimiter    *ipRateLimiter
-	aiLimiter         *ipRateLimiter
-	aiHTTP            *http.Client
-	entitlements      *entitlements.EntitlementResolver
-	opsHTTP           *http.Client
-	remotePinFailures map[string]pinFailureBucket
-	remotePinMu       sync.Mutex
-	geocodeBaseURL    string
-	pendingLocMu      sync.Mutex
-	pendingLocReq     map[string]time.Time
-	hooksMu           sync.RWMutex
-	authProvider      hooks.AuthProvider
-	tenantResolver    hooks.TenantResolver
-	brandingProvider  hooks.BrandingProvider
-	pluginLoader      hooks.PluginLoader
-	commercialModules []hooks.CommercialModule
-	onWorkspaceProv   func(*db.Workspace)
-	logger                *slog.Logger
-	upgrader              websocket.Upgrader
-	agentRuntime          *agenticRuntime
-	agentModerator        AgentContentModerator
-	kek                   [32]byte
-	tlsStats              *pqc.TLSStats
-	advSchedMu            sync.Mutex
+	repo                    *db.Repository
+	cas                     storage.CASStore
+	pairing                 *pairing.Service
+	hub                     *ws.Hub
+	notifier                *notify.Dispatcher
+	jwtSecret               []byte
+	loginLimiter            *ipRateLimiter
+	recoveryLimiter         *ipRateLimiter
+	otpLimiter              *ipRateLimiter
+	pairLimiter             *ipRateLimiter
+	queueLimiter            *ipRateLimiter
+	queueSSE                *queueSSEBroker
+	menuLimiter             *ipRateLimiter
+	menuSSE                 *menuSSEBroker
+	qrLimiter               *ipRateLimiter
+	qrSecuritySSE           *menuSSEBroker
+	airportSSE              *menuSSEBroker
+	trainSSE                *menuSSEBroker
+	weatherHTTP             *http.Client
+	airportHTTP             *http.Client
+	trainHTTP               *http.Client
+	bookingLimiter          *ipRateLimiter
+	aiLimiter               *ipRateLimiter
+	aiHTTP                  *http.Client
+	entitlements            *entitlements.EntitlementResolver
+	opsHTTP                 *http.Client
+	remotePinFailures       map[string]pinFailureBucket
+	remotePinMu             sync.Mutex
+	geocodeBaseURL          string
+	pendingLocMu            sync.Mutex
+	pendingLocReq           map[string]time.Time
+	hooksMu                 sync.RWMutex
+	authProvider            hooks.AuthProvider
+	tenantResolver          hooks.TenantResolver
+	brandingProvider        hooks.BrandingProvider
+	pluginLoader            hooks.PluginLoader
+	commercialModules       []hooks.CommercialModule
+	onWorkspaceProv         func(*db.Workspace)
+	logger                  *slog.Logger
+	upgrader                websocket.Upgrader
+	agentRuntime            *agenticRuntime
+	agentModerator          AgentContentModerator
+	kek                     [32]byte
+	tlsStats                *pqc.TLSStats
+	advSchedMu              sync.Mutex
 	ecoPowerLastState       map[string]string
 	hoursDutyLastPlaylist   map[string]string
 	upstreamReleasesBaseURL string
@@ -119,40 +121,40 @@ func NewServer(repo *db.Repository, cas storage.CASStore, jwtSecret []byte, logg
 	}
 	entResolver, _ := entitlements.NewDefaultResolver()
 	s := &Server{
-		repo:             repo,
-		cas:              cas,
-		pairing:          pairing.NewService(repo),
-		hub:              ws.NewHub(repo, logger),
-		notifier:         notify.NewDispatcher(logger),
-		jwtSecret:        jwtSecret,
-		loginLimiter:     newIPRateLimiter(15, time.Minute),
-		recoveryLimiter:  newIPRateLimiter(10, 5*time.Minute),
-		otpLimiter:       newIPRateLimiter(10, time.Minute),
-		pairLimiter:      newIPRateLimiter(20, time.Minute),
-		queueLimiter:     newIPRateLimiter(25, time.Minute),
-		queueSSE:         newQueueSSEBroker(),
-		menuLimiter:      newIPRateLimiter(30, time.Minute),
-		menuSSE:          newMenuSSEBroker(),
-		qrLimiter:        newIPRateLimiter(60, time.Minute),
-		qrSecuritySSE:    newMenuSSEBroker(),
-		airportSSE:       newMenuSSEBroker(),
-		trainSSE:         newMenuSSEBroker(),
-		weatherHTTP:      &http.Client{Timeout: 8 * time.Second},
-		airportHTTP:      &http.Client{Timeout: 8 * time.Second},
-		trainHTTP:        &http.Client{Timeout: 8 * time.Second},
-		bookingLimiter:   newIPRateLimiter(12, time.Minute),
-		aiLimiter:        newIPRateLimiter(30, time.Minute),
-		aiHTTP:           &http.Client{Timeout: 60 * time.Second},
+		repo:              repo,
+		cas:               cas,
+		pairing:           pairing.NewService(repo),
+		hub:               ws.NewHub(repo, logger),
+		notifier:          notify.NewDispatcher(logger),
+		jwtSecret:         jwtSecret,
+		loginLimiter:      newIPRateLimiter(15, time.Minute),
+		recoveryLimiter:   newIPRateLimiter(10, 5*time.Minute),
+		otpLimiter:        newIPRateLimiter(10, time.Minute),
+		pairLimiter:       newIPRateLimiter(20, time.Minute),
+		queueLimiter:      newIPRateLimiter(25, time.Minute),
+		queueSSE:          newQueueSSEBroker(),
+		menuLimiter:       newIPRateLimiter(30, time.Minute),
+		menuSSE:           newMenuSSEBroker(),
+		qrLimiter:         newIPRateLimiter(60, time.Minute),
+		qrSecuritySSE:     newMenuSSEBroker(),
+		airportSSE:        newMenuSSEBroker(),
+		trainSSE:          newMenuSSEBroker(),
+		weatherHTTP:       netguard.NewHTTPClient(8*time.Second, netguard.AllowPrivateURLs()),
+		airportHTTP:       netguard.NewHTTPClient(8*time.Second, netguard.AllowPrivateURLs()),
+		trainHTTP:         netguard.NewHTTPClient(8*time.Second, netguard.AllowPrivateURLs()),
+		bookingLimiter:    newIPRateLimiter(12, time.Minute),
+		aiLimiter:         newIPRateLimiter(30, time.Minute),
+		aiHTTP:            netguard.NewHTTPClient(60*time.Second, netguard.AllowPrivateURLs()),
 		entitlements:      entResolver,
-		opsHTTP:           &http.Client{Timeout: 10 * time.Second},
+		opsHTTP:           netguard.NewHTTPClient(10*time.Second, netguard.AllowPrivateURLs()),
 		remotePinFailures: make(map[string]pinFailureBucket),
 		geocodeBaseURL:    strings.TrimRight(geoBase, "/"),
-		pendingLocReq:    make(map[string]time.Time),
-		authProvider:     hooks.CommunityAuthProvider{},
-		tenantResolver:   hooks.CommunityTenantResolver{},
-		brandingProvider: hooks.CommunityBrandingProvider{},
-		pluginLoader:     hooks.CommunityPluginLoader{},
-		logger:           logger,
+		pendingLocReq:     make(map[string]time.Time),
+		authProvider:      hooks.CommunityAuthProvider{},
+		tenantResolver:    hooks.CommunityTenantResolver{},
+		brandingProvider:  hooks.CommunityBrandingProvider{},
+		pluginLoader:      hooks.CommunityPluginLoader{},
+		logger:            logger,
 		upgrader: websocket.Upgrader{
 			CheckOrigin: func(r *http.Request) bool { return true },
 		},
@@ -437,8 +439,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/media", s.requirePermission(rbac.PermMediaWrite, s.handleUploadMedia))
 	mux.HandleFunc("PATCH /api/v1/media/{id}", s.requirePermission(rbac.PermMediaWrite, s.handleUpdateMedia))
 	mux.HandleFunc("PATCH /api/v1/media/{id}/approval", s.requirePermission(rbac.PermApprovalsReview, s.handleUpdateMediaApproval))
-	mux.HandleFunc("GET /api/v1/media/{id}/content", s.requirePermission(rbac.PermMediaRead, s.handleMediaContent))
-	mux.HandleFunc("GET /api/v1/media/{id}/thumbnail", s.requirePermission(rbac.PermMediaRead, s.handleMediaThumbnail))
+	mux.HandleFunc("GET /api/v1/media/{id}/content", s.requireBrowserRead(s.handleMediaContent, rbac.PermMediaRead))
+	mux.HandleFunc("GET /api/v1/media/{id}/thumbnail", s.requireBrowserRead(s.handleMediaThumbnail, rbac.PermMediaRead))
 	mux.HandleFunc("DELETE /api/v1/media/{id}", s.requirePermission(rbac.PermMediaWrite, s.handleDeleteMedia))
 
 	// Templates & Playlists & Publish
@@ -487,6 +489,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerV252SmartUpdatesRoutes(mux)
 	s.registerV253Routes(mux)
 	s.registerV254AgentSecurityRoutes(mux)
+	s.registerBrowserSessionRoutes(mux)
 
 	// Authenticated Device endpoints
 	mux.HandleFunc("GET /api/v1/device/manifest", s.requireDevice(false, s.handleDeviceManifest))
@@ -497,7 +500,7 @@ func (s *Server) Handler() http.Handler {
 
 	// WebSockets
 	mux.HandleFunc("GET /api/v1/ws/device", s.requireDevice(false, s.handleDeviceWS))
-	mux.HandleFunc("GET /api/v1/ws/dashboard", s.requireUser(s.handleDashboardWS))
+	mux.HandleFunc("GET /api/v1/ws/dashboard", s.requireDashboardBrowserSession)
 
 	// Optional Open-Core commercial hooks & modules
 	s.hooksMu.RLock()
@@ -932,7 +935,17 @@ func validProvisionText(value string, minRunes, maxRunes int) bool {
 func (s *Server) handleInternalWorkspaceProvision(w http.ResponseWriter, r *http.Request) {
 	policy := s.remoteWorkspacePolicy()
 	authHdr := r.Header.Get("Authorization")
-	if policy == nil || !strings.HasPrefix(authHdr, "Bearer ") || !policy.VerifyServiceSecret(strings.TrimPrefix(authHdr, "Bearer ")) {
+	serviceToken := strings.TrimPrefix(authHdr, "Bearer ")
+	provisionSecret := strings.TrimSpace(os.Getenv("WORKSPACE_PROVISION_SECRET"))
+	authorized := false
+	if policy != nil && strings.HasPrefix(authHdr, "Bearer ") {
+		if provisionSecret != "" {
+			authorized = len(provisionSecret) >= 32 && subtle.ConstantTimeCompare([]byte(serviceToken), []byte(provisionSecret)) == 1
+		} else {
+			authorized = policy.VerifyServiceSecret(serviceToken)
+		}
+	}
+	if !authorized {
 		http.NotFound(w, r)
 		return
 	}
@@ -1428,6 +1441,17 @@ func (s *Server) handlePatchDevice(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "target group outside role allowed_group_ids scope")
 		return
 	}
+	if req.TemplateID != nil && !s.workspaceTemplateAllowed(r.Context(), claims.WorkspaceID, *req.TemplateID) {
+		writeError(w, http.StatusBadRequest, "invalid template reference")
+		return
+	}
+	if req.GroupID != nil && *req.GroupID != "" {
+		g, err := s.repo.GetGroup(r.Context(), *req.GroupID)
+		if err != nil || g.WorkspaceID != claims.WorkspaceID {
+			writeError(w, http.StatusBadRequest, "invalid group reference")
+			return
+		}
+	}
 	effectiveLocked := existing.AssignmentLocked
 	if req.AssignmentLocked != nil {
 		effectiveLocked = *req.AssignmentLocked
@@ -1556,6 +1580,17 @@ func (s *Server) handleBulkDevices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.Action == "assign_template" && !s.workspaceTemplateAllowed(r.Context(), claims.WorkspaceID, req.TemplateID) {
+		writeError(w, http.StatusBadRequest, "invalid template reference")
+		return
+	}
+	if req.Action == "assign_group" && req.GroupID != "" {
+		g, err := s.repo.GetGroup(r.Context(), req.GroupID)
+		if err != nil || g.WorkspaceID != claims.WorkspaceID {
+			writeError(w, http.StatusBadRequest, "invalid group reference")
+			return
+		}
+	}
 	allowedGroups := s.resolveUserAllowedGroups(r.Context(), r, claims)
 	if len(allowedGroups) > 0 {
 		if req.Action == "assign_group" && !canAccessDeviceGroup(allowedGroups, req.GroupID) {
@@ -2280,8 +2315,20 @@ func (s *Server) handleMediaContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rc.Close()
-	w.Header().Set("Content-Type", asset.MimeType)
+	ct := strings.ToLower(strings.TrimSpace(strings.SplitN(asset.MimeType, ";", 2)[0]))
+	if !strings.HasPrefix(ct, "audio/") && !strings.HasPrefix(ct, "video/") &&
+		!slices.Contains([]string{"image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/bmp"}, ct) {
+		ct = "application/octet-stream"
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": asset.Filename}))
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Content-SHA256", asset.SHA256Hash)
+	if r.Header.Get("X-WhySignage-Authorize-Only") == "1" {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	http.ServeContent(w, r, asset.Filename, time.Time{}, rc)
 }
 
@@ -2343,6 +2390,10 @@ func (s *Server) handleCreateTemplate(w http.ResponseWriter, r *http.Request) {
 	}
 	t.ID = ""
 	t.WorkspaceID = claims.WorkspaceID
+	if !s.workspaceZonesAllowed(r.Context(), claims.WorkspaceID, t.Zones) {
+		writeError(w, http.StatusBadRequest, "invalid workspace content reference")
+		return
+	}
 	if t.Width <= 0 {
 		t.Width = 1920
 	}
@@ -2545,6 +2596,10 @@ func (s *Server) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 	}
 	t.ID = id
 	t.WorkspaceID = claims.WorkspaceID
+	if !s.workspaceZonesAllowed(r.Context(), claims.WorkspaceID, t.Zones) {
+		writeError(w, http.StatusBadRequest, "invalid workspace content reference")
+		return
+	}
 	if t.Width <= 0 {
 		t.Width = 1920
 	}
@@ -2752,6 +2807,12 @@ func (s *Server) handleCreatePlaylist(w http.ResponseWriter, r *http.Request) {
 	}
 	p.ID = ""
 	p.WorkspaceID = claims.WorkspaceID
+	for _, item := range p.Items {
+		if !s.workspaceItemAllowed(r.Context(), claims.WorkspaceID, item) {
+			writeError(w, http.StatusBadRequest, "invalid workspace content reference")
+			return
+		}
+	}
 	if p.EpochAnchorMs <= 0 {
 		p.EpochAnchorMs = 1767225600000
 	}
@@ -2800,6 +2861,12 @@ func (s *Server) handleUpdatePlaylist(w http.ResponseWriter, r *http.Request) {
 	}
 	p.ID = id
 	p.WorkspaceID = claims.WorkspaceID
+	for _, item := range p.Items {
+		if !s.workspaceItemAllowed(r.Context(), claims.WorkspaceID, item) {
+			writeError(w, http.StatusBadRequest, "invalid workspace content reference")
+			return
+		}
+	}
 	if p.EpochAnchorMs <= 0 {
 		p.EpochAnchorMs = 1767225600000
 	}
@@ -3333,7 +3400,7 @@ func (s *Server) buildDeviceManifest(ctx context.Context, wsModel *db.Workspace,
 		collectPluginWidgetAssets(item.URL)
 		if item.DataSourceID != "" && !dsSeen[item.DataSourceID] {
 			dsSeen[item.DataSourceID] = true
-			if src, dsErr := s.repo.GetDataBoundSource(ctx, item.DataSourceID); dsErr == nil {
+			if src, dsErr := s.repo.GetDataBoundSource(ctx, item.DataSourceID); dsErr == nil && src.WorkspaceID == wsModel.ID {
 				var parsedRows []map[string]any
 				if src.CachedRowsJSON != "" {
 					_ = json.Unmarshal([]byte(src.CachedRowsJSON), &parsedRows)
@@ -3356,7 +3423,7 @@ func (s *Server) buildDeviceManifest(ctx context.Context, wsModel *db.Workspace,
 		if _, exists := assetMap[item.MediaID]; exists {
 			return
 		}
-		if asset, err := s.repo.GetMediaAsset(ctx, item.MediaID); err == nil && asset.ArchivedAt == "" {
+		if asset, err := s.repo.GetMediaAsset(ctx, item.MediaID); err == nil && asset.WorkspaceID == wsModel.ID && asset.ArchivedAt == "" {
 			selMime, selSHA, selSize := selectBestAssetVariant(*asset, dev.TelemetryJSON, dev.Resolution)
 			assetMap[item.MediaID] = protocol.AssetSpec{
 				ID:             asset.ID,
@@ -3397,6 +3464,15 @@ func (s *Server) buildDeviceManifest(ctx context.Context, wsModel *db.Workspace,
 
 	collectTemplateAssets := func(zones []protocol.ZoneSpec) {
 		for i := range zones {
+			if !s.workspacePlaylistAllowed(ctx, wsModel.ID, zones[i].PlaylistID) {
+				zones[i].PlaylistID = ""
+			}
+			if !s.workspaceTemplateAllowed(ctx, wsModel.ID, zones[i].ReturnTemplateID) {
+				zones[i].ReturnTemplateID = ""
+			}
+			if zones[i].FixedItem != nil && !s.workspaceItemAllowed(ctx, wsModel.ID, *zones[i].FixedItem) {
+				zones[i].FixedItem = nil
+			}
 			if nextID, ok := hoursSwitchMap[zones[i].PlaylistID]; ok && nextID != "" {
 				zones[i].PlaylistID = nextID
 			}
@@ -3404,7 +3480,7 @@ func (s *Server) buildDeviceManifest(ctx context.Context, wsModel *db.Workspace,
 		for _, z := range zones {
 			if z.PlaylistID != "" && !plSeen[z.PlaylistID] {
 				plSeen[z.PlaylistID] = true
-				if pl, err := s.repo.GetPlaylist(ctx, z.PlaylistID); err == nil {
+				if pl, err := s.repo.GetPlaylist(ctx, z.PlaylistID); err == nil && pl.WorkspaceID == wsModel.ID {
 					rawItems := pl.Items
 					if strings.TrimSpace(pl.SmartRule) != "" {
 						if resolved, rErr := resolveSmartPlaylistItems(ctx, s.repo, wsModel.ID, pl); rErr == nil {
@@ -3415,6 +3491,9 @@ func (s *Server) buildDeviceManifest(ctx context.Context, wsModel *db.Workspace,
 					}
 					effectiveItems := make([]protocol.PlaylistItemSpec, 0, len(rawItems))
 					for _, item := range rawItems {
+						if !s.workspaceItemAllowed(ctx, wsModel.ID, item) {
+							continue
+						}
 						if item.MediaID != "" {
 							if a, aErr := s.repo.GetMediaAsset(ctx, item.MediaID); aErr == nil {
 								apLow := strings.ToLower(strings.TrimSpace(a.ApprovalStatus))
@@ -3450,6 +3529,9 @@ func (s *Server) buildDeviceManifest(ctx context.Context, wsModel *db.Workspace,
 	var matchedOutput *db.DisplayOutput
 	for i := range outputs {
 		o := outputs[i]
+		if o.WorkspaceID != wsModel.ID || !s.workspaceTemplateAllowed(ctx, wsModel.ID, o.TemplateID) || !s.workspacePlaylistAllowed(ctx, wsModel.ID, o.PlaylistID) {
+			continue
+		}
 		spec := protocol.DisplayOutputSpec{
 			ID:          o.ID,
 			OutputPort:  o.OutputPort,
@@ -3513,7 +3595,7 @@ func (s *Server) buildDeviceManifest(ctx context.Context, wsModel *db.Workspace,
 		}
 		collectTemplateAssets(tplSpec.Zones)
 	} else if activeTemplateID != "" {
-		if tpl, err := s.repo.GetTemplate(ctx, activeTemplateID); err == nil {
+		if tpl, err := s.repo.GetTemplate(ctx, activeTemplateID); err == nil && tpl.WorkspaceID == wsModel.ID {
 			tplSpec = protocol.TemplateSpec{
 				ID:     tpl.ID,
 				Name:   tpl.Name,
@@ -3631,6 +3713,9 @@ func (s *Server) buildDeviceManifest(ctx context.Context, wsModel *db.Workspace,
 	extraTplSeen := map[string]bool{tplSpec.ID: true}
 	if allScheds, err := s.repo.ListTemplateSchedules(ctx, wsModel.ID); err == nil {
 		for _, sc := range allScheds {
+			if !s.workspaceTemplateAllowed(ctx, wsModel.ID, sc.TemplateID) {
+				continue
+			}
 			if !sc.Enabled {
 				continue
 			}
@@ -3657,7 +3742,7 @@ func (s *Server) buildDeviceManifest(ctx context.Context, wsModel *db.Workspace,
 				Enabled:    sc.Enabled,
 			})
 			if !extraTplSeen[sc.TemplateID] {
-				if extraTpl, err := s.repo.GetTemplate(ctx, sc.TemplateID); err == nil {
+				if extraTpl, err := s.repo.GetTemplate(ctx, sc.TemplateID); err == nil && extraTpl.WorkspaceID == wsModel.ID {
 					extraTplSeen[sc.TemplateID] = true
 					extraTemplates = append(extraTemplates, protocol.TemplateSpec{
 						ID:     extraTpl.ID,
@@ -3672,6 +3757,9 @@ func (s *Server) buildDeviceManifest(ctx context.Context, wsModel *db.Workspace,
 		}
 	}
 	for _, o := range outputs {
+		if o.WorkspaceID != wsModel.ID || !s.workspaceTemplateAllowed(ctx, wsModel.ID, o.TemplateID) || !s.workspacePlaylistAllowed(ctx, wsModel.ID, o.PlaylistID) {
+			continue
+		}
 		if !o.Enabled {
 			continue
 		}
@@ -3712,7 +3800,7 @@ func (s *Server) buildDeviceManifest(ctx context.Context, wsModel *db.Workspace,
 		if o.TemplateID == "" || extraTplSeen[o.TemplateID] {
 			continue
 		}
-		if extraTpl, err := s.repo.GetTemplate(ctx, o.TemplateID); err == nil {
+		if extraTpl, err := s.repo.GetTemplate(ctx, o.TemplateID); err == nil && extraTpl.WorkspaceID == wsModel.ID {
 			extraTplSeen[o.TemplateID] = true
 			extraTemplates = append(extraTemplates, protocol.TemplateSpec{
 				ID:     extraTpl.ID,
@@ -3729,7 +3817,7 @@ func (s *Server) buildDeviceManifest(ctx context.Context, wsModel *db.Workspace,
 	var zoneOverrides []protocol.ZoneOverrideSpec
 	if allOverrides, err := s.repo.ListZoneOverrides(ctx, wsModel.ID); err == nil {
 		for _, ov := range allOverrides {
-			if !ov.Enabled {
+			if !ov.Enabled || !s.workspaceTemplateAllowed(ctx, wsModel.ID, ov.TemplateID) || !s.workspaceItemAllowed(ctx, wsModel.ID, protocol.PlaylistItemSpec{MediaID: ov.MediaID}) {
 				continue
 			}
 			if len(ov.TargetDeviceIDs) > 0 && !containsStr(ov.TargetDeviceIDs, dev.ID) {
@@ -3742,7 +3830,7 @@ func (s *Server) buildDeviceManifest(ctx context.Context, wsModel *db.Workspace,
 				}
 			}
 			if ov.MediaID != "" {
-				if asset, err := s.repo.GetMediaAsset(ctx, ov.MediaID); err == nil {
+				if asset, err := s.repo.GetMediaAsset(ctx, ov.MediaID); err == nil && asset.WorkspaceID == wsModel.ID {
 					apLow := strings.ToLower(strings.TrimSpace(asset.ApprovalStatus))
 					if asset.ArchivedAt != "" || apLow == "pending" || apLow == "rejected" {
 						continue
@@ -3784,7 +3872,7 @@ func (s *Server) buildDeviceManifest(ctx context.Context, wsModel *db.Workspace,
 				Enabled:        ov.Enabled,
 			})
 			if ov.TemplateID != "" && !extraTplSeen[ov.TemplateID] {
-				if extraTpl, tErr := s.repo.GetTemplate(ctx, ov.TemplateID); tErr == nil {
+				if extraTpl, tErr := s.repo.GetTemplate(ctx, ov.TemplateID); tErr == nil && extraTpl.WorkspaceID == wsModel.ID {
 					extraTplSeen[ov.TemplateID] = true
 					extraTemplates = append(extraTemplates, protocol.TemplateSpec{
 						ID:     extraTpl.ID,
@@ -3837,7 +3925,7 @@ func (s *Server) buildDeviceManifest(ctx context.Context, wsModel *db.Workspace,
 	if devCfg, cfgErr := s.repo.GetDeviceConfig(ctx, dev.ID); cfgErr == nil {
 		effectiveKioskHash := devCfg.KioskUnlockPasswordHash
 		if effectiveKioskHash == "" && dev.GroupID != "" {
-			if grp, grpErr := s.repo.GetGroup(ctx, dev.GroupID); grpErr == nil {
+			if grp, grpErr := s.repo.GetGroup(ctx, dev.GroupID); grpErr == nil && grp.WorkspaceID == wsModel.ID {
 				effectiveKioskHash = grp.KioskUnlockPasswordHash
 			}
 		}
@@ -3961,21 +4049,21 @@ func (s *Server) buildDeviceManifest(ctx context.Context, wsModel *db.Workspace,
 	s.populateImplicitZonePluginPermissions(ctx, wsModel.ID, playlists, zoneOverrides, &tplSpec, extraTemplates)
 
 	return protocol.Manifest{
-		Version:           1,
-		ManifestID:        fmt.Sprintf("man-%d", time.Now().UTC().UnixMilli()),
-		WorkspaceID:       wsModel.ID,
-		DeviceID:          dev.ID,
-		IssuedAtUTC:       time.Now().UTC().Format(time.RFC3339),
-		Locale:            wsModel.DefaultLocale,
-		Template:          tplSpec,
-		ExtraTemplates:    extraTemplates,
-		TemplateSchedules: tplSchedules,
-		Playlists:         playlists,
-		Assets:            assets,
-		ZoneOverrides:     zoneOverrides,
-		DeviceConfig:      devCfgSpec,
-		BandwidthPolicy:   bwSpec,
-		PowerSchedule:     pwrSpec,
+		Version:            1,
+		ManifestID:         fmt.Sprintf("man-%d", time.Now().UTC().UnixMilli()),
+		WorkspaceID:        wsModel.ID,
+		DeviceID:           dev.ID,
+		IssuedAtUTC:        time.Now().UTC().Format(time.RFC3339),
+		Locale:             wsModel.DefaultLocale,
+		Template:           tplSpec,
+		ExtraTemplates:     extraTemplates,
+		TemplateSchedules:  tplSchedules,
+		Playlists:          playlists,
+		Assets:             assets,
+		ZoneOverrides:      zoneOverrides,
+		DeviceConfig:       devCfgSpec,
+		BandwidthPolicy:    bwSpec,
+		PowerSchedule:      pwrSpec,
 		Fallback:           fallbackSpec,
 		DataSources:        dataSources,
 		VideowallTile:      videowallTileSpec,
@@ -4224,6 +4312,42 @@ func (s *Server) handleServeSDKJS(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write([]byte(whySignageSDKJS))
 }
 
+// emergencyBlobAllowed checks the active server-owned assignment rather than
+// trusting a device-supplied query flag to bypass its bandwidth policy.
+func (s *Server) emergencyBlobAllowed(ctx context.Context, dev *db.Device, sha string, now time.Time) bool {
+	overrides, err := s.repo.ListZoneOverrides(ctx, dev.WorkspaceID)
+	if err != nil {
+		return false
+	}
+	for _, ov := range overrides {
+		if !ov.Enabled || ov.Priority < protocol.PriorityEmergency || ov.MediaID == "" ||
+			(len(ov.TargetDeviceIDs) != 0 && !containsStr(ov.TargetDeviceIDs, dev.ID)) {
+			continue
+		}
+		start, startErr := time.Parse(time.RFC3339, ov.StartTimeUTC)
+		end, endErr := time.Parse(time.RFC3339, ov.EndTimeUTC)
+		if startErr != nil || endErr != nil || now.Before(start) || !now.Before(end) ||
+			ov.RecurrenceRule != "" || ov.DailyStartHHMM != "" || ov.DailyEndHHMM != "" {
+			continue
+		}
+		if strings.TrimSpace(ov.TargetTagExpr) != "" {
+			if ok, err := tagexpr.Matches(ov.TargetTagExpr, dev.Tags); err != nil || !ok {
+				continue
+			}
+		}
+		asset, err := s.repo.GetMediaAsset(ctx, ov.MediaID)
+		if err != nil || asset.WorkspaceID != dev.WorkspaceID || asset.ArchivedAt != "" ||
+			strings.EqualFold(asset.ApprovalStatus, "pending") || strings.EqualFold(asset.ApprovalStatus, "rejected") {
+			continue
+		}
+		_, expectedSHA, _ := selectBestAssetVariant(*asset, dev.TelemetryJSON, dev.Resolution)
+		if strings.EqualFold(expectedSHA, sha) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) handleDeviceBlob(w http.ResponseWriter, r *http.Request) {
 	dev, _ := r.Context().Value(ctxDevice).(*db.Device)
 	shaHex := strings.ToLower(strings.TrimSpace(r.PathValue("sha256")))
@@ -4233,7 +4357,8 @@ func (s *Server) handleDeviceBlob(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "blob not found")
 			return
 		}
-		emergency := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("emergency")), "true")
+		emergency := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("emergency")), "true") &&
+			s.emergencyBlobAllowed(r.Context(), dev, shaHex, time.Now().UTC())
 		if pol, pErr := s.repo.GetBandwidthPolicy(r.Context(), dev.WorkspaceID); pErr == nil {
 			if !pol.CanDownload(time.Now().UTC(), emergency) {
 				w.Header().Set("Retry-After", "300")
@@ -4257,10 +4382,17 @@ func (s *Server) handleDeviceBlob(w http.ResponseWriter, r *http.Request) {
 	defer rc.Close()
 
 	w.Header().Set("X-Content-SHA256", meta.SHA256)
-	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-	var contentReader io.ReadSeeker = rc
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
 	if effectiveRate > 0 {
 		w.Header().Set("X-RateLimit-BytesPerSec", strconv.FormatInt(effectiveRate, 10))
+	}
+	if r.Header.Get("X-WhySignage-Authorize-Only") == "1" {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	var contentReader io.ReadSeeker = rc
+	if effectiveRate > 0 {
 		contentReader = &throttledReadSeeker{
 			tr: storage.NewThrottledReader(r.Context(), rc, effectiveRate),
 			rs: rc,
@@ -4337,6 +4469,9 @@ func (s *Server) handleDashboardWS(w http.ResponseWriter, r *http.Request) {
 	conn, err := s.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
+	}
+	if claims.ExpiresAt != nil {
+		_ = conn.SetReadDeadline(claims.ExpiresAt.Time)
 	}
 	s.hub.RegisterDashboard(conn, claims.WorkspaceID, perms)
 }

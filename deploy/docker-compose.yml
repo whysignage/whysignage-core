@@ -11,6 +11,8 @@ services:
     environment:
       PORT: "8080"
       PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-http://localhost:8080}"
+      WHYSIGNAGE_TRUSTED_PLAYER_ORIGIN: "${WHYSIGNAGE_TRUSTED_PLAYER_ORIGIN:-}"
+      WORKSPACE_PROVISION_SECRET: "${WORKSPACE_PROVISION_SECRET:-}"
       DATABASE_URL: "${DATABASE_URL:-sqlite:///data/whysignage.db}"
       STORAGE_DIR: "/data/cas"
       JWT_SECRET: "${JWT_SECRET:-change-me-in-production-32chars-min}"

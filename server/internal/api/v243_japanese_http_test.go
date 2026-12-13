@@ -28,6 +28,7 @@ func TestV243JapaneseLocaleEndpoints(t *testing.T) {
 	}))
 	defer dlSrv.Close()
 	t.Setenv("DEEPL_API_BASE_URL", dlSrv.URL)
+	t.Setenv("WHYSIGNAGE_ALLOW_PRIVATE_URLS", "1")
 
 	h, _, _ := newTestServer(t)
 	token := setupAdminToken(t, h)

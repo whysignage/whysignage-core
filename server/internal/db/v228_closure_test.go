@@ -59,8 +59,8 @@ func TestWorkspaceReferencesSHA256CoversOTAWayfinderAndPlugins(t *testing.T) {
 	); err != nil {
 		t.Fatalf("insert wayfinder_buildings: %v", err)
 	}
-	if ok, err := repo.WorkspaceReferencesSHA256(ctx, ws.ID, wfSHA); err != nil || !ok {
-		t.Fatalf("expected WorkspaceReferencesSHA256=true for wayfinder graph_json, got ok=%v err=%v", ok, err)
+	if ok, err := repo.WorkspaceReferencesSHA256(ctx, ws.ID, wfSHA); err != nil || ok {
+		t.Fatalf("expected untyped wayfinder metadata is not a CAS ownership record, got ok=%v err=%v", ok, err)
 	}
 
 	wasmSHA := strings.Repeat("c", 64)
@@ -71,8 +71,8 @@ func TestWorkspaceReferencesSHA256CoversOTAWayfinderAndPlugins(t *testing.T) {
 	); err != nil {
 		t.Fatalf("insert installed_plugins: %v", err)
 	}
-	if ok, err := repo.WorkspaceReferencesSHA256(ctx, ws.ID, wasmSHA); err != nil || !ok {
-		t.Fatalf("expected WorkspaceReferencesSHA256=true for installed_plugins.wasm_sha256, got ok=%v err=%v", ok, err)
+	if ok, err := repo.WorkspaceReferencesSHA256(ctx, ws.ID, wasmSHA); err != nil || ok {
+		t.Fatalf("expected server-only WASM must not grant device CAS access, got ok=%v err=%v", ok, err)
 	}
 
 	assetSHA := strings.Repeat("d", 64)

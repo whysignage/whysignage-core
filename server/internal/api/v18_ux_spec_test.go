@@ -13,7 +13,7 @@ import (
 )
 
 func TestV18InfinitePlaylistZoneStylingCustomRBACAndPoPExports(t *testing.T) {
-	h, _, wsModel := newTestServer(t)
+	h, repo, wsModel := newTestServer(t)
 	token := setupAdminToken(t, h)
 	devID, devPriv := pairTestDevice(t, h, token, wsModel.ServerID, "Showcase 4K")
 
@@ -35,6 +35,10 @@ func TestV18InfinitePlaylistZoneStylingCustomRBACAndPoPExports(t *testing.T) {
 	var pl db.Playlist
 	_ = json.Unmarshal(plRec.Body.Bytes(), &pl)
 
+	home := &db.Template{WorkspaceID: wsModel.ID, Name: "Home", Width: 1920, Height: 1080}
+	if err := repo.SaveTemplate(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
 	// 2. Template with zone border, radius, rotation, and return_template_id
 	tplRec := doJSON(t, h, http.MethodPost, "/api/v1/templates", token, map[string]any{
 		"name":   "Styled Interactive",
@@ -55,7 +59,7 @@ func TestV18InfinitePlaylistZoneStylingCustomRBACAndPoPExports(t *testing.T) {
 				BorderRadius:     16,
 				Interactive:      true,
 				PlaylistID:       pl.ID,
-				ReturnTemplateID: "tpl-home-base",
+				ReturnTemplateID: home.ID,
 			},
 		},
 	})
@@ -84,7 +88,7 @@ func TestV18InfinitePlaylistZoneStylingCustomRBACAndPoPExports(t *testing.T) {
 	if err != nil {
 		t.Fatalf("VerifyManifest failed: %v", err)
 	}
-	if len(man.Template.Zones) != 1 || man.Template.Zones[0].BorderWidth != 4 || man.Template.Zones[0].BorderRadius != 16 || man.Template.Zones[0].BorderColor != "#38bdf8" || man.Template.Zones[0].ReturnTemplateID != "tpl-home-base" {
+	if len(man.Template.Zones) != 1 || man.Template.Zones[0].BorderWidth != 4 || man.Template.Zones[0].BorderRadius != 16 || man.Template.Zones[0].BorderColor != "#38bdf8" || man.Template.Zones[0].ReturnTemplateID != home.ID {
 		t.Fatalf("expected zone styling/return_template_id in signed manifest, got %+v", man.Template.Zones)
 	}
 	if len(man.Playlists) != 1 || !man.Playlists[0].Items[1].Infinite || man.Playlists[0].Items[1].DurationMs != 0 {

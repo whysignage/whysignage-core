@@ -77,6 +77,8 @@ vi.mock('../api', async () => {
         hide_powered_by: false,
       }),
       listPublicSsoProviders: vi.fn().mockResolvedValue([]),
+      refreshBrowserReadSession: vi.fn().mockResolvedValue(undefined),
+
       authStatus: vi.fn().mockResolvedValue({ needs_setup: false }),
       authMe: vi.fn().mockResolvedValue({
         user: {

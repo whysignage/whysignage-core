@@ -20,7 +20,7 @@ func TestSupervisorPowerAndDownloadWindowPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewCacheServer failed: %v", err)
 	}
-	h := cs.Handler()
+	h := authenticatedHelper(cs)
 
 	// 1. Check initial power status
 	req := httptest.NewRequest(http.MethodGet, "/api/power/status", nil)
@@ -71,6 +71,7 @@ func TestSupervisorPowerAndDownloadWindowPolicy(t *testing.T) {
 		_, _ = w.Write(blob)
 	}))
 	defer upstream.Close()
+	cs.cacheOrigin = upstream.URL
 
 	blockedReq := httptest.NewRequest(http.MethodPost, "/api/cache/ensure", bytes.NewBufferString(fmt.Sprintf(`{"url":%q,"expected_sha256":%q,"emergency":false}`, upstream.URL, digest)))
 	blockedRec := httptest.NewRecorder()

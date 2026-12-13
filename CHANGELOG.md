@@ -1,5 +1,13 @@
 # Changelog — WhySignage Core
 
+## v2.54.6 (2026-12-13)
+
+- Rafforza i confini tra workspace, la gestione dei ruoli e la consegna di media e snapshot.
+- Applica isolamento e limiti ai plugin, alle integrazioni di rete e ai componenti Relay e Supervisor.
+- Limita le credenziali della console alle operazioni autorizzate e aggiorna la toolchain Go dei pacchetti.
+
+Prima di aggiornare, fare un backup di database e configurazione e mantenere la KEK esistente. Ricaricare la console dopo l’aggiornamento. Per le installazioni gestite e gli helper, leggere le istruzioni su credenziali, origini affidabili e migrazione in `docs/PRODUCTION_DEPLOY.md`. Non riutilizzare i token completi nelle URL.
+
 ## v2.54.5 (2026-12-11)
 ### Hardening PQC: Binding Crittografico Firmato per Upgrade OTA `ed25519-v1` → `hybrid-v2` & Provisioning Appliance Ibrido
 

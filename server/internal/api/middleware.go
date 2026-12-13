@@ -291,8 +291,6 @@ func (s *Server) authenticateUserRequest(r *http.Request) (*UserClaims, int, str
 	tokenStr := ""
 	if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
 		tokenStr = strings.TrimPrefix(auth, "Bearer ")
-	} else if q := r.URL.Query().Get("token"); q != "" {
-		tokenStr = q
 	}
 	if tokenStr == "" {
 		return nil, http.StatusUnauthorized, "missing bearer token"
@@ -301,6 +299,10 @@ func (s *Server) authenticateUserRequest(r *http.Request) (*UserClaims, int, str
 	if err != nil {
 		return nil, http.StatusUnauthorized, "invalid or expired token"
 	}
+	return s.validateLiveUserClaims(r, claims, domainWS, bound)
+}
+
+func (s *Server) validateLiveUserClaims(r *http.Request, claims *UserClaims, domainWS string, bound bool) (*UserClaims, int, string) {
 	if dbUser, uErr := s.repo.GetUserByID(r.Context(), claims.UserID); uErr != nil {
 		return nil, http.StatusUnauthorized, "user session revoked"
 	} else if dbUser != nil {
@@ -365,24 +367,36 @@ func (s *Server) verifyScopedCookieToken(tok, expectedScope, expectedSubject str
 	return fields[1], true
 }
 
-func (s *Server) authenticateUserSubresource(w http.ResponseWriter, r *http.Request, scope, targetID, cookiePath string) (string, bool) {
-	if claims, _, _ := s.authenticateUserRequest(r); claims != nil {
-		http.SetCookie(w, &http.Cookie{
-			Name:     "ws_subres_u_" + targetID,
-			Value:    s.signScopedCookieToken(scope+":"+targetID, claims.WorkspaceID, 15*time.Minute),
-			Path:     cookiePath,
-			HttpOnly: true,
-			SameSite: http.SameSiteLaxMode,
-			MaxAge:   900,
-		})
+func (s *Server) authenticateUserSubresource(w http.ResponseWriter, r *http.Request, kind, targetID, cookiePath string) (string, bool) {
+	scope := browserBundleScope(kind, targetID)
+	perm := browserBundlePermission(kind)
+	name := "ws_subres_u_" + targetID
+	if r.Header.Get("Authorization") != "" {
+		claims, code, msg := s.authenticateUserRequest(r)
+		if claims == nil {
+			writeError(w, code, msg)
+			return "", false
+		}
+		if !s.hasBrowserReadPermission(r, claims, perm) {
+			writeError(w, http.StatusForbidden, "missing required permission")
+			return "", false
+		}
+		if signed, expiry, err := s.signBrowserGrant(claims, scope); err == nil {
+			http.SetCookie(w, &http.Cookie{
+				Name: name, Value: signed, Path: cookiePath, HttpOnly: true,
+				Secure: browserRequestHTTPS(r), SameSite: http.SameSiteStrictMode,
+				Expires: expiry, MaxAge: max(1, int(time.Until(expiry).Seconds())),
+			})
+		}
 		return claims.WorkspaceID, true
 	}
-	if c, err := r.Cookie("ws_subres_u_" + targetID); err == nil {
-		if wsID, ok := s.verifyScopedCookieToken(c.Value, scope+":"+targetID, ""); ok {
-			return wsID, true
+	if c, err := r.Cookie(name); err == nil {
+		if claims, _, _ := s.authenticateBrowserGrant(r, c.Value, scope); claims != nil &&
+			s.hasBrowserReadPermission(r, claims, perm) {
+			return claims.WorkspaceID, true
 		}
 	}
-	writeError(w, http.StatusUnauthorized, "missing bearer token")
+	writeError(w, http.StatusUnauthorized, "missing bearer token or browser bundle grant")
 	return "", false
 }
 
@@ -427,7 +441,10 @@ func (s *Server) resolveUserRoleID(ctx context.Context, claims *UserClaims) stri
 		return ""
 	}
 	if strings.TrimSpace(claims.RoleID) != "" {
-		return claims.RoleID
+		if role, err := s.repo.GetRole(ctx, claims.RoleID); err == nil && role.WorkspaceID == claims.WorkspaceID {
+			return role.ID
+		}
+		return ""
 	}
 	if strings.TrimSpace(claims.Role) != "" {
 		if roleObj, err := s.repo.GetRoleBySlug(ctx, claims.WorkspaceID, claims.Role); err == nil {
@@ -442,7 +459,7 @@ func (s *Server) isAdminUser(r *http.Request, claims *UserClaims) bool {
 		return true
 	}
 	if claims.RoleID != "" {
-		if roleObj, err := s.repo.GetRole(r.Context(), claims.RoleID); err == nil {
+		if roleObj, err := s.repo.GetRole(r.Context(), claims.RoleID); err == nil && roleObj.WorkspaceID == claims.WorkspaceID {
 			return rbac.HasPermission(roleObj.Permissions, rbac.PermAll) || rbac.HasPermission(roleObj.Permissions, rbac.PermUsersManage)
 		}
 	}
@@ -454,7 +471,7 @@ func (s *Server) resolveUserAllowedGroups(ctx context.Context, r *http.Request, 
 		return nil
 	}
 	if strings.TrimSpace(claims.RoleID) != "" {
-		if roleObj, err := s.repo.GetRole(ctx, claims.RoleID); err == nil {
+		if roleObj, err := s.repo.GetRole(ctx, claims.RoleID); err == nil && roleObj.WorkspaceID == claims.WorkspaceID {
 			return roleObj.AllowedGroupIDs
 		}
 	}
@@ -482,7 +499,7 @@ func (s *Server) resolveUserPermissions(ctx context.Context, claims *UserClaims)
 		return []string{rbac.PermAll}
 	}
 	if claims.RoleID != "" {
-		if roleObj, err := s.repo.GetRole(ctx, claims.RoleID); err == nil {
+		if roleObj, err := s.repo.GetRole(ctx, claims.RoleID); err == nil && roleObj.WorkspaceID == claims.WorkspaceID {
 			return roleObj.Permissions
 		}
 	}
@@ -564,9 +581,13 @@ func (s *Server) authenticateDevice(r *http.Request, allowPending bool) (*db.Dev
 
 	var body []byte
 	if r.Body != nil {
-		body, err = io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		const maxSignedDeviceBody = 1 << 20
+		body, err = io.ReadAll(io.LimitReader(r.Body, maxSignedDeviceBody+1))
 		if err != nil {
 			return nil, nil, http.StatusBadRequest, "failed to read request body"
+		}
+		if len(body) > maxSignedDeviceBody {
+			return nil, nil, http.StatusRequestEntityTooLarge, "device request body too large"
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 	}
@@ -577,6 +598,19 @@ func (s *Server) authenticateDevice(r *http.Request, allowPending bool) (*db.Dev
 	return dev, body, http.StatusOK, ""
 }
 
+// These discrete signed actions produce side effects which should execute
+// once per signed request. Continuous telemetry and playback retain legacy semantics.
+func isDiscreteSignedDeviceAction(method, path string) bool {
+	if method != http.MethodPost {
+		return false
+	}
+	switch path {
+	case "/api/v1/triggers/hid", "/api/v1/device/tamper-alert", "/api/v1/device/ota/report", "/api/v1/device/edge-ai/events":
+		return true
+	}
+	return false
+}
+
 // requireDevice authenticates paired or pending devices using Ed25519 request signatures.
 func (s *Server) requireDevice(allowPending bool, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -585,6 +619,27 @@ func (s *Server) requireDevice(allowPending bool, next http.HandlerFunc) http.Ha
 		if dev == nil {
 			writeError(w, code, errMsg)
 			return
+		}
+		if isDiscreteSignedDeviceAction(r.Method, r.URL.Path) {
+			signature := strings.TrimSpace(r.Header.Get("X-Device-Signature"))
+			if signature == "" {
+				signature = strings.TrimSpace(r.URL.Query().Get("sig"))
+			}
+			rawSig, err := wscrypto.DecodeBase64(signature)
+			if err != nil {
+				writeError(w, http.StatusUnauthorized, "invalid device signature")
+				return
+			}
+			fingerprint := sha256.Sum256(append([]byte(dev.ID+"\x00"), rawSig...))
+			fresh, err := s.repo.ConsumeReplayNonce(r.Context(), "device:"+hex.EncodeToString(fingerprint[:]), 10*time.Minute+time.Second)
+			if err != nil {
+				writeError(w, http.StatusServiceUnavailable, "device action temporarily unavailable")
+				return
+			}
+			if !fresh {
+				writeJSON(w, http.StatusAccepted, map[string]string{"status": "already_received"})
+				return
+			}
 		}
 		ctx := context.WithValue(r.Context(), ctxDevice, dev)
 		ctx = context.WithValue(ctx, ctxRawBody, body)

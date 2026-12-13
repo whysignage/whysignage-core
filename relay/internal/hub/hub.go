@@ -25,6 +25,43 @@ import (
 	"github.com/whysignage/whysignage-core/pkg/ratelimit"
 )
 
+const (
+	relayHandshakeTimeout       = 12 * time.Second
+	relayIOTimeout              = 10 * time.Second
+	relayIdleTimeout            = 90 * time.Second
+	relayPingInterval           = 30 * time.Second
+	relayFrameLimit             = 8 << 20 // Relay media chunks are at most 512 KiB before encoding.
+	relayRegistrationFrameLimit = 64 << 10
+	relayMaxPending             = 128
+	relayMaxServers             = 1024
+	relayMaxClients             = 4096
+)
+
+func keepRelayAlive(conn *websocket.Conn) func() {
+	conn.SetReadLimit(relayFrameLimit)
+	_ = conn.SetReadDeadline(time.Now().Add(relayIdleTimeout))
+	conn.SetPongHandler(func(string) error {
+		return conn.SetReadDeadline(time.Now().Add(relayIdleTimeout))
+	})
+	done := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(relayPingInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(relayIOTimeout)); err != nil {
+					_ = conn.Close()
+					return
+				}
+			}
+		}
+	}()
+	return func() { close(done) }
+}
+
 type tokenBucket struct {
 	tokens     float64
 	maxTokens  float64
@@ -134,6 +171,7 @@ type Hub struct {
 	clients       map[string]*clientEntry
 
 	limiter              *ratelimit.Limiter
+	pending              chan struct{}
 	mediaBytesRelayed    atomic.Int64
 	controlFramesRelayed atomic.Int64
 	throttledFrames      atomic.Int64
@@ -161,6 +199,7 @@ func NewHub(bandwidthCapMbps, rateLimitRPM int, logger *slog.Logger) *Hub {
 		statePath:     strings.TrimSpace(os.Getenv("RELAY_STATE_PATH")),
 		clients:       make(map[string]*clientEntry),
 		limiter:       ratelimit.New(rateLimitRPM, rateLimitRPM*3, time.Minute),
+		pending:       make(chan struct{}, relayMaxPending),
 	}
 	h.loadPinnedState()
 	return h
@@ -335,11 +374,27 @@ func (h *Hub) handleServerWS(w http.ResponseWriter, r *http.Request) {
 		writeRateLimited(w, retryAfter)
 		return
 	}
+	select {
+	case h.pending <- struct{}{}:
+	default:
+		http.Error(w, "relay registration temporarily unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	pending := true
+	defer func() {
+		if pending {
+			<-h.pending
+		}
+	}()
 	conn, err := h.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}
 	defer conn.Close()
+
+	conn.SetReadLimit(relayRegistrationFrameLimit)
+	_ = conn.SetReadDeadline(time.Now().Add(relayHandshakeTimeout))
+	_ = conn.SetWriteDeadline(time.Now().Add(relayHandshakeTimeout))
 
 	var reg protocol.RelayEnvelope
 	if err := conn.ReadJSON(&reg); err != nil || reg.Type != "register_server" || reg.ServerID == "" {
@@ -383,9 +438,28 @@ func (h *Hub) handleServerWS(w http.ResponseWriter, r *http.Request) {
 		bucket:           newTokenBucket(effectiveCap),
 		tier:             tier,
 		effectiveCapMbps: effectiveCap,
-		mediaQueue:       make(chan relayMediaJob, 256),
+		mediaQueue:       make(chan relayMediaJob, 16),
 		done:             make(chan struct{}),
 	}
+
+	h.mu.Lock()
+	if pinnedPub, pinned := h.pinnedServers[reg.ServerID]; pinned && pinnedPub != reg.ServerPubB64 {
+		h.mu.Unlock()
+		_ = conn.WriteJSON(protocol.RelayEnvelope{Type: "error", Error: "server_id pinned to a different public key"})
+		return
+	}
+	if _, present := h.servers[reg.ServerID]; !present && len(h.servers) >= relayMaxServers {
+		h.mu.Unlock()
+		_ = conn.WriteJSON(protocol.RelayEnvelope{Type: "error", Error: "server capacity reached"})
+		return
+	}
+	h.pinnedServers[reg.ServerID] = reg.ServerPubB64
+	h.savePinnedStateLocked()
+	if prev, ok := h.servers[reg.ServerID]; ok {
+		_ = prev.conn.Close()
+	}
+	h.servers[reg.ServerID] = entry
+	h.mu.Unlock()
 
 	mediaDone := make(chan struct{})
 	go func() {
@@ -401,19 +475,10 @@ func (h *Hub) handleServerWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	h.mu.Lock()
-	if pinnedPub, pinned := h.pinnedServers[reg.ServerID]; pinned && pinnedPub != reg.ServerPubB64 {
-		h.mu.Unlock()
-		_ = conn.WriteJSON(protocol.RelayEnvelope{Type: "error", Error: "server_id pinned to a different public key"})
-		return
-	}
-	h.pinnedServers[reg.ServerID] = reg.ServerPubB64
-	h.savePinnedStateLocked()
-	if prev, ok := h.servers[reg.ServerID]; ok {
-		_ = prev.conn.Close()
-	}
-	h.servers[reg.ServerID] = entry
-	h.mu.Unlock()
+	<-h.pending
+	pending = false
+	stopPing := keepRelayAlive(conn)
+	defer stopPing()
 
 	defer func() {
 		close(entry.done)
@@ -452,6 +517,9 @@ func (h *Hub) handleServerWS(w http.ResponseWriter, r *http.Request) {
 		}
 		// Apply Tier 1 fair-use throttling off the read loop so control frames are never blocked by bulk media.
 		if env.FrameClass == "media" {
+			if len(env.CiphertextB64) > 1<<20 {
+				return
+			}
 			h.mediaBytesRelayed.Add(int64(len(env.CiphertextB64)))
 			select {
 			case entry.mediaQueue <- relayMediaJob{cli: cli, env: env}:
@@ -477,6 +545,8 @@ func (h *Hub) handleClientWS(w http.ResponseWriter, r *http.Request) {
 	}
 	defer conn.Close()
 
+	_ = conn.SetWriteDeadline(time.Now().Add(relayIOTimeout))
+
 	sidBytes := make([]byte, 12)
 	_, _ = rand.Read(sidBytes)
 	sessionID := "ses-" + hex.EncodeToString(sidBytes)
@@ -492,8 +562,15 @@ func (h *Hub) handleClientWS(w http.ResponseWriter, r *http.Request) {
 
 	cli := &clientEntry{sessionID: sessionID, serverID: serverID, conn: conn}
 	h.mu.Lock()
+	if len(h.clients) >= relayMaxClients {
+		h.mu.Unlock()
+		_ = conn.WriteJSON(protocol.RelayEnvelope{Type: "session_unavailable", SessionID: sessionID})
+		return
+	}
 	h.clients[sessionID] = cli
 	h.mu.Unlock()
+	stopPing := keepRelayAlive(conn)
+	defer stopPing()
 
 	defer func() {
 		h.mu.Lock()

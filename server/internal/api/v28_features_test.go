@@ -166,7 +166,7 @@ func TestV28FleetBulkActionsRespectsLockAndLogsAudit(t *testing.T) {
 }
 
 func TestV28AutomaticZoneApprovalPolicyEnforcementAndQuorum(t *testing.T) {
-	h, repo, _ := newTestServer(t)
+	h, repo, ws := newTestServer(t)
 	adminToken := setupAdminToken(t, h)
 
 	for _, u := range []map[string]string{
@@ -182,6 +182,15 @@ func TestV28AutomaticZoneApprovalPolicyEnforcementAndQuorum(t *testing.T) {
 	ap1Token := loginUserToken(t, h, "ap1-v28@whysignage.com", "password123")
 	ap2Token := loginUserToken(t, h, "ap2-v28@whysignage.com", "password123")
 
+	originalPlaylist := &db.Playlist{WorkspaceID: ws.ID, Name: "pl-orig"}
+	if err := repo.SavePlaylist(t.Context(), originalPlaylist); err != nil {
+		t.Fatal(err)
+	}
+	replacementPlaylist := &db.Playlist{WorkspaceID: ws.ID, Name: "pl-new"}
+	if err := repo.SavePlaylist(t.Context(), replacementPlaylist); err != nil {
+		t.Fatal(err)
+	}
+
 	tplRec := doJSON(t, h, http.MethodPost, "/api/v1/templates", adminToken, map[string]any{
 		"name": "Protected Layout", "width": 1920, "height": 1080,
 		"zones": []protocol.ZoneSpec{
@@ -196,7 +205,7 @@ func TestV28AutomaticZoneApprovalPolicyEnforcementAndQuorum(t *testing.T) {
 				OwnerRoleID:    "role-editor",
 				ApprovalPolicy: "quorum",
 				ApprovalQuorum: 3,
-				PlaylistID:     "pl-orig",
+				PlaylistID:     originalPlaylist.ID,
 			},
 		},
 	})
@@ -207,7 +216,7 @@ func TestV28AutomaticZoneApprovalPolicyEnforcementAndQuorum(t *testing.T) {
 	_ = json.Unmarshal(tplRec.Body.Bytes(), &tpl)
 
 	editedZones := append([]protocol.ZoneSpec{}, tpl.Zones...)
-	editedZones[0].PlaylistID = "pl-new"
+	editedZones[0].PlaylistID = replacementPlaylist.ID
 
 	putRec := doJSON(t, h, http.MethodPut, "/api/v1/templates/"+tpl.ID, editorToken, map[string]any{
 		"name": "Protected Layout", "width": 1920, "height": 1080, "zones": editedZones,
@@ -225,7 +234,7 @@ func TestV28AutomaticZoneApprovalPolicyEnforcementAndQuorum(t *testing.T) {
 	}
 
 	liveBefore, _ := repo.GetTemplate(context.Background(), tpl.ID)
-	if liveBefore.Zones[0].PlaylistID != "pl-orig" {
+	if liveBefore.Zones[0].PlaylistID != originalPlaylist.ID {
 		t.Fatalf("live template modified before quorum met: %+v", liveBefore.Zones[0])
 	}
 
@@ -241,7 +250,7 @@ func TestV28AutomaticZoneApprovalPolicyEnforcementAndQuorum(t *testing.T) {
 	}
 
 	liveAfter, _ := repo.GetTemplate(context.Background(), tpl.ID)
-	if liveAfter.Zones[0].PlaylistID != "pl-new" {
+	if liveAfter.Zones[0].PlaylistID != replacementPlaylist.ID {
 		t.Fatalf("expected live template updated after 3 approvals, got %s", liveAfter.Zones[0].PlaylistID)
 	}
 }
@@ -262,7 +271,7 @@ func TestV28WASMPluginSandboxInvokeEndpoint(t *testing.T) {
 		"author":           "WhySignage QA",
 		"license":          "MIT",
 		"min_core_version": "1.0.0",
-		"permissions":      []string{"kv:read"},
+		"permissions":      []string{"storage.kv"},
 		"layers": map[string]any{
 			"backend_wasm": map[string]any{
 				"entrypoint":      "plugin.wasm",

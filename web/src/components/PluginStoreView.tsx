@@ -76,6 +76,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
   const [configPlugin, setConfigPlugin] = useState<{
     plugin: InstalledPlugin;
     entrypoint: string;
+    url: string;
     heightPx: number;
     nonce: string;
   } | null>(null);
@@ -640,17 +641,24 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                   </button>
                   {dashLayer && (
                     <button
-                      onClick={() => {
+                      onClick={async () => {
                         const nonce =
                           typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
                             ? crypto.randomUUID()
                             : `n-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-                        setConfigPlugin({
-                          plugin: p,
-                          entrypoint: dashLayer.entrypoint,
-                          heightPx: dashLayer.heightPx,
-                          nonce,
-                        });
+                        try {
+                          const base = await api.getPluginAssetUrl(p.id, dashLayer.entrypoint);
+                          const sep = base.includes('?') ? '&' : '?';
+                          setConfigPlugin({
+                            plugin: p,
+                            entrypoint: dashLayer.entrypoint,
+                            url: `${base}${sep}nonce=${encodeURIComponent(nonce)}`,
+                            heightPx: dashLayer.heightPx,
+                            nonce,
+                          });
+                        } catch (err) {
+                          onNotify(err instanceof Error ? err.message : 'Impossibile aprire il plugin');
+                        }
                       }}
                       className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-300"
                     >
@@ -785,11 +793,8 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
               ref={configIframeRef}
               title={`Configurazione ${configPlugin.plugin.name}`}
               sandbox="allow-scripts"
-              src={(() => {
-                const base = api.getPluginAssetUrl(configPlugin.plugin.id, configPlugin.entrypoint);
-                const sep = base.includes('?') ? '&' : '?';
-                return `${base}${sep}nonce=${encodeURIComponent(configPlugin.nonce)}`;
-              })()}
+              referrerPolicy="no-referrer"
+              src={configPlugin.url}
               style={{ height: `${configPlugin.heightPx}px` }}
               className="w-full rounded-xl border border-slate-800 bg-slate-950"
             />

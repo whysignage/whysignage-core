@@ -71,7 +71,7 @@ func TestWatchdogHeartbeatKeepAliveAndManualPlayerRestart(t *testing.T) {
 	cs.SetWatchdog(wd)
 	go wd.Run(ctx)
 
-	h := cs.Handler()
+	h := authenticatedHelper(cs)
 
 	// Wait for first PID
 	var initialPID int

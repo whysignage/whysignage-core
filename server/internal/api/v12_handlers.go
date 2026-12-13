@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"strconv"
@@ -14,8 +15,8 @@ import (
 
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
 	"github.com/whysignage/whysignage-core/pkg/netguard"
-	"github.com/whysignage/whysignage-core/pkg/pqc"
 	"github.com/whysignage/whysignage-core/pkg/plugin"
+	"github.com/whysignage/whysignage-core/pkg/pqc"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
 	"github.com/whysignage/whysignage-core/server/internal/db"
 	"github.com/whysignage/whysignage-core/server/internal/rbac"
@@ -345,23 +346,45 @@ func (s *Server) handleDeviceTelemetry(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "recorded"})
 }
 
-func sanitizePluginWidgetConfig(raw map[string]any) map[string]any {
-	if raw == nil {
-		return map[string]any{}
-	}
-	redacted := redactSecretConfigMap(raw)
-	out := make(map[string]any, len(redacted))
-	for k, v := range redacted {
-		low := strings.ToLower(strings.TrimSpace(k))
-		if strings.Contains(low, "token") || strings.Contains(low, "secret") || strings.Contains(low, "password") || strings.Contains(low, "api_key") || low == "key" {
-			continue
-		}
-		out[k] = v
-	}
-	return out
+func pluginSecretKey(k string) bool {
+	key := strings.ToLower(strings.TrimSpace(k))
+	key = strings.NewReplacer("-", "", "_", "", ".", "").Replace(key)
+	return key == "key" || key == "authorization" || strings.Contains(key, "token") ||
+		strings.Contains(key, "secret") || strings.Contains(key, "password") || strings.Contains(key, "apikey") ||
+		key == "credentials" || key == "privatekey" || key == "cookie" ||
+		key == "n8nkey" || key == "webhookkey" || key == "accesskey" || key == "appkey"
 }
 
-func injectPluginContextIntoHTML(htmlBytes []byte, pluginID string, cfg map[string]any) []byte {
+func publicPluginConfig(value any) any {
+	switch typed := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(typed))
+		for key, sub := range typed {
+			if !pluginSecretKey(key) {
+				out[key] = publicPluginConfig(sub)
+			}
+		}
+		return out
+	case []any:
+		out := make([]any, len(typed))
+		for i, sub := range typed {
+			out[i] = publicPluginConfig(sub)
+		}
+		return out
+	}
+	return value
+}
+
+func trustedPluginParentOrigin(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil ||
+		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+func injectPluginContextIntoHTML(htmlBytes []byte, pluginID string, cfg map[string]any, origins ...string) []byte {
 	ctxObj := map[string]any{
 		"pluginId": pluginID,
 		"config":   cfg,
@@ -373,7 +396,16 @@ func injectPluginContextIntoHTML(htmlBytes []byte, pluginID string, cfg map[stri
 	safeJSON := strings.ReplaceAll(string(rawJSON), "</", `<\/`)
 	safeJSON = strings.ReplaceAll(safeJSON, "\u2028", `\u2028`)
 	safeJSON = strings.ReplaceAll(safeJSON, "\u2029", `\u2029`)
-	scriptTag := "<script>window.__WHYSIGNAGE_CONTEXT__=Object.assign(window.__WHYSIGNAGE_CONTEXT__||{}," + safeJSON + ");</script>"
+	parentOrigin := ""
+	if len(origins) > 0 {
+		parentOrigin = trustedPluginParentOrigin(origins[0])
+	}
+	safeOrigin, _ := json.Marshal(parentOrigin)
+	scriptTag := "<script>window.__WHYSIGNAGE_TRUSTED_PARENT_ORIGIN__=" + string(safeOrigin) + ";"
+	if pluginID != "" {
+		scriptTag += "window.__WHYSIGNAGE_CONTEXT__=Object.assign(window.__WHYSIGNAGE_CONTEXT__||{}," + safeJSON + ");"
+	}
+	scriptTag += "</script>"
 	src := string(htmlBytes)
 	low := strings.ToLower(src)
 	if idx := strings.Index(low, "<head>"); idx >= 0 {
@@ -420,12 +452,12 @@ func (s *Server) servePluginAsset(w http.ResponseWriter, r *http.Request, worksp
 	defer rc.Close()
 
 	if sandboxFrame {
-		w.Header().Set("Content-Security-Policy", "sandbox allow-scripts; default-src 'self' 'unsafe-inline'")
+		w.Header().Set("Content-Security-Policy", "sandbox allow-scripts; default-src 'self' 'unsafe-inline'; frame-ancestors 'self'")
 	}
 	if mimeType != "" {
 		w.Header().Set("Content-Type", mimeType)
 	}
-	if !sandboxFrame && strings.Contains(strings.ToLower(mimeType), "text/html") {
+	if strings.Contains(strings.ToLower(mimeType), "text/html") {
 		rawHTML, readErr := io.ReadAll(io.LimitReader(rc, 2<<20))
 		if readErr == nil {
 			cfgMap := map[string]any{}
@@ -434,19 +466,35 @@ func (s *Server) servePluginAsset(w http.ResponseWriter, r *http.Request, worksp
 					if p.ID == pluginID && strings.TrimSpace(p.ConfigJSON) != "" {
 						var parsed map[string]any
 						if json.Unmarshal([]byte(p.ConfigJSON), &parsed) == nil {
-							cfgMap = sanitizePluginWidgetConfig(parsed)
+							cfgMap = publicPluginConfig(parsed).(map[string]any)
 						}
 						break
 					}
 				}
 			}
-			out := injectPluginContextIntoHTML(rawHTML, pluginID, cfgMap)
+			origin := os.Getenv("WHYSIGNAGE_TRUSTED_PLAYER_ORIGIN")
+			if sandboxFrame {
+				origin = os.Getenv("PUBLIC_ORIGIN")
+				if origin == "" {
+					origin = os.Getenv("PUBLIC_BASE_URL")
+				}
+			}
+			contextPluginID := pluginID
+			if sandboxFrame {
+				contextPluginID = ""
+				cfgMap = nil
+			}
+			out := injectPluginContextIntoHTML(rawHTML, contextPluginID, cfgMap, origin)
 			w.Header().Set("Cache-Control", "private, no-store")
 			_, _ = w.Write(out)
 			return
 		}
 	}
-	w.Header().Set("Cache-Control", "private, max-age=300")
+	if sandboxFrame {
+		w.Header().Set("Cache-Control", "private, no-store")
+	} else {
+		w.Header().Set("Cache-Control", "private, max-age=300")
+	}
 	http.ServeContent(w, r, path.Base(cleanPath), time.Time{}, rc)
 }
 
@@ -560,8 +608,8 @@ func (s *Server) handleInvokePluginWASM(w http.ResponseWriter, r *http.Request) 
 	defer rc.Close()
 
 	wasmBytes, err := io.ReadAll(io.LimitReader(rc, 16<<20))
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err != nil || !strings.EqualFold(wscrypto.SHA256Bytes(wasmBytes), target.WASMSHA256) {
+		writeError(w, http.StatusUnprocessableEntity, "wasm digest mismatch")
 		return
 	}
 
@@ -618,6 +666,8 @@ func (s *Server) handleInvokePluginWASM(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
+var pluginRunSlots = make(chan struct{}, 4)
+
 func (s *Server) runPluginWASM(
 	ctx context.Context,
 	workspaceID string,
@@ -629,6 +679,13 @@ func (s *Server) runPluginWASM(
 	eventName string,
 	eventPayload map[string]any,
 ) (int32, []plugin.HostLog, []plugin.HostEvent, map[string]string, error) {
+	// Bound simultaneous WASM compile/execution, including asynchronous event fanout.
+	select {
+	case pluginRunSlots <- struct{}{}:
+		defer func() { <-pluginRunSlots }()
+	default:
+		return -1, nil, nil, nil, fmt.Errorf("plugin runtime busy")
+	}
 	persistedKV, _ := s.repo.ListPluginKV(ctx, workspaceID, target.ID)
 	cfgSeed := make(map[string]string)
 	if strings.TrimSpace(target.ConfigJSON) != "" {
@@ -653,10 +710,15 @@ func (s *Server) runPluginWASM(
 		kvSeed[k] = v
 	}
 	for k, v := range extraKV {
-		kvSeed[k] = v
+		if !pluginSecretKey(k) {
+			kvSeed[k] = v
+		}
 	}
 
 	rt := plugin.NewRuntime()
+	var manifest plugin.Manifest
+	_ = json.Unmarshal([]byte(target.ManifestJSON), &manifest)
+	rt.RestrictCapabilities(manifest.Permissions)
 	rt.SeedKV(target.ID, kvSeed)
 	rt.SetMediaIngestHandler(func(inCtx context.Context, _ string, rawURL, title string) error {
 		if s.cas == nil {
@@ -723,9 +785,23 @@ func (s *Server) runPluginWASM(
 		return -1, nil, nil, nil, err
 	}
 
+	redact := func(raw string) string {
+		for k, v := range cfgSeed {
+			if pluginSecretKey(k) && v != "" {
+				raw = strings.ReplaceAll(raw, v, "[redacted]")
+			}
+		}
+		for k, v := range persistedKV {
+			if pluginSecretKey(k) && v != "" {
+				raw = strings.ReplaceAll(raw, v, "[redacted]")
+			}
+		}
+		return raw
+	}
 	finalKV := rt.KVNamespace(target.ID)
 	for k, v := range finalKV {
-		if strings.TrimSpace(k) == "" {
+		if strings.TrimSpace(k) == "" || pluginSecretKey(k) {
+			delete(finalKV, k)
 			continue
 		}
 		// Avoid copying unchanged config_json scalars into plugin_kv where they could confuse later config audits.
@@ -733,6 +809,10 @@ func (s *Server) runPluginWASM(
 			if _, wasPersisted := persistedKV[k]; !wasPersisted {
 				continue
 			}
+		}
+		if redact(v) != v {
+			delete(finalKV, k)
+			continue
 		}
 		_ = s.repo.UpsertPluginKV(ctx, workspaceID, target.ID, k, v)
 	}
@@ -742,7 +822,14 @@ func (s *Server) runPluginWASM(
 		}
 	}
 
+	for k, v := range finalKV {
+		finalKV[k] = redact(v)
+	}
 	events := rt.Events()
+	for i := range events {
+		events[i].Payload = redact(events[i].Payload)
+		events[i].Name = redact(events[i].Name)
+	}
 	for _, ev := range events {
 		detBytes, _ := json.Marshal(map[string]string{
 			"plugin_id":  target.ID,
@@ -757,13 +844,17 @@ func (s *Server) runPluginWASM(
 			TargetID:    target.ID,
 			DetailsJSON: string(detBytes),
 		})
-		s.hub.BroadcastWorkspace(workspaceID, "plugin_event", map[string]any{
+		s.hub.BroadcastDashboardPermission(workspaceID, rbac.PermPluginsManage, "plugin_event", map[string]any{
 			"plugin_id": target.ID,
 			"name":      ev.Name,
 			"payload":   ev.Payload,
 		})
 	}
-	return exitCode, rt.Logs(), events, finalKV, nil
+	logs := rt.Logs()
+	for i := range logs {
+		logs[i].Message = redact(logs[i].Message)
+	}
+	return exitCode, logs, events, finalKV, nil
 }
 
 // dispatchWASMPluginEvent runs all enabled workspace plugins with backend_wasm asynchronously for server events.
@@ -789,7 +880,7 @@ func (s *Server) dispatchWASMPluginEvent(ctx context.Context, workspaceID, event
 			}
 			defer rc.Close()
 			wasmBytes, rErr := io.ReadAll(io.LimitReader(rc, 16<<20))
-			if rErr != nil {
+			if rErr != nil || !strings.EqualFold(wscrypto.SHA256Bytes(wasmBytes), p.WASMSHA256) {
 				return
 			}
 			memLimitMB := 32
@@ -819,6 +910,11 @@ func (s *Server) handleGetPluginKV(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	for k := range kv {
+		if pluginSecretKey(k) {
+			delete(kv, k)
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"plugin_id": id,
 		"kv":        kv,
@@ -839,6 +935,12 @@ func (s *Server) handleUpdatePluginKV(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
+	}
+	for k := range req.KV {
+		if pluginSecretKey(k) {
+			writeError(w, http.StatusBadRequest, "configure credentials through plugin configuration")
+			return
+		}
 	}
 	for _, dk := range req.DeleteKeys {
 		cleanKey := strings.TrimSpace(dk)
@@ -863,6 +965,11 @@ func (s *Server) handleUpdatePluginKV(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	for k := range updated {
+		if pluginSecretKey(k) {
+			delete(updated, k)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"plugin_id": id,
@@ -899,4 +1006,3 @@ func stringifyScalar(v any) string {
 		return ""
 	}
 }
-

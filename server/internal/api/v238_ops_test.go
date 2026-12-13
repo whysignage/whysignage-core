@@ -43,8 +43,8 @@ func buildMinimalXLSXBytes(t *testing.T) []byte {
 </worksheet>`
 
 	for name, content := range map[string]string{
-		"xl/sharedStrings.xml":        sstXML,
-		"xl/worksheets/sheet1.xml":    sheetXML,
+		"xl/sharedStrings.xml":     sstXML,
+		"xl/worksheets/sheet1.xml": sheetXML,
 	} {
 		w, err := zw.Create(name)
 		if err != nil {
@@ -396,6 +396,7 @@ func TestV238OperationalSuiteEndToEnd(t *testing.T) {
 	// 6. quick-store-remote: PWA, PIN brute-force rate limit (5 fail -> 6th 429), valid PIN & restore
 	remRec := doJSON(t, h, http.MethodPost, "/api/v1/ops/remotes", adminToken, map[string]any{
 		"name":              "Vetrina Centro",
+		"target_type":       "all",
 		"initial_pin":       "2468",
 		"initial_pin_label": "Manager",
 		"allow_custom_text": true,

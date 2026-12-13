@@ -168,13 +168,13 @@ func TestV13RBACPreviewPeriodicIntervalAndLiveStreamingWS(t *testing.T) {
 	}
 	defer devConn.Close()
 
-	adminConn, _, err := websocket.DefaultDialer.Dial(wsBase+"/api/v1/ws/dashboard?token="+adminToken, nil)
+	adminConn, _, err := dialBrowserDashboard(t, h, srv.URL, adminToken)
 	if err != nil {
 		t.Fatalf("admin dashboard ws dial failed: %v", err)
 	}
 	defer adminConn.Close()
 
-	viewerConn, _, err := websocket.DefaultDialer.Dial(wsBase+"/api/v1/ws/dashboard?token="+viewerToken, nil)
+	viewerConn, _, err := dialBrowserDashboard(t, h, srv.URL, viewerToken)
 	if err != nil {
 		t.Fatalf("viewer dashboard ws dial failed: %v", err)
 	}

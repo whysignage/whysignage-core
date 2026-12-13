@@ -15,7 +15,7 @@ func TestHandlePTYOpenRespectsDisableRemoteShell(t *testing.T) {
 	}
 	req := httptest.NewRequest(http.MethodPost, "/local/v1/shell/pty/open", strings.NewReader(`{"rows":24,"cols":80}`))
 	rec := httptest.NewRecorder()
-	cs.Handler().ServeHTTP(rec, req)
+	authenticatedHelper(cs).ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 Forbidden when WHYSIGNAGE_DISABLE_REMOTE_SHELL=1, got %d (%s)", rec.Code, rec.Body.String())
 	}

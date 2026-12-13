@@ -232,7 +232,8 @@ func TestV245PluginConfigInjectionAndWayfinderPublicEndpoints(t *testing.T) {
 	}
 
 	// Admin preview fetch keeps CSP sandbox and skips device widget context injection
-	admReq := httptest.NewRequest(http.MethodGet, "/api/v1/plugins/com.whysignage.wordpress/assets/widget/index.html?token="+adminToken, nil)
+	admReq := httptest.NewRequest(http.MethodGet, "/api/v1/plugins/com.whysignage.wordpress/assets/widget/index.html", nil)
+	admReq.Header.Set("Authorization", "Bearer "+adminToken)
 	admRec := httptest.NewRecorder()
 	h.ServeHTTP(admRec, admReq)
 	if admRec.Code != http.StatusOK || !strings.Contains(admRec.Header().Get("Content-Security-Policy"), "sandbox allow-scripts") {
@@ -248,7 +249,8 @@ func TestV245PluginConfigInjectionAndWayfinderPublicEndpoints(t *testing.T) {
 	}); wfInst.Code != http.StatusCreated {
 		t.Fatalf("install wayfinder plugin failed: %d %s", wfInst.Code, wfInst.Body.String())
 	}
-	dashReq := httptest.NewRequest(http.MethodGet, "/api/v1/plugins/com.whysignage.wayfinder/assets/dashboard/index.html?token="+adminToken, nil)
+	dashReq := httptest.NewRequest(http.MethodGet, "/api/v1/plugins/com.whysignage.wayfinder/assets/dashboard/index.html", nil)
+	dashReq.Header.Set("Authorization", "Bearer "+adminToken)
 	dashRec := httptest.NewRecorder()
 	h.ServeHTTP(dashRec, dashReq)
 	if dashRec.Code != http.StatusOK || !strings.Contains(dashRec.Header().Get("Content-Security-Policy"), "sandbox allow-scripts") {

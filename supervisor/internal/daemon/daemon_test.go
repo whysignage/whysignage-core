@@ -11,6 +11,17 @@ import (
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
 )
 
+const fixtureHelperToken = "fixture-helper-authenticated-user"
+
+func authenticatedHelper(cs *CacheServer) http.Handler {
+	cs.SetHelperToken(fixtureHelperToken)
+	inner := cs.Handler()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("Authorization", "Bearer "+fixtureHelperToken)
+		inner.ServeHTTP(w, r)
+	})
+}
+
 func TestSupervisorCacheAndPrePlaybackTamperGate(t *testing.T) {
 	payload := []byte("clean-kiosk-video-payload")
 	expectedHash := wscrypto.SHA256Bytes(payload)
@@ -25,7 +36,8 @@ func TestSupervisorCacheAndPrePlaybackTamperGate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := cs.Handler()
+	cs.cacheOrigin = upstream.URL
+	h := authenticatedHelper(cs)
 
 	// 1. Ensure blob downloads cleanly and passes SHA-256 verification
 	body, _ := json.Marshal(map[string]string{
@@ -80,7 +92,7 @@ func TestSupervisorSystemRebootEndpoint(t *testing.T) {
 		calledMode = mode
 		return nil
 	})
-	h := cs.Handler()
+	h := authenticatedHelper(cs)
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/local/v1/system/reboot", bytes.NewReader([]byte(`{"mode":"os"}`)))
@@ -105,5 +117,28 @@ func TestSupervisorSystemRebootEndpoint(t *testing.T) {
 	h.ServeHTTP(badRec, httptest.NewRequest(http.MethodPost, "/local/v1/system/reboot", bytes.NewReader([]byte(`{"mode":"invalid"}`))))
 	if badRec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid reboot mode, got %d", badRec.Code)
+	}
+}
+
+func TestSupervisorAuthConfiguration(t *testing.T) {
+	t.Setenv("WHYSIGNAGE_HELPER_TOKEN", "")
+	cs, err := NewCacheServer(t.TempDir(), "127.0.0.1:123", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issued, err := cs.InitOrLoadHelperToken()
+	if err != nil || len(issued) < 24 {
+		t.Fatal("Supervisor did not issue a private token")
+	}
+	tokenAgain, err := cs.InitOrLoadHelperToken()
+	if err != nil || tokenAgain != issued {
+		t.Fatal("Supervisor changed an established token")
+	}
+	req := httptest.NewRequest(http.MethodGet, "/local/v1/logs", nil)
+	req.Header.Set("Authorization", "Bearer "+issued)
+	res := httptest.NewRecorder()
+	cs.Handler().ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("valid local credential rejected: %d", res.Code)
 	}
 }

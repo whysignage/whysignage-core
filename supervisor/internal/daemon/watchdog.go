@@ -15,6 +15,7 @@ import (
 type WatchdogConfig struct {
 	BinPath       string
 	Args          []string
+	Env           []string
 	FreezeTimeout time.Duration // 0 disables freeze detection kill
 	StartupGrace  time.Duration // Defaults to FreezeTimeout when <= 0
 	PollInterval  time.Duration // Defaults to min(1s, FreezeTimeout/4), min 25ms
@@ -210,6 +211,7 @@ func (w *Watchdog) Run(ctx context.Context) {
 		curArgs := w.cfg.Args
 		w.mu.RUnlock()
 		cmd := exec.Command(curBin, curArgs...)
+		cmd.Env = w.cfg.Env
 		stdoutPipe, outErr := cmd.StdoutPipe()
 		if outErr != nil {
 			cmd.Stdout = os.Stdout

@@ -25,7 +25,7 @@ func TestSupervisorServeBlobRangeETagAndTamperRejection(t *testing.T) {
 		t.Fatalf("cas.Put failed: meta=%+v err=%v", meta, err)
 	}
 
-	h := cs.Handler()
+	h := authenticatedHelper(cs)
 
 	// 1. Full GET returns ETag & Accept-Ranges
 	req := httptest.NewRequest(http.MethodGet, "/api/cache/blobs/"+shaHex, nil)

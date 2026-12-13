@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -241,6 +242,23 @@ func (s *Server) handleUpdateEntitlements(w http.ResponseWriter, r *http.Request
 	})
 }
 
+// retainIntegrationOrigin prevents custom headers from being forwarded to a
+// different destination while preserving the original guarded redirect check.
+func retainIntegrationOrigin(c *http.Client) *http.Client {
+	scoped := *c
+	origin := func(u *url.URL) string { return strings.ToLower(u.Scheme + "://" + u.Host) }
+	scoped.CheckRedirect = func(next *http.Request, prior []*http.Request) error {
+		if len(prior) == 0 || len(prior) >= 10 || origin(next.URL) != origin(prior[0].URL) {
+			return errors.New("redirect blocked for authenticated integration")
+		}
+		if c.CheckRedirect != nil {
+			return c.CheckRedirect(next, prior)
+		}
+		return nil
+	}
+	return &scoped
+}
+
 func (s *Server) safeFetchURL(ctx context.Context, rawURL string, headers map[string]string) ([]byte, int, http.Header, error) {
 	if err := netguard.ValidateURL(rawURL, netguard.AllowPrivateURLs()); err != nil {
 		return nil, 0, nil, err
@@ -258,6 +276,9 @@ func (s *Server) safeFetchURL(ctx context.Context, rawURL string, headers map[st
 		if strings.TrimSpace(k) != "" && strings.TrimSpace(v) != "" {
 			req.Header.Set(k, v)
 		}
+	}
+	if len(headers) != 0 {
+		c = retainIntegrationOrigin(c)
 	}
 	resp, err := c.Do(req)
 	if err != nil {

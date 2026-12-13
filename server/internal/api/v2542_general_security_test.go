@@ -179,7 +179,7 @@ func TestV2542HumanEditorCannotBypassFourEyesViaHostHeaderOrSelfApproval(t *test
 	}))
 	defer hookSrv.Close()
 
-	h, _, _ := newTestServer(t)
+	h, repo, ws := newTestServer(t)
 	adminToken := setupAdminToken(t, h)
 
 	// Register approval webhook.
@@ -229,13 +229,22 @@ func TestV2542HumanEditorCannotBypassFourEyesViaHostHeaderOrSelfApproval(t *test
 	}
 	_ = json.Unmarshal(edLogin.Body.Bytes(), &edSession)
 
+	originalPlaylist := &db.Playlist{WorkspaceID: ws.ID, Name: "pl-1"}
+	if err := repo.SavePlaylist(t.Context(), originalPlaylist); err != nil {
+		t.Fatal(err)
+	}
+	replacementPlaylist := &db.Playlist{WorkspaceID: ws.ID, Name: "pl-hijack"}
+	if err := repo.SavePlaylist(t.Context(), replacementPlaylist); err != nil {
+		t.Fatal(err)
+	}
+
 	// Create a template with an approval-protected zone.
 	tplRec := doJSON(t, h, http.MethodPost, "/api/v1/templates", adminToken, map[string]any{
 		"name":   "Protected Main",
 		"width":  1920,
 		"height": 1080,
 		"zones": []protocol.ZoneSpec{
-			{ID: "z-main", Name: "Main", X: 0, Y: 0, W: 1, H: 1, ZIndex: 1, PlaylistID: "pl-1", ApprovalPolicy: "single"},
+			{ID: "z-main", Name: "Main", X: 0, Y: 0, W: 1, H: 1, ZIndex: 1, PlaylistID: originalPlaylist.ID, ApprovalPolicy: "single"},
 		},
 	})
 	if tplRec.Code != http.StatusCreated {
@@ -246,7 +255,7 @@ func TestV2542HumanEditorCannotBypassFourEyesViaHostHeaderOrSelfApproval(t *test
 
 	// 1. PUBLIC_BASE_URL unset: editor modifies protected template with Host: evil-editor.example.
 	editedZones := append([]protocol.ZoneSpec{}, tpl.Zones...)
-	editedZones[0].PlaylistID = "pl-hijack"
+	editedZones[0].PlaylistID = replacementPlaylist.ID
 	putRec := doJSONWithCustomHost(t, h, http.MethodPut, "/api/v1/templates/"+tpl.ID, edSession.Token,
 		"evil-editor.example", "evil-editor.example", "https", map[string]any{
 			"name": "Protected Main", "width": 1920, "height": 1080, "zones": editedZones,

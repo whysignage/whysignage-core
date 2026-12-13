@@ -17,6 +17,9 @@ Il nuovo `.env` creato dall'installer Linux e l'esempio in `deploy/.env.example`
 ## 2. Variabili d'Ambiente Principali (`server`, `relay`, `edge-cache`, `whysignage-mcp`)
 - **Database & Storage:** `DATABASE_URL` (`sqlite://...` o `postgres://...`), `STORAGE_DRIVER` (`local`|`s3`), `STORAGE_DIR`, `S3_*`.
 - **Sicurezza & Proxy:** `PUBLIC_BASE_URL` (URL canonico pubblico, es. `https://signage.example.com`, **obbligatorio in produzione** per i link di reset password, conferma registrazione, approvazioni 1-clic HITL verso Slack/Email/Telegram e metadata OAuth 2.1 / OpenAPI 3.1 senza mai fidarsi dell'header `Host`), `JWT_SECRET`, `CORS_ALLOWED_ORIGINS`, `TRUST_PROXY_HEADERS`, `WHYSIGNAGE_ALLOW_PRIVATE_URLS`, `METRICS_TOKEN`.
+- **Player web e widget:** se il Player e Core hanno origini distinte, configura `WHYSIGNAGE_TRUSTED_PLAYER_ORIGIN` con l’origine HTTPS esatta, senza percorso. Per i widget del pannello si usa `PUBLIC_ORIGIN` o `PUBLIC_BASE_URL`.
+- **Provisioning gestito:** configura `WORKSPACE_PROVISION_SECRET` (almeno 32 caratteri, distinto dalla chiave delle policy) e lo stesso valore nel provisioner di fatturazione. Gli ambienti non gestiti possono ometterlo.
+- **Aggiornamento:** usa un backup del database prima dell'avvio; le configurazioni di integrazione precedenti vengono cifrate con la KEK. Per Quick Remote verifica il target esplicito, soprattutto nei telecomandi esistenti. Web Clipper mostra un’anteprima statica per le pagine HTML.
 - **Servizi Opzionali:** `SNTP_LISTEN_ADDR` (es. `:123`), `GOTENBERG_URL`, `EDGECACHE_AUTH_TOKEN`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS` (`true`|`implicit` per TLS implicito su porta 465, `starttls` obbligatorio di default su host non-loopback, `none` solo opt-out esplicito per relay LAN legacy), `SMTP_INSECURE_SKIP_VERIFY`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`.
 - **MCP CLI Bridge:** `whysignage-mcp` usa `WHYSIGNAGE_SERVER_URL` (default `http://127.0.0.1:8080`), `WHYSIGNAGE_AGENT_TOKEN` e `WHYSIGNAGE_AGENT_SECRET`.
 - **Post-Quantum Hybrid Cryptography (PQC v2 — FIPS 203/204):** `REQUIRE_PQC_HYBRID` (`false`|`true` per bloccare dispositivi `ed25519-v1` legacy), `WHYSIGNAGE_KEY_ENCRYPTION_KEY` (o `WHYSIGNAGE_KEY_ENCRYPTION_KEY_FILE`, **obbligatoria in produzione** e distinta da `JWT_SECRET`, `openssl rand -hex 32`), `TLS_CERT_FILE`, `TLS_KEY_FILE`, `ALLOW_LEGACY_TLS12_DASHBOARD`. TLS 1.3 preferisce `X25519MLKEM768` con ripiego automatico su `X25519`/`P-256` per client TLS 1.3 legacy (vedi [`deploy/nginx-pqc.conf`](../deploy/nginx-pqc.conf) e [`docs/PQC_V2_BENCHMARKS.md`](./PQC_V2_BENCHMARKS.md)).
@@ -46,3 +49,38 @@ Senza `PUBLIC_BASE_URL` (e senza dominio white-label o `CORS_ALLOWED_ORIGINS` `h
 
 ### Aggiornamento a `v2.54.3+`: KEK Dedicata (`WHYSIGNAGE_KEY_ENCRYPTION_KEY`)
 In produzione, prima di aggiornare a **`v2.54.3+`**, impostare anche una **`WHYSIGNAGE_KEY_ENCRYPTION_KEY`** dedicata (`openssl rand -hex 32`, distinta da `JWT_SECRET`): in sua assenza il server rifiuta l'avvio in produzione. Al primo avvio le chiavi workspace esistenti (Ed25519, X25519 e ML-DSA-65) vengono automaticamente migrate e ri-cifrate con la nuova KEK azzerando i campi plaintext nel DB.
+
+### Updating the local Supervisor and Relay
+
+Keep the Supervisor bound to a literal loopback address. It will refuse to
+start if it cannot initialize an authentication token. Restart the helper
+before restarting a separately managed player; set the player's
+`WHYSIGNAGE_HELPER_TOKEN_FILE` to the helper's private token file, or
+configure the same long random `WHYSIGNAGE_HELPER_TOKEN` securely for both
+processes. Players launched by Supervisor inherit the token file path.
+Do not place the token in command-line arguments. Cache writes and blob
+reads require this authentication. For deployments using the helper's cache
+API with a private Core, explicitly set `WHYSIGNAGE_HELPER_CACHE_ORIGIN` to the
+exact trusted scheme, host, and port. The helper does not forward credentials
+to other origins or follow download redirects. Set
+`WHYSIGNAGE_ENABLE_REMOTE_SHELL=1` on an explicitly managed device only if
+shell/PTY access is required. Leave it unset otherwise.
+
+Relay registration is time- and size-limited; live relay connections now
+use standard WebSocket ping/pong for liveness. Existing supported clients
+reply to control frames without application changes.
+
+### Trusting the stable official plugin catalog
+
+Core 2.54.6 pins both public keys and the ID of the default official
+GitHub registry publisher. The public fingerprint for
+`whysignage-sdk-prod-2026-12` is
+`17c607181889844f30d5c306989db0e3c9a7832119bd72b1aaa378149ecca43a`.
+The fingerprint is SHA-256 over the UTF-8 compact JSON array of
+`[key_id, ed25519_pub_b64u, mldsa65_pub_b64u]`.
+
+Installations with explicit publisher pins are not silently changed. For the
+official registry, review the new public fingerprint through a trusted channel
+before replacing old registry environment pins or removing those overrides on
+Core 2.54.6. A custom registry never uses a key supplied by a response as an
+official trust anchor. Do not copy private signing material into Core.

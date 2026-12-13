@@ -95,11 +95,26 @@ func TestV14TemplateSchedulesHTML5ZipTempWarningAndWayfinderAnalytics(t *testing
 	}
 	_ = json.Unmarshal(upRec.Body.Bytes(), &upResp)
 
-	dashReq := httptest.NewRequest(http.MethodGet, upResp.EntrypointURL+"?token="+token, nil)
+	issued := doJSON(t, h, http.MethodPost, "/api/v1/auth/browser-bundles/html5/"+upResp.Asset.ID, token, nil)
+	var grant struct {
+		AssetBase string `json:"asset_base"`
+	}
+	if issued.Code != http.StatusOK || json.Unmarshal(issued.Body.Bytes(), &grant) != nil || grant.AssetBase == "" {
+		t.Fatalf("issue HTML5 preview grant: %d %s", issued.Code, issued.Body.String())
+	}
+	dashReq := httptest.NewRequest(http.MethodGet, grant.AssetBase+"index.html", nil)
 	dashRec := httptest.NewRecorder()
 	h.ServeHTTP(dashRec, dashReq)
 	if dashRec.Code != http.StatusOK || !strings.Contains(dashRec.Body.String(), "Menu Board v1.4") {
 		t.Fatalf("html5 dashboard serve failed: %d %s", dashRec.Code, dashRec.Body.String())
+	}
+
+	assetReq := httptest.NewRequest(http.MethodGet, grant.AssetBase+"app.js", nil)
+	assetRec := httptest.NewRecorder()
+	h.ServeHTTP(assetRec, assetReq)
+	if assetRec.Code != http.StatusOK || !strings.Contains(assetRec.Body.String(), "html5 offline ready") ||
+		assetRec.Header().Get("Referrer-Policy") != "no-referrer" || assetRec.Header().Get("Cache-Control") != "private, no-store" {
+		t.Fatalf("scoped HTML5 relative asset failed: %d %s", assetRec.Code, assetRec.Body.String())
 	}
 
 	devHTMLRec := doDeviceSigned(t, h, http.MethodGet, upResp.DeviceEntrypointURL, devID, devPriv, nil)

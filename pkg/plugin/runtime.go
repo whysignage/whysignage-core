@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -55,20 +56,52 @@ type Runtime struct {
 	allowPrivateHTTP bool
 	httpClient       *http.Client
 	mediaIngestFn    MediaIngestHandler
+	allowed          map[string]bool
+	maxHostCalls     int
+	hostCalls        int
 }
 
 // NewRuntime creates a new Wazero plugin sandbox runtime.
 func NewRuntime() *Runtime {
 	return &Runtime{
 		kv:         make(map[string]map[string]string),
-		httpClient: &http.Client{Timeout: 5 * time.Second},
+		httpClient: netguard.NewHTTPClient(5*time.Second, netguard.AllowPrivateURLs()),
 	}
+}
+
+// RestrictCapabilities binds the runtime to the installed manifest and gives
+// each invocation a bounded aggregate host call budget.
+func (r *Runtime) RestrictCapabilities(perms []string) {
+	r.allowed = make(map[string]bool, len(perms))
+	for _, p := range perms {
+		r.allowed[p] = true
+	}
+	r.maxHostCalls = 128
+}
+
+func (r *Runtime) allowHostCall(permission string, lengths ...uint32) bool {
+	for _, n := range lengths {
+		if n > 256<<10 {
+			return false
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.allowed != nil && permission != "" && !r.allowed[permission] {
+		return false
+	}
+	if r.maxHostCalls > 0 && r.hostCalls >= r.maxHostCalls {
+		return false
+	}
+	r.hostCalls++
+	return true
 }
 
 // SetAllowPrivateHTTP allows ws_http_fetch to target loopback/private hosts (for local tests/bridges).
 func (r *Runtime) SetAllowPrivateHTTP(allow bool) {
 	r.mu.Lock()
 	r.allowPrivateHTTP = allow
+	r.httpClient = netguard.NewHTTPClient(5*time.Second, allow || netguard.AllowPrivateURLs())
 	r.mu.Unlock()
 }
 
@@ -271,6 +304,9 @@ func (r *Runtime) runModule(
 	memoryLimitMB int,
 	postInit func(context.Context, api.Module) (int32, error),
 ) (int32, error) {
+	execCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	ctx = execCtx
 	if pluginID == "" {
 		return -1, errors.New("pluginID is required")
 	}
@@ -278,8 +314,8 @@ func (r *Runtime) runModule(
 		memoryLimitMB = 16
 	}
 	// Each WASM page is 64KiB -> 16 pages per MiB.
-	maxPages := uint32(memoryLimitMB * 16)
-	cfg := wazero.NewRuntimeConfig().WithMemoryLimitPages(maxPages)
+	maxPages := uint32(min(memoryLimitMB, 128) * 16)
+	cfg := wazero.NewRuntimeConfig().WithMemoryLimitPages(maxPages).WithCloseOnContextDone(true)
 	rt := wazero.NewRuntimeWithConfig(ctx, cfg)
 	defer rt.Close(ctx)
 
@@ -290,6 +326,9 @@ func (r *Runtime) runModule(
 	_, err := rt.NewHostModuleBuilder("whysignage").
 		NewFunctionBuilder().
 		WithFunc(func(ctx context.Context, mod api.Module, level int32, ptr, length uint32) {
+			if !r.allowHostCall("", length) {
+				return
+			}
 			mem := mod.Memory()
 			if mem == nil {
 				return
@@ -305,6 +344,9 @@ func (r *Runtime) runModule(
 		Export("ws_log").
 		NewFunctionBuilder().
 		WithFunc(func(ctx context.Context, mod api.Module, keyPtr, keyLen, outPtr, outCap uint32) int32 {
+			if !r.allowHostCall("storage.kv", keyLen) {
+				return -1
+			}
 			mem := mod.Memory()
 			if mem == nil {
 				return -1
@@ -331,6 +373,9 @@ func (r *Runtime) runModule(
 		Export("ws_kv_get").
 		NewFunctionBuilder().
 		WithFunc(func(ctx context.Context, mod api.Module, keyPtr, keyLen, valPtr, valLen uint32) int32 {
+			if !r.allowHostCall("storage.kv", keyLen, valLen) {
+				return -1
+			}
 			mem := mod.Memory()
 			if mem == nil {
 				return -1
@@ -354,6 +399,9 @@ func (r *Runtime) runModule(
 		Export("ws_kv_set").
 		NewFunctionBuilder().
 		WithFunc(func(ctx context.Context, mod api.Module, namePtr, nameLen, payPtr, payLen uint32) int32 {
+			if !r.allowHostCall("events.emit", nameLen, payLen) {
+				return -1
+			}
 			mem := mod.Memory()
 			if mem == nil {
 				return -1
@@ -374,6 +422,9 @@ func (r *Runtime) runModule(
 		Export("ws_emit_event").
 		NewFunctionBuilder().
 		WithFunc(func(ctx context.Context, mod api.Module, methodPtr, methodLen, urlPtr, urlLen, bodyPtr, bodyLen, outPtr, outCap uint32) int32 {
+			if !r.allowHostCall("network.http", methodLen, urlLen, bodyLen) {
+				return -1
+			}
 			mem := mod.Memory()
 			if mem == nil {
 				return -1
@@ -383,6 +434,9 @@ func (r *Runtime) runModule(
 		Export("ws_http_fetch").
 		NewFunctionBuilder().
 		WithFunc(func(ctx context.Context, mod api.Module, methodPtr, methodLen, urlPtr, urlLen, hdrPtr, hdrLen, bodyPtr, bodyLen, outPtr, outCap uint32) int32 {
+			if !r.allowHostCall("network.http", methodLen, urlLen, hdrLen, bodyLen) {
+				return -1
+			}
 			mem := mod.Memory()
 			if mem == nil {
 				return -1
@@ -392,6 +446,9 @@ func (r *Runtime) runModule(
 		Export("ws_http_fetch_ex").
 		NewFunctionBuilder().
 		WithFunc(func(ctx context.Context, mod api.Module, brokerPtr, brokerLen, topicPtr, topicLen, payPtr, payLen uint32) int32 {
+			if !r.allowHostCall("mqtt.publish", brokerLen, topicLen, payLen) {
+				return -1
+			}
 			mem := mod.Memory()
 			if mem == nil {
 				return -1
@@ -407,6 +464,9 @@ func (r *Runtime) runModule(
 		Export("ws_mqtt_publish").
 		NewFunctionBuilder().
 		WithFunc(func(ctx context.Context, mod api.Module, urlPtr, urlLen, titlePtr, titleLen uint32) int32 {
+			if !r.allowHostCall("media.ingest", urlLen, titleLen) {
+				return -1
+			}
 			mem := mod.Memory()
 			if mem == nil {
 				return -1
@@ -587,7 +647,29 @@ func (r *Runtime) execWASMMQTTPublish(ctx context.Context, pluginID, brokerAddr,
 	}
 	pubCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	cli, err := mqttclient.Dial(pubCtx, mqttclient.Options{BrokerAddr: brokerAddr})
+	// Validate the address actually dialed, preserving TLS verification of the original host.
+	opts := mqttclient.Options{BrokerAddr: brokerAddr}
+	if !allowPriv {
+		host, port, err := net.SplitHostPort(hostToCheck)
+		if err != nil {
+			return -1
+		}
+		ips, err := net.DefaultResolver.LookupIPAddr(pubCtx, host)
+		if err != nil || len(ips) == 0 {
+			return -1
+		}
+		for _, ip := range ips {
+			if netguard.IsBlockedIP(ip.IP) {
+				return -1
+			}
+		}
+		opts.BrokerAddr = net.JoinHostPort(ips[0].IP.String(), port)
+		opts.UseTLS = strings.HasPrefix(strings.ToLower(brokerAddr), "mqtts://") || strings.HasPrefix(strings.ToLower(brokerAddr), "tls://")
+		if opts.UseTLS {
+			opts.TLSConfig = &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
+		}
+	}
+	cli, err := mqttclient.Dial(pubCtx, opts)
 	if err != nil {
 		r.mu.Lock()
 		r.logs = append(r.logs, HostLog{PluginID: pluginID, Level: 3, Message: "ws_mqtt_publish dial error: " + err.Error()})

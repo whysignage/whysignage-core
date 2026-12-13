@@ -11,7 +11,7 @@ vi.mock('../api', async () => {
     ...actual,
     api: {
       ...actual.api,
-      getPluginAssetUrl: vi.fn((id: string, ep: string) => `/api/v1/plugins/${id}/assets/${ep}`),
+      getPluginAssetUrl: vi.fn(async (id: string, ep: string) => `/api/v1/browser/bundles/plugin/${id}/test-grant/${ep}`),
       updatePluginConfig: vi.fn().mockResolvedValue({ id: 'com.acme.panel' }),
       getDeviceConfig: vi.fn().mockResolvedValue({
         device_id: 'dev-1',
@@ -40,7 +40,7 @@ describe('v1.2 UI features', () => {
     vi.clearAllMocks();
   });
 
-  it('opens sandboxed iframe modal for plugin dashboard_ui configuration', () => {
+  it('opens sandboxed iframe modal for plugin dashboard_ui configuration', async () => {
     render(
       <I18nProvider initialLocale="it">
         <PluginStoreView
@@ -68,10 +68,10 @@ describe('v1.2 UI features', () => {
     );
 
     fireEvent.click(screen.getByText('Configura UI'));
-    const iframe = screen.getByTitle('Configurazione Acme Panel') as HTMLIFrameElement;
+    const iframe = await screen.findByTitle('Configurazione Acme Panel') as HTMLIFrameElement;
     expect(iframe.getAttribute('sandbox')).toBe('allow-scripts');
     expect(iframe.getAttribute('src')).toMatch(
-      /^\/api\/v1\/plugins\/com\.acme\.panel\/assets\/dashboard\/index\.html\?nonce=/
+      /^\/api\/v1\/browser\/bundles\/plugin\/com\.acme\.panel\/test-grant\/dashboard\/index\.html\?nonce=/
     );
   });
 
