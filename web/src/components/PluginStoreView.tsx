@@ -184,10 +184,15 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
       : { plugin_id: entry.id };
   const installOrUpdateEntry = async (entry: CatalogPlugin) => {
     if (entry.download_url?.trim()) {
+      const catalogued = verifiedRegistryPlugins.some(candidate =>
+        candidate.id === entry.id && candidate.zip_sha256 === entry.zip_sha256 &&
+        candidate.download_url === entry.download_url);
       await api.installRegistryPlugin({
+        plugin_id: entry.id,
         download_url: entry.download_url.trim(),
         zip_sha256: entry.zip_sha256,
         verified_official: entry.verified_official,
+        ...(catalogued && remoteSignedRegistry ? { signed_registry: remoteSignedRegistry } : {}),
       });
       return;
     }
@@ -271,6 +276,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
       const env = JSON.parse(registryEnvelopeJson) as Record<string, unknown>;
       const res = await api.verifyPluginRegistry(env, registryPubKeyB64.trim());
       setVerifiedRegistryPlugins(res.plugins || []);
+      setRemoteSignedRegistry(env);
       setRegistryMeta(
         `Registry v${res.version} verificato (${res.plugins?.length ?? 0} plugin · ${res.generated_at_utc})`
       );

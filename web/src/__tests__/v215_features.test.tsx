@@ -28,7 +28,7 @@ describe('v2.15 registry 1-click install, app telemetry UI, and plugin_event nam
     vi.restoreAllMocks();
   });
 
-  it('installs verified external registry plugins with download_url + zip_sha256 via api.installRegistryPlugin', async () => {
+  it('installs verified external registry plugins with the exact signed registry envelope and ZIP digest via api.installRegistryPlugin', async () => {
     const spyVerify = vi.spyOn(api, 'verifyPluginRegistry').mockResolvedValue({
       version: 1,
       generated_at_utc: '2026-11-28T21:00:00Z',
@@ -90,9 +90,15 @@ describe('v2.15 registry 1-click install, app telemetry UI, and plugin_event nam
 
     await waitFor(() =>
       expect(spyRegInstall).toHaveBeenCalledWith({
+        plugin_id: 'com.acme.remotezip',
         download_url: 'https://plugins.acme.test/remotezip-1.4.0.zip',
         zip_sha256: 'deadbeef1234',
         verified_official: true,
+        signed_registry: {
+          registry_bytes_b64: 'e30=',
+          signature_b64: 'AAAA',
+          publisher_public_key_b64: 'BBBB',
+        },
       })
     );
     expect(spyLegacyInstall).not.toHaveBeenCalled();

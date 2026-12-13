@@ -908,6 +908,8 @@ export const api = {
       }
     ),
   installRegistryPlugin: (body: {
+    plugin_id?: string;
+    signed_registry?: Record<string, unknown>;
     download_url: string;
     zip_sha256?: string;
     verified_official?: boolean;
