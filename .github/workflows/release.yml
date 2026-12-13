@@ -100,6 +100,9 @@ jobs:
     needs: verify
     runs-on: ubuntu-latest
     steps:
+      - name: Resolve release version for containers
+        id: version
+        run: echo "value=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -116,6 +119,7 @@ jobs:
           file: deploy/Dockerfile.server
           platforms: linux/amd64,linux/arm64
           push: true
+          build-args: CORE_VERSION=${{ steps.version.outputs.value }}
           tags: ghcr.io/whysignage/server:${{ github.ref_name }},ghcr.io/whysignage/server:latest
           labels: |
             org.opencontainers.image.source=https://github.com/whysignage/whysignage-core
@@ -126,6 +130,7 @@ jobs:
           file: deploy/Dockerfile.relay
           platforms: linux/amd64,linux/arm64
           push: true
+          build-args: CORE_VERSION=${{ steps.version.outputs.value }}
           tags: ghcr.io/whysignage/relay:${{ github.ref_name }},ghcr.io/whysignage/relay:latest
           labels: |
             org.opencontainers.image.source=https://github.com/whysignage/whysignage-core
@@ -136,6 +141,7 @@ jobs:
           file: deploy/Dockerfile.edge-cache
           platforms: linux/amd64,linux/arm64
           push: true
+          build-args: CORE_VERSION=${{ steps.version.outputs.value }}
           tags: ghcr.io/whysignage/edge-cache:${{ github.ref_name }},ghcr.io/whysignage/edge-cache:latest
           labels: |
             org.opencontainers.image.source=https://github.com/whysignage/whysignage-core
