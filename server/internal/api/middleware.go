@@ -291,8 +291,6 @@ func (s *Server) authenticateUserRequest(r *http.Request) (*UserClaims, int, str
 	tokenStr := ""
 	if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
 		tokenStr = strings.TrimPrefix(auth, "Bearer ")
-	} else if q := r.URL.Query().Get("token"); q != "" {
-		tokenStr = q
 	}
 	if tokenStr == "" {
 		return nil, http.StatusUnauthorized, "missing bearer token"
@@ -301,6 +299,10 @@ func (s *Server) authenticateUserRequest(r *http.Request) (*UserClaims, int, str
 	if err != nil {
 		return nil, http.StatusUnauthorized, "invalid or expired token"
 	}
+	return s.validateLiveUserClaims(r, claims, domainWS, bound)
+}
+
+func (s *Server) validateLiveUserClaims(r *http.Request, claims *UserClaims, domainWS string, bound bool) (*UserClaims, int, string) {
 	if dbUser, uErr := s.repo.GetUserByID(r.Context(), claims.UserID); uErr != nil {
 		return nil, http.StatusUnauthorized, "user session revoked"
 	} else if dbUser != nil {
@@ -365,24 +367,36 @@ func (s *Server) verifyScopedCookieToken(tok, expectedScope, expectedSubject str
 	return fields[1], true
 }
 
-func (s *Server) authenticateUserSubresource(w http.ResponseWriter, r *http.Request, scope, targetID, cookiePath string) (string, bool) {
-	if claims, _, _ := s.authenticateUserRequest(r); claims != nil {
-		http.SetCookie(w, &http.Cookie{
-			Name:     "ws_subres_u_" + targetID,
-			Value:    s.signScopedCookieToken(scope+":"+targetID, claims.WorkspaceID, 15*time.Minute),
-			Path:     cookiePath,
-			HttpOnly: true,
-			SameSite: http.SameSiteLaxMode,
-			MaxAge:   900,
-		})
+func (s *Server) authenticateUserSubresource(w http.ResponseWriter, r *http.Request, kind, targetID, cookiePath string) (string, bool) {
+	scope := browserBundleScope(kind, targetID)
+	perm := browserBundlePermission(kind)
+	name := "ws_subres_u_" + targetID
+	if r.Header.Get("Authorization") != "" {
+		claims, code, msg := s.authenticateUserRequest(r)
+		if claims == nil {
+			writeError(w, code, msg)
+			return "", false
+		}
+		if !s.hasBrowserReadPermission(r, claims, perm) {
+			writeError(w, http.StatusForbidden, "missing required permission")
+			return "", false
+		}
+		if signed, expiry, err := s.signBrowserGrant(claims, scope); err == nil {
+			http.SetCookie(w, &http.Cookie{
+				Name: name, Value: signed, Path: cookiePath, HttpOnly: true,
+				Secure: browserRequestHTTPS(r), SameSite: http.SameSiteStrictMode,
+				Expires: expiry, MaxAge: max(1, int(time.Until(expiry).Seconds())),
+			})
+		}
 		return claims.WorkspaceID, true
 	}
-	if c, err := r.Cookie("ws_subres_u_" + targetID); err == nil {
-		if wsID, ok := s.verifyScopedCookieToken(c.Value, scope+":"+targetID, ""); ok {
-			return wsID, true
+	if c, err := r.Cookie(name); err == nil {
+		if claims, _, _ := s.authenticateBrowserGrant(r, c.Value, scope); claims != nil &&
+			s.hasBrowserReadPermission(r, claims, perm) {
+			return claims.WorkspaceID, true
 		}
 	}
-	writeError(w, http.StatusUnauthorized, "missing bearer token")
+	writeError(w, http.StatusUnauthorized, "missing bearer token or browser bundle grant")
 	return "", false
 }
 

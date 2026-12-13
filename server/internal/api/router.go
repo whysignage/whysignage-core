@@ -439,8 +439,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/media", s.requirePermission(rbac.PermMediaWrite, s.handleUploadMedia))
 	mux.HandleFunc("PATCH /api/v1/media/{id}", s.requirePermission(rbac.PermMediaWrite, s.handleUpdateMedia))
 	mux.HandleFunc("PATCH /api/v1/media/{id}/approval", s.requirePermission(rbac.PermApprovalsReview, s.handleUpdateMediaApproval))
-	mux.HandleFunc("GET /api/v1/media/{id}/content", s.requirePermission(rbac.PermMediaRead, s.handleMediaContent))
-	mux.HandleFunc("GET /api/v1/media/{id}/thumbnail", s.requirePermission(rbac.PermMediaRead, s.handleMediaThumbnail))
+	mux.HandleFunc("GET /api/v1/media/{id}/content", s.requireBrowserRead(s.handleMediaContent, rbac.PermMediaRead))
+	mux.HandleFunc("GET /api/v1/media/{id}/thumbnail", s.requireBrowserRead(s.handleMediaThumbnail, rbac.PermMediaRead))
 	mux.HandleFunc("DELETE /api/v1/media/{id}", s.requirePermission(rbac.PermMediaWrite, s.handleDeleteMedia))
 
 	// Templates & Playlists & Publish
@@ -489,6 +489,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerV252SmartUpdatesRoutes(mux)
 	s.registerV253Routes(mux)
 	s.registerV254AgentSecurityRoutes(mux)
+	s.registerBrowserSessionRoutes(mux)
 
 	// Authenticated Device endpoints
 	mux.HandleFunc("GET /api/v1/device/manifest", s.requireDevice(false, s.handleDeviceManifest))
@@ -499,7 +500,7 @@ func (s *Server) Handler() http.Handler {
 
 	// WebSockets
 	mux.HandleFunc("GET /api/v1/ws/device", s.requireDevice(false, s.handleDeviceWS))
-	mux.HandleFunc("GET /api/v1/ws/dashboard", s.requireUser(s.handleDashboardWS))
+	mux.HandleFunc("GET /api/v1/ws/dashboard", s.requireDashboardBrowserSession)
 
 	// Optional Open-Core commercial hooks & modules
 	s.hooksMu.RLock()
@@ -4428,6 +4429,9 @@ func (s *Server) handleDashboardWS(w http.ResponseWriter, r *http.Request) {
 	conn, err := s.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
+	}
+	if claims.ExpiresAt != nil {
+		_ = conn.SetReadDeadline(claims.ExpiresAt.Time)
 	}
 	s.hub.RegisterDashboard(conn, claims.WorkspaceID, perms)
 }

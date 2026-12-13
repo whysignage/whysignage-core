@@ -24,6 +24,8 @@ vi.mock('../api', async () => {
     ...actual,
     api: {
       ...actual.api,
+      refreshBrowserReadSession: vi.fn().mockResolvedValue(undefined),
+      getPluginAssetUrl: vi.fn(async (id: string, ep: string) => `/api/v1/browser/bundles/plugin/${id}/test-grant/${ep}`),
       authStatus: vi.fn(),
       authMe: vi.fn(),
       getWorkspace: vi.fn(),
@@ -314,7 +316,7 @@ describe('v2.25 Web Console closure', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: /Configura/i }));
-    const iframe = screen.getByTitle('Configurazione Home Assistant') as HTMLIFrameElement;
+    const iframe = await screen.findByTitle('Configurazione Home Assistant') as HTMLIFrameElement;
     const srcUrl = new URL(iframe.src, window.location.origin);
     const nonce = srcUrl.searchParams.get('nonce');
     expect(nonce).toBeTruthy();

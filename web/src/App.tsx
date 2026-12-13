@@ -202,6 +202,7 @@ const AppInner: React.FC = () => {
   }, []);
 
   const refreshAll = useCallback(async () => {
+    await api.refreshBrowserReadSession();
     const [ws, devs, grps, med, tpls, pls, etks, logs] = await Promise.all([
       api.getWorkspace(),
       api.listDevices(),
@@ -318,8 +319,7 @@ const AppInner: React.FC = () => {
 
   useEffect(() => {
     if (!authenticated) return;
-    const token = getStoredToken();
-    if (!token) return;
+    if (!getStoredToken()) return;
     let disposed = false;
     let ws: WebSocket | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -364,22 +364,31 @@ const AppInner: React.FC = () => {
       }, 250);
     };
 
-    const connect = () => {
+    const retry = () => {
       if (disposed) return;
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      ws = new WebSocket(
-        `${proto}//${window.location.host}/api/v1/ws/dashboard?token=${encodeURIComponent(token)}`
-      );
+      const delayMs = Math.min(30000, 1000 * Math.pow(2, attempt)) + Math.floor(Math.random() * 400);
+      attempt = Math.min(attempt + 1, 5);
+      reconnectTimer = setTimeout(connect, delayMs);
+    };
+
+    const connect = async () => {
+      if (disposed || !getStoredToken()) return;
+      try {
+        await api.refreshBrowserReadSession();
+        if (disposed || !getStoredToken()) return;
+        const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        ws = new WebSocket(`${proto}//${window.location.host}/api/v1/ws/dashboard`);
+      } catch {
+        retry();
+        return;
+      }
       ws.onopen = () => {
         attempt = 0;
         setWsLive(true);
       };
       ws.onclose = () => {
         setWsLive(false);
-        if (disposed) return;
-        const delayMs = Math.min(30000, 1000 * Math.pow(2, attempt)) + Math.floor(Math.random() * 400);
-        attempt = Math.min(attempt + 1, 5);
-        reconnectTimer = setTimeout(connect, delayMs);
+        retry();
       };
       ws.onerror = () => {
         // Closed handler handles reconnect backoff cleanly.
@@ -543,9 +552,16 @@ const AppInner: React.FC = () => {
       };
     };
 
-    connect();
+    void connect();
+    const refreshGrant = () => {
+      if (getStoredToken()) void api.refreshBrowserReadSession().catch(() => {});
+    };
+    const grantTimer = setInterval(refreshGrant, 2 * 60 * 1000);
+    document.addEventListener('visibilitychange', refreshGrant);
     return () => {
       disposed = true;
+      clearInterval(grantTimer);
+      document.removeEventListener('visibilitychange', refreshGrant);
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (refreshTimer) clearTimeout(refreshTimer);
       ws?.close();
@@ -586,8 +602,8 @@ const AppInner: React.FC = () => {
         needsSetup={needsSetup}
         onAuthenticated={async () => {
           setNeedsSetup(false);
-          setAuthenticated(true);
           await refreshAll();
+          setAuthenticated(true);
         }}
       />
     );
@@ -991,6 +1007,7 @@ const AppInner: React.FC = () => {
                 syncedUserLocaleRef.current = null;
                 setStoredToken(null);
                 setAuthenticated(false);
+                void api.clearBrowserReadSession().catch(() => {});
               }}
               className="rounded-lg border border-slate-800 bg-[var(--ws-recessed)] hover:border-slate-700 hover:text-white p-2 text-slate-400 transition-colors"
               title={t('auth.signOut')}

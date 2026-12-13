@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gorilla/websocket"
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
 	"github.com/whysignage/whysignage-core/server/internal/db"
@@ -207,14 +206,12 @@ func TestV213CrossTenantIDORAndWSIsolation(t *testing.T) {
 	// Verify WebSocket BroadcastWorkspace isolation: Tenant A mutations must not reach Tenant B dashboard socket
 	ts := httptest.NewServer(h)
 	defer ts.Close()
-	wsURLA := "ws" + strings.TrimPrefix(ts.URL, "http") + "/api/v1/ws/dashboard?token=" + tokenA
-	wsURLB := "ws" + strings.TrimPrefix(ts.URL, "http") + "/api/v1/ws/dashboard?token=" + tokenB
-	connA, _, err := websocket.DefaultDialer.Dial(wsURLA, nil)
+	connA, _, err := dialBrowserDashboard(t, h, ts.URL, tokenA)
 	if err != nil {
 		t.Fatalf("dial ws A: %v", err)
 	}
 	defer connA.Close()
-	connB, _, err := websocket.DefaultDialer.Dial(wsURLB, nil)
+	connB, _, err := dialBrowserDashboard(t, h, ts.URL, tokenB)
 	if err != nil {
 		t.Fatalf("dial ws B: %v", err)
 	}

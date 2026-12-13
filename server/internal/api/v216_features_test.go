@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gorilla/websocket"
 	"github.com/whysignage/whysignage-core/pkg/wayfinder"
 	"github.com/whysignage/whysignage-core/server/internal/db"
 	"github.com/whysignage/whysignage-core/server/internal/triggers"
@@ -326,8 +325,7 @@ func TestV216CAPEmergencyAndClearedWSBroadcasts(t *testing.T) {
 
 	ts := httptest.NewServer(h)
 	defer ts.Close()
-	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/api/v1/ws/dashboard?token=" + token
-	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	conn, _, err := dialBrowserDashboard(t, h, ts.URL, token)
 	if err != nil {
 		t.Fatalf("dial dashboard ws: %v", err)
 	}

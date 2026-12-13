@@ -259,8 +259,9 @@ func TestV248AllCatalogPluginsEndpointsAndRealChromiumNoOverflow(t *testing.T) {
 		}
 
 		if entry.Manifest.Layers.DashboardUI != nil && entry.Manifest.Layers.DashboardUI.Entrypoint != "" {
-			dashPath := fmt.Sprintf("/api/v1/plugins/%s/assets/%s?token=%s", entry.ID, entry.Manifest.Layers.DashboardUI.Entrypoint, url.QueryEscape(adminToken))
+			dashPath := fmt.Sprintf("/api/v1/plugins/%s/assets/%s", entry.ID, entry.Manifest.Layers.DashboardUI.Entrypoint)
 			dashReq := httptest.NewRequest(http.MethodGet, dashPath, nil)
+			dashReq.Header.Set("Authorization", "Bearer "+adminToken)
 			dashRec := httptest.NewRecorder()
 			h.ServeHTTP(dashRec, dashReq)
 			if dashRec.Code != http.StatusOK {

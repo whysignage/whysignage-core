@@ -118,7 +118,8 @@ func TestV215SignedRegistryOneClickInstallAndConfigPreservation(t *testing.T) {
 		t.Fatalf("unexpected installed plugin v1: %+v", instV1)
 	}
 
-	dashReq := httptest.NewRequest(http.MethodGet, "/api/v1/plugins/com.acme.registrypanel/assets/dashboard/index.html?token="+token, nil)
+	dashReq := httptest.NewRequest(http.MethodGet, "/api/v1/plugins/com.acme.registrypanel/assets/dashboard/index.html", nil)
+	dashReq.Header.Set("Authorization", "Bearer "+token)
 	dashRec := httptest.NewRecorder()
 	h.ServeHTTP(dashRec, dashReq)
 	if dashRec.Code != http.StatusOK || !strings.Contains(dashRec.Body.String(), "Dash v1") {

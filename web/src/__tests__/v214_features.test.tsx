@@ -41,6 +41,7 @@ describe('v2.14 domain-scoped SSO, user locale sync, and WS notifications', () =
   it('syncs user.locale from authMe on authenticated load and surfaces real-time WS event toasts', async () => {
     setStoredToken('jwt-test-token');
 
+    vi.spyOn(api, 'refreshBrowserReadSession').mockResolvedValue(undefined);
     vi.spyOn(api, 'authStatus').mockResolvedValue({ needs_setup: false } as never);
     vi.spyOn(api, 'getWorkspace').mockResolvedValue({
       id: 'ws-1',

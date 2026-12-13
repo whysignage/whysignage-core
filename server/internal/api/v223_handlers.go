@@ -719,7 +719,7 @@ func (s *Server) handleMediaThumbnail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("ETag", etag)
-	w.Header().Set("Cache-Control", "private, max-age=300")
+	w.Header().Set("Cache-Control", "private, no-store")
 
 	lowMime := strings.ToLower(strings.TrimSpace(asset.MimeType))
 	if strings.HasPrefix(lowMime, "image/") {

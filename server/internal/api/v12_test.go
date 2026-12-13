@@ -127,7 +127,14 @@ func TestV12DeviceConfigTelemetryPluginAssetsAndRegistry(t *testing.T) {
 		t.Fatalf("plugin upload failed: %d %s", upRec.Code, upRec.Body.String())
 	}
 
-	dashReq := httptest.NewRequest(http.MethodGet, "/api/v1/plugins/com.acme.panel/assets/dashboard/index.html?token="+token, nil)
+	issued := doJSON(t, h, http.MethodPost, "/api/v1/auth/browser-bundles/plugin/com.acme.panel", token, nil)
+	var grant struct {
+		AssetBase string `json:"asset_base"`
+	}
+	if issued.Code != http.StatusOK || json.Unmarshal(issued.Body.Bytes(), &grant) != nil || grant.AssetBase == "" {
+		t.Fatalf("issue plugin preview grant: %d %s", issued.Code, issued.Body.String())
+	}
+	dashReq := httptest.NewRequest(http.MethodGet, grant.AssetBase+"dashboard/index.html", nil)
 	dashRec := httptest.NewRecorder()
 	h.ServeHTTP(dashRec, dashReq)
 	if dashRec.Code != http.StatusOK || !strings.Contains(dashRec.Body.String(), "Dashboard Config") || !strings.Contains(dashRec.Header().Get("Content-Security-Policy"), "sandbox allow-scripts") {

@@ -44,24 +44,40 @@ export function setStoredToken(token: string | null): void {
 }
 
 export function getMediaContentUrl(id: string): string {
-  const token = getStoredToken();
-  return token
-    ? `/api/v1/media/${id}/content?token=${encodeURIComponent(token)}`
-    : `/api/v1/media/${id}/content`;
+  return `/api/v1/media/${encodeURIComponent(id)}/content`;
 }
 
 export function getMediaThumbnailUrl(id: string): string {
-  const token = getStoredToken();
-  return token
-    ? `/api/v1/media/${id}/thumbnail?token=${encodeURIComponent(token)}`
-    : `/api/v1/media/${id}/thumbnail`;
+  return `/api/v1/media/${encodeURIComponent(id)}/thumbnail`;
 }
 
-export function getHTML5BundleUrl(id: string): string {
-  const token = getStoredToken();
-  return token
-    ? `/api/v1/media/html5/${id}/index.html?token=${encodeURIComponent(token)}`
-    : `/api/v1/media/html5/${id}/index.html`;
+let browserReadRefresh: Promise<void> | null = null;
+
+export function refreshBrowserReadSession(): Promise<void> {
+  if (!browserReadRefresh) {
+    browserReadRefresh = request<void>('/api/v1/auth/browser-read', { method: 'POST' }).finally(() => {
+      browserReadRefresh = null;
+    });
+  }
+  return browserReadRefresh;
+}
+
+export async function clearBrowserReadSession(): Promise<void> {
+  await browserReadRefresh?.catch(() => {});
+  await fetch('/api/v1/auth/browser-read', { method: 'DELETE' });
+}
+
+async function browserBundleUrl(kind: 'plugin' | 'html5', id: string, entrypoint: string): Promise<string> {
+  const grant = await request<{ asset_base: string }>(
+    `/api/v1/auth/browser-bundles/${kind}/${encodeURIComponent(id)}`,
+    { method: 'POST' }
+  );
+  const asset = entrypoint.replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/');
+  return grant.asset_base + asset;
+}
+
+export function getHTML5BundleUrl(id: string): Promise<string> {
+  return browserBundleUrl('html5', id, 'index.html');
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -87,6 +103,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
+  refreshBrowserReadSession,
+  clearBrowserReadSession,
   authStatus: () => request<import('./types').AuthStatusResponse>('/api/v1/auth/status'),
   setup: (payload: { email: string; name: string; password: string; workspace_name: string }) =>
     request<{ token: string; user: User }>('/api/v1/auth/setup', {
@@ -851,11 +869,8 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(cfg),
     }),
-  getPluginAssetUrl: (pluginId: string, assetPath: string) => {
-    const clean = assetPath.replace(/^\/+/, '');
-    const tok = getStoredToken();
-    return `/api/v1/plugins/${encodeURIComponent(pluginId)}/assets/${clean}${tok ? `?token=${encodeURIComponent(tok)}` : ''}`;
-  },
+  getPluginAssetUrl: (pluginId: string, assetPath: string) =>
+    browserBundleUrl('plugin', pluginId, assetPath),
   verifyPluginRegistry: (envelope: Record<string, unknown>, trusted_public_key_b64 = '') =>
     request<{ version: number; generated_at_utc: string; plugins: CatalogPlugin[] }>(
       '/api/v1/plugins/registry/verify',

@@ -278,12 +278,16 @@ func (s *Server) serveHTML5BundleAsset(w http.ResponseWriter, r *http.Request, w
 	defer rc.Close()
 
 	if sandboxFrame {
-		w.Header().Set("Content-Security-Policy", "sandbox allow-scripts; default-src 'self' 'unsafe-inline' data:")
+		w.Header().Set("Content-Security-Policy", "sandbox allow-scripts; default-src 'self' 'unsafe-inline' data:; frame-ancestors 'self'")
 	}
 	if entry.MimeType != "" {
 		w.Header().Set("Content-Type", entry.MimeType)
 	}
-	w.Header().Set("Cache-Control", "private, max-age=300")
+	if sandboxFrame {
+		w.Header().Set("Cache-Control", "private, no-store")
+	} else {
+		w.Header().Set("Cache-Control", "private, max-age=300")
+	}
 	http.ServeContent(w, r, path.Base(cleanPath), time.Time{}, rc)
 }
 

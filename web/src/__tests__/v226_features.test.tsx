@@ -15,6 +15,8 @@ vi.mock('../api', async () => {
     ...actual,
     api: {
       ...actual.api,
+      refreshBrowserReadSession: vi.fn().mockResolvedValue(undefined),
+      getPluginAssetUrl: vi.fn(async (id: string, ep: string) => `/api/v1/browser/bundles/plugin/${id}/test-grant/${ep}`),
       listTranscodeJobs: vi.fn().mockResolvedValue([]),
       updateMediaApproval: vi.fn().mockResolvedValue({}),
       updatePluginConfig: vi.fn().mockResolvedValue({}),
@@ -101,7 +103,7 @@ describe('Web Console v2.26 closure', () => {
     const cfgBtn = await screen.findByRole('button', { name: /Configura|Impostazioni/i });
     fireEvent.click(cfgBtn);
 
-    const iframe = screen.getByTitle(/Configurazione Hello Ticker/i) as HTMLIFrameElement;
+    const iframe = await screen.findByTitle(/Configurazione Hello Ticker/i) as HTMLIFrameElement;
     const srcUrl = new URL(iframe.src);
     const nonce = srcUrl.searchParams.get('nonce') || '';
     expect(nonce.length).toBeGreaterThan(0);

@@ -146,6 +146,7 @@ describe('v2.15 registry 1-click install, app telemetry UI, and plugin_event nam
   it('surfaces msg.payload.name for WASM plugin_event frames in App WS toast', async () => {
     setStoredToken('jwt-test-token');
 
+    vi.spyOn(api, 'refreshBrowserReadSession').mockResolvedValue(undefined);
     vi.spyOn(api, 'authStatus').mockResolvedValue({ needs_setup: false } as never);
     vi.spyOn(api, 'getWorkspace').mockResolvedValue({
       id: 'ws-1',

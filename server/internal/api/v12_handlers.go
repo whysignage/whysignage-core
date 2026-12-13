@@ -452,7 +452,7 @@ func (s *Server) servePluginAsset(w http.ResponseWriter, r *http.Request, worksp
 	defer rc.Close()
 
 	if sandboxFrame {
-		w.Header().Set("Content-Security-Policy", "sandbox allow-scripts; default-src 'self' 'unsafe-inline'")
+		w.Header().Set("Content-Security-Policy", "sandbox allow-scripts; default-src 'self' 'unsafe-inline'; frame-ancestors 'self'")
 	}
 	if mimeType != "" {
 		w.Header().Set("Content-Type", mimeType)
@@ -490,7 +490,11 @@ func (s *Server) servePluginAsset(w http.ResponseWriter, r *http.Request, worksp
 			return
 		}
 	}
-	w.Header().Set("Cache-Control", "private, max-age=300")
+	if sandboxFrame {
+		w.Header().Set("Cache-Control", "private, no-store")
+	} else {
+		w.Header().Set("Cache-Control", "private, max-age=300")
+	}
 	http.ServeContent(w, r, path.Base(cleanPath), time.Time{}, rc)
 }
 
