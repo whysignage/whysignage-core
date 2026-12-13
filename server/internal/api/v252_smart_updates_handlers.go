@@ -1887,48 +1887,23 @@ func (s *Server) fetchAndVerifyRemotePluginRegistry(ctx context.Context) (*plugi
 		return nil, nil, false, errors.New("invalid signed plugin registry envelope")
 	}
 
-	trustedEdB64 := strings.TrimSpace(os.Getenv("WHYSIGNAGE_OFFICIAL_REGISTRY_PUBKEY_B64"))
-	if trustedEdB64 == "" {
-		trustedEdB64 = strings.TrimSpace(os.Getenv("WHYSIGNAGE_OFFICIAL_PLUGIN_PUBKEY_B64"))
-	}
-	trustedMlB64u := strings.TrimSpace(os.Getenv("WHYSIGNAGE_OFFICIAL_REGISTRY_MLDSA65_PUBKEY_B64U"))
-	if trustedMlB64u == "" {
-		trustedMlB64u = strings.TrimSpace(os.Getenv("WHYSIGNAGE_OFFICIAL_PLUGIN_MLDSA65_PUBKEY_B64U"))
-	}
-
-	// If explicit trusted publisher keys are configured, verify strictly against them;
-	// otherwise verify self-consistency of the signed envelope and mark trustedOfficial=false.
-	trustedOfficial := false
-	pubB64 := trustedEdB64
-	if pubB64 != "" {
-		trustedOfficial = true
-	} else {
-		pubB64 = strings.TrimSpace(env.PublisherPublicKey)
-	}
-	pubBytes, err := wscrypto.DecodeBase64(pubB64)
-	if err != nil || len(pubBytes) != ed25519.PublicKeySize {
-		return nil, nil, false, errors.New("invalid registry Ed25519 public key")
+	bundle, trustedOfficial, err := registryPublisher(regURL)
+	if err != nil {
+		return nil, nil, false, err
 	}
 	var doc *plugin.RegistryDocument
-	if env.EnvelopeV2 != nil && (trustedMlB64u != "" || (!trustedOfficial && env.PublisherBundle != nil)) {
-		mlKey := trustedMlB64u
-		keyID := env.EnvelopeV2.KeyID
-		if mlKey == "" && env.PublisherBundle != nil {
-			mlKey = env.PublisherBundle.MLDSA65PubB64u
-			if env.PublisherBundle.KeyID != "" {
-				keyID = env.PublisherBundle.KeyID
-			}
-		}
-		bundle := pqc.PublicBundle{
-			KeyID:          keyID,
-			Ed25519PubB64u: pqc.EncodeBase64URL(pubBytes),
-			MLDSA65PubB64u: mlKey,
-		}
-		doc, err = plugin.VerifySignedRegistryHybrid(env, bundle, pqc.VerifyOptions{
-			MinCryptoProfile: pqc.ProfileHybridV2,
-			SkipReplayCheck:  true,
+	if trustedOfficial {
+		doc, err = verifyPinnedRegistry(env, bundle)
+	} else if env.EnvelopeV2 != nil && env.PublisherBundle != nil {
+		// Metadata from a custom unpinned registry remains explicitly untrusted.
+		doc, err = plugin.VerifySignedRegistryHybrid(env, *env.PublisherBundle, pqc.VerifyOptions{
+			MinCryptoProfile: pqc.ProfileHybridV2, SkipReplayCheck: true,
 		})
 	} else {
+		pubBytes, decErr := wscrypto.DecodeBase64(strings.TrimSpace(env.PublisherPublicKey))
+		if decErr != nil || len(pubBytes) != ed25519.PublicKeySize {
+			return nil, nil, false, errors.New("invalid registry Ed25519 public key")
+		}
 		doc, err = plugin.VerifySignedRegistry(env, ed25519.PublicKey(pubBytes))
 	}
 	if err != nil {

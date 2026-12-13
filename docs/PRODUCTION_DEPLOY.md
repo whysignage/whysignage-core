@@ -69,3 +69,18 @@ shell/PTY access is required. Leave it unset otherwise.
 Relay registration is time- and size-limited; live relay connections now
 use standard WebSocket ping/pong for liveness. Existing supported clients
 reply to control frames without application changes.
+
+### Trusting the stable official plugin catalog
+
+Core 2.54.6 pins both public keys and the ID of the default official
+GitHub registry publisher. The public fingerprint for
+`whysignage-sdk-prod-2026-12` is
+`17c607181889844f30d5c306989db0e3c9a7832119bd72b1aaa378149ecca43a`.
+The fingerprint is SHA-256 over the UTF-8 compact JSON array of
+`[key_id, ed25519_pub_b64u, mldsa65_pub_b64u]`.
+
+Installations with explicit publisher pins are not silently changed. For the
+official registry, review the new public fingerprint through a trusted channel
+before replacing old registry environment pins or removing those overrides on
+Core 2.54.6. A custom registry never uses a key supplied by a response as an
+official trust anchor. Do not copy private signing material into Core.
