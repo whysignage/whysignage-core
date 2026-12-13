@@ -2,8 +2,8 @@ apiVersion: v2
 name: whysignage
 description: Open-Source Multi-Zone Digital Signage Platform (Server + Zero-Config E2E Relay)
 type: application
-version: 2.54.6
-appVersion: "2.54.6"
+version: 2.54.7
+appVersion: "2.54.7"
 home: https://whysignage.com
 sources:
   - https://github.com/whysignage/whysignage-core

@@ -48,6 +48,7 @@ import { OperationalSuiteView } from './components/OperationalSuiteView';
 import { OverridesView } from './components/OverridesView';
 import { OverviewView } from './components/OverviewView';
 import { PlaylistsView } from './components/PlaylistsView';
+import { MatchdayControl } from './components/MatchdayControl';
 import { PluginStoreView } from './components/PluginStoreView';
 import { ProfileModal } from './components/ProfileModal';
 import { QRHubView } from './components/QRHubView';
@@ -1185,14 +1186,17 @@ const AppInner: React.FC = () => {
             />
           )}
           {effectiveTab === 'plugins' && (
-            <PluginStoreView
+            <>
+              {installedPlugins.some(p=>p.id==='com.whysignage.matchday'&&p.enabled&&p.verified_official) && <MatchdayControl />}
+              <PluginStoreView
               catalog={storeCatalog}
               installed={installedPlugins}
               groups={groups}
               permissions={currentPermissions}
               onRefresh={refreshAll}
               onNotify={notify}
-            />
+              />
+            </>
           )}
           {effectiveTab === 'analytics' && (
             <AnalyticsOtaView

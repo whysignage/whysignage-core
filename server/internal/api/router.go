@@ -464,6 +464,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerPhase3Routes(mux)
 	s.registerPhase4Routes(mux)
 	s.registerV12Routes(mux)
+	s.registerMatchdayRoutes(mux)
 	s.registerV13Routes(mux)
 	s.registerV14Routes(mux)
 	s.registerV15Routes(mux)
