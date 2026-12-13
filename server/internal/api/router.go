@@ -4312,6 +4312,42 @@ func (s *Server) handleServeSDKJS(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write([]byte(whySignageSDKJS))
 }
 
+// emergencyBlobAllowed checks the active server-owned assignment rather than
+// trusting a device-supplied query flag to bypass its bandwidth policy.
+func (s *Server) emergencyBlobAllowed(ctx context.Context, dev *db.Device, sha string, now time.Time) bool {
+	overrides, err := s.repo.ListZoneOverrides(ctx, dev.WorkspaceID)
+	if err != nil {
+		return false
+	}
+	for _, ov := range overrides {
+		if !ov.Enabled || ov.Priority < protocol.PriorityEmergency || ov.MediaID == "" ||
+			(len(ov.TargetDeviceIDs) != 0 && !containsStr(ov.TargetDeviceIDs, dev.ID)) {
+			continue
+		}
+		start, startErr := time.Parse(time.RFC3339, ov.StartTimeUTC)
+		end, endErr := time.Parse(time.RFC3339, ov.EndTimeUTC)
+		if startErr != nil || endErr != nil || now.Before(start) || !now.Before(end) ||
+			ov.RecurrenceRule != "" || ov.DailyStartHHMM != "" || ov.DailyEndHHMM != "" {
+			continue
+		}
+		if strings.TrimSpace(ov.TargetTagExpr) != "" {
+			if ok, err := tagexpr.Matches(ov.TargetTagExpr, dev.Tags); err != nil || !ok {
+				continue
+			}
+		}
+		asset, err := s.repo.GetMediaAsset(ctx, ov.MediaID)
+		if err != nil || asset.WorkspaceID != dev.WorkspaceID || asset.ArchivedAt != "" ||
+			strings.EqualFold(asset.ApprovalStatus, "pending") || strings.EqualFold(asset.ApprovalStatus, "rejected") {
+			continue
+		}
+		_, expectedSHA, _ := selectBestAssetVariant(*asset, dev.TelemetryJSON, dev.Resolution)
+		if strings.EqualFold(expectedSHA, sha) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) handleDeviceBlob(w http.ResponseWriter, r *http.Request) {
 	dev, _ := r.Context().Value(ctxDevice).(*db.Device)
 	shaHex := strings.ToLower(strings.TrimSpace(r.PathValue("sha256")))
@@ -4321,7 +4357,8 @@ func (s *Server) handleDeviceBlob(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "blob not found")
 			return
 		}
-		emergency := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("emergency")), "true")
+		emergency := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("emergency")), "true") &&
+			s.emergencyBlobAllowed(r.Context(), dev, shaHex, time.Now().UTC())
 		if pol, pErr := s.repo.GetBandwidthPolicy(r.Context(), dev.WorkspaceID); pErr == nil {
 			if !pol.CanDownload(time.Now().UTC(), emergency) {
 				w.Header().Set("Retry-After", "300")

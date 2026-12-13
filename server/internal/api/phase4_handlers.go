@@ -403,7 +403,11 @@ func (s *Server) handleSyncDataBoundSource(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, "invalid or blocked databound url: "+err.Error())
 		return
 	}
-	rows, syncErr := databound.FetchAndParse(r.Context(), netguard.NewHTTPClient(10*time.Second, netguard.AllowPrivateURLs()), databound.SourceSpec{
+	httpClient := netguard.NewHTTPClient(10*time.Second, netguard.AllowPrivateURLs())
+	if len(src.Headers) != 0 {
+		httpClient = retainIntegrationOrigin(httpClient)
+	}
+	rows, syncErr := databound.FetchAndParse(r.Context(), httpClient, databound.SourceSpec{
 		Kind:     src.Kind,
 		URL:      src.URL,
 		RootPath: src.RootPath,
