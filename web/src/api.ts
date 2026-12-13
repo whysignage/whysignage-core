@@ -76,6 +76,34 @@ async function browserBundleUrl(kind: 'plugin' | 'html5', id: string, entrypoint
   return grant.asset_base + asset;
 }
 
+const matchdayRoot = '/api/v1/plugins/matchday/games';
+
+export const matchdayApi = {
+  list: () => request<{ id: string; event: string; sport: string }[]>(matchdayRoot),
+  create: () => request<{ id: string }>(matchdayRoot, { method: 'POST' }),
+  read: (id: string) => request<import('./matchday/panel').Frame>(`${matchdayRoot}/${encodeURIComponent(id)}`),
+  command: (id: string, revision: number, command: Record<string, unknown>) =>
+    request<import('./matchday/panel').Frame>(`${matchdayRoot}/${encodeURIComponent(id)}/commands`, {
+      method:'POST', body:JSON.stringify({revision,command}),
+    }),
+  graphics: (id: string, revision: number, theme: unknown, uploads: unknown) =>
+    request<import('./matchday/panel').Frame>(`${matchdayRoot}/${encodeURIComponent(id)}/graphics`, {
+      method:'PUT',body:JSON.stringify({revision,theme,uploads}),
+    }),
+  logo: async (id: string,logo: string) => {
+    const headers=new Headers();
+    const token=getStoredToken();
+    if(token)headers.set('Authorization',`Bearer ${token}`);
+    const url=`${matchdayRoot}/${encodeURIComponent(id)}/logos/${encodeURIComponent(logo)}`;
+    const res=await fetch(url,{headers,cache:'no-store',redirect:'error'});
+    if(!res.ok||res.headers.get('Content-Type')!=='image/png')throw new Error('Logo non disponibile');
+    const blob=await res.blob();
+    if(blob.size>250000)throw new Error('Logo non disponibile');
+    return blob;
+  },
+  assignment: (id: string, device: string, enable: boolean) =>
+    request<void>(`${matchdayRoot}/${encodeURIComponent(id)}/devices/${encodeURIComponent(device)}`, { method: enable ? 'PUT' : 'DELETE' }),
+};
 export function getHTML5BundleUrl(id: string): Promise<string> {
   return browserBundleUrl('html5', id, 'index.html');
 }

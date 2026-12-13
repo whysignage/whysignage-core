@@ -1,0 +1,56 @@
+
+<header class="mast"><div class="brand"><strong>WhySignage</strong><span>Matchday</span></div><div class="health" id="health">⌁ Connessione…</div></header>
+<div class="headline"><h1>Regia partita</h1><nav aria-label="Regia"><a class="focus-link" href="#controls" data-focus="controls">Partita</a><a href="#graphics" data-focus="graphics">Grafica</a></nav></div>
+<main class="workspace"><section class="primary" aria-label="Controlli della partita">
+<div class="section-head"><h2>▣ &nbsp;Anteprima</h2></div>
+<div class="board"></div>
+
+<p id="notice" role="status" aria-live="polite"></p>
+<div id="controls" class="control-grid" aria-label="Pulsanti partita"></div>
+<details id="setup"><summary>Tempo, periodi e nuova partita</summary><div class="setup-row" id="timed-setup">
+<label><span id="seconds-label">Tempo residuo (secondi)</span><input id="seconds" type="number" min="0" max="3600" placeholder="0–3600"></label>
+<button data-action="edit-clock">Imposta tempo</button>
+<label class="football-only"><span>Recupero (minuti)</span><input id="added" type="number" min="0" max="30" value="0"></label>
+<button class="football-only" data-action="added">Mostra recupero</button>
+<button class="elapsed-only" data-action="period-end">Fine tempo</button>
+<label class="shootout-only">Primo tiro<select id="first-kick"><option value="home">Casa</option><option value="away">Ospiti</option></select></label>
+<button class="shootout-only" data-action="shootout">Avvia rigori</button>
+<button data-action="next" id="next">Periodo successivo</button>
+<button data-action="final">Fine partita</button>
+</div><div class="setup-row">
+<label>Sport<select id="sport"><option value="basket">Basket</option><option value="futsal">Futsal</option><option value="tennis">Tennis</option><option value="padel">Padel</option><option value="football">Calcio</option><option value="handball">Pallamano</option><option value="volleyball">Pallavolo</option><option value="baseball">Baseball</option><option value="rugby">Rugby a 15</option><option value="hockey">Hockey su ghiaccio</option><option value="tabletennis">Tennis tavolo</option><option value="badminton">Badminton</option><option value="gridiron">Football americano</option><option value="waterpolo">Pallanuoto</option></select></label>
+<label id="minutes-label">Minuti per periodo<input id="minutes" type="number" min="1" max="60" value="10"></label>
+<label id="innings-label" hidden>Inning<select id="innings"><option value="9">9 inning</option><option value="7">7 inning</option><option value="5">5 inning</option></select></label>
+<label id="best-label" hidden>Formato<select id="best"><option value="3">Al meglio di 3</option><option value="5">Al meglio di 5</option><option value="7">Al meglio di 7</option></select></label>
+<label id="rally-first-label" hidden>Primo servizio<select id="rally-first"><option value="home">Casa</option><option value="away">Ospiti</option></select></label>
+<label id="badminton-target-label" hidden>Formato del game<select id="badminton-target"><option value="21">21 punti (tetto 30)</option><option value="15">15 punti (tetto 21)</option></select></label>
+<label class="water-format" hidden>Possesso pieno (s)<input id="water-full" type="number" min="10" max="60" value="28"></label>
+<label class="water-format" hidden>Possesso ridotto (s)<input id="water-short" type="number" min="5" max="60" value="18"></label>
+<label class="water-format" hidden>Espulsione (s)<input id="water-exclusion" type="number" min="5" max="60" value="18"></label>
+<label id="deuce-label" hidden>Sul 40 pari<select id="deuce"><option value="advantage">Vantaggi</option><option value="star">Star Point</option><option value="golden">Punto secco</option></select></label>
+<label id="deciding-label" hidden>Set decisivo<select id="deciding"><option value="regular">Set con tie-break a 7</option><option value="final10">Set con tie-break a 10</option><option value="match10">Solo super tie-break a 10</option></select></label>
+<button data-action="new">Nuova partita</button>
+</div></details>
+</section>
+<aside id="graphics"><h2>✦ &nbsp;Grafica</h2>
+<form id="theme">
+<label>Modello<select name="layout"><option value="arena">Arena</option><option value="clean">Essenziale</option><option value="compact">Compatto</option></select></label>
+<label>Nome squadra casa<input name="homeName" required maxlength="22"></label>
+<label>Nome squadra ospite<input name="awayName" required maxlength="22"></label>
+<label>Nome evento / campo<input name="event" maxlength="42"></label>
+<fieldset class="swatches"><legend>Colori del tabellone</legend>
+<label>Sfondo<input name="bg" type="color"></label><label>Accento<input name="accent" type="color"></label>
+<label>Testo<input name="fg" type="color"></label><label>Casa<input name="homeColor" type="color"></label><label>Ospiti<input name="awayColor" type="color"></label>
+</fieldset>
+<fieldset class="logos"><legend>Loghi</legend>
+<label>Casa<input type="file" name="homeLogo" accept="image/png,image/jpeg,image/webp"></label><button type="button" class="remove" data-logo="homeLogo">Rimuovi</button>
+<label>Ospiti<input type="file" name="awayLogo" accept="image/png,image/jpeg,image/webp"></label><button type="button" class="remove" data-logo="awayLogo">Rimuovi</button>
+</fieldset>
+<label>Nome sponsor<input name="sponsor" maxlength="42"></label>
+<label>Logo sponsor<input type="file" name="sponsorLogo" accept="image/png,image/jpeg,image/webp"></label><button type="button" class="remove" data-logo="sponsorLogo">Rimuovi</button>
+<label>Visibilità sponsor<select name="sponsorMode"><option value="breaks">Solo a gioco fermo</option><option value="always">Fascia sempre visibile</option><option value="off">Nascosto</option></select></label>
+<div class="form-actions"><button type="submit" class="solid">Applica grafica</button><button type="button" id="reset">Ripristina</button></div>
+<p class="hint">L’anteprima è solo qui fino a “Applica grafica”.</p>
+</form>
+
+</aside></main>

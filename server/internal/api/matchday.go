@@ -24,12 +24,17 @@ var matchdayGameID = regexp.MustCompile(`^match-[a-z2-7]{26}$`)
 
 func (s *Server) registerMatchdayRoutes(mux *http.ServeMux) {
 	const root = "/api/v1/plugins/matchday/games"
+	mux.HandleFunc("GET "+root, s.requirePermission(rbac.PermPluginsManage, s.listMatchday))
 	mux.HandleFunc("POST "+root, s.requirePermission(rbac.PermPluginsManage, s.createMatchday))
 	mux.HandleFunc("GET "+root+"/{game}", s.requirePermission(rbac.PermPluginsManage, s.getMatchday))
 	mux.HandleFunc("POST "+root+"/{game}/commands", s.requirePermission(rbac.PermPluginsManage, s.commandMatchday))
 	mux.HandleFunc("PUT "+root+"/{game}/devices/{device}", s.requirePermission(rbac.PermPluginsManage, s.assignMatchdayDevice))
 	mux.HandleFunc("DELETE "+root+"/{game}/devices/{device}", s.requirePermission(rbac.PermPluginsManage, s.unassignMatchdayDevice))
 	mux.HandleFunc("GET /api/v1/device/plugins/matchday/games/{game}", s.requireDevice(false, s.deviceMatchday))
+	mux.HandleFunc("GET /api/v1/device/plugins/matchday/games/{game}/widget", s.requireDevice(false, s.deviceMatchdayWidget))
+	mux.HandleFunc("PUT "+root+"/{game}/graphics", s.requirePermission(rbac.PermPluginsManage, s.graphicsMatchday))
+	mux.HandleFunc("GET "+root+"/{game}/logos/{logo}", s.requirePermission(rbac.PermPluginsManage, s.operatorMatchdayLogo))
+	mux.HandleFunc("GET /api/v1/device/plugins/matchday/games/{game}/logos/{logo}", s.requireDevice(false, s.deviceMatchdayLogo))
 }
 
 func (s *Server) allowMatchday(w http.ResponseWriter, r *http.Request, ws string) bool {
@@ -70,6 +75,19 @@ func (s *Server) createMatchday(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "revision": 0})
 }
 
+func (s *Server) listMatchday(w http.ResponseWriter, r *http.Request) {
+	ws := r.Context().Value(ctxUserClaims).(*UserClaims).WorkspaceID
+	if !s.allowMatchday(w, r, ws) {
+		return
+	}
+	list, err := s.repo.ListMatchdayGames(r.Context(), ws)
+	if err != nil {
+		writeError(w, 500, "could not list matches")
+		return
+	}
+	writeJSON(w, 200, list)
+}
+
 func (s *Server) getMatchday(w http.ResponseWriter, r *http.Request) {
 	ws := r.Context().Value(ctxUserClaims).(*UserClaims).WorkspaceID
 	if !s.allowMatchday(w, r, ws) {
@@ -96,6 +114,37 @@ func (s *Server) deviceMatchday(w http.ResponseWriter, r *http.Request) {
 	s.writeMatchdayView(w, r, g)
 }
 
+func (s *Server) deviceMatchdayWidget(w http.ResponseWriter, r *http.Request) {
+	d := r.Context().Value(ctxDevice).(*db.Device)
+	if !s.allowMatchday(w, r, d.WorkspaceID) {
+		return
+	}
+	if _, err := s.repo.GetMatchdayGameForDevice(r.Context(), d.WorkspaceID, r.PathValue("game"), d.ID); err != nil {
+		matchdayReadError(w, err)
+		return
+	}
+	asset, err := s.repo.GetPluginAsset(r.Context(), d.WorkspaceID, matchdayID, "widget/index.html")
+	if err != nil {
+		writeError(w, 404, "Matchday widget not found")
+		return
+	}
+	f, _, err := s.cas.Open(r.Context(), asset.SHA256)
+	if err != nil {
+		writeError(w, 404, "Matchday widget not found")
+		return
+	}
+	defer f.Close()
+	const maxAsset = 96 << 10
+	raw, err := io.ReadAll(io.LimitReader(f, maxAsset+1))
+	if err != nil || len(raw) > maxAsset {
+		writeError(w, 500, "invalid Matchday widget")
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:; form-action 'none'; frame-ancestors 'none'; base-uri 'none'")
+	w.Write(raw)
+}
 func matchdayReadError(w http.ResponseWriter, err error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, 404, "match not found")
@@ -179,9 +228,25 @@ func (s *Server) commandMatchday(w http.ResponseWriter, r *http.Request) {
 	s.writeMatchdayView(w, r, g)
 }
 
+func (s *Server) canManageMatchdayDevice(w http.ResponseWriter, r *http.Request, claims *UserClaims) bool {
+	d, err := s.repo.GetDevice(r.Context(), r.PathValue("device"))
+	if err != nil || d.WorkspaceID != claims.WorkspaceID {
+		writeError(w, 404, "device not found")
+		return false
+	}
+	if !canAccessDeviceGroup(s.resolveUserAllowedGroups(r.Context(), r, claims), d.GroupID) {
+		writeError(w, 403, "device outside role allowed_group_ids scope")
+		return false
+	}
+	return true
+}
 func (s *Server) assignMatchdayDevice(w http.ResponseWriter, r *http.Request) {
-	ws := r.Context().Value(ctxUserClaims).(*UserClaims).WorkspaceID
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	ws := claims.WorkspaceID
 	if !s.allowMatchday(w, r, ws) {
+		return
+	}
+	if !s.canManageMatchdayDevice(w, r, claims) {
 		return
 	}
 	if err := s.repo.AssignMatchdayDevice(r.Context(), ws, r.PathValue("game"), r.PathValue("device")); err != nil {
@@ -192,8 +257,12 @@ func (s *Server) assignMatchdayDevice(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) unassignMatchdayDevice(w http.ResponseWriter, r *http.Request) {
-	ws := r.Context().Value(ctxUserClaims).(*UserClaims).WorkspaceID
+	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	ws := claims.WorkspaceID
 	if !s.allowMatchday(w, r, ws) {
+		return
+	}
+	if !s.canManageMatchdayDevice(w, r, claims) {
 		return
 	}
 	if err := s.repo.UnassignMatchdayDevice(r.Context(), ws, r.PathValue("game"), r.PathValue("device")); err != nil {

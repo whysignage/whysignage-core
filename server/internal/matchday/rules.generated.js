@@ -543,6 +543,13 @@ return (op, state, command, now) => {
   try {
     const api=m.match;
     const game=state ? JSON.parse(state) : api.fresh();
+    if(op==='graphics') {
+      const g=JSON.parse(command);
+      let next=api.transition(game,{type:'theme',theme:g.theme},now);
+      for(const field of Object.keys(g.logos))next=api.transition(next,{type:'logo',field,id:g.logos[field]},now);
+      next.rev=game.rev+1;
+      return JSON.stringify({value:next});
+    }
     return JSON.stringify({value:op==='transition' ? api.transition(game,JSON.parse(command),now) : op==='view' ? api.visual(game,now) : game});
   } catch(e) {
     if(e instanceof m.match.Invalid) return JSON.stringify({invalid:e.message});

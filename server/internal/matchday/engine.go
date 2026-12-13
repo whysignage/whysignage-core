@@ -122,3 +122,20 @@ func (e *Engine) Apply(ctx context.Context, state, command json.RawMessage, now 
 	}
 	return e.execute(ctx, "transition", state, command, now)
 }
+
+func (e *Engine) ApplyGraphics(ctx context.Context, state, theme json.RawMessage, keys map[string]*string, now time.Time) (json.RawMessage, error) {
+	if !objectWithin(state, stateLimit) {
+		return nil, errors.New("invalid stored Matchday state")
+	}
+	if !objectWithin(theme, commandLimit) {
+		return nil, InvalidCommand{Text: "Invalid theme"}
+	}
+	raw, err := json.Marshal(struct {
+		Theme json.RawMessage    `json:"theme"`
+		Logos map[string]*string `json:"logos"`
+	}{theme, keys})
+	if err != nil {
+		return nil, err
+	}
+	return e.execute(ctx, "graphics", state, raw, now)
+}

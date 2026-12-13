@@ -1,5 +1,10 @@
 # Changelog — WhySignage Core
 
+## v2.54.7
+
+- Aggiunge l’integrazione con Matchday nel Plugin Store: regia per 14 sport e assegnazione del tabellone ai Web Player autorizzati.
+- Mantiene la partita in Core, con aggiornamenti in tempo reale, temi e loghi, controllo delle modifiche concorrenti e revoca selettiva degli schermi.
+
 ## v2.54.6 (2026-12-13)
 
 - Rafforza i confini tra workspace, la gestione dei ruoli e la consegna di media e snapshot.
