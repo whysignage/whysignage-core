@@ -11,12 +11,13 @@ import (
 )
 
 func TestV223RemoteShellLogsAndSupportBundle(t *testing.T) {
+	t.Setenv("WHYSIGNAGE_ENABLE_REMOTE_SHELL", "1")
 	cs, err := NewCacheServer(t.TempDir(), "127.0.0.1:123", nil)
 	if err != nil {
 		t.Fatalf("NewCacheServer: %v", err)
 	}
 	cs.RecordLog("info", "player", "booted signage player v2.23.0")
-	h := cs.Handler()
+	h := authenticatedHelper(cs)
 
 	// 1. Remote shell execution
 	req := httptest.NewRequest(http.MethodPost, "/local/v1/shell/exec", strings.NewReader(`{"command":"echo whysignage-diag-ok","timeout_sec":5}`))

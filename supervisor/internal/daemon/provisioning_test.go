@@ -16,6 +16,7 @@ import (
 )
 
 func TestVerifyApplianceInitFileAndStatefulShell(t *testing.T) {
+	t.Setenv("WHYSIGNAGE_ENABLE_REMOTE_SHELL", "1")
 	pub, priv, err := wscrypto.GenerateEd25519KeyPair()
 	if err != nil {
 		t.Fatalf("GenerateEd25519KeyPair: %v", err)

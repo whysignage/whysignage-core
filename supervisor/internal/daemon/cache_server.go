@@ -8,11 +8,13 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +25,7 @@ import (
 	"time"
 
 	wscrypto "github.com/whysignage/whysignage-core/pkg/crypto"
+	"github.com/whysignage/whysignage-core/pkg/netguard"
 	"github.com/whysignage/whysignage-core/pkg/ntp"
 	"github.com/whysignage/whysignage-core/pkg/pqc"
 	"github.com/whysignage/whysignage-core/pkg/protocol"
@@ -59,6 +62,7 @@ type CacheServer struct {
 	lastNTP              *ntp.Sample
 	tamperLog            []TamperRecord
 	httpClient           *http.Client
+	cacheOrigin          string
 	rebootHook           func(mode string) error
 	otaHealthCheck       func(ctx context.Context, binPath string) error
 	slewHook             func(ctx context.Context, offsetMs int64, server string) error
@@ -104,6 +108,17 @@ func NewCacheServer(dataDir, ntpServer string, logger *slog.Logger) (*CacheServe
 	if logger == nil {
 		logger = slog.Default()
 	}
+	publicClient := netguard.NewHTTPClient(60*time.Second, false)
+	publicClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	cacheOrigin := strings.TrimSpace(os.Getenv("WHYSIGNAGE_HELPER_CACHE_ORIGIN"))
+	if cacheOrigin != "" {
+		u, err := url.Parse(cacheOrigin)
+		if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
+			(u.Path != "" && u.Path != "/") || (u.Scheme != "https" && u.Scheme != "http") {
+			return nil, errors.New("WHYSIGNAGE_HELPER_CACHE_ORIGIN must be an HTTP(S) origin")
+		}
+		cacheOrigin = u.Scheme + "://" + u.Host
+	}
 	return &CacheServer{
 		cas:           cas,
 		ota:           abUpdater,
@@ -112,7 +127,8 @@ func NewCacheServer(dataDir, ntpServer string, logger *slog.Logger) (*CacheServe
 		dataDir:       dataDir,
 		startedAt:     time.Now().UTC(),
 		logger:        logger,
-		httpClient:    &http.Client{Timeout: 60 * time.Second},
+		httpClient:    publicClient,
+		cacheOrigin:   cacheOrigin,
 		statHashCache: make(map[string]blobStatEntry),
 	}, nil
 }
@@ -218,25 +234,46 @@ func (cs *CacheServer) SetHelperToken(tok string) {
 // InitOrLoadHelperToken loads WHYSIGNAGE_HELPER_TOKEN or persists a random token in <dataDir>/helper.token (0600).
 func (cs *CacheServer) InitOrLoadHelperToken() (string, error) {
 	if envTok := strings.TrimSpace(os.Getenv("WHYSIGNAGE_HELPER_TOKEN")); envTok != "" {
+		if len(envTok) < 24 {
+			return "", errors.New("helper token is too short")
+		}
 		cs.SetHelperToken(envTok)
 		return envTok, nil
 	}
 	if cs.dataDir == "" {
-		return "", nil
+		return "", errors.New("helper data directory is required")
 	}
 	tokPath := filepath.Join(cs.dataDir, "helper.token")
-	if raw, err := os.ReadFile(tokPath); err == nil {
-		if tok := strings.TrimSpace(string(raw)); tok != "" {
-			cs.SetHelperToken(tok)
-			return tok, nil
+	info, statErr := os.Lstat(tokPath)
+	if statErr == nil {
+		if !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0) {
+			return "", errors.New("helper token file must be a private regular file")
 		}
+		raw, err := os.ReadFile(tokPath)
+		if err != nil {
+			return "", err
+		}
+		tok := strings.TrimSpace(string(raw))
+		if len(tok) < 24 {
+			return "", errors.New("helper token is missing or too short")
+		}
+		cs.SetHelperToken(tok)
+		return tok, nil
+	}
+	if !errors.Is(statErr, os.ErrNotExist) {
+		return "", statErr
 	}
 	buf := make([]byte, 24)
 	if _, err := rand.Read(buf); err != nil {
 		return "", err
 	}
 	tok := hex.EncodeToString(buf)
-	if err := os.WriteFile(tokPath, []byte(tok+"\n"), 0600); err != nil {
+	f, err := os.OpenFile(tokPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return "", err
+	}
+	_, writeErr := f.WriteString(tok + "\n")
+	if err := errors.Join(writeErr, f.Close()); err != nil {
 		return "", err
 	}
 	cs.SetHelperToken(tok)
@@ -248,12 +285,10 @@ func (cs *CacheServer) requireLocalAuth(next http.HandlerFunc) http.HandlerFunc 
 		cs.mu.RLock()
 		tok := cs.helperToken
 		cs.mu.RUnlock()
-		if tok != "" {
-			got := strings.TrimPrefix(strings.TrimSpace(r.Header.Get("Authorization")), "Bearer ")
-			if subtle.ConstantTimeCompare([]byte(got), []byte(tok)) != 1 {
-				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "helper unauthorized"})
-				return
-			}
+		got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if tok == "" || !ok || subtle.ConstantTimeCompare([]byte(got), []byte(tok)) != 1 {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "helper unauthorized"})
+			return
 		}
 		next(w, r)
 	}
@@ -271,8 +306,8 @@ func (cs *CacheServer) Handler() http.Handler {
 	mux.HandleFunc("GET /local/v1/telemetry", cs.handleTelemetry)
 	mux.HandleFunc("PUT /local/v1/ntp-server", auth(cs.handleSetNTPServer))
 	mux.HandleFunc("PUT /api/ntp-server", auth(cs.handleSetNTPServer))
-	mux.HandleFunc("POST /api/cache/ensure", cs.handleCacheEnsure)
-	mux.HandleFunc("GET /api/cache/blobs/{sha256}", cs.handleServeBlob)
+	mux.HandleFunc("POST /api/cache/ensure", auth(cs.handleCacheEnsure))
+	mux.HandleFunc("GET /api/cache/blobs/{sha256}", auth(cs.handleServeBlob))
 	mux.HandleFunc("GET /api/tamper-events", cs.handleTamperEvents)
 	mux.HandleFunc("GET /api/ota/status", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, cs.ota.Status())
@@ -626,11 +661,17 @@ func (cs *CacheServer) handleCacheEnsure(w http.ResponseWriter, r *http.Request)
 		Headers        map[string]string `json:"headers,omitempty"`
 		Emergency      bool              `json:"emergency,omitempty"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.URL == "" || req.ExpectedSHA256 == "" {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&req); err != nil || req.URL == "" || req.ExpectedSHA256 == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "url and expected_sha256 required"})
 		return
 	}
 	expected := strings.ToLower(strings.TrimSpace(req.ExpectedSHA256))
+
+	digest, decodeErr := hex.DecodeString(expected)
+	if decodeErr != nil || len(digest) != 32 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid SHA-256 digest"})
+		return
+	}
 
 	if ok, err := cs.cas.Verify(r.Context(), expected); err == nil && ok {
 		meta, _ := cs.cas.Stat(r.Context(), expected)
@@ -642,23 +683,37 @@ func (cs *CacheServer) handleCacheEnsure(w http.ResponseWriter, r *http.Request)
 	now := time.Now()
 	if !pol.CanDownload(now, req.Emergency) {
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{
-			"error":               "OUTSIDE_DOWNLOAD_WINDOW",
-			"window_start_hhmm":   pol.WindowStartHHMM,
-			"window_end_hhmm":     pol.WindowEndHHMM,
+			"error":                "OUTSIDE_DOWNLOAD_WINDOW",
+			"window_start_hhmm":    pol.WindowStartHHMM,
+			"window_end_hhmm":      pol.WindowEndHHMM,
 			"bypass_for_emergency": pol.BypassForEmergency,
 		})
 		return
 	}
 
 	httpReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, req.URL, nil)
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	if err != nil || httpReq.URL.Hostname() == "" || httpReq.URL.User != nil || httpReq.URL.Fragment != "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid download URL"})
 		return
 	}
-	for k, v := range req.Headers {
-		httpReq.Header.Set(k, v)
+	client := cs.httpClient
+	origin := httpReq.URL.Scheme + "://" + httpReq.URL.Host
+	if cs.cacheOrigin != "" && strings.EqualFold(origin, cs.cacheOrigin) {
+		// Local upstream is operator-pinned explicitly. Never allow redirects or environment proxy.
+		client = &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{},
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		defer client.CloseIdleConnections()
+		for k, v := range req.Headers {
+			switch http.CanonicalHeaderKey(k) {
+			case "Authorization", "X-Device-Id", "X-Device-Timestamp", "X-Device-Signature":
+				httpReq.Header.Set(k, v)
+			}
+		}
+	} else if httpReq.URL.Scheme != "https" || len(req.Headers) > 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unconfigured download origin or credentials"})
+		return
 	}
-	resp, err := cs.httpClient.Do(httpReq)
+	resp, err := client.Do(httpReq)
 	if err != nil {
 		cs.RecordLog("error", "cache", fmt.Sprintf("download error for %s: %v", expected, err))
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
@@ -672,7 +727,7 @@ func (cs *CacheServer) handleCacheEnsure(w http.ResponseWriter, r *http.Request)
 	}
 
 	rate := pol.EffectiveRate(now, req.Emergency)
-	bodyReader := storage.NewThrottledReader(r.Context(), resp.Body, rate)
+	bodyReader := storage.NewThrottledReader(r.Context(), http.MaxBytesReader(nil, resp.Body, 2<<30), rate)
 	meta, err := cs.cas.Put(r.Context(), bodyReader)
 	if err != nil {
 		cs.RecordLog("error", "cache", fmt.Sprintf("cas put error for %s: %v", expected, err))

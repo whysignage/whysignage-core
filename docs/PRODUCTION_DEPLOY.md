@@ -46,3 +46,23 @@ Senza `PUBLIC_BASE_URL` (e senza dominio white-label o `CORS_ALLOWED_ORIGINS` `h
 
 ### Aggiornamento a `v2.54.3+`: KEK Dedicata (`WHYSIGNAGE_KEY_ENCRYPTION_KEY`)
 In produzione, prima di aggiornare a **`v2.54.3+`**, impostare anche una **`WHYSIGNAGE_KEY_ENCRYPTION_KEY`** dedicata (`openssl rand -hex 32`, distinta da `JWT_SECRET`): in sua assenza il server rifiuta l'avvio in produzione. Al primo avvio le chiavi workspace esistenti (Ed25519, X25519 e ML-DSA-65) vengono automaticamente migrate e ri-cifrate con la nuova KEK azzerando i campi plaintext nel DB.
+
+### Updating the local Supervisor and Relay
+
+Keep the Supervisor bound to a literal loopback address. It will refuse to
+start if it cannot initialize an authentication token. Restart the helper
+before restarting a separately managed player; set the player's
+`WHYSIGNAGE_HELPER_TOKEN_FILE` to the helper's private token file, or
+configure the same long random `WHYSIGNAGE_HELPER_TOKEN` securely for both
+processes. Players launched by Supervisor inherit the token file path.
+Do not place the token in command-line arguments. Cache writes and blob
+reads require this authentication. For deployments using the helper's cache
+API with a private Core, explicitly set `WHYSIGNAGE_HELPER_CACHE_ORIGIN` to the
+exact trusted scheme, host, and port. The helper does not forward credentials
+to other origins or follow download redirects. Set
+`WHYSIGNAGE_ENABLE_REMOTE_SHELL=1` on an explicitly managed device only if
+shell/PTY access is required. Leave it unset otherwise.
+
+Relay registration is time- and size-limited; live relay connections now
+use standard WebSocket ping/pong for liveness. Existing supported clients
+reply to control frames without application changes.

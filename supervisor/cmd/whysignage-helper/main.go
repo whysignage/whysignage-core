@@ -9,10 +9,12 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -58,11 +60,13 @@ func main() {
 			logger.Error("failed to initialize supervisor cache server", "err", err)
 			return err
 		}
-		if tok, tokErr := cs.InitOrLoadHelperToken(); tokErr != nil {
-			logger.Warn("failed to initialize helper bearer token", "err", tokErr)
-		} else if tok != "" {
-			logger.Info("helper local bearer auth enabled")
+		if host, _, err := net.SplitHostPort(*listenAddr); err != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
+			return fmt.Errorf("helper listen address must use a loopback IP")
 		}
+		if _, tokErr := cs.InitOrLoadHelperToken(); tokErr != nil {
+			return fmt.Errorf("init helper bearer: %w", tokErr)
+		}
+		logger.Info("helper local bearer auth enabled")
 		if cmdStr := strings.TrimSpace(*otaHealthCmd); cmdStr != "" {
 			cs.SetOTAHealthCheck(func(hcCtx context.Context, binPath string) error {
 				c := exec.CommandContext(hcCtx, "sh", "-c", cmdStr, "whysignage-ota-health", binPath)
@@ -151,9 +155,14 @@ func main() {
 			}
 			freezeDur := time.Duration(max(0, *watchdogFreezeSec)) * time.Second
 			startupGrace := max(45*time.Second, freezeDur)
+			tokenFile, err := filepath.Abs(filepath.Join(*dataDir, "helper.token"))
+			if err != nil {
+				return err
+			}
 			wd := daemon.NewWatchdog(daemon.WatchdogConfig{
 				BinPath:       launchBin,
 				Args:          args,
+				Env:           append(os.Environ(), "WHYSIGNAGE_HELPER_TOKEN_FILE="+tokenFile),
 				FreezeTimeout: freezeDur,
 				StartupGrace:  startupGrace,
 				Logger:        logger,

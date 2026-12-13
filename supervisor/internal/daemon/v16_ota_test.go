@@ -20,7 +20,7 @@ func TestSupervisorOTAApplyEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := cs.Handler()
+	h := authenticatedHelper(cs)
 
 	pub, priv, err := wscrypto.GenerateEd25519KeyPair()
 	if err != nil {
@@ -92,7 +92,7 @@ func TestOTAApplyHTTPHealthCheckRollback(t *testing.T) {
 		return errors.New("boot check failed: exit status 1")
 	})
 
-	h := cs.Handler()
+	h := authenticatedHelper(cs)
 	pub, priv, err := wscrypto.GenerateEd25519KeyPair()
 	if err != nil {
 		t.Fatal(err)
@@ -137,7 +137,7 @@ func TestSupervisorOTAApplyHybridPQCEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := cs.Handler()
+	h := authenticatedHelper(cs)
 
 	kp, err := pqc.GenerateHybridKeyPair()
 	if err != nil {
