@@ -934,14 +934,14 @@ func validProvisionText(value string, minRunes, maxRunes int) bool {
 func (s *Server) handleInternalWorkspaceProvision(w http.ResponseWriter, r *http.Request) {
 	policy := s.remoteWorkspacePolicy()
 	authHdr := r.Header.Get("Authorization")
-	token := strings.TrimPrefix(authHdr, "Bearer ")
+	serviceToken := strings.TrimPrefix(authHdr, "Bearer ")
 	provisionSecret := strings.TrimSpace(os.Getenv("WORKSPACE_PROVISION_SECRET"))
 	authorized := false
 	if policy != nil && strings.HasPrefix(authHdr, "Bearer ") {
 		if provisionSecret != "" {
-			authorized = len(provisionSecret) >= 32 && subtle.ConstantTimeCompare([]byte(token), []byte(provisionSecret)) == 1
+			authorized = len(provisionSecret) >= 32 && subtle.ConstantTimeCompare([]byte(serviceToken), []byte(provisionSecret)) == 1
 		} else {
-			authorized = policy.VerifyServiceSecret(token)
+			authorized = policy.VerifyServiceSecret(serviceToken)
 		}
 	}
 	if !authorized {

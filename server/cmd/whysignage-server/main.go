@@ -87,6 +87,10 @@ func main() {
 
 	repo := db.NewRepository(database)
 	repo.SetKEK(serverKEK)
+	if err := repo.SealLegacyIntegrationConfig(ctx); err != nil {
+		logger.Error("could not secure legacy integration configuration")
+		os.Exit(1)
+	}
 	wsModel, err := repo.EnsureDefaultWorkspace(ctx)
 	if err != nil {
 		logger.Error("failed to initialize workspace", "err", err)
