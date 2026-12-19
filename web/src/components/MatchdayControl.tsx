@@ -8,6 +8,24 @@ import type { Device } from '../types';
 const matchdayPrefix = '/api/v1/device/plugins/com.whysignage.matchday/assets/widget/index.html#';
 type Summary = Awaited<ReturnType<typeof matchdayApi.list>>[number];
 
+type StaticHtmlPolicy = { createHTML: (markup: string) => unknown };
+let staticTemplatePolicy: StaticHtmlPolicy | null | undefined;
+function toStaticTemplateHTML(markup: string): unknown {
+  if (staticTemplatePolicy === undefined) {
+    const tt = (window as unknown as {
+      trustedTypes?: { createPolicy?: (name: string, rules: { createHTML: (s: string) => string }) => StaticHtmlPolicy };
+    }).trustedTypes;
+    try {
+      staticTemplatePolicy = tt?.createPolicy
+        ? tt.createPolicy('whysignage-matchday-template', { createHTML: (s) => s })
+        : null;
+    } catch {
+      staticTemplatePolicy = null;
+    }
+  }
+  return staticTemplatePolicy ? staticTemplatePolicy.createHTML(markup) : markup;
+}
+
 export function MatchdayControl() {
   const panel = useRef<HTMLDivElement>(null);
   const [games,setGames] = useState<Summary[]>([]);
@@ -30,7 +48,7 @@ export function MatchdayControl() {
     if(!node||!game)return;
     const shadow=node.shadowRoot??node.attachShadow({mode:'open'});
     const style=document.createElement('style');style.textContent=styles;
-    const template=document.createElement('template');template.innerHTML=scriptMarkup;
+    const template=document.createElement('template');template.innerHTML=toStaticTemplateHTML(scriptMarkup) as string;
     const operator=document.createElement('div');operator.className='operator';operator.append(template.content.cloneNode(true));
     shadow.replaceChildren(style,operator);
     const images = new Map<string,string>();

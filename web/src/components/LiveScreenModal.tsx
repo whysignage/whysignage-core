@@ -3,6 +3,7 @@ import { Radio, Square, Video, X } from 'lucide-react';
 import { api } from '../api';
 import type { LiveFrameEvent, LiveStreamSession } from '../types';
 import { useI18n } from '../i18n';
+import { ModalDialog } from './ModalDialog';
 
 interface LiveScreenModalProps {
   deviceId: string;
@@ -81,12 +82,21 @@ export const LiveScreenModal: React.FC<LiveScreenModalProps> = ({
     }
   };
 
+  const handleDismiss = async () => {
+    if (streamingRef.current) {
+      streamingRef.current = false;
+      setStreaming(false);
+      await api.stopLiveStream(deviceId).catch(() => {});
+    }
+    onClose();
+  };
+
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Streaming Live Schermo ${deviceName}`}
-      className="fixed inset-0 z-50 flex items-center justify-center ws-backdrop p-4"
+    <ModalDialog
+      ariaLabel={`Streaming Live Schermo ${deviceName}`}
+      onClose={() => {
+        void handleDismiss();
+      }}
     >
       <div className="w-full max-w-3xl rounded-2xl border border-slate-800 bg-[var(--ws-panel)] p-5 space-y-4 shadow-2xl">
         <div className="flex items-center justify-between gap-2">
@@ -108,13 +118,8 @@ export const LiveScreenModal: React.FC<LiveScreenModalProps> = ({
           <button
             type="button"
             aria-label="Chiudi Streaming Live"
-            onClick={async () => {
-              if (streamingRef.current) {
-                streamingRef.current = false;
-                setStreaming(false);
-                await api.stopLiveStream(deviceId).catch(() => {});
-              }
-              onClose();
+            onClick={() => {
+              void handleDismiss();
             }}
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
           >
@@ -209,6 +214,6 @@ export const LiveScreenModal: React.FC<LiveScreenModalProps> = ({
           </span>
         </div>
       </div>
-    </div>
+    </ModalDialog>
   );
 };

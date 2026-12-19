@@ -168,6 +168,10 @@ func (s *Server) handleUploadHTML5Zip(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusPaymentRequired, err.Error())
 		return
 	}
+	if err := ValidateZipMagicBytes(header.Filename, zipBytes); err != nil {
+		writeError(w, http.StatusUnsupportedMediaType, err.Error())
+		return
+	}
 
 	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
 	if err != nil {

@@ -212,7 +212,7 @@ func TestOpenCoreHooksExtensionMountingAndQuotaEnforcement(t *testing.T) {
 	var mp bytes.Buffer
 	mw := multipart.NewWriter(&mp)
 	fw, _ := mw.CreateFormFile("file", "blocked.png")
-	_, _ = fw.Write([]byte("png"))
+	_, _ = fw.Write([]byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"))
 	_ = mw.Close()
 	mReq := httptest.NewRequest(http.MethodPost, "/api/v1/media", &mp)
 	mReq.Header.Set("Authorization", "Bearer "+token)

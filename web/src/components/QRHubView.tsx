@@ -108,7 +108,7 @@ export function QRHubView({ uiMode = 'pro', playlists = [], refreshSignal = 0, o
 
   useEffect(() => {
     if (selected) {
-      setDraft(JSON.parse(JSON.stringify(selected)) as QRCampaign);
+      setDraft(structuredClone(selected));
     } else {
       setDraft(null);
     }
@@ -193,7 +193,7 @@ export function QRHubView({ uiMode = 'pro', playlists = [], refreshSignal = 0, o
     try {
       const updated = await api.updateQRCampaign(draft.id, draft);
       setCampaigns((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
-      setDraft(JSON.parse(JSON.stringify(updated)) as QRCampaign);
+      setDraft(structuredClone(updated));
       onNotify('ok', t('qrhub.saved'));
       onRefresh();
     } catch (e) {
@@ -209,7 +209,7 @@ export function QRHubView({ uiMode = 'pro', playlists = [], refreshSignal = 0, o
     try {
       const updated = await api.rotateQRCampaignCode(draft.id);
       setCampaigns((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
-      setDraft(JSON.parse(JSON.stringify(updated)) as QRCampaign);
+      setDraft(structuredClone(updated));
       setConfirmRevokeQR(false);
       onNotify('ok', t('qrSecurity.rotatedNotice'));
       onRefresh();

@@ -17,6 +17,7 @@ import {
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import type { CatalogPlugin, DeviceGroup, InstalledPlugin, StagedPluginUpdate } from '../types';
+import { ModalDialog } from './ModalDialog';
 
 function parsePluginManifestMeta(manifestJson?: string, fallback?: Record<string, unknown>) {
   let manifest: Record<string, unknown> | undefined = fallback;
@@ -702,11 +703,10 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
       )}
 
       {registryModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Verifica Registry Plugin Firmato"
-          className="fixed inset-0 z-50 flex items-center justify-center ws-backdrop p-4"
+        <ModalDialog
+          ariaLabel="Verifica Registry Plugin Firmato"
+          onClose={() => setRegistryModalOpen(false)}
+          closeOnBackdrop
         >
           <form
             onSubmit={handleVerifyRegistry}
@@ -769,15 +769,14 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
               </button>
             </div>
           </form>
-        </div>
+        </ModalDialog>
       )}
 
       {configPlugin && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Impostazioni Plugin ${configPlugin.plugin.name}`}
-          className="fixed inset-0 z-50 flex items-center justify-center ws-backdrop p-4"
+        <ModalDialog
+          ariaLabel={`Impostazioni Plugin ${configPlugin.plugin.name}`}
+          onClose={() => setConfigPlugin(null)}
+          closeOnBackdrop
         >
           <div className="w-full max-w-2xl rounded-2xl border border-slate-800 bg-slate-900 p-4 space-y-3">
             <div className="flex items-center justify-between">
@@ -805,15 +804,14 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
               className="w-full rounded-xl border border-slate-800 bg-slate-950"
             />
           </div>
-        </div>
+        </ModalDialog>
       )}
 
       {kvPlugin && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center ws-backdrop p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Storage KV Plugin"
+        <ModalDialog
+          ariaLabel="Storage KV Plugin"
+          onClose={() => setKvPlugin(null)}
+          closeOnBackdrop
         >
           <div className="w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-900 p-5 space-y-3">
             <div className="flex items-center justify-between">
@@ -920,7 +918,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
               )}
             </div>
           </div>
-        </div>
+        </ModalDialog>
       )}
 
       {stageModalEntry && (

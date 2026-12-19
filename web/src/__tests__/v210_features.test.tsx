@@ -346,7 +346,16 @@ describe('v2.10 Web UI completion', () => {
     fireEvent.click(screen.getByText('Continua ai Contenuti'));
 
     const dropzone = screen.getByTestId('easy-dropzone-main');
-    const file = new File(['video-bytes'], 'promo.mp4', { type: 'video/mp4' });
+    const file = new File(
+      [
+        new Uint8Array([
+          0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02,
+          0x00, 0x69, 0x73, 0x6f, 0x6d, 0x6d, 0x70, 0x34, 0x32,
+        ]),
+      ],
+      'promo.mp4',
+      { type: 'video/mp4' }
+    );
     fireEvent.drop(dropzone, { dataTransfer: { files: [file] } });
 
     await waitFor(() => expect(api.uploadMedia).toHaveBeenCalledWith(file, 12000, expect.anything()));

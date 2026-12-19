@@ -206,7 +206,7 @@ func TestEndToEndZeroTrustPairingPublishAndTamperAudit(t *testing.T) {
 	var mpBuf bytes.Buffer
 	mw := multipart.NewWriter(&mpBuf)
 	fw, _ := mw.CreateFormFile("file", "promo.mp4")
-	_, _ = fw.Write([]byte("mock-mp4-video-content"))
+	_, _ = fw.Write([]byte("\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isommp42"))
 	_ = mw.Close()
 	upReq := httptest.NewRequest(http.MethodPost, "/api/v1/media", &mpBuf)
 	upReq.Header.Set("Content-Type", mw.FormDataContentType())

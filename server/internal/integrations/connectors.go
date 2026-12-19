@@ -266,8 +266,8 @@ func IsSupportedSignageMedia(filename, contentType string) bool {
 	}
 	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(filename)))
 	switch ext {
-	case ".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif", ".avif",
-		".mp4", ".webm", ".mkv", ".mov",
+	case ".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif", ".avif", ".bmp",
+		".mp4", ".m4v", ".webm", ".mkv", ".mov",
 		".mp3", ".aac", ".ogg", ".flac", ".m4a", ".wav", ".opus",
 		".pdf":
 		return true
@@ -280,7 +280,7 @@ func IsSupportedSignageMedia(filename, contentType string) bool {
 func GuessMimeFromFilename(name string) string {
 	lower := strings.ToLower(strings.TrimSpace(name))
 	switch {
-	case strings.HasSuffix(lower, ".mp4"):
+	case strings.HasSuffix(lower, ".mp4"), strings.HasSuffix(lower, ".m4v"):
 		return "video/mp4"
 	case strings.HasSuffix(lower, ".webm"):
 		return "video/webm"
@@ -298,6 +298,8 @@ func GuessMimeFromFilename(name string) string {
 		return "image/gif"
 	case strings.HasSuffix(lower, ".avif"):
 		return "image/avif"
+	case strings.HasSuffix(lower, ".bmp"):
+		return "image/bmp"
 	case strings.HasSuffix(lower, ".svg"):
 		return "image/svg+xml"
 	case strings.HasSuffix(lower, ".pdf"):

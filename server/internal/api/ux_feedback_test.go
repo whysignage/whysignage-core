@@ -353,7 +353,7 @@ func TestMediaDeletePurgesCASPushesWSAndRecordsTombstoneUntilReupload(t *testing
 	var mp bytes.Buffer
 	mw := multipart.NewWriter(&mp)
 	fw, _ := mw.CreateFormFile("file", "ephemeral_logo.png")
-	_, _ = fw.Write([]byte("PNG-EPHEMERAL-BYTES"))
+	_, _ = fw.Write([]byte("\x89PNG\r\n\x1a\nEPHEMERAL-BYTES"))
 	_ = mw.Close()
 
 	upReq := httptest.NewRequest(http.MethodPost, "/api/v1/media", &mp)
@@ -424,7 +424,7 @@ func TestMediaDeletePurgesCASPushesWSAndRecordsTombstoneUntilReupload(t *testing
 	var mp2 bytes.Buffer
 	mw2 := multipart.NewWriter(&mp2)
 	fw2, _ := mw2.CreateFormFile("file", "ephemeral_logo.png")
-	_, _ = fw2.Write([]byte("PNG-EPHEMERAL-BYTES"))
+	_, _ = fw2.Write([]byte("\x89PNG\r\n\x1a\nEPHEMERAL-BYTES"))
 	_ = mw2.Close()
 	upReq2 := httptest.NewRequest(http.MethodPost, "/api/v1/media", &mp2)
 	upReq2.Header.Set("Authorization", "Bearer "+adminToken)

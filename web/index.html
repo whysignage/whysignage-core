@@ -24,6 +24,8 @@
           root.classList.remove('dark', 'light');
           root.classList.add(resolved);
           root.style.colorScheme = resolved;
+          var csMeta = document.querySelector('meta[name="color-scheme"]');
+          if (csMeta) csMeta.setAttribute('content', pref === 'light' || pref === 'dark' ? pref : 'light dark');
           var meta = document.querySelector('meta[name="theme-color"]');
           if (meta) meta.setAttribute('content', resolved === 'light' ? '#f1f5f9' : '#0a0c10');
           var favPng = document.querySelector('link[data-ws-favicon-png="true"]');

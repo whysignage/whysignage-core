@@ -222,7 +222,7 @@ export const VideowallView: React.FC<{
   }, [wallTilesDraft, tiles]);
 
   const computeAxisRanks = (coords: number[]): number[] => {
-    const sorted = [...coords].sort((a, b) => a - b);
+    const sorted = coords.toSorted((a, b) => a - b);
     const distinct: number[] = [];
     for (const c of sorted) {
       if (distinct.length === 0 || Math.abs(c - distinct[distinct.length - 1]) > 20) {

@@ -23,6 +23,7 @@ import type {
   PlaylistItemSpec,
   ZoneSpec,
 } from '../types';
+import { ModalDialog } from './ModalDialog';
 import { ClockWidgetPreview } from './ClockWidgetPreview';
 
 interface LiveTemplatePreviewModalProps {
@@ -123,7 +124,7 @@ export const LiveTemplatePreviewModal: React.FC<LiveTemplatePreviewModalProps> =
     return () => window.clearInterval(interval);
   }, [playing, speed]);
 
-  const sortedZones = useMemo(() => [...zones].sort((a, b) => a.z_index - b.z_index), [zones]);
+  const sortedZones = useMemo(() => zones.toSorted((a, b) => a.z_index - b.z_index), [zones]);
 
   const resolveZonePlayback = (zone: ZoneSpec): { item: PlaylistItemSpec | null; index: number; total: number; progress: number } => {
     const pl = playlists.find((p) => p.id === zone.playlist_id);
@@ -133,8 +134,8 @@ export const LiveTemplatePreviewModal: React.FC<LiveTemplatePreviewModalProps> =
     if (!pl || pl.items.length === 0) {
       return { item: null, index: 0, total: 0, progress: 0 };
     }
-    const activeItems = [...pl.items]
-      .sort((a, b) => a.order - b.order)
+    const activeItems = pl.items
+      .toSorted((a, b) => a.order - b.order)
       .filter((it) => isRuleActiveAt(it.schedule_rule, simHhmm, simDay, simTzOffsetMin));
     if (activeItems.length === 0) {
       return { item: null, index: 0, total: 0, progress: 0 };
@@ -233,11 +234,10 @@ export const LiveTemplatePreviewModal: React.FC<LiveTemplatePreviewModalProps> =
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center ws-backdrop p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Simulazione Live Player ${name}`}
+    <ModalDialog
+      ariaLabel={`Simulazione Live Player ${name}`}
+      onClose={onClose}
+      closeOnBackdrop
     >
       <div className="w-full max-w-5xl rounded-2xl border border-slate-700 bg-[var(--ws-panel)] p-4 sm:p-5 space-y-3 shadow-2xl">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -445,6 +445,6 @@ export const LiveTemplatePreviewModal: React.FC<LiveTemplatePreviewModalProps> =
           })}
         </div>
       </div>
-    </div>
+    </ModalDialog>
   );
 };

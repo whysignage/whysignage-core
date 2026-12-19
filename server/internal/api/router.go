@@ -2068,6 +2068,12 @@ func (s *Server) handleUploadMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	canonicalMime, magicErr := ValidateMediaStream(header.Filename, file, header.Size)
+	if magicErr != nil {
+		writeError(w, http.StatusUnsupportedMediaType, magicErr.Error())
+		return
+	}
+
 	blobMeta, err := s.cas.Put(r.Context(), file)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -2088,10 +2094,7 @@ func (s *Server) handleUploadMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	mimeType := header.Header.Get("Content-Type")
-	if mimeType == "" || mimeType == "application/octet-stream" {
-		mimeType = guessMimeFromFilename(header.Filename)
-	}
+	mimeType := canonicalMime
 
 	if strings.HasPrefix(mimeType, "video/") || strings.HasPrefix(mimeType, "audio/") {
 		if probedDur, probedAudio, ok := probeMediaCAS(r.Context(), s.cas, blobMeta.SHA256, mimeType); ok {

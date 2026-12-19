@@ -100,7 +100,7 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
     y: null,
   });
 
-  const sortedZones = [...zones].sort((a, b) => a.z_index - b.z_index);
+  const sortedZones = zones.toSorted((a, b) => a.z_index - b.z_index);
   const selectedZone = zones.find((z) => z.id === selectedZoneId) || null;
 
   const snapValue = (raw: number, stepMode: '0.05' | '0.01' | 'free'): number => {
@@ -384,7 +384,7 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
       );
     }
 
-    const sortedItems = [...pl.items].sort((a, b) => a.order - b.order);
+    const sortedItems = pl.items.toSorted((a, b) => a.order - b.order);
     const first = sortedItems[0];
 
     if (!first) {

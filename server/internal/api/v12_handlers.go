@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -742,22 +744,31 @@ func (s *Server) runPluginWASM(
 			return fmt.Errorf("media ingest HTTP %d", resp.StatusCode)
 		}
 		const maxBytes = 64 << 20
-		meta, err := s.cas.Put(inCtx, io.LimitReader(resp.Body, maxBytes))
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 		if err != nil {
 			return err
 		}
-		mimeType := strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0])
-		if mimeType == "" {
-			mimeType = "application/octet-stream"
+		if int64(len(raw)) > maxBytes {
+			return fmt.Errorf("media ingest exceeds %d bytes limit", maxBytes)
 		}
 		name := strings.TrimSpace(title)
-		if name == "" {
-			name = path.Base(rawURL)
+		if name == "" || filepath.Ext(name) == "" {
+			if base := path.Base(req.URL.Path); base != "" && base != "/" && base != "." {
+				name = base
+			}
+		}
+		canonicalMime, magicErr := ValidateMediaBytes(name, raw)
+		if magicErr != nil {
+			return magicErr
+		}
+		meta, err := s.cas.Put(inCtx, bytes.NewReader(raw))
+		if err != nil {
+			return err
 		}
 		asset := &db.MediaAsset{
 			WorkspaceID: workspaceID,
 			Filename:    name,
-			MimeType:    mimeType,
+			MimeType:    canonicalMime,
 			SHA256Hash:  meta.SHA256,
 			SizeBytes:   meta.SizeBytes,
 			DurationMs:  10000,

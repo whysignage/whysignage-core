@@ -32,6 +32,39 @@ export function isPasskeySupported(): boolean {
   );
 }
 
+export async function isConditionalPasskeySupported(): Promise<boolean> {
+  if (!isPasskeySupported()) return false;
+  const pkc = window.PublicKeyCredential as unknown as {
+    getClientCapabilities?: () => Promise<{ conditionalGet?: boolean }>;
+    isConditionalMediationAvailable?: () => Promise<boolean>;
+  };
+  try {
+    if (typeof pkc.getClientCapabilities === 'function') {
+      const caps = await pkc.getClientCapabilities();
+      return Boolean(caps?.conditionalGet);
+    }
+    if (typeof pkc.isConditionalMediationAvailable === 'function') {
+      return Boolean(await pkc.isConditionalMediationAvailable());
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+export async function signalUnknownPasskey(rpId?: string, credentialId?: string): Promise<void> {
+  if (typeof window === 'undefined' || !rpId || !credentialId) return;
+  const pkc = window.PublicKeyCredential as unknown as {
+    signalUnknownCredential?: (opts: { rpId: string; credentialId: string }) => Promise<void>;
+  };
+  if (typeof pkc?.signalUnknownCredential !== 'function') return;
+  try {
+    await pkc.signalUnknownCredential({ rpId, credentialId });
+  } catch {
+    // Progressive optimization: ignore unsupported or rejected signal syncs.
+  }
+}
+
 export function base64UrlToBuffer(b64u: string): ArrayBuffer {
   const clean = b64u.trim().replace(/-/g, '+').replace(/_/g, '/');
   const pad = clean.length % 4 === 0 ? '' : '='.repeat(4 - (clean.length % 4));
@@ -109,35 +142,47 @@ export async function createPasskeyCredential(
 }
 
 export async function getPasskeyAssertion(
-  publicKeyOpts: Record<string, unknown>
+  publicKeyOpts: Record<string, unknown>,
+  options?: { signal?: AbortSignal; mediation?: CredentialMediationRequirement }
 ): Promise<WebAuthnAssertionJSON> {
   if (!isPasskeySupported()) {
     throw new Error('WebAuthn / Passkey non supportato su questo browser o connessione non sicura (richiesto HTTPS o localhost).');
   }
 
-  const allowRaw = Array.isArray(publicKeyOpts.allowCredentials)
-    ? (publicKeyOpts.allowCredentials as Array<{ id: string; type: PublicKeyCredentialType; transports?: AuthenticatorTransport[] }>)
-    : [];
-
-  const requestOptions: PublicKeyCredentialRequestOptions = {
-    challenge: base64UrlToBuffer(String(publicKeyOpts.challenge || '')),
-    rpId: typeof publicKeyOpts.rpId === 'string' ? publicKeyOpts.rpId : undefined,
-    timeout: typeof publicKeyOpts.timeout === 'number' ? publicKeyOpts.timeout : 60000,
-    userVerification:
-      (publicKeyOpts.userVerification as UserVerificationRequirement) || 'preferred',
-    ...(allowRaw.length > 0
-      ? {
-          allowCredentials: allowRaw.map((c) => ({
-            type: c.type || 'public-key',
-            id: base64UrlToBuffer(c.id),
-            transports: c.transports,
-          })),
-        }
-      : {}),
+  const pkc = window.PublicKeyCredential as unknown as {
+    parseRequestOptionsFromJSON?: (json: Record<string, unknown>) => PublicKeyCredentialRequestOptions;
   };
+
+  let requestOptions: PublicKeyCredentialRequestOptions;
+  if (typeof pkc.parseRequestOptionsFromJSON === 'function') {
+    requestOptions = pkc.parseRequestOptionsFromJSON(publicKeyOpts);
+  } else {
+    const allowRaw = Array.isArray(publicKeyOpts.allowCredentials)
+      ? (publicKeyOpts.allowCredentials as Array<{ id: string; type: PublicKeyCredentialType; transports?: AuthenticatorTransport[] }>)
+      : [];
+
+    requestOptions = {
+      challenge: base64UrlToBuffer(String(publicKeyOpts.challenge || '')),
+      rpId: typeof publicKeyOpts.rpId === 'string' ? publicKeyOpts.rpId : undefined,
+      timeout: typeof publicKeyOpts.timeout === 'number' ? publicKeyOpts.timeout : 60000,
+      userVerification:
+        (publicKeyOpts.userVerification as UserVerificationRequirement) || 'preferred',
+      ...(allowRaw.length > 0
+        ? {
+            allowCredentials: allowRaw.map((c) => ({
+              type: c.type || 'public-key',
+              id: base64UrlToBuffer(c.id),
+              transports: c.transports,
+            })),
+          }
+        : {}),
+    };
+  }
 
   const cred = (await navigator.credentials.get({
     publicKey: requestOptions,
+    ...(options?.signal ? { signal: options.signal } : {}),
+    ...(options?.mediation ? { mediation: options.mediation } : {}),
   })) as PublicKeyCredential | null;
   if (!cred) {
     throw new Error('Verifica Passkey annullata.');

@@ -33,6 +33,7 @@ import {
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { api } from '../api';
+import { ModalDialog } from './ModalDialog';
 import { extractDeviceAudioTelemetry } from './AudioRadioView';
 import type {
   ApplianceInitResponse,
@@ -3173,11 +3174,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
 
       {/* Explicit Confirmation Code Modal */}
       {approvingDevice && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Conferma Abbinamento Schermo"
-          className="fixed inset-0 z-50 flex items-center justify-center ws-backdrop p-4"
+        <ModalDialog
+          ariaLabel="Conferma Abbinamento Schermo"
+          onClose={() => setApprovingDevice(null)}
         >
           <form
             onSubmit={handleApproveSubmit}
@@ -3318,7 +3317,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
               </button>
             </div>
           </form>
-        </div>
+        </ModalDialog>
       )}
 
       {streamingDevice && (

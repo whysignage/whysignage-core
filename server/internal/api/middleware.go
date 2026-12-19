@@ -208,6 +208,8 @@ func (s *Server) withSecurityHeaders(next http.Handler) http.Handler {
 			w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 		default:
 			w.Header().Set("X-Frame-Options", "DENY")
+			w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'; object-src 'none'; base-uri 'self'")
+			w.Header().Set("Cross-Origin-Opener-Policy", "same-origin-allow-popups")
 		}
 		next.ServeHTTP(w, r)
 	})

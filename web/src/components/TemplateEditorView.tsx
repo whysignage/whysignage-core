@@ -25,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../api';
+import { ModalDialog } from './ModalDialog';
 import type {
   ClockConfigSpec,
   DataBoundSourceRecord,
@@ -458,8 +459,8 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
     onNotify(`Template "${t.name}" eliminato`);
   };
 
-  const sortedZones = [...zones].sort((a, b) => a.z_index - b.z_index);
-  const layersTopDown = [...sortedZones].reverse();
+  const sortedZones = zones.toSorted((a, b) => a.z_index - b.z_index);
+  const layersTopDown = sortedZones.toReversed();
   const hasApprovalPolicy = zones.some((z) => z.approval_policy && z.approval_policy !== 'none');
 
   const filteredPlaylists = useMemo(() => {
@@ -1569,11 +1570,10 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
 
       {/* Targeted Screen & Group Publish Modal */}
       {publishModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center ws-backdrop p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Assegna e Pubblica su Schermi"
+        <ModalDialog
+          ariaLabel="Assegna e Pubblica su Schermi"
+          onClose={() => setPublishModalOpen(false)}
+          closeOnBackdrop
         >
           <div className="w-full max-w-lg rounded-2xl border border-slate-700 bg-[var(--ws-panel)] p-5 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between gap-2">
@@ -1724,7 +1724,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
               </button>
             </div>
           </div>
-        </div>
+        </ModalDialog>
       )}
 
       <AssignmentConfirmModal

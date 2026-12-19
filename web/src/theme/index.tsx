@@ -46,13 +46,20 @@ function replaceFaviconLink(selector: string, nextHref: string): void {
   el.parentNode?.removeChild(el);
 }
 
-export function applyResolvedThemeToDom(resolved: ResolvedTheme): void {
+export function applyResolvedThemeToDom(
+  resolved: ResolvedTheme,
+  preference?: ThemePreference
+): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
   root.dataset.theme = resolved;
   root.classList.remove('dark', 'light');
   root.classList.add(resolved);
   root.style.colorScheme = resolved;
+  const csMeta = document.querySelector('meta[name="color-scheme"]');
+  if (csMeta) {
+    csMeta.setAttribute('content', preference === 'system' ? 'light dark' : resolved);
+  }
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) {
     meta.setAttribute('content', resolved === 'light' ? '#f1f5f9' : '#0a0c10');
@@ -112,8 +119,18 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   useEffect(() => {
-    applyResolvedThemeToDom(resolvedTheme);
-  }, [resolvedTheme]);
+    if (typeof window === 'undefined') return;
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key !== THEME_STORAGE_KEY) return;
+      setPreferenceState(readStoredThemePreference());
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  useEffect(() => {
+    applyResolvedThemeToDom(resolvedTheme, preference);
+  }, [resolvedTheme, preference]);
 
   const setPreference = useCallback((next: ThemePreference) => {
     setPreferenceState(next);
