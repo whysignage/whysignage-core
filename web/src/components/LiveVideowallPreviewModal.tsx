@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { getMediaContentUrl } from '../api';
+import { ModalDialog } from './ModalDialog';
 import type {
   DataBoundSourceRecord,
   Device,
@@ -113,8 +114,8 @@ function resolvePlaylistItemAt(
   if (!pl || pl.items.length === 0) {
     return { item: null, index: 0, total: 0, progress: 0, durationMs: 0, offsetStartMs: 0 };
   }
-  const activeItems = [...pl.items]
-    .sort((a, b) => a.order - b.order)
+  const activeItems = pl.items
+    .toSorted((a, b) => a.order - b.order)
     .filter((it) => isRuleActiveAt(it.schedule_rule, simHhmm, simDay, displayUtcOffsetMin));
   if (activeItems.length === 0) {
     return { item: null, index: 0, total: 0, progress: 0, durationMs: 0, offsetStartMs: 0 };
@@ -297,8 +298,8 @@ export const LiveVideowallPreviewStage: React.FC<LiveVideowallPreviewProps> = ({
 
   const jumpToNextPlaylistSlot = () => {
     if (!activePlaylist || activePlaylist.items.length === 0) return;
-    const sorted = [...activePlaylist.items]
-      .sort((a, b) => a.order - b.order)
+    const sorted = activePlaylist.items
+      .toSorted((a, b) => a.order - b.order)
       .filter((it) => isRuleActiveAt(it.schedule_rule, simHhmm, simDay, simTzOffsetMin));
     if (sorted.length <= 1) return;
     const nextIdx = (playlistPlayback.index + 1) % sorted.length;
@@ -430,7 +431,7 @@ export const LiveVideowallPreviewStage: React.FC<LiveVideowallPreviewProps> = ({
   };
 
   const renderTemplateStage = (tpl: Template) => {
-    const sortedZones: ZoneSpec[] = [...(tpl.zones || [])].sort((a, b) => a.z_index - b.z_index);
+    const sortedZones: ZoneSpec[] = (tpl.zones || []).toSorted((a, b) => a.z_index - b.z_index);
     return (
       <div className="relative w-full h-full overflow-hidden bg-black ws-keep-white">
         {sortedZones.map((z) => {
@@ -830,11 +831,10 @@ export const LiveVideowallPreviewModal: React.FC<
   const totalHMM = tiles[0]?.total_canvas_height_mm || wall.rows * wall.screen_height_mm;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center ws-backdrop p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Anteprima Live Videowall ${wall.name}`}
+    <ModalDialog
+      ariaLabel={`Anteprima Live Videowall ${wall.name}`}
+      onClose={onClose}
+      closeOnBackdrop
     >
       <div className="w-full max-w-5xl rounded-2xl border border-slate-700 bg-[var(--ws-panel)] p-5 space-y-4 shadow-2xl max-h-[94vh] overflow-y-auto">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -871,7 +871,7 @@ export const LiveVideowallPreviewModal: React.FC<
           inModal
         />
       </div>
-    </div>
+    </ModalDialog>
   );
 };
 

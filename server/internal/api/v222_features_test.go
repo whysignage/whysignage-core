@@ -147,7 +147,7 @@ func TestV222LifecycleSmartPlaylistsAndMultiOutputs(t *testing.T) {
 
 	validFrom := time.Now().UTC().Add(-1 * time.Hour).Format(time.RFC3339)
 	expiresAt := time.Now().UTC().Add(48 * time.Hour).Format(time.RFC3339)
-	up1 := uploadMultipartMedia(t, h, token, "zeta-promo.jpg", []byte("img1"), map[string]string{
+	up1 := uploadMultipartMedia(t, h, token, "zeta-promo.jpg", []byte("\xff\xd8\xff\xe0img1"), map[string]string{
 		"tags":         "promo,retail",
 		"valid_from":   validFrom,
 		"expires_at":   expiresAt,
@@ -162,7 +162,7 @@ func TestV222LifecycleSmartPlaylistsAndMultiOutputs(t *testing.T) {
 		t.Fatalf("expected lifecycle fields persisted, got %+v", asset1)
 	}
 
-	up2 := uploadMultipartMedia(t, h, token, "alpha-promo.jpg", []byte("img2"), map[string]string{
+	up2 := uploadMultipartMedia(t, h, token, "alpha-promo.jpg", []byte("\xff\xd8\xff\xe0img2"), map[string]string{
 		"tags": "promo,holiday",
 	})
 	if up2.Code != http.StatusCreated {
@@ -171,7 +171,7 @@ func TestV222LifecycleSmartPlaylistsAndMultiOutputs(t *testing.T) {
 	var asset2 db.MediaAsset
 	_ = json.Unmarshal(up2.Body.Bytes(), &asset2)
 
-	upArchived := uploadMultipartMedia(t, h, token, "excluded-archived.jpg", []byte("img3"), map[string]string{
+	upArchived := uploadMultipartMedia(t, h, token, "excluded-archived.jpg", []byte("\xff\xd8\xff\xe0img3"), map[string]string{
 		"tags": "promo,archived_tag",
 	})
 	if upArchived.Code != http.StatusCreated {

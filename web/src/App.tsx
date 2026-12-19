@@ -27,6 +27,7 @@ import {
   UtensilsCrossed,
   Wand2,
   Wrench,
+  X,
   Zap,
 } from 'lucide-react';
 import { api, getStoredToken, setStoredToken } from './api';
@@ -195,11 +196,42 @@ const AppInner: React.FC = () => {
   const initializedTabRef = useRef(false);
   const syncedUserLocaleRef = useRef<string | null>(null);
   const [toast, setToast] = useState<string>('');
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastPausedRef = useRef(false);
   const [wsLive, setWsLive] = useState(false);
+
+  const scheduleToastDismiss = useCallback((msg: string) => {
+    if (toastTimerRef.current !== null) {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    if (!msg || toastPausedRef.current) return;
+    toastTimerRef.current = setTimeout(() => {
+      toastTimerRef.current = null;
+      setToast((cur) => (cur === msg ? '' : cur));
+    }, 4000);
+  }, []);
+
+  const dismissToast = useCallback(() => {
+    if (toastTimerRef.current !== null) {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    toastPausedRef.current = false;
+    setToast('');
+  }, []);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast((cur) => (cur === msg ? '' : cur)), 4000);
+    scheduleToastDismiss(msg);
+  }, [scheduleToastDismiss]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        clearTimeout(toastTimerRef.current);
+      }
+    };
   }, []);
 
   const refreshAll = useCallback(async () => {
@@ -1346,15 +1378,50 @@ const AppInner: React.FC = () => {
         ))}
       </nav>
 
-      {toast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed bottom-16 md:bottom-6 right-4 z-50 rounded-xl border border-blue-500/40 bg-[var(--ws-panel)] px-4 py-2.5 text-xs font-semibold text-white shadow-2xl"
-        >
+      <div role="region" aria-label="Notifiche">
+        <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
           {toast}
         </div>
-      )}
+        {toast && (
+          <div
+            onMouseEnter={() => {
+              toastPausedRef.current = true;
+              if (toastTimerRef.current !== null) {
+                clearTimeout(toastTimerRef.current);
+                toastTimerRef.current = null;
+              }
+            }}
+            onMouseLeave={() => {
+              toastPausedRef.current = false;
+              scheduleToastDismiss(toast);
+            }}
+            onFocus={() => {
+              toastPausedRef.current = true;
+              if (toastTimerRef.current !== null) {
+                clearTimeout(toastTimerRef.current);
+                toastTimerRef.current = null;
+              }
+            }}
+            onBlur={(ev) => {
+              if (!ev.currentTarget.contains(ev.relatedTarget as Node | null)) {
+                toastPausedRef.current = false;
+                scheduleToastDismiss(toast);
+              }
+            }}
+            className="fixed bottom-16 md:bottom-6 right-4 z-50 flex items-center gap-2.5 rounded-xl border border-blue-500/40 bg-[var(--ws-panel)] px-4 py-2.5 text-xs font-semibold text-white shadow-2xl"
+          >
+            <span>{toast}</span>
+            <button
+              type="button"
+              aria-label="Chiudi notifica"
+              onClick={dismissToast}
+              className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
 
       {profileOpen && currentUser && (
         <ProfileModal

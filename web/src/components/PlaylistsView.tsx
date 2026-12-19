@@ -259,8 +259,8 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
     const initialDir = (pl.default_transition_direction ||
       pl.items.find((it) => it.transition_direction)?.transition_direction ||
       'left') as TransitionDirection;
-    const sortedItems = [...pl.items]
-      .sort((a, b) => a.order - b.order)
+    const sortedItems = pl.items
+      .toSorted((a, b) => a.order - b.order)
       .map((it, idx) => ({
         ...it,
         order: idx,
@@ -785,8 +785,8 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
       ) : (
         <div className="space-y-2.5">
           {playlists.map((pl) => {
-            const previewLabels = [...pl.items]
-              .sort((a, b) => a.order - b.order)
+            const previewLabels = pl.items
+              .toSorted((a, b) => a.order - b.order)
               .slice(0, 3)
               .map((it) => resolveItemLabel(it))
               .join(' → ');

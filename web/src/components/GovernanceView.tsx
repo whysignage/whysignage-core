@@ -314,7 +314,7 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
                         );
                       }
                       if (Array.isArray(parsed.zones) && parsed.zones.length > 0) {
-                        const sorted = [...parsed.zones].sort((a, b) => a.z_index - b.z_index);
+                        const sorted = parsed.zones.toSorted((a, b) => a.z_index - b.z_index);
                         return (
                           <div className="rounded-lg border border-slate-800 bg-[var(--ws-panel)] p-2.5 space-y-2 text-xs">
                             <div className="text-[11px] text-slate-300 font-semibold">
@@ -468,6 +468,7 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
               aria-label="Email utente"
               type="email"
               required
+              spellCheck={false}
               placeholder="Email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -477,6 +478,7 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
               aria-label="Password utente"
               type="password"
               required
+              autoComplete="new-password"
               minLength={8}
               placeholder="Password (>=8)"
               value={password}

@@ -89,7 +89,7 @@ func TestV223AddendumTranscodeShellApplianceAuthWebAndDOOH(t *testing.T) {
 	}
 
 	// 2. Transcoding enqueue + capability-aware manifest variant delivery
-	up := uploadMultipartMedia(t, h, adminToken, "hero-spot.mp4", []byte("orig-video-bytes"), nil)
+	up := uploadMultipartMedia(t, h, adminToken, "hero-spot.mp4", []byte("\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isommp42"), nil)
 	if up.Code != http.StatusCreated {
 		t.Fatalf("upload video failed: %d %s", up.Code, up.Body.String())
 	}

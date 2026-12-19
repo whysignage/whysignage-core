@@ -17,6 +17,7 @@ import { api, setStoredToken } from '../api';
 import { SUPPORTED_LOCALES, useI18n } from '../i18n';
 import type { AuthSecurityStatus, User } from '../types';
 import { createPasskeyCredential, isPasskeySupported } from '../utils/webauthn';
+import { ModalDialog } from './ModalDialog';
 
 interface ProfileModalProps {
   user: User;
@@ -266,11 +267,10 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center ws-backdrop p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Profilo Utente"
+    <ModalDialog
+      ariaLabel="Profilo Utente"
+      onClose={busy || secBusy ? undefined : onClose}
+      closeOnBackdrop
     >
       <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-700 bg-[var(--ws-panel)] p-5 space-y-4 shadow-2xl">
         <div className="flex items-center justify-between gap-2">
@@ -360,6 +360,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             <input
               aria-label="Password attuale"
               type="password"
+              autoComplete="current-password"
               placeholder="Password attuale"
               value={currentPassword}
               onChange={(e) => setCurrentPassword(e.target.value)}
@@ -369,6 +370,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               <input
                 aria-label="Nuova password"
                 type="password"
+                autoComplete="new-password"
                 placeholder="Nuova password (>=8)"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
@@ -377,6 +379,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               <input
                 aria-label="Conferma nuova password"
                 type="password"
+                autoComplete="new-password"
                 placeholder="Conferma password"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
@@ -520,6 +523,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 <input
                   aria-label="Password conferma sicurezza"
                   type="password"
+                  autoComplete="current-password"
                   placeholder="Password attuale"
                   value={secPassword}
                   onChange={(e) => setSecPassword(e.target.value)}
@@ -583,6 +587,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                         aria-label="Codice conferma attivazione OTP"
                         type="text"
                         inputMode="numeric"
+                        autoComplete="one-time-code"
                         maxLength={6}
                         placeholder="Codice 6 cifre"
                         value={otpConfirmCode}
@@ -658,6 +663,6 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           </div>
         )}
       </div>
-    </div>
+    </ModalDialog>
   );
 };

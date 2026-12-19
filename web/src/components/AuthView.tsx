@@ -1,10 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, CheckCircle2, Fingerprint, KeyRound, Mail, ShieldCheck, UserPlus } from 'lucide-react';
 import { api, setStoredToken } from '../api';
 import { LocaleCode, normalizeLocaleCode, SUPPORTED_LOCALES, useI18n } from '../i18n';
 import { ThemeSwitcher } from '../theme';
 import type { AuthMFAMethod, TenantBranding } from '../types';
-import { getPasskeyAssertion, isPasskeySupported } from '../utils/webauthn';
+import {
+  getPasskeyAssertion,
+  isConditionalPasskeySupported,
+  isPasskeySupported,
+  signalUnknownPasskey,
+} from '../utils/webauthn';
 import { WhySignageLogo } from './WhySignageLogo';
 
 type AuthSubView = 'login' | 'forgot_request' | 'reset_confirm' | 'register_request' | 'register_confirm';
@@ -48,6 +53,9 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
   const [otpCode, setOtpCode] = useState('');
   const [recoveryCode, setRecoveryCode] = useState('');
   const [otpCooldown, setOtpCooldown] = useState(0);
+  const conditionalAbortRef = useRef<AbortController | null>(null);
+  const onAuthenticatedRef = useRef(onAuthenticated);
+  onAuthenticatedRef.current = onAuthenticated;
 
   useEffect(() => {
     const host = typeof window !== 'undefined' ? window.location.hostname : '';
@@ -124,6 +132,59 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
     return () => clearTimeout(timer);
   }, [otpCooldown]);
 
+  const isLoginView = !needsSetup && !mfaState && subView === 'login';
+  useEffect(() => {
+    if (!isLoginView) return;
+    if (typeof api.beginPasskeyLogin !== 'function') return;
+    const controller = new AbortController();
+    conditionalAbortRef.current = controller;
+
+    (async () => {
+      const supported = await isConditionalPasskeySupported();
+      if (!supported || controller.signal.aborted) return;
+      let start: Awaited<ReturnType<typeof api.beginPasskeyLogin>>;
+      try {
+        start = await api.beginPasskeyLogin({});
+      } catch {
+        return;
+      }
+      if (controller.signal.aborted) return;
+      let assertion: Awaited<ReturnType<typeof getPasskeyAssertion>>;
+      try {
+        assertion = await getPasskeyAssertion(start.publicKey, {
+          signal: controller.signal,
+          mediation: 'conditional',
+        });
+      } catch {
+        return;
+      }
+      if (controller.signal.aborted) return;
+      try {
+        const res = await api.finishPasskeyLogin({
+          challenge_id: start.challenge_id,
+          credential: assertion,
+        });
+        if (controller.signal.aborted) return;
+        setStoredToken(res.token);
+        onAuthenticatedRef.current();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (/\b404\b|not found|sconosciut/i.test(msg)) {
+          const rpId = typeof start.publicKey.rpId === 'string' ? start.publicKey.rpId : undefined;
+          void signalUnknownPasskey(rpId, assertion.id);
+        }
+        setError(msg || 'Accesso con Passkey fallito');
+      }
+    })();
+
+    return () => {
+      controller.abort();
+      if (conditionalAbortRef.current === controller) {
+        conditionalAbortRef.current = null;
+      }
+    };
+  }, [isLoginView]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -173,16 +234,27 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
       setError('WebAuthn / Passkey non supportato su questo browser o connessione non sicura (richiesto HTTPS o localhost).');
       return;
     }
+    conditionalAbortRef.current?.abort();
+    conditionalAbortRef.current = null;
     setBusy(true);
     try {
       const start = await api.beginPasskeyLogin(email.trim() ? { email: email.trim() } : {});
       const assertion = await getPasskeyAssertion(start.publicKey);
-      const res = await api.finishPasskeyLogin({
-        challenge_id: start.challenge_id,
-        credential: assertion,
-      });
-      setStoredToken(res.token);
-      onAuthenticated();
+      try {
+        const res = await api.finishPasskeyLogin({
+          challenge_id: start.challenge_id,
+          credential: assertion,
+        });
+        setStoredToken(res.token);
+        onAuthenticated();
+      } catch (verifyErr) {
+        const msg = verifyErr instanceof Error ? verifyErr.message : '';
+        if (/\b404\b|not found|sconosciut/i.test(msg)) {
+          const rpId = typeof start.publicKey.rpId === 'string' ? start.publicKey.rpId : undefined;
+          void signalUnknownPasskey(rpId, assertion.id);
+        }
+        throw verifyErr;
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Accesso con Passkey fallito');
     } finally {
@@ -690,6 +762,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
                   type="email"
                   required
                   autoComplete="email"
+                  spellCheck={false}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="admin@azienda.it"
@@ -807,6 +880,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
                   type="email"
                   required
                   autoComplete="email"
+                  spellCheck={false}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="utente@azienda.it"
@@ -944,6 +1018,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
                   type="email"
                   required
                   autoComplete={needsSetup ? 'email' : 'username webauthn'}
+                  spellCheck={false}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="admin@azienda.it"

@@ -31,6 +31,7 @@ import type {
   CreateAgentResponse,
   DeviceGroup,
 } from '../types';
+import { ModalDialog } from './ModalDialog';
 
 interface AgentsViewProps {
   groups: DeviceGroup[];
@@ -949,10 +950,10 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
       )}
 
       {formOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+        <ModalDialog
+          ariaLabel={editingAgent ? t('agents.editPolicy') : t('agents.newAgent')}
+          onClose={saving ? undefined : () => setFormOpen(false)}
+          closeOnBackdrop
         >
           <form
             onSubmit={handleSaveAgent}
@@ -1187,14 +1188,13 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
               </button>
             </div>
           </form>
-        </div>
+        </ModalDialog>
       )}
 
       {revealedCreds && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+        <ModalDialog
+          ariaLabel={t('agents.credentialsOnceTitle')}
+          onClose={() => setRevealedCreds(null)}
         >
           <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-emerald-500/40 bg-slate-950 p-5 space-y-4 text-xs">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
@@ -1281,7 +1281,7 @@ export const AgentsView: React.FC<AgentsViewProps> = ({
               </button>
             </div>
           </div>
-        </div>
+        </ModalDialog>
       )}
     </div>
   );

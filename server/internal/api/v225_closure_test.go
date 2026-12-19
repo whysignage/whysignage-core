@@ -93,7 +93,7 @@ func TestV225ClosureEndpoints(t *testing.T) {
 	}
 
 	// 4. Media approval PATCH + SVG thumbnail endpoint
-	up := uploadMultipartMedia(t, h, adminToken, "promo.mp4", []byte("fake-mp4-content"), nil)
+	up := uploadMultipartMedia(t, h, adminToken, "promo.mp4", []byte("\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isommp42"), nil)
 	if up.Code != http.StatusCreated {
 		t.Fatalf("upload media failed: %d %s", up.Code, up.Body.String())
 	}

@@ -75,7 +75,9 @@ describe('v1.4.0 complete specification web UI workflows', () => {
     render(<MediaView media={[]} onRefresh={onRefresh} onNotify={vi.fn()} />);
 
     const input = screen.getByLabelText('Upload HTML5 ZIP') as HTMLInputElement;
-    const file = new File(['PK'], 'interactive.zip', { type: 'application/zip' });
+    const file = new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00])], 'interactive.zip', {
+      type: 'application/zip',
+    });
     fireEvent.change(input, { target: { files: [file] } });
 
     await waitFor(() => expect(api.uploadHTML5Zip).toHaveBeenCalledWith(file));

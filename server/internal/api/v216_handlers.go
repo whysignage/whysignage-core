@@ -447,6 +447,13 @@ func (s *Server) handleSyncNextcloudMedia(w http.ResponseWriter, r *http.Request
 			continue
 		}
 
+		canonicalMime, magicErr := ValidateMediaBytes(dlName, data)
+		if magicErr != nil {
+			downloadErrors = append(downloadErrors, candidateName+": "+magicErr.Error())
+			continue
+		}
+		dlMime = canonicalMime
+
 		sum := sha256.Sum256(data)
 		sumHex := hex.EncodeToString(sum[:])
 		if _, exists := existingByHash[sumHex]; exists {
@@ -467,10 +474,6 @@ func (s *Server) handleSyncNextcloudMedia(w http.ResponseWriter, r *http.Request
 		if putErr != nil {
 			writeError(w, http.StatusInternalServerError, putErr.Error())
 			return
-		}
-
-		if dlMime == "" || dlMime == "application/octet-stream" {
-			dlMime = guessMimeFromFilename(dlName)
 		}
 		var durationMs int64
 		var hasAudio bool

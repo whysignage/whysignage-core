@@ -32,9 +32,12 @@
   --color-cyan-600: #0e7490;
 }
 
+:root {
+  color-scheme: light dark;
+}
+
 :root,
 html[data-theme="dark"] {
-  color-scheme: dark;
   --ws-canvas: #0a0c10;
   --ws-chrome: rgba(15, 18, 24, 0.94);
   --ws-panel: #131821;
@@ -48,6 +51,15 @@ html[data-theme="dark"] {
   --ws-card-shadow: 0 24px 60px -20px rgba(0, 0, 0, 0.88);
   --ws-scroll-thumb: #2b3447;
   --ws-scroll-thumb-hover: #3d4a63;
+}
+
+html[data-theme="dark"],
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
 }
 
 /* Daylight Broadcast Studio (Light Mode — WCAG AA/AAA calibrated) */
@@ -180,23 +192,39 @@ html[data-theme="light"] {
     scrollbar-width: thin;
   }
 
-  *::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
+  @supports not (scrollbar-color: auto) {
+    * {
+      scrollbar-width: auto;
+    }
+
+    *::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+
+    *::-webkit-scrollbar-track {
+      background: var(--ws-canvas);
+    }
+
+    *::-webkit-scrollbar-thumb {
+      background-color: var(--ws-scroll-thumb);
+      border-radius: 9999px;
+      border: 2px solid var(--ws-canvas);
+    }
+
+    *::-webkit-scrollbar-thumb:hover {
+      background-color: var(--ws-scroll-thumb-hover);
+    }
   }
 
-  *::-webkit-scrollbar-track {
-    background: var(--ws-canvas);
+  dialog:modal {
+    overscroll-behavior: contain;
   }
 
-  *::-webkit-scrollbar-thumb {
-    background-color: var(--ws-scroll-thumb);
-    border-radius: 9999px;
-    border: 2px solid var(--ws-canvas);
-  }
-
-  *::-webkit-scrollbar-thumb:hover {
-    background-color: var(--ws-scroll-thumb-hover);
+  dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+    background-color: transparent;
   }
 
   @media (prefers-reduced-motion: reduce) {

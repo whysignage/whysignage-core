@@ -480,7 +480,7 @@ func decodeBase64SourceImage(raw string) ([]byte, string, error) {
 	if trimmed == "" {
 		return nil, "", nil
 	}
-	mimeType := "image/png"
+	declaredMime := ""
 	b64Part := trimmed
 	if strings.HasPrefix(trimmed, "data:") {
 		idx := strings.Index(trimmed, ",")
@@ -489,7 +489,7 @@ func decodeBase64SourceImage(raw string) ([]byte, string, error) {
 		}
 		hdr := trimmed[:idx]
 		if semi := strings.Index(hdr, ";"); semi > 5 {
-			mimeType = hdr[5:semi]
+			declaredMime = hdr[5:semi]
 		}
 		b64Part = trimmed[idx+1:]
 	}
@@ -500,7 +500,14 @@ func decodeBase64SourceImage(raw string) ([]byte, string, error) {
 	if len(decoded) > (16 << 20) {
 		return nil, "", fmt.Errorf("source image exceeds 16 MiB limit")
 	}
-	return decoded, mimeType, nil
+	canonicalMime, magicErr := ValidateRasterOrSVGImageBytes(decoded, declaredMime)
+	if magicErr != nil {
+		return nil, "", magicErr
+	}
+	if canonicalMime == "image/svg+xml" {
+		return nil, "", fmt.Errorf("raster image required for AI source_image_base64")
+	}
+	return decoded, canonicalMime, nil
 }
 
 func (s *Server) handleAIGenerate(w http.ResponseWriter, r *http.Request) {
@@ -684,6 +691,13 @@ func (s *Server) handleAIGenerate(w http.ResponseWriter, r *http.Request) {
 			targetH = fh
 		}
 	}
+
+	canonicalOutMime, magicErr := ValidateRasterOrSVGImageBytes(rawImg, "")
+	if magicErr != nil {
+		writeError(w, http.StatusBadGateway, "upstream AI provider returned invalid image bytes: "+magicErr.Error())
+		return
+	}
+	outMime = canonicalOutMime
 
 	usedBytes, _ := s.repo.GetWorkspaceStorageBytes(r.Context(), claims.WorkspaceID)
 	if qErr := s.checkWorkspaceQuota(r.Context(), claims.WorkspaceID, "max_file_bytes", int64(len(rawImg))); qErr != nil {

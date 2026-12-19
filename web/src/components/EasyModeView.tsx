@@ -3,7 +3,7 @@ import { Check, CheckCircle2, Globe, LayoutTemplate, Lock, Monitor, Send, Upload
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import type { Device, MediaAsset, PlaylistItemSpec, ZoneSpec } from '../types';
-import { probeLocalMedia } from '../utils/mediaProbe';
+import { SUPPORTED_MEDIA_ACCEPT, probeLocalMedia, validateLocalMediaFile } from '../utils/mediaProbe';
 import { AssignmentConfirmModal, extractCityFromLocation } from './AssignmentConfirmModal';
 
 interface EasyModeViewProps {
@@ -124,21 +124,26 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
 
   const handleUploadForZone = async (zoneId: string, files: FileList | null) => {
     if (!files || files.length === 0) return;
-    const uploadedIds: string[] = [];
-    for (const file of Array.from(files)) {
-      const probe = await probeLocalMedia(file);
-      const asset = await api.uploadMedia(file, probe.durationMs ?? 10000, {
-        durationDetected: probe.durationMs != null,
-        hasAudio: probe.hasAudio,
-      });
-      uploadedIds.push(asset.id);
+    try {
+      const uploadedIds: string[] = [];
+      for (const file of Array.from(files)) {
+        await validateLocalMediaFile(file);
+        const probe = await probeLocalMedia(file);
+        const asset = await api.uploadMedia(file, probe.durationMs ?? 10000, {
+          durationDetected: probe.durationMs != null,
+          hasAudio: probe.hasAudio,
+        });
+        uploadedIds.push(asset.id);
+      }
+      await onRefresh();
+      setZoneMedia((prev) => ({
+        ...prev,
+        [zoneId]: [...(prev[zoneId] || []), ...uploadedIds],
+      }));
+      onNotify(`Caricati ${uploadedIds.length} file nella zona`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Upload fallito');
     }
-    await onRefresh();
-    setZoneMedia((prev) => ({
-      ...prev,
-      [zoneId]: [...(prev[zoneId] || []), ...uploadedIds],
-    }));
-    onNotify(`Caricati ${uploadedIds.length} file nella zona`);
   };
 
   const toggleMediaInZone = (zoneId: string, assetId: string) => {
@@ -386,8 +391,12 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
                       <input
                         type="file"
                         multiple
+                        accept={SUPPORTED_MEDIA_ACCEPT}
                         className="hidden"
-                        onChange={(e) => handleUploadForZone(z.id, e.target.files)}
+                        onChange={(e) => {
+                          void handleUploadForZone(z.id, e.target.files);
+                          e.currentTarget.value = '';
+                        }}
                       />
                     </label>
 

@@ -71,7 +71,7 @@ export function WeatherView({ refreshSignal = 0, onRefresh, onNotify }: Props) {
   }, [loadConfigs, refreshSignal]);
 
   useEffect(() => {
-    setDraft(selected ? (JSON.parse(JSON.stringify(selected)) as WeatherConfig) : null);
+    setDraft(selected ? structuredClone(selected) : null);
   }, [selected]);
 
   const handleCreate = async (ev: React.FormEvent) => {
@@ -105,7 +105,7 @@ export function WeatherView({ refreshSignal = 0, onRefresh, onNotify }: Props) {
     try {
       const updated = await api.updateWeatherConfig(draft.id, draft);
       setConfigs((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
-      setDraft(JSON.parse(JSON.stringify(updated)) as WeatherConfig);
+      setDraft(structuredClone(updated));
       onNotify('ok', t('weather.saved'));
       onRefresh();
     } catch (e) {
@@ -118,7 +118,7 @@ export function WeatherView({ refreshSignal = 0, onRefresh, onNotify }: Props) {
     try {
       const refreshed = await api.refreshWeatherConfig(draft.id);
       setConfigs((prev) => prev.map((c) => (c.id === refreshed.id ? refreshed : c)));
-      setDraft(JSON.parse(JSON.stringify(refreshed)) as WeatherConfig);
+      setDraft(structuredClone(refreshed));
       onNotify('ok', t('weather.refreshed'));
     } catch (e) {
       onNotify('err', (e as Error).message);

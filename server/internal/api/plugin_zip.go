@@ -182,7 +182,7 @@ func (s *Server) handleUploadPluginZip(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid multipart plugin zip upload")
 		return
 	}
-	file, _, err := r.FormFile("file")
+	file, header, err := r.FormFile("file")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "missing 'file' zip field")
 		return
@@ -192,6 +192,10 @@ func (s *Server) handleUploadPluginZip(w http.ResponseWriter, r *http.Request) {
 	zipBytes, err := io.ReadAll(io.LimitReader(file, 32<<20))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "failed reading plugin zip")
+		return
+	}
+	if err := ValidateZipMagicBytes(header.Filename, zipBytes); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	installed, code, errMsg := s.installPluginZipBytes(r.Context(), claims.WorkspaceID, claims.UserID, zipBytes, false)

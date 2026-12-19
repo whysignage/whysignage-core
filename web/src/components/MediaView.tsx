@@ -20,11 +20,15 @@ import {
 import { api, getHTML5BundleUrl, getMediaContentUrl, getMediaThumbnailUrl } from '../api';
 import type { ChromaKeySpec, MediaAsset, Playlist, Template, TranscodeJob } from '../types';
 import {
+  SUPPORTED_MEDIA_ACCEPT,
   applyChromaKeyToImageData,
   formatDuration,
   probeLocalMedia,
+  validateLocalMediaFile,
+  validateLocalZipFile,
 } from '../utils/mediaProbe';
 import { useI18n } from '../i18n';
+import { ModalDialog } from './ModalDialog';
 
 interface MediaViewProps {
   media: MediaAsset[];
@@ -190,6 +194,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
     const expiresAtIso = toUtcIso(uploadExpiresAt);
     try {
       for (const f of Array.from(files)) {
+        await validateLocalMediaFile(f);
         const probe = await probeLocalMedia(f);
         await api.uploadMedia(f, probe.durationMs ?? 10000, {
           durationDetected: probe.durationMs != null,
@@ -216,6 +221,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
     if (!files || files.length === 0) return;
     setUploading(true);
     try {
+      await validateLocalZipFile(files[0]);
       const res = await api.uploadHTML5Zip(files[0]);
       onNotify(`Pacchetto HTML5 estratto (${res.files_count} file): ${res.entrypoint_url}`);
       await refreshMediaLists();
@@ -375,8 +381,12 @@ export const MediaView: React.FC<MediaViewProps> = ({
             <input
               type="file"
               multiple
+              accept={SUPPORTED_MEDIA_ACCEPT}
               className="hidden"
-              onChange={(e) => void handleUpload(e.target.files)}
+              onChange={(e) => {
+                void handleUpload(e.target.files);
+                e.currentTarget.value = '';
+              }}
             />
           </label>
 
@@ -401,7 +411,10 @@ export const MediaView: React.FC<MediaViewProps> = ({
                 type="file"
                 accept=".zip,application/zip"
                 className="hidden"
-                onChange={(e) => void handleUploadHTML5Zip(e.target.files)}
+                onChange={(e) => {
+                  void handleUploadHTML5Zip(e.target.files);
+                  e.currentTarget.value = '';
+                }}
               />
             </label>
           </div>
@@ -1165,11 +1178,9 @@ export const MediaView: React.FC<MediaViewProps> = ({
 
       {/* Chroma Key (Greenscreen) Config Modal */}
       {chromaTarget && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Greenscreen ${chromaTarget.filename}`}
-          className="fixed inset-0 z-50 flex items-center justify-center ws-backdrop p-4"
+        <ModalDialog
+          ariaLabel={`Greenscreen ${chromaTarget.filename}`}
+          onClose={savingChroma ? undefined : () => setChromaTarget(null)}
         >
           <div className="w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-900 p-5 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between">
@@ -1300,15 +1311,14 @@ export const MediaView: React.FC<MediaViewProps> = ({
               </button>
             </div>
           </div>
-        </div>
+        </ModalDialog>
       )}
 
       {html5PreviewAsset && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Anteprima HTML5 ${html5PreviewAsset.asset.filename}`}
-          className="fixed inset-0 z-50 flex items-center justify-center ws-backdrop p-4"
+        <ModalDialog
+          ariaLabel={`Anteprima HTML5 ${html5PreviewAsset.asset.filename}`}
+          onClose={() => setHtml5PreviewAsset(null)}
+          closeOnBackdrop
         >
           <div className="w-full max-w-3xl rounded-2xl border border-slate-700 bg-slate-900 p-4 space-y-3 shadow-2xl">
             <div className="flex items-center justify-between">
@@ -1333,7 +1343,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
               className="w-full h-[420px] rounded-xl border border-slate-800 bg-white"
             />
           </div>
-        </div>
+        </ModalDialog>
       )}
     </div>
   );

@@ -480,15 +480,16 @@ func TestManagedWorkspaceEntitlementsStorageQuotasAndDomainCapabilities(t *testi
 	}
 
 	// 4. Storage and max_file_bytes quotas on media upload.
-	tooBigFile := uploadMultipartTestFile(t, h, provOut.Token, "big.png", bytes.Repeat([]byte("a"), 1100))
+	pngPrefix := []byte("\x89PNG\r\n\x1a\n")
+	tooBigFile := uploadMultipartTestFile(t, h, provOut.Token, "big.png", append(append([]byte{}, pngPrefix...), bytes.Repeat([]byte("a"), 1100-len(pngPrefix))...))
 	if tooBigFile.Code != http.StatusPaymentRequired {
 		t.Fatalf("expected 402 for file exceeding max_file_bytes (1000), got %d %s", tooBigFile.Code, tooBigFile.Body.String())
 	}
-	okFile1 := uploadMultipartTestFile(t, h, provOut.Token, "ok1.png", bytes.Repeat([]byte("b"), 800))
+	okFile1 := uploadMultipartTestFile(t, h, provOut.Token, "ok1.png", append(append([]byte{}, pngPrefix...), bytes.Repeat([]byte("b"), 800-len(pngPrefix))...))
 	if okFile1.Code != http.StatusCreated {
 		t.Fatalf("expected 201 for first file within quotas, got %d %s", okFile1.Code, okFile1.Body.String())
 	}
-	exceedStorage := uploadMultipartTestFile(t, h, provOut.Token, "ok2.png", bytes.Repeat([]byte("c"), 800))
+	exceedStorage := uploadMultipartTestFile(t, h, provOut.Token, "ok2.png", append(append([]byte{}, pngPrefix...), bytes.Repeat([]byte("c"), 800-len(pngPrefix))...))
 	if exceedStorage.Code != http.StatusPaymentRequired {
 		t.Fatalf("expected 402 when cumulative storage exceeds storage_bytes (1500), got %d %s", exceedStorage.Code, exceedStorage.Body.String())
 	}

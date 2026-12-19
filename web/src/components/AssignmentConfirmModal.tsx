@@ -2,6 +2,7 @@ import React from 'react';
 import { AlertTriangle, CheckCircle2, Lock, MapPin, Monitor, X } from 'lucide-react';
 import { useI18n } from '../i18n';
 import type { CompatibilityWarning, Device } from '../types';
+import { ModalDialog } from './ModalDialog';
 
 export function extractCityFromLocation(
   locationLabel?: string,
@@ -64,11 +65,10 @@ export const AssignmentConfirmModal: React.FC<{
   const effectiveConfirmLabel = confirmLabel || t('assign.confirm');
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center ws-backdrop p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label={title}
+    <ModalDialog
+      open={open}
+      ariaLabel={title}
+      onClose={confirming ? undefined : onCancel}
     >
       <div className="w-full max-w-xl rounded-2xl border border-slate-700 bg-[var(--ws-panel)] p-5 space-y-4 shadow-2xl">
         <div className="flex items-start justify-between gap-3">
@@ -201,6 +201,6 @@ export const AssignmentConfirmModal: React.FC<{
           </button>
         </div>
       </div>
-    </div>
+    </ModalDialog>
   );
 };

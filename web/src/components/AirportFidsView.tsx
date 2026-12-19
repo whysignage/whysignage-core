@@ -89,7 +89,7 @@ export function AirportFidsView({ refreshSignal = 0, onRefresh, onNotify }: Prop
 
   useEffect(() => {
     if (selected) {
-      setDraft(JSON.parse(JSON.stringify(selected)) as AirportBoard);
+      setDraft(structuredClone(selected));
       void api
         .listAirportManualFlights(selected.id)
         .then(setManualFlights)
@@ -140,7 +140,7 @@ export function AirportFidsView({ refreshSignal = 0, onRefresh, onNotify }: Prop
     try {
       const updated = await api.updateAirportBoard(draft.id, draft);
       setBoards((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
-      setDraft(JSON.parse(JSON.stringify(updated)) as AirportBoard);
+      setDraft(structuredClone(updated));
       onNotify('ok', t('airport.saved'));
       onRefresh();
     } catch (e) {
@@ -153,7 +153,7 @@ export function AirportFidsView({ refreshSignal = 0, onRefresh, onNotify }: Prop
     try {
       const updated = await api.refreshAirportBoard(draft.id);
       setBoards((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
-      setDraft(JSON.parse(JSON.stringify(updated)) as AirportBoard);
+      setDraft(structuredClone(updated));
       onNotify('ok', t('airport.refreshed'));
     } catch (e) {
       onNotify('err', (e as Error).message);
