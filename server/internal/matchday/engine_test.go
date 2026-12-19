@@ -106,3 +106,102 @@ func TestEngineRejectsInvalidCommandAndHonorsServerTime(t *testing.T) {
 		t.Fatalf("wanted cancellation; got %v", err)
 	}
 }
+
+func TestEngineSportFoulsEventsAndScreenSignals(t *testing.T) {
+	e, err := NewEngine()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	now := time.UnixMilli(20000)
+
+	// 1. Basket bonus + technical foul + flash TTL expiry
+	s, err := e.New(ctx, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 4; i++ {
+		s, err = e.Apply(ctx, s, json.RawMessage(`{"type":"fouls","side":"home","value":1}`), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err = e.Apply(ctx, s, json.RawMessage(`{"type":"foul-special","side":"home","kind":"technical"}`), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vActive, err := e.View(ctx, s, now.Add(2*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var basketView struct {
+		Bonus map[string]bool `json:"bonus"`
+		Flash *struct {
+			Text string `json:"text"`
+			Tone string `json:"tone"`
+			Ms   int    `json:"ms"`
+		} `json:"flash"`
+	}
+	if err := json.Unmarshal(vActive, &basketView); err != nil {
+		t.Fatal(err)
+	}
+	if !basketView.Bonus["home"] || basketView.Flash == nil || basketView.Flash.Text != "FALLO TECNICO" || basketView.Flash.Ms != 6000 {
+		t.Fatalf("unexpected basket signal view: %s", vActive)
+	}
+	vExpired, err := e.View(ctx, s, now.Add(9*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(vExpired, &basketView); err != nil {
+		t.Fatal(err)
+	}
+	if basketView.Flash != nil {
+		t.Fatalf("expected expired flash, got %s", vExpired)
+	}
+
+	// 2. Gridiron flag + penalty yards + official review alert
+	g, err := e.Apply(ctx, s, json.RawMessage(`{"type":"new","sport":"gridiron","minutes":15,"confirm":true}`), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err = e.Apply(ctx, g, json.RawMessage(`{"type":"grid-flag"}`), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err = e.Apply(ctx, g, json.RawMessage(`{"type":"grid-penalty","side":"away","yards":10}`), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err = e.Apply(ctx, g, json.RawMessage(`{"type":"alert","code":"review"}`), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gView, err := e.View(ctx, g, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(gView), `"penaltyYards":10`) || !strings.Contains(string(gView), `"REVISIONE UFFICIALE"`) {
+		t.Fatalf("unexpected gridiron view: %s", gView)
+	}
+
+	// 3. Tennis service fault -> double fault
+	r, err := e.Apply(ctx, g, json.RawMessage(`{"type":"new","sport":"tennis","bestOf":3,"deuce":"advantage","deciding":"regular","confirm":true}`), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err = e.Apply(ctx, r, json.RawMessage(`{"type":"service-fault"}`), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err = e.Apply(ctx, r, json.RawMessage(`{"type":"service-fault"}`), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rView, err := e.View(ctx, r, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rView), `"DOPPIO FALLO!"`) || !strings.Contains(string(rView), `"away":15`) {
+		t.Fatalf("unexpected tennis double-fault view: %s", rView)
+	}
+}

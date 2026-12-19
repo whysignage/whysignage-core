@@ -60,7 +60,7 @@ func TestMatchdayBrowserFixture(t *testing.T) {
 		}
 		return data
 	}
-	entry := plugin.RegistryEntry{ID: "com.whysignage.matchday", Name: "Matchday", Version: "0.1.0", DownloadURL: repoServer.URL + "/matchday.zip", ZipSHA256: fmt.Sprintf("%x", sha256.Sum256(zip)), VerifiedOfficial: true}
+	entry := plugin.RegistryEntry{ID: "com.whysignage.matchday", Name: "Matchday", Version: "0.2.0", MinCoreVersion: "2.54.8", DownloadURL: repoServer.URL + "/matchday.zip", ZipSHA256: fmt.Sprintf("%x", sha256.Sum256(zip)), VerifiedOfficial: true}
 	sign, err := plugin.SignRegistryHybrid(plugin.RegistryDocument{Version: 1, GeneratedAtUTC: time.Now().UTC().Format(time.RFC3339), Plugins: []plugin.RegistryEntry{entry}}, signer, signerBundle.KeyID, 1)
 	if err != nil {
 		t.Fatal(err)

@@ -71,8 +71,15 @@ func TestMatchdayAuthorizedOperatorAndAssignedDisplay(t *testing.T) {
 	if r := doJSON(t, h, http.MethodPut, binding, token, nil); r.Code != 204 {
 		t.Fatalf("assign %d %s", r.Code, r.Body)
 	}
-	if r := doDeviceSigned(t, h, http.MethodGet, read, paired.DeviceID, priv, nil); r.Code != 200 || !strings.Contains(r.Body.String(), `"score":3`) || strings.Contains(r.Body.String(), `"undo":`) {
+	if r := doDeviceSigned(t, h, http.MethodGet, read, paired.DeviceID, priv, nil); r.Code != 200 || !strings.Contains(r.Body.String(), `"score":3`) || !strings.Contains(r.Body.String(), `"TRIPLA +3"`) || strings.Contains(r.Body.String(), `"undo":`) {
 		t.Fatalf("display %d %s", r.Code, r.Body)
+	}
+	alertCmd := map[string]any{"revision": 1, "command": map[string]any{"type": "alert", "code": "irs"}}
+	if r := doJSON(t, h, http.MethodPost, root+"/"+created.ID+"/commands", token, alertCmd); r.Code != 200 {
+		t.Fatalf("alert %d %s", r.Code, r.Body)
+	}
+	if r := doDeviceSigned(t, h, http.MethodGet, read, paired.DeviceID, priv, nil); r.Code != 200 || !strings.Contains(r.Body.String(), `"INSTANT REPLAY"`) {
+		t.Fatalf("display alert %d %s", r.Code, r.Body)
 	}
 	if r := doJSON(t, h, http.MethodDelete, binding, token, nil); r.Code != 204 {
 		t.Fatalf("unassign %d %s", r.Code, r.Body)

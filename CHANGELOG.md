@@ -1,5 +1,10 @@
 # Changelog — WhySignage Core
 
+## v2.54.8 (2026-12-19)
+
+- Estende Matchday (`v0.2.0`) per tutti i 14 sport con falli specifici per disciplina, ammonizioni ed espulsioni, penalità ed esclusioni a tempo, indicatori di servizio e possesso, callout evento live e avvisi arbitrali (VAR, TMO, Video Check, Instant Replay, Flag, Power Play) nella regia Core e sul tabellone.
+- Verifica l'intestazione binaria (magic-byte) di tutti i file caricati o sincronizzati per bloccare spoofing di estensione e payload polyglot, e modernizza la console web (`<dialog>` nativo, `color-scheme`, Passkey Conditional UI, policy Trusted Types).
+
 ## v2.54.7
 
 - Aggiunge l’integrazione con Matchday nel Plugin Store: regia per 14 sport e assegnazione del tabellone ai Web Player autorizzati.
