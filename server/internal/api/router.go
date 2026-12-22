@@ -216,6 +216,9 @@ func (s *Server) refreshOfficialPluginAssets(ctx context.Context) {
 			if !ok {
 				continue
 			}
+			if strings.TrimSpace(p.Version) != strings.TrimSpace(entry.Manifest.Version) || !manifestJSONMatchesCatalog(p.ManifestJSON, entry.Manifest) {
+				continue
+			}
 			for _, f := range pluginstore.CatalogPluginAssets(entry) {
 				wantSHA := wscrypto.SHA256Bytes(f.Content)
 				cur, gErr := s.repo.GetPluginAsset(ctx, ws.ID, p.ID, f.Path)
@@ -4203,7 +4206,7 @@ const whySignageSDKJS = `(function(){
   if (window.WhySignage && window.WhySignage.__initialized && window.WhySignage.version === '2.28.0') return;
   var existing = window.WhySignage || {};
   var listeners = existing._listeners || {};
-  var ctx = Object.assign({ deviceId: 'unpaired', workspaceId: 'default', zoneId: 'main', locale: 'it', allowedPermissions: [], config: {} }, window.__WHYSIGNAGE_CONTEXT__ || {});
+  var ctx = Object.assign({ deviceId: 'unpaired', workspaceId: 'default', zoneId: 'main', locale: (navigator.language || 'it'), allowedPermissions: [], config: {} }, window.__WHYSIGNAGE_CONTEXT__ || {});
   var cfg = (ctx.config && typeof ctx.config === 'object') ? ctx.config : (existing._config || {});
   ctx.config = cfg;
   function emitLocal(name, detail) {
@@ -4213,16 +4216,64 @@ const whySignageSDKJS = `(function(){
       try { list[i](detail); } catch (e) {}
     }
   }
+  function resolveTrustedParentOrigin() {
+    var candidates = [
+      window.__WHYSIGNAGE_TRUSTED_PARENT_ORIGIN__,
+      ctx.trustedParentOrigin,
+      window.location && window.location.origin
+    ];
+    for (var i = 0; i < candidates.length; i++) {
+      var raw = candidates[i];
+      if (!raw || typeof raw !== 'string') continue;
+      try {
+        var u = new URL(raw);
+        var loopback = u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '[::1]';
+        if ((u.protocol === 'https:' || (u.protocol === 'http:' && (loopback || raw === window.location.origin))) && raw === u.origin) {
+          return u.origin;
+        }
+      } catch (e) {}
+    }
+    return '';
+  }
   function sendNative(action, params, deeplinkUri) {
     var payload = Object.assign({ action: action, params: params || {} }, deeplinkUri ? { uri: deeplinkUri } : {});
     if (window.WhySignageNative && typeof window.WhySignageNative.postMessage === 'function') {
-      try { window.WhySignageNative.postMessage(JSON.stringify(payload)); } catch (e) {}
-      return Promise.resolve({ dispatched: true, transport: 'native' });
+      try {
+        window.WhySignageNative.postMessage(JSON.stringify(payload));
+        return Promise.resolve({ dispatched: true, transport: 'native' });
+      } catch (e) {
+        return Promise.resolve({ dispatched: false, transport: 'native' });
+      }
     }
-    try {
-      window.parent.postMessage({ type: 'whysignage:widget_event', action: action, name: action, payload: params || {} }, window.location.origin);
-    } catch (e) {}
-    return Promise.resolve({ dispatched: true, transport: 'postMessage' });
+    if (window.parent && window.parent !== window) {
+      var targetOrigin = resolveTrustedParentOrigin();
+      if (!targetOrigin) {
+        return Promise.resolve({ dispatched: false, transport: 'none', reason: 'untrusted_parent_origin' });
+      }
+      try {
+        return new Promise(function(resolve) {
+          var requestId = 'ws-' + Date.now() + '-' + Math.random();
+          function done(ok) {
+            clearTimeout(timer);
+            window.removeEventListener('message', ack);
+            resolve({ dispatched: ok, transport: 'postMessage' });
+          }
+          function ack(e) {
+            if (e.source === window.parent && e.origin === targetOrigin && e.data &&
+                e.data.type === 'response' && e.data.id === requestId) done(e.data.ok === true);
+          }
+          var timer = setTimeout(function(){done(false);}, 3000);
+          window.addEventListener('message', ack);
+          try {
+            window.parent.postMessage({ type:'whysignage:widget_event', id:requestId, action:action, name:action,
+              payload:deeplinkUri ? { uri:deeplinkUri } : (params || {}) }, targetOrigin);
+          } catch(e) { done(false); }
+        });
+      } catch (e) {
+        return Promise.resolve({ dispatched: false, transport: 'postMessage' });
+      }
+    }
+    return Promise.resolve({ dispatched: false, transport: 'none' });
   }
   function buildDeeplink(path, q) {
     var qs = [];
@@ -4299,13 +4350,29 @@ const whySignageSDKJS = `(function(){
     sensors: { emitReading: function(p) { return sendNative('sensors.read', p || {}, buildDeeplink('sensors/read', p || {})); } }
   });
   window.addEventListener('message', function(e) {
-    if (!e || !e.data) return;
+    if (!e || !e.data || !window.parent || e.source !== window.parent) return;
+    var trusted = resolveTrustedParentOrigin();
+    if (!trusted || e.origin !== trusted) return;
     if (e.data.type === 'whysignage:plugin_config' && e.data.config) {
       cfg = e.data.config;
       ctx.config = cfg;
       emitLocal('config', cfg);
     }
   });
+  if (cfg.proxy_token && (ctx.pluginId === 'com.whysignage.auth-dashboard-proxy' || ctx.pluginId === 'com.whysignage.grafana')) {
+    function refreshProxy() {
+      fetch(window.location.href, { cache:'no-store', mode:'same-origin', headers:{'X-WhySignage-Refresh-Proxy':'1'} })
+        .then(function(res){ if(!res.ok) throw new Error('device authentication required'); return res.json(); })
+        .then(function(result){
+          if (!result.token) throw new Error('missing token');
+          delete cfg.server_url;
+          cfg.proxy_token = result.token;
+          emitLocal('config',cfg);
+          setTimeout(refreshProxy, 45*60*1000);
+        }).catch(function(){setTimeout(refreshProxy,60000);});
+    }
+    setTimeout(refreshProxy,45*60*1000);
+  }
   emitLocal('ready', { version: '2.28.0' });
 })();
 `

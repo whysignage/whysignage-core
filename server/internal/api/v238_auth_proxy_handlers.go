@@ -245,6 +245,26 @@ func (s *Server) verifyProxyToken(p *db.OpsAuthProxy, token string) bool {
 	return hmac.Equal([]byte(token), []byte(expected))
 }
 
+func (s *Server) authorizePublicOpsAuthProxy(r *http.Request, p *db.OpsAuthProxy) bool {
+	if p == nil {
+		return false
+	}
+	candidates := []string{
+		r.URL.Query().Get("token"),
+		r.Header.Get("X-WhySignage-Proxy-Token"),
+		r.Header.Get("X-Proxy-Token"),
+	}
+	if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
+		candidates = append(candidates, strings.TrimSpace(strings.TrimPrefix(auth, "Bearer ")))
+	}
+	for _, tok := range candidates {
+		if tok != "" && s.verifyProxyToken(p, tok) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) handleIssueAuthProxyToken(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	id := r.PathValue("id")
@@ -341,18 +361,21 @@ func (s *Server) handleUploadAuthProxySnapshot(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	exp := time.Now().UTC().Add(1 * time.Hour).Unix()
+	tok := s.signProxyToken(p, exp)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"snapshot_sha256": p.SnapshotSHA256,
 		"snapshot_at":     p.SnapshotAt,
-		"snapshot_path":   fmt.Sprintf("/api/v1/public/ops/proxy/%s/snapshot", p.Slug),
+		"token":           tok,
+		"expires_at":      time.Unix(exp, 0).UTC().Format(time.RFC3339),
+		"snapshot_path":   fmt.Sprintf("/api/v1/public/ops/proxy/%s/snapshot?token=%s", p.Slug, tok),
 	})
 }
 
 func (s *Server) handlePublicOpsAuthProxyFetch(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
-	tok := r.URL.Query().Get("token")
 	p, err := s.repo.GetOpsAuthProxyBySlug(r.Context(), slug)
-	if err != nil || !s.verifyProxyToken(p, tok) {
+	if err != nil || !s.authorizePublicOpsAuthProxy(r, p) {
 		writeError(w, http.StatusUnauthorized, "invalid or expired proxy token")
 		return
 	}
@@ -443,7 +466,7 @@ func (s *Server) handlePublicOpsAuthProxyFetch(w http.ResponseWriter, r *http.Re
 func (s *Server) handlePublicOpsAuthProxySnapshot(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	p, err := s.repo.GetOpsAuthProxyBySlug(r.Context(), slug)
-	if err != nil || !s.verifyProxyToken(p, r.URL.Query().Get("token")) {
+	if err != nil || !s.authorizePublicOpsAuthProxy(r, p) {
 		writeError(w, http.StatusUnauthorized, "invalid or expired proxy token")
 		return
 	}

@@ -2392,7 +2392,12 @@ func redactPluginConfigJSON(raw string) string {
 func preservePluginSecrets(current, next map[string]any) {
 	for k, v := range current {
 		if pluginSecretKey(k) {
-			if _, provided := next[k]; !provided {
+			raw, provided := next[k]
+			emptyStr := false
+			if s, ok := raw.(string); ok && strings.TrimSpace(s) == "" {
+				emptyStr = true
+			}
+			if !provided || raw == nil || emptyStr {
 				next[k] = v
 			}
 		} else if a, ok := v.(map[string]any); ok {
@@ -2401,6 +2406,39 @@ func preservePluginSecrets(current, next map[string]any) {
 			}
 		}
 	}
+}
+
+func pluginManifestsEqual(a, b plugin.Manifest) bool {
+	aRaw, errA := json.Marshal(a)
+	bRaw, errB := json.Marshal(b)
+	return errA == nil && errB == nil && bytes.Equal(aRaw, bRaw)
+}
+
+// Keep provenance in the stored manifest only. A ZIP or client manifest
+// cannot opt itself in to automatic replacement on startup.
+func storedCatalogManifest(man plugin.Manifest) []byte {
+	b, _ := json.Marshal(struct {
+		plugin.Manifest
+		Catalog bool `json:"_builtin_catalog"`
+	}{man, true})
+	return b
+}
+func externalManifest(raw []byte) []byte {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) == nil {
+		if _, ok := fields["_builtin_catalog"]; ok {
+			delete(fields, "_builtin_catalog")
+			raw, _ = json.Marshal(fields)
+		}
+	}
+	return raw
+}
+func manifestJSONMatchesCatalog(raw string, catalog plugin.Manifest) bool {
+	var stored struct {
+		plugin.Manifest
+		Catalog bool `json:"_builtin_catalog"`
+	}
+	return json.Unmarshal([]byte(raw), &stored) == nil && stored.Catalog && pluginManifestsEqual(catalog, stored.Manifest)
 }
 
 func (s *Server) handleListInstalledPlugins(w http.ResponseWriter, r *http.Request) {
@@ -2431,11 +2469,21 @@ func (s *Server) handleInstallPlugin(w http.ResponseWriter, r *http.Request) {
 	}
 	var man plugin.Manifest
 	verifiedOfficial := false
+	fromCatalog := false
 	if req.Manifest != nil {
-		man = *req.Manifest
-		if man.Layers.BackendWASM != nil && strings.TrimSpace(man.Layers.BackendWASM.SHA256) != "" {
-			writeError(w, http.StatusBadRequest, "install the WASM through its package")
-			return
+		if req.PluginID != "" {
+			if entry, ok := pluginstore.FindByID(req.PluginID); ok && pluginManifestsEqual(entry.Manifest, *req.Manifest) {
+				man = entry.Manifest
+				verifiedOfficial = entry.VerifiedOfficial
+				fromCatalog = true
+			}
+		}
+		if !fromCatalog {
+			man = *req.Manifest
+			if man.Layers.BackendWASM != nil && strings.TrimSpace(man.Layers.BackendWASM.SHA256) != "" {
+				writeError(w, http.StatusBadRequest, "install the WASM through its package")
+				return
+			}
 		}
 	} else if req.PluginID != "" {
 		entry, ok := pluginstore.FindByID(req.PluginID)
@@ -2445,6 +2493,7 @@ func (s *Server) handleInstallPlugin(w http.ResponseWriter, r *http.Request) {
 		}
 		man = entry.Manifest
 		verifiedOfficial = entry.VerifiedOfficial
+		fromCatalog = true
 	} else {
 		writeError(w, http.StatusBadRequest, "plugin_id or manifest required")
 		return
@@ -2463,28 +2512,26 @@ func (s *Server) handleInstallPlugin(w http.ResponseWriter, r *http.Request) {
 	}
 	manRaw, _ := json.Marshal(man)
 	wasmSHA := ""
-	if man.Layers.BackendWASM != nil {
-		wasmSHA = man.Layers.BackendWASM.SHA256
-	}
-	if s.cas != nil && req.Manifest == nil {
-		if entry, ok := pluginstore.FindByID(man.ID); ok {
-			for _, f := range pluginstore.CatalogPluginAssets(entry) {
-				if meta, pErr := s.cas.Put(r.Context(), bytes.NewReader(f.Content)); pErr == nil {
-					_ = s.repo.UpsertPluginAsset(r.Context(), &db.PluginAsset{
-						WorkspaceID: claims.WorkspaceID,
-						PluginID:    man.ID,
-						AssetPath:   f.Path,
-						SHA256:      meta.SHA256,
-						MimeType:    f.MimeType,
-					})
-					if f.MimeType == "application/wasm" && wasmSHA == "" {
-						wasmSHA = meta.SHA256
-					}
-				}
+	var assets []db.PluginAsset
+	if fromCatalog {
+		manRaw = storedCatalogManifest(man)
+		if s.cas == nil {
+			writeError(w, http.StatusServiceUnavailable, "plugin storage unavailable")
+			return
+		}
+		entry, _ := pluginstore.FindByID(man.ID)
+		for _, file := range pluginstore.CatalogPluginAssets(entry) {
+			meta, err := s.cas.Put(r.Context(), bytes.NewReader(file.Content))
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to store plugin asset")
+				return
 			}
+			if file.MimeType == "application/wasm" {
+				wasmSHA = meta.SHA256
+			}
+			assets = append(assets, db.PluginAsset{AssetPath: file.Path, SHA256: meta.SHA256, MimeType: file.MimeType})
 		}
 	}
-
 	configJSON := "{}"
 	enabled := true
 	action := "PLUGIN_INSTALLED"
@@ -2520,7 +2567,7 @@ func (s *Server) handleInstallPlugin(w http.ResponseWriter, r *http.Request) {
 		ConfigJSON:       configJSON,
 		WASMSHA256:       wasmSHA,
 	}
-	if err := s.repo.UpsertInstalledPlugin(r.Context(), installed); err != nil {
+	if err := s.repo.InstallPluginWithAssets(r.Context(), installed, assets); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -2557,6 +2604,12 @@ func (s *Server) handleUpdatePluginConfig(w http.ResponseWriter, r *http.Request
 		return
 	}
 	_ = json.Unmarshal([]byte(existing.ConfigJSON), &current)
+	if id == "com.whysignage.qr-feedback" {
+		if url, ok := next["target_url"].(string); ok && len(url) > 213 {
+			writeError(w, http.StatusBadRequest, "QR target exceeds 213 bytes")
+			return
+		}
+	}
 	preservePluginSecrets(current, next)
 	cfg, err := json.Marshal(next)
 	if err != nil {

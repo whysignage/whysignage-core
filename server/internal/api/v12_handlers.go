@@ -3,8 +3,11 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/whysignage/whysignage-core/pkg/qrcode"
+	"github.com/whysignage/whysignage-core/server/internal/pluginstore"
 	"io"
 	"net/http"
 	"net/url"
@@ -429,6 +432,11 @@ func (s *Server) servePluginAsset(w http.ResponseWriter, r *http.Request, worksp
 		writeError(w, http.StatusBadRequest, "invalid plugin asset path")
 		return
 	}
+	installedPlugin, lookupErr := s.repo.GetInstalledPlugin(r.Context(), workspaceID, pluginID)
+	if lookupErr != nil || installedPlugin == nil || !installedPlugin.Enabled {
+		writeError(w, http.StatusNotFound, "plugin unavailable")
+		return
+	}
 	var sha256Hex, mimeType string
 	if !sandboxFrame && deviceID != "" {
 		if staged, ok := s.resolveDeviceStagedPluginAsset(r.Context(), workspaceID, deviceID, pluginID, cleanPath); ok && staged != nil {
@@ -463,16 +471,57 @@ func (s *Server) servePluginAsset(w http.ResponseWriter, r *http.Request, worksp
 		rawHTML, readErr := io.ReadAll(io.LimitReader(rc, 2<<20))
 		if readErr == nil {
 			cfgMap := map[string]any{}
-			if plugins, lErr := s.repo.ListInstalledPlugins(r.Context(), workspaceID); lErr == nil {
-				for _, p := range plugins {
-					if p.ID == pluginID && strings.TrimSpace(p.ConfigJSON) != "" {
-						var parsed map[string]any
-						if json.Unmarshal([]byte(p.ConfigJSON), &parsed) == nil {
-							cfgMap = publicPluginConfig(parsed).(map[string]any)
+			if strings.TrimSpace(installedPlugin.ConfigJSON) != "" {
+				var parsed map[string]any
+				if json.Unmarshal([]byte(installedPlugin.ConfigJSON), &parsed) == nil {
+					cfgMap = publicPluginConfig(parsed).(map[string]any)
+				}
+			}
+			if !sandboxFrame && pluginID == "com.whysignage.qr-feedback" {
+				target, _ := cfgMap["target_url"].(string)
+				if target == "" {
+					scheme := "https"
+					if r.TLS == nil {
+						scheme = "http"
+					}
+					target = scheme + "://" + r.Host
+					cfgMap["target_url"] = target
+				}
+				delete(cfgMap, "feedback_qr")
+				if svg, err := qrcode.RenderSVG(target, 4); err == nil {
+					cfgMap["feedback_qr"] = base64.StdEncoding.EncodeToString([]byte(svg))
+				}
+			}
+			// A signed device can use the configured proxy through the exact built-in widget.
+			// Never disclose stored credentials or issue tokens to custom HTML.
+			if !sandboxFrame && deviceID != "" && installedPlugin.VerifiedOfficial &&
+				(pluginID == "com.whysignage.auth-dashboard-proxy" || pluginID == "com.whysignage.grafana") {
+				slug, _ := cfgMap["proxy_slug"].(string)
+				if slug == "" && pluginID == "com.whysignage.auth-dashboard-proxy" {
+					slug = "grafana-kpi"
+				}
+				if entry, ok := pluginstore.FindByID(pluginID); ok && slug != "" {
+					for _, file := range pluginstore.CatalogPluginAssets(entry) {
+						if file.Path != cleanPath || file.Path != entry.Manifest.Layers.ClientWidget.Entrypoint || wscrypto.SHA256Bytes(file.Content) != sha256Hex {
+							continue
 						}
-						break
+						if proxy, e := s.repo.GetOpsAuthProxyBySlug(r.Context(), slug); e == nil && proxy != nil && proxy.WorkspaceID == workspaceID {
+							cfgMap["proxy_token"] = s.signProxyToken(proxy, time.Now().Add(time.Hour).Unix())
+							delete(cfgMap, "server_url")
+						}
 					}
 				}
+			}
+			// Renewal follows the same device authentication and workspace checks as loading the widget.
+			if r.Header.Get("X-WhySignage-Refresh-Proxy") == "1" {
+				w.Header().Set("Cache-Control", "private, no-store")
+				token, _ := cfgMap["proxy_token"].(string)
+				if token == "" {
+					writeError(w, http.StatusForbidden, "proxy unavailable")
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]string{"token": token})
+				return
 			}
 			origin := os.Getenv("WHYSIGNAGE_TRUSTED_PLAYER_ORIGIN")
 			if sandboxFrame {

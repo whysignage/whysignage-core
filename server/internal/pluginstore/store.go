@@ -26,7 +26,7 @@ func OfficialCatalog() []CatalogEntry {
 		{
 			ID:               "com.whysignage.hello-ticker",
 			Name:             "Hello Ticker",
-			Version:          "0.2.0",
+			Version:          "0.2.1",
 			Description:      "Ticker scorrevole HTML5 offline-safe con supporto multilingua e SDK v0.2.",
 			Author:           "WhySignage Team",
 			License:          "MIT",
@@ -36,7 +36,7 @@ func OfficialCatalog() []CatalogEntry {
 			Manifest: plugin.Manifest{
 				ID:             "com.whysignage.hello-ticker",
 				Name:           "Hello Ticker",
-				Version:        "0.2.0",
+				Version:        "0.2.1",
 				Description:    "Ticker scorrevole HTML5 offline-safe.",
 				Author:         "WhySignage Team",
 				License:        "MIT",
@@ -92,7 +92,7 @@ func OfficialCatalog() []CatalogEntry {
 		{
 			ID:               "com.whysignage.rss-board",
 			Name:             "RSS & News Board",
-			Version:          "1.0.0",
+			Version:          "1.0.1",
 			Description:      "Bacheca feed RSS/Atom aziendali con filtraggio parole chiave.",
 			Author:           "WhySignage Team",
 			License:          "MIT",
@@ -102,7 +102,7 @@ func OfficialCatalog() []CatalogEntry {
 			Manifest: plugin.Manifest{
 				ID:             "com.whysignage.rss-board",
 				Name:           "RSS & News Board",
-				Version:        "1.0.0",
+				Version:        "1.0.1",
 				Description:    "Bacheca feed RSS/Atom aziendali.",
 				Author:         "WhySignage Team",
 				License:        "MIT",
@@ -110,6 +110,10 @@ func OfficialCatalog() []CatalogEntry {
 				Categories:     []string{"widgets", "integrations"},
 				Permissions:    []string{"network.http", "events.emit"},
 				Layers: plugin.Layers{
+					DashboardUI: &plugin.DashboardUILayer{
+						Entrypoint: "dashboard/index.html",
+						HeightPX:   320,
+					},
 					ClientWidget: &plugin.ClientWidgetLayer{
 						Entrypoint:    "widget/index.html",
 						OfflineBundle: true,
@@ -121,7 +125,7 @@ func OfficialCatalog() []CatalogEntry {
 		{
 			ID:               "com.whysignage.qr-feedback",
 			Name:             "QR Feedback & Sondaggi",
-			Version:          "1.0.0",
+			Version:          "1.0.1",
 			Description:      "Genera QR dinamici su totem interattivi per raccolta feedback immediata.",
 			Author:           "WhySignage Team",
 			License:          "MIT",
@@ -131,7 +135,7 @@ func OfficialCatalog() []CatalogEntry {
 			Manifest: plugin.Manifest{
 				ID:             "com.whysignage.qr-feedback",
 				Name:           "QR Feedback & Sondaggi",
-				Version:        "1.0.0",
+				Version:        "1.0.1",
 				Description:    "QR dinamici per feedback clienti.",
 				Author:         "WhySignage Team",
 				License:        "MIT",
@@ -139,6 +143,10 @@ func OfficialCatalog() []CatalogEntry {
 				Categories:     []string{"utilities"},
 				Permissions:    []string{"events.emit"},
 				Layers: plugin.Layers{
+					DashboardUI: &plugin.DashboardUILayer{
+						Entrypoint: "dashboard/index.html",
+						HeightPX:   320,
+					},
 					ClientWidget: &plugin.ClientWidgetLayer{
 						Entrypoint:    "widget/index.html",
 						OfflineBundle: true,
@@ -150,7 +158,7 @@ func OfficialCatalog() []CatalogEntry {
 		{
 			ID:               "com.whysignage.wayfinder-beta",
 			Name:             "Wayfinder Preview",
-			Version:          "0.9.0",
+			Version:          "0.9.1",
 			Description:      "Anteprima interattiva mappa punti di interesse per totem e reception.",
 			Author:           "WhySignage Team",
 			License:          "MIT",
@@ -160,7 +168,7 @@ func OfficialCatalog() []CatalogEntry {
 			Manifest: plugin.Manifest{
 				ID:             "com.whysignage.wayfinder-beta",
 				Name:           "Wayfinder Preview",
-				Version:        "0.9.0",
+				Version:        "0.9.1",
 				Description:    "Anteprima mappa POI.",
 				Author:         "WhySignage Team",
 				License:        "MIT",
@@ -168,6 +176,10 @@ func OfficialCatalog() []CatalogEntry {
 				Categories:     []string{"wayfinder"},
 				Permissions:    []string{"wayfinder.open", "locale.set", "events.emit"},
 				Layers: plugin.Layers{
+					DashboardUI: &plugin.DashboardUILayer{
+						Entrypoint: "dashboard/index.html",
+						HeightPX:   420,
+					},
 					ClientWidget: &plugin.ClientWidgetLayer{
 						Entrypoint:    "widget/index.html",
 						OfflineBundle: true,
@@ -209,7 +221,7 @@ func OfficialCatalog() []CatalogEntry {
 		{
 			ID:               "com.whysignage.home-assistant",
 			Name:             "Home Assistant MQTT Auto-Discovery",
-			Version:          "1.0.0",
+			Version:          "1.0.1",
 			Description:      "Espone ogni player WhySignage su MQTT con Auto-Discovery Home Assistant (stato, HDMI e alert).",
 			Author:           "WhySignage Team",
 			License:          "MIT",
@@ -219,18 +231,18 @@ func OfficialCatalog() []CatalogEntry {
 			Manifest: plugin.Manifest{
 				ID:             "com.whysignage.home-assistant",
 				Name:           "Home Assistant MQTT Auto-Discovery",
-				Version:        "1.0.0",
+				Version:        "1.0.1",
 				Description:    "Bridge MQTT Home Assistant Auto-Discovery.",
 				Author:         "WhySignage Team",
 				License:        "MIT",
 				MinCoreVersion: "0.3.0",
 				Categories:     []string{"integrations", "utilities"},
-				Permissions:    []string{"network.http", "events.emit", "playlist.switch", "storage.kv"},
+				Permissions:    []string{"network.http", "events.emit", "playlist.switch", "storage.kv", "mqtt.publish"},
 				Layers: plugin.Layers{
 					BackendWASM: &plugin.BackendWASMLayer{
 						Entrypoint:    "backend/ha_bridge.wasm",
-						SHA256:        "4340b93b1c5d35f00db6b6222aa3249818e0de4223638f58a93dde8ef5b89a02",
-						MemoryLimitMB: 32,
+						SHA256:        officialPluginWASMSHA256("com.whysignage.home-assistant"),
+						MemoryLimitMB: 64,
 					},
 					DashboardUI: &plugin.DashboardUILayer{Entrypoint: "dashboard/index.html", HeightPX: 480},
 				},
@@ -239,7 +251,7 @@ func OfficialCatalog() []CatalogEntry {
 		{
 			ID:               "com.whysignage.wordpress",
 			Name:             "WordPress REST Headlines & Events",
-			Version:          "1.0.0",
+			Version:          "1.0.1",
 			Description:      "Importa articoli, avvisi ed eventi da WordPress REST API (/wp-json/wp/v2) con cache locale.",
 			Author:           "WhySignage Team",
 			License:          "MIT",
@@ -249,7 +261,7 @@ func OfficialCatalog() []CatalogEntry {
 			Manifest: plugin.Manifest{
 				ID:             "com.whysignage.wordpress",
 				Name:           "WordPress REST Headlines & Events",
-				Version:        "1.0.0",
+				Version:        "1.0.1",
 				Description:    "Importatore news/eventi WordPress REST.",
 				Author:         "WhySignage Team",
 				License:        "MIT",
@@ -257,6 +269,10 @@ func OfficialCatalog() []CatalogEntry {
 				Categories:     []string{"integrations", "widgets"},
 				Permissions:    []string{"network.http", "storage.kv", "events.emit"},
 				Layers: plugin.Layers{
+					DashboardUI: &plugin.DashboardUILayer{
+						Entrypoint: "dashboard/index.html",
+						HeightPX:   420,
+					},
 					ClientWidget: &plugin.ClientWidgetLayer{
 						Entrypoint:    "widget/index.html",
 						OfflineBundle: true,
@@ -268,7 +284,7 @@ func OfficialCatalog() []CatalogEntry {
 		{
 			ID:               "com.whysignage.nextcloud",
 			Name:             "Nextcloud WebDAV Folder Sync",
-			Version:          "1.0.0",
+			Version:          "1.0.1",
 			Description:      "Sincronizzazione automatica media da cartelle condivise Nextcloud/WebDAV verso CAS.",
 			Author:           "WhySignage Team",
 			License:          "MIT",
@@ -278,18 +294,18 @@ func OfficialCatalog() []CatalogEntry {
 			Manifest: plugin.Manifest{
 				ID:             "com.whysignage.nextcloud",
 				Name:           "Nextcloud WebDAV Folder Sync",
-				Version:        "1.0.0",
+				Version:        "1.0.1",
 				Description:    "Sync media WebDAV Nextcloud.",
 				Author:         "WhySignage Team",
 				License:        "MIT",
 				MinCoreVersion: "0.3.0",
 				Categories:     []string{"integrations", "utilities"},
-				Permissions:    []string{"network.http", "storage.kv", "events.emit"},
+				Permissions:    []string{"network.http", "storage.kv", "events.emit", "media.ingest"},
 				Layers: plugin.Layers{
 					BackendWASM: &plugin.BackendWASMLayer{
 						Entrypoint:    "backend/nextcloud_sync.wasm",
-						SHA256:        "300bda0500f8762c32de28ce70de6d5c100a51f79d151930229db0aa3d8461c2",
-						MemoryLimitMB: 32,
+						SHA256:        officialPluginWASMSHA256("com.whysignage.nextcloud"),
+						MemoryLimitMB: 64,
 					},
 					DashboardUI: &plugin.DashboardUILayer{Entrypoint: "dashboard/index.html", HeightPX: 420},
 				},
@@ -298,7 +314,7 @@ func OfficialCatalog() []CatalogEntry {
 		{
 			ID:               "com.whysignage.n8n",
 			Name:             "n8n & Node-RED Webhook Triggers",
-			Version:          "1.0.0",
+			Version:          "1.0.1",
 			Description:      "Trigger HMAC-SHA256 con protezione replay per workflow n8n e Node-RED.",
 			Author:           "WhySignage Team",
 			License:          "MIT",
@@ -308,18 +324,18 @@ func OfficialCatalog() []CatalogEntry {
 			Manifest: plugin.Manifest{
 				ID:             "com.whysignage.n8n",
 				Name:           "n8n & Node-RED Webhook Triggers",
-				Version:        "1.0.0",
+				Version:        "1.0.1",
 				Description:    "Trigger HMAC replay-safe n8n/Node-RED.",
 				Author:         "WhySignage Team",
 				License:        "MIT",
 				MinCoreVersion: "0.3.0",
 				Categories:     []string{"integrations", "utilities"},
-				Permissions:    []string{"events.emit", "playlist.switch", "template.load", "network.http"},
+				Permissions:    []string{"events.emit", "playlist.switch", "template.load", "network.http", "storage.kv"},
 				Layers: plugin.Layers{
 					BackendWASM: &plugin.BackendWASMLayer{
 						Entrypoint:    "backend/n8n_trigger.wasm",
-						SHA256:        "b8e6dfc6fae66c50999a5197cbeb71090c42d3c0cb269eaadd3e4d472bda744e",
-						MemoryLimitMB: 24,
+						SHA256:        officialPluginWASMSHA256("com.whysignage.n8n"),
+						MemoryLimitMB: 64,
 					},
 				},
 			},
@@ -327,7 +343,7 @@ func OfficialCatalog() []CatalogEntry {
 		{
 			ID:               "com.whysignage.grafana",
 			Name:             "Grafana Live KPI Kiosk Embed",
-			Version:          "1.0.0",
+			Version:          "1.0.1",
 			Description:      "Incorpora dashboard Grafana kiosk-mode con autenticazione token lato server.",
 			Author:           "WhySignage Team",
 			License:          "MIT",
@@ -337,7 +353,7 @@ func OfficialCatalog() []CatalogEntry {
 			Manifest: plugin.Manifest{
 				ID:             "com.whysignage.grafana",
 				Name:           "Grafana Live KPI Kiosk Embed",
-				Version:        "1.0.0",
+				Version:        "1.0.1",
 				Description:    "Embed Grafana kiosk-mode.",
 				Author:         "WhySignage Team",
 				License:        "MIT",
@@ -345,6 +361,10 @@ func OfficialCatalog() []CatalogEntry {
 				Categories:     []string{"integrations", "widgets"},
 				Permissions:    []string{"network.http", "storage.kv", "locale.set"},
 				Layers: plugin.Layers{
+					DashboardUI: &plugin.DashboardUILayer{
+						Entrypoint: "dashboard/index.html",
+						HeightPX:   420,
+					},
 					ClientWidget: &plugin.ClientWidgetLayer{
 						Entrypoint:    "widget/index.html",
 						OfflineBundle: true,
@@ -356,7 +376,7 @@ func OfficialCatalog() []CatalogEntry {
 		{
 			ID:               "com.whysignage.caldav",
 			Name:             "CalDAV / ICS Meeting Room Display",
-			Version:          "1.0.0",
+			Version:          "1.0.1",
 			Description:      "Tabellone sale riunioni ed eventi da calendari CalDAV/ICS (Nextcloud, SOGo, Radicale).",
 			Author:           "WhySignage Team",
 			License:          "MIT",
@@ -366,7 +386,7 @@ func OfficialCatalog() []CatalogEntry {
 			Manifest: plugin.Manifest{
 				ID:             "com.whysignage.caldav",
 				Name:           "CalDAV / ICS Meeting Room Display",
-				Version:        "1.0.0",
+				Version:        "1.0.1",
 				Description:    "Tabellone sale riunioni CalDAV/ICS.",
 				Author:         "WhySignage Team",
 				License:        "MIT",
@@ -374,6 +394,10 @@ func OfficialCatalog() []CatalogEntry {
 				Categories:     []string{"integrations", "widgets"},
 				Permissions:    []string{"network.http", "storage.kv", "locale.set", "events.emit"},
 				Layers: plugin.Layers{
+					DashboardUI: &plugin.DashboardUILayer{
+						Entrypoint: "dashboard/index.html",
+						HeightPX:   460,
+					},
 					ClientWidget: &plugin.ClientWidgetLayer{
 						Entrypoint:    "widget/index.html",
 						OfflineBundle: true,
@@ -415,7 +439,7 @@ func OfficialCatalog() []CatalogEntry {
 		{
 			ID:               "com.whysignage.ai-voice-kiosk",
 			Name:             "Local AI Voice Assistant (Whisper / Ollama)",
-			Version:          "1.0.0",
+			Version:          "1.0.1",
 			Description:      "Assistente vocale offline su totem per comandi Wayfinder e cambio lingua senza invio audio in cloud.",
 			Author:           "WhySignage Team",
 			License:          "MIT",
@@ -425,7 +449,7 @@ func OfficialCatalog() []CatalogEntry {
 			Manifest: plugin.Manifest{
 				ID:             "com.whysignage.ai-voice-kiosk",
 				Name:           "Local AI Voice Assistant (Whisper / Ollama)",
-				Version:        "1.0.0",
+				Version:        "1.0.1",
 				Description:    "Assistente vocale offline locale.",
 				Author:         "WhySignage Team",
 				License:        "MIT",
@@ -433,6 +457,10 @@ func OfficialCatalog() []CatalogEntry {
 				Categories:     []string{"ai-edge", "widgets"},
 				Permissions:    []string{"ai.voice.local", "wayfinder.open", "events.emit", "locale.set"},
 				Layers: plugin.Layers{
+					DashboardUI: &plugin.DashboardUILayer{
+						Entrypoint: "dashboard/index.html",
+						HeightPX:   460,
+					},
 					ClientWidget: &plugin.ClientWidgetLayer{
 						Entrypoint:    "widget/index.html",
 						OfflineBundle: true,
@@ -444,7 +472,7 @@ func OfficialCatalog() []CatalogEntry {
 		{
 			ID:               "com.whysignage.clock",
 			Name:             "Orologio Analogico & Digitale",
-			Version:          "1.0.0",
+			Version:          "1.0.1",
 			Description:      "Widget orologio offline personalizzabile (analogico, digitale, ibrido) per zone e playlist.",
 			Author:           "WhySignage Team",
 			License:          "MIT",
@@ -454,7 +482,7 @@ func OfficialCatalog() []CatalogEntry {
 			Manifest: plugin.Manifest{
 				ID:             "com.whysignage.clock",
 				Name:           "Orologio Analogico & Digitale",
-				Version:        "1.0.0",
+				Version:        "1.0.1",
 				Description:    "Widget orologio ad alta precisione sincronizzato NTP/SNTP assegnabile sia come item di playlist sia come contenuto fisso di zona.",
 				Author:         "WhySignage Team",
 				License:        "MIT",
@@ -462,6 +490,10 @@ func OfficialCatalog() []CatalogEntry {
 				Categories:     []string{"widgets", "clock"},
 				Permissions:    []string{"clock.render", "locale.set"},
 				Layers: plugin.Layers{
+					DashboardUI: &plugin.DashboardUILayer{
+						Entrypoint: "dashboard/index.html",
+						HeightPX:   320,
+					},
 					ClientWidget: &plugin.ClientWidgetLayer{
 						Entrypoint:    "widget/clock.html",
 						OfflineBundle: true,
@@ -473,7 +505,7 @@ func OfficialCatalog() []CatalogEntry {
 		{
 			ID:               "com.whysignage.radio-granellik",
 			Name:             "Radio Granellìk In-Store",
-			Version:          "2.28.0",
+			Version:          "2.28.1",
 			Description:      "Integrazione gratuita ufficiale Radio In-Store per Radio Granellìk (Canale Negozi Free + canali Pro a tema e Smart Feed Track-by-Track) con widget Now Playing.",
 			Author:           "WhySignage Team",
 			License:          "MIT",
@@ -483,7 +515,7 @@ func OfficialCatalog() []CatalogEntry {
 			Manifest: plugin.Manifest{
 				ID:             "com.whysignage.radio-granellik",
 				Name:           "Radio Granellìk In-Store",
-				Version:        "2.28.0",
+				Version:        "2.28.1",
 				Description:    "Official free In-Store Radio integration for Radio Granellìk (Canale Negozi Free + Pro channels & Smart Feed) with live Now Playing widget.",
 				Author:         "WhySignage Team",
 				License:        "MIT",
@@ -506,7 +538,7 @@ func OfficialCatalog() []CatalogEntry {
 		{
 			ID:               "com.whysignage.queue",
 			Name:             "Smart Queue & QR Ticket (Elimina Code)",
-			Version:          "2.40.0",
+			Version:          "2.40.1",
 			Description:      "Sistema elimina code professionale con QR Code mobile check-in, prenotazione anticipata web/app ultra-sicura con calendario e fasce orarie, postazioni multi-sportello, TTS vocale e 14 lingue.",
 			Author:           "WhySignage Team",
 			License:          "MIT",
@@ -516,7 +548,7 @@ func OfficialCatalog() []CatalogEntry {
 			Manifest: plugin.Manifest{
 				ID:             "com.whysignage.queue",
 				Name:           "Smart Queue & QR Ticket",
-				Version:        "2.40.0",
+				Version:        "2.40.1",
 				Description:    "Professional QR Queue Management display widget and ultra-secure advance web/app appointment booking.",
 				Author:         "WhySignage Team",
 				License:        "MIT",
@@ -550,7 +582,7 @@ func OfficialCatalog() []CatalogEntry {
 		{
 			ID:               "com.whysignage.menu",
 			Name:             "Smart Digital Menu, Featured Board & Table Ordering",
-			Version:          "2.33.0",
+			Version:          "2.33.1",
 			Description:      "Menu digitale professionale con vetrina prodotti in evidenza sui monitor, QR scaricabili (generale + per tavolo), link/embed per sito web, ordini al tavolo con consegna per singolo piatto, sconti/offerte e supporto 14 lingue.",
 			Author:           "WhySignage Team",
 			License:          "MIT",
@@ -560,7 +592,7 @@ func OfficialCatalog() []CatalogEntry {
 			Manifest: plugin.Manifest{
 				ID:             "com.whysignage.menu",
 				Name:           "Smart Digital Menu & Table Ordering",
-				Version:        "2.33.0",
+				Version:        "2.33.1",
 				Description:    "Professional QR Digital Menu, Featured Monitor Board, Website Embed & Table Ordering widget.",
 				Author:         "WhySignage Team",
 				License:        "MIT",
@@ -616,7 +648,7 @@ func OfficialCatalog() []CatalogEntry {
 		{
 			ID:               "com.whysignage.airport-fids",
 			Name:             "Airport FIDS & Solari Split-Flap Board",
-			Version:          "2.36.0",
+			Version:          "2.36.1",
 			Description:      "Tabellone arrivi/partenze aeroportuali per hotel, lounge e reception con animazione autentica Solari a lettere rotanti (Split-Flap + suono meccanico opzionale), feed gratuito Avinor XML, simulatore locale, navette hotel manuali e connettori BYO.",
 			Author:           "WhySignage Team",
 			License:          "MIT",
@@ -626,7 +658,7 @@ func OfficialCatalog() []CatalogEntry {
 			Manifest: plugin.Manifest{
 				ID:             "com.whysignage.airport-fids",
 				Name:           "Airport FIDS & Solari Split-Flap Board",
-				Version:        "2.36.0",
+				Version:        "2.36.1",
 				Description:    "Airport arrivals/departures board with Solari Split-Flap animation, Avinor free feed, hotel shuttle rows and 14 locales.",
 				Author:         "WhySignage Team",
 				License:        "MIT",
@@ -682,7 +714,7 @@ func OfficialCatalog() []CatalogEntry {
 		{
 			ID:               "com.whysignage.sheets-sync",
 			Name:             "Live Sheets & CSV Table",
-			Version:          "2.38.0",
+			Version:          "2.38.1",
 			Description:      "Sincronizza automaticamente listini, menù e orari da Google Sheets, Excel XLSX e CSV con filtro articoli esauriti, rilevamento modifiche SHA-256 e cache offline sui player.",
 			Author:           "WhySignage Team",
 			License:          "MIT",
@@ -692,7 +724,7 @@ func OfficialCatalog() []CatalogEntry {
 			Manifest: plugin.Manifest{
 				ID:             "com.whysignage.sheets-sync",
 				Name:           "Live Sheets & CSV Table",
-				Version:        "2.38.0",
+				Version:        "2.38.1",
 				Description:    "Live Google Sheets, Excel XLSX and CSV signage table sync with out-of-stock filtering.",
 				Author:         "WhySignage Team",
 				License:        "MIT",
@@ -704,6 +736,7 @@ func OfficialCatalog() []CatalogEntry {
 					{Key: "sheets-sync:private_oauth_and_rules", DefaultSelfHosted: true, MinCloudTier: "business"},
 				},
 				SettingsSchema: []plugin.SettingFieldSchema{
+					{Key: "feed_slug", Type: "text", TierUI: "easy"},
 					{Key: "source_url", Type: "url", TierUI: "easy", Required: true},
 					{Key: "theme_preset", Type: "select", TierUI: "easy", Default: "clean_light", Options: []string{"clean_light", "retail_price", "restaurant_menu", "gym_schedule"}},
 					{Key: "hide_out_of_stock", Type: "boolean", TierUI: "easy", Default: true},
@@ -720,7 +753,7 @@ func OfficialCatalog() []CatalogEntry {
 		{
 			ID:               "com.whysignage.auth-dashboard-proxy",
 			Name:             "Authenticated Dashboard & KPI Proxy",
-			Version:          "2.38.0",
+			Version:          "2.38.1",
 			Description:      "Visualizza Grafana, Power BI, Looker e intranet aziendali senza sessioni scadute: vault segreti AES-256-GCM lato server, reverse proxy firmato, rimozione X-Frame-Options e snapshot fallback per Smart TV.",
 			Author:           "WhySignage Team",
 			License:          "MIT",
@@ -730,7 +763,7 @@ func OfficialCatalog() []CatalogEntry {
 			Manifest: plugin.Manifest{
 				ID:             "com.whysignage.auth-dashboard-proxy",
 				Name:           "Authenticated Dashboard & KPI Proxy",
-				Version:        "2.38.0",
+				Version:        "2.38.1",
 				Description:    "Server-side AES-256-GCM reverse proxy & snapshotter for authenticated BI dashboards.",
 				Author:         "WhySignage Team",
 				License:        "MIT",
@@ -742,6 +775,7 @@ func OfficialCatalog() []CatalogEntry {
 					{Key: "auth-dashboard-proxy:headless_snapshot_sso", DefaultSelfHosted: true, MinCloudTier: "enterprise", AddonKey: "addon_auth_proxy"},
 				},
 				SettingsSchema: []plugin.SettingFieldSchema{
+					{Key: "proxy_slug", Type: "text", TierUI: "easy"},
 					{Key: "target_url", Type: "url", TierUI: "easy", Required: true},
 					{Key: "auth_type", Type: "select", TierUI: "easy", Default: "bearer", Options: []string{"bearer", "api_key", "basic", "cookie", "sso_snapshot"}},
 					{Key: "refresh_interval_sec", Type: "number", TierUI: "easy", Default: 300},
@@ -758,7 +792,7 @@ func OfficialCatalog() []CatalogEntry {
 		{
 			ID:               "com.whysignage.room-signage",
 			Name:             "Meeting Room Signage & QR Booking",
-			Version:          "2.38.0",
+			Version:          "2.38.1",
 			Description:      "Display fuori porta per sale riunioni/ambulatori con stato Libera/Occupata offline-first dall'orologio locale, feed ICS/CalDAV (Google/Microsoft 365/Nextcloud), modalità privacy e prenotazione istantanea via QR 15/30/60 min.",
 			Author:           "WhySignage Team",
 			License:          "MIT",
@@ -768,7 +802,7 @@ func OfficialCatalog() []CatalogEntry {
 			Manifest: plugin.Manifest{
 				ID:             "com.whysignage.room-signage",
 				Name:           "Meeting Room Signage & QR Booking",
-				Version:        "2.38.0",
+				Version:        "2.38.1",
 				Description:    "Offline-resilient ICS/CalDAV meeting room status display with instant QR booking.",
 				Author:         "WhySignage Team",
 				License:        "MIT",
@@ -780,6 +814,7 @@ func OfficialCatalog() []CatalogEntry {
 					{Key: "room-signage:qr_instant_book", DefaultSelfHosted: true, MinCloudTier: "business"},
 				},
 				SettingsSchema: []plugin.SettingFieldSchema{
+					{Key: "room_slug", Type: "text", TierUI: "easy"},
 					{Key: "room_name", Type: "text", TierUI: "easy", Required: true},
 					{Key: "ics_url", Type: "url", TierUI: "easy"},
 					{Key: "theme", Type: "select", TierUI: "easy", Default: "classic_green_red", Options: []string{"classic_green_red", "dark_modern"}},
@@ -834,7 +869,7 @@ func OfficialCatalog() []CatalogEntry {
 		{
 			ID:               "com.whysignage.quick-store-remote",
 			Name:             "Telecomando Vetrina Rapida (Mobile PIN)",
-			Version:          "2.38.0",
+			Version:          "2.38.1",
 			Description:      "Cambia al volo lo schermo in vetrina dallo smartphone via PWA /r/{token} protetta da PIN 4-6 cifre anti-brute-force (5 tentativi/15m), con rientro automatico e multi-PIN staff.",
 			Author:           "WhySignage Team",
 			License:          "MIT",
@@ -844,7 +879,7 @@ func OfficialCatalog() []CatalogEntry {
 			Manifest: plugin.Manifest{
 				ID:             "com.whysignage.quick-store-remote",
 				Name:           "Quick Storefront Remote (Mobile PIN Override)",
-				Version:        "2.38.0",
+				Version:        "2.38.1",
 				Description:    "Mobile-first PIN-protected storefront remote PWA for instant temporary signage overrides.",
 				Author:         "WhySignage Team",
 				License:        "MIT",
@@ -856,6 +891,7 @@ func OfficialCatalog() []CatalogEntry {
 					{Key: "quick-store-remote:custom_cards_and_multi_pin", DefaultSelfHosted: true, MinCloudTier: "business"},
 				},
 				SettingsSchema: []plugin.SettingFieldSchema{
+					{Key: "short_token", Type: "password", TierUI: "easy"},
 					{Key: "name", Type: "text", TierUI: "easy", Required: true},
 					{Key: "initial_pin", Type: "password", TierUI: "easy", Required: true},
 					{Key: "default_duration_min", Type: "number", TierUI: "easy", Default: 15},
@@ -872,7 +908,7 @@ func OfficialCatalog() []CatalogEntry {
 		{
 			ID:               "com.whysignage.social-reviews",
 			Name:             "Social Proof & Live Reviews Board",
-			Version:          "2.38.0",
+			Version:          "2.38.1",
 			Description:      "Mostra le migliori recensioni (4-5 stelle) con moderazione, filtro parole chiave, badge punteggio medio e QR code offline per invitare nuovi feedback dei clienti.",
 			Author:           "WhySignage Team",
 			License:          "MIT",
@@ -882,7 +918,7 @@ func OfficialCatalog() []CatalogEntry {
 			Manifest: plugin.Manifest{
 				ID:             "com.whysignage.social-reviews",
 				Name:           "Social Proof & Live Reviews Board",
-				Version:        "2.38.0",
+				Version:        "2.38.1",
 				Description:    "4-5 star moderated customer reviews wall with embedded offline review CTA QR code.",
 				Author:         "WhySignage Team",
 				License:        "MIT",
@@ -894,6 +930,7 @@ func OfficialCatalog() []CatalogEntry {
 					{Key: "social-reviews:auto_sync_and_moderation", DefaultSelfHosted: true, MinCloudTier: "business"},
 				},
 				SettingsSchema: []plugin.SettingFieldSchema{
+					{Key: "source_slug", Type: "text", TierUI: "easy"},
 					{Key: "place_id", Type: "text", TierUI: "easy"},
 					{Key: "min_stars", Type: "number", TierUI: "easy", Default: 4},
 					{Key: "review_cta_url", Type: "url", TierUI: "easy"},
@@ -985,7 +1022,7 @@ func OfficialCatalog() []CatalogEntry {
 		{
 			ID:               "com.whysignage.train-fids",
 			Name:             "Train Station FIDS & Solari Split-Flap Board",
-			Version:          "2.39.0",
+			Version:          "2.39.1",
 			Description:      "Tabellone partenze e arrivi stazioni ferroviarie per hotel e reception con lettere rotanti Solari Split-Flap, fonti Open Data gratuite commerciali (Svizzera/EuroCity, Fintraffic Finlandia CC BY 4.0, iRail Belgio CC BY 4.0, Entur Norvegia NLOD), navette hotel manuali, connettori BYO e cache offline nel manifest firmato.",
 			Author:           "WhySignage Team",
 			License:          "MIT",
@@ -995,7 +1032,7 @@ func OfficialCatalog() []CatalogEntry {
 			Manifest: plugin.Manifest{
 				ID:             "com.whysignage.train-fids",
 				Name:           "Train Station FIDS & Solari Split-Flap Board",
-				Version:        "2.39.0",
+				Version:        "2.39.1",
 				Description:    "Train station departures/arrivals board with Solari Split-Flap animation, free commercial open-data feeds, BYO connectors, and 14 locales.",
 				Author:         "WhySignage Team",
 				License:        "MIT",
@@ -1283,7 +1320,7 @@ func OfficialCatalog() []CatalogEntry {
 		{
 			ID:               "com.whysignage.smart-hours-duty",
 			Name:             "Smart Opening Hours & On-Duty Roster",
-			Version:          "2.41.0",
+			Version:          "2.41.1",
 			Description:      "Automated storefront open/closed playlist switching with automatic national holiday calendars, CSV/JSON pharmacy & medical duty-roster sync, upcoming shifts, and offline vCard/Geo QR navigation.",
 			Author:           "WhySignage Team",
 			License:          "MIT",
@@ -1293,7 +1330,7 @@ func OfficialCatalog() []CatalogEntry {
 			Manifest: plugin.Manifest{
 				ID:             "com.whysignage.smart-hours-duty",
 				Name:           "Smart Opening Hours & On-Duty Roster",
-				Version:        "2.41.0",
+				Version:        "2.41.1",
 				Description:    "Automated storefront open/closed playlist switching with holiday overrides, CSV/JSON pharmacy & medical duty-roster sync, and offline Google/Apple/OSM Maps QR navigation.",
 				Author:         "WhySignage Team",
 				License:        "MIT",
