@@ -316,10 +316,9 @@ func (r *Runtime) runModule(
 	// Each WASM page is 64KiB -> 16 pages per MiB.
 	maxPages := uint32(min(memoryLimitMB, 128) * 16)
 	cfg := wazero.NewRuntimeConfig()
-	// The bundled Go connectors do short network-bound work. Avoid compiling
-	// multi-megabyte modules on every event within the five-second deadline.
-	switch pluginID {
-	case "com.whysignage.home-assistant", "com.whysignage.n8n", "com.whysignage.nextcloud":
+	// A ZIP may use a different ID for the same large Go module. Avoid
+	// spending the execution budget recompiling it on each invocation.
+	if len(wasmBytes) >= 1<<20 {
 		cfg = wazero.NewRuntimeConfigInterpreter()
 	}
 	cfg = cfg.WithMemoryLimitPages(maxPages).WithCloseOnContextDone(true)
