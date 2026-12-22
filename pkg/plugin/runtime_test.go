@@ -2,13 +2,13 @@ package plugin
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -58,11 +58,11 @@ func buildTestWASM() []byte {
 
 	// Code section: plugin_init calls ws_log(1, 0, 2) and ws_kv_set(16, 2, 20, 2), returns 0
 	fnBody := []byte{
-		0x00, // 0 locals
+		0x00,                                           // 0 locals
 		0x41, 0x01, 0x41, 0x00, 0x41, 0x02, 0x10, 0x00, // call ws_log(1, 0, 2)
 		0x41, 0x10, 0x41, 0x02, 0x41, 0x14, 0x41, 0x02, 0x10, 0x01, 0x1a, // call ws_kv_set(16,2,20,2); drop
 		0x41, 0x00, // i32.const 0
-		0x0b,       // end
+		0x0b, // end
 	}
 	codeBody := append([]byte{0x01, byte(len(fnBody))}, fnBody...)
 	codeSec := append([]byte{0x0a, byte(len(codeBody))}, codeBody...)
@@ -115,11 +115,19 @@ func TestWazeroRuntimeExecutionAndIsolation(t *testing.T) {
 func TestRealGoWASMPluginsInWazero(t *testing.T) {
 	var mu sync.Mutex
 	seenPaths := map[string]string{}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		mu.Lock()
+		if r.URL.Path == "/n8n" && r.Header.Get("X-WhySignage-Signature") == "" {
+			t.Error("missing webhook signature")
+		}
 		seenPaths[r.URL.Path] = r.Method + ":" + string(body)
 		mu.Unlock()
+		if r.Method == "PROPFIND" {
+			w.WriteHeader(207)
+			fmt.Fprint(w, `<d:multistatus xmlns:d="DAV:"><d:response><d:href>/nextcloud/</d:href></d:response></d:multistatus>`)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprintf(w, `{"path":%q,"ok":true}`, r.URL.Path)
 	}))
@@ -133,34 +141,30 @@ func TestRealGoWASMPluginsInWazero(t *testing.T) {
 		relPath    string
 		eventJSON  string
 		httpPath   string
-		kvKey      string
 		expectInit string
 		expectEv   string
 	}{
 		{
 			id:         "com.whysignage.home-assistant",
-			relPath:    filepath.Join("home-assistant", "backend", "ha_bridge.wasm"),
-			eventJSON:  fmt.Sprintf(`{"name":"ha.sync","ha_url":"%s/ha"}`, srv.URL),
+			relPath:    "ha_bridge.wasm",
+			eventJSON:  `{"name":"ha.sync"}`,
 			httpPath:   "/ha",
-			kvKey:      "last_response",
 			expectInit: "ha.discovery.ready",
 			expectEv:   "ha.state.synced",
 		},
 		{
 			id:         "com.whysignage.n8n",
-			relPath:    filepath.Join("n8n", "backend", "n8n_trigger.wasm"),
-			eventJSON:  fmt.Sprintf(`{"name":"n8n.trigger","webhook_url":"%s/n8n"}`, srv.URL),
+			relPath:    "n8n_trigger.wasm",
+			eventJSON:  `{"name":"trigger_fired"}`,
 			httpPath:   "/n8n",
-			kvKey:      "last_response",
 			expectInit: "n8n.trigger.ready",
 			expectEv:   "n8n.webhook.dispatched",
 		},
 		{
 			id:         "com.whysignage.nextcloud",
-			relPath:    filepath.Join("nextcloud", "backend", "nextcloud_sync.wasm"),
-			eventJSON:  fmt.Sprintf(`{"name":"nextcloud.sync","sync_url":"%s/nextcloud"}`, srv.URL),
+			relPath:    "nextcloud_sync.wasm",
+			eventJSON:  `{"name":"nextcloud.sync"}`,
 			httpPath:   "/nextcloud",
-			kvKey:      "last_sync_body",
 			expectInit: "nextcloud.sync.ready",
 			expectEv:   "nextcloud.sync.completed",
 		},
@@ -168,18 +172,19 @@ func TestRealGoWASMPluginsInWazero(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.id, func(t *testing.T) {
-			wasmPath := filepath.Join("..", "..", "..", "whysignage-sdk", "plugins", tc.relPath)
+			wasmPath := filepath.Join("..", "..", "server", "internal", "pluginstore", "wasm", tc.relPath)
 			wasmBytes, err := os.ReadFile(wasmPath)
 			if err != nil {
-				if errors.Is(err, os.ErrNotExist) {
-					t.Skipf("sibling whysignage-sdk wasm fixture not present (%s): %v", wasmPath, err)
-				}
+
 				t.Fatalf("read wasm %s: %v", wasmPath, err)
 			}
 			rc, err := rt.LoadAndInit(context.Background(), tc.id, wasmBytes, 64)
 			if err != nil || rc != 0 {
 				t.Fatalf("LoadAndInit(%s) failed: rc=%d err=%v", tc.id, rc, err)
 			}
+			rt.httpClient = srv.Client()
+			rt.SeedKV(tc.id, map[string]string{"ha_url": srv.URL + "/ha", "webhook_url": srv.URL + "/n8n", "webhook_secret": "test-only", "webdav_url": srv.URL + "/nextcloud"})
+
 			rc, err = rt.InvokeEvent(context.Background(), tc.id, wasmBytes, 64, tc.eventJSON)
 			if err != nil || rc != 0 {
 				t.Fatalf("InvokeEvent(%s) failed: rc=%d err=%v", tc.id, rc, err)
@@ -188,14 +193,18 @@ func TestRealGoWASMPluginsInWazero(t *testing.T) {
 			if kv["status"] != "ready" {
 				t.Fatalf("expected status=ready in KV, got %+v", kv)
 			}
-			wantResp := fmt.Sprintf(`{"path":%q,"ok":true}`, tc.httpPath)
-			if kv[tc.kvKey] != wantResp {
-				t.Fatalf("expected kv[%q]=%q, got %q", tc.kvKey, wantResp, kv[tc.kvKey])
-			}
+
 			mu.Lock()
 			gotHTTP := seenPaths[tc.httpPath]
-			mu.Unlock()
 			if gotHTTP == "" {
+				gotHTTP = seenPaths[tc.httpPath+"/"]
+			}
+			mu.Unlock()
+			method := "POST"
+			if tc.httpPath == "/nextcloud" {
+				method = "PROPFIND"
+			}
+			if !strings.HasPrefix(gotHTTP, method+":") {
 				t.Fatalf("expected ws_http_fetch to hit %s", tc.httpPath)
 			}
 			foundInit, foundEv := false, false

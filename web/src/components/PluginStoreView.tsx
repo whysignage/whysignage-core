@@ -40,6 +40,51 @@ function parsePluginManifestMeta(manifestJson?: string, fallback?: Record<string
   return { layers, permissions };
 }
 
+function parseSemver(raw: string): { core: number[]; pre: string[] } | null {
+  const cleaned = raw.trim().replace(/^v/i, '').split('+')[0];
+  if (!cleaned) return null;
+  const dashIdx = cleaned.indexOf('-');
+  const coreStr = dashIdx >= 0 ? cleaned.slice(0, dashIdx) : cleaned;
+  const preStr = dashIdx >= 0 ? cleaned.slice(dashIdx + 1) : '';
+  const coreParts = coreStr.split('.');
+  if (coreParts.length === 0) return null;
+  const core: number[] = [];
+  for (const part of coreParts) {
+    if (!/^\d+$/.test(part)) return null;
+    core.push(Number(part));
+  }
+  return { core, pre: preStr ? preStr.split('.') : [] };
+}
+
+function isNewerVersion(candidate: string, current: string): boolean {
+  const cand = parseSemver(candidate);
+  const curr = parseSemver(current);
+  if (!cand || !curr) return false;
+  const len = Math.max(cand.core.length, curr.core.length);
+  for (let i = 0; i < len; i++) {
+    const a = cand.core[i] ?? 0;
+    const b = curr.core[i] ?? 0;
+    if (a !== b) return a > b;
+  }
+  if (cand.pre.length === 0 && curr.pre.length === 0) return false;
+  if (cand.pre.length === 0) return true;
+  if (curr.pre.length === 0) return false;
+  const preLen = Math.max(cand.pre.length, curr.pre.length);
+  for (let i = 0; i < preLen; i++) {
+    const a = cand.pre[i];
+    const b = curr.pre[i];
+    if (a === undefined) return false;
+    if (b === undefined) return true;
+    if (a === b) continue;
+    const aNum = /^\d+$/.test(a);
+    const bNum = /^\d+$/.test(b);
+    if (aNum && bNum) return Number(a) > Number(b);
+    if (aNum !== bNum) return !aNum;
+    return a > b;
+  }
+  return false;
+}
+
 interface PluginStoreViewProps {
   catalog: CatalogPlugin[];
   installed: InstalledPlugin[];
@@ -180,7 +225,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
 
   const installedById = new Map(installed.map((p) => [p.id, p]));
   const buildInstallPayload = (entry: CatalogPlugin) =>
-    entry.manifest
+    entry.manifest && !(catalog.includes(entry) && entry.id.startsWith('com.whysignage.'))
       ? { plugin_id: entry.id, manifest: entry.manifest }
       : { plugin_id: entry.id };
   const installOrUpdateEntry = async (entry: CatalogPlugin) => {
@@ -255,12 +300,13 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
     opts?: { wavesPct?: number[]; targetGroupIds?: string[]; scheduledStartUtc?: string }
   ) => {
     if (typeof api.stagePluginUpdate !== 'function') return;
+    const hasDownloadUrl = Boolean(entry.download_url?.trim());
     await api.stagePluginUpdate({
       plugin_id: entry.id,
       download_url: entry.download_url?.trim() || undefined,
       zip_sha256: entry.zip_sha256 || undefined,
-      signed_registry: remoteSignedRegistry,
-      manifest: !entry.download_url ? entry.manifest : undefined,
+      signed_registry: hasDownloadUrl ? remoteSignedRegistry : undefined,
+      manifest: !hasDownloadUrl && !(catalog.includes(entry) && entry.id.startsWith('com.whysignage.')) ? entry.manifest : undefined,
       waves_pct: opts?.wavesPct ?? [100],
       target_group_ids: opts?.targetGroupIds,
       respect_maintenance_window: true,
@@ -423,7 +469,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
             existing &&
               entry.version &&
               existing.version &&
-              existing.version !== entry.version
+              isNewerVersion(entry.version, existing.version)
           );
           const minCoreVer =
             entry.min_core_version ||

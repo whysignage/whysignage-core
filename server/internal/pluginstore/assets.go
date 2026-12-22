@@ -2,8 +2,37 @@ package pluginstore
 
 import (
 	"bytes"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/hex"
 	"html"
 )
+
+//go:embed wasm/ha_bridge.wasm
+var embeddedHABridgeWASM []byte
+
+//go:embed wasm/n8n_trigger.wasm
+var embeddedN8nTriggerWASM []byte
+
+//go:embed wasm/nextcloud_sync.wasm
+var embeddedNextcloudSyncWASM []byte
+
+// Compute each digest once. Catalog lookups should not copy and hash 15 MB.
+var officialModules = map[string][]byte{
+	"com.whysignage.home-assistant": embeddedHABridgeWASM,
+	"com.whysignage.n8n":            embeddedN8nTriggerWASM,
+	"com.whysignage.nextcloud":      embeddedNextcloudSyncWASM,
+}
+var moduleHashes = func() map[string]string {
+	hashes := make(map[string]string, len(officialModules))
+	for id, module := range officialModules {
+		sum := sha256.Sum256(module)
+		hashes[id] = hex.EncodeToString(sum[:])
+	}
+	return hashes
+}()
+
+func officialPluginWASMSHA256(id string) string { return moduleHashes[id] }
 
 // CatalogAssetFile describes an embedded binary/HTML asset packaged with an OfficialCatalog plugin.
 type CatalogAssetFile struct {
@@ -12,165 +41,12 @@ type CatalogAssetFile struct {
 	Content  []byte
 }
 
-func uleb128(n uint32) []byte {
-	var out []byte
-	for {
-		b := byte(n & 0x7f)
-		n >>= 7
-		if n != 0 {
-			b |= 0x80
-		}
-		out = append(out, b)
-		if n == 0 {
-			break
-		}
+// BuildOfficialPluginWASM returns an independent copy of the bundled connector.
+func BuildOfficialPluginWASM(id string) []byte {
+	if data, ok := officialModules[id]; ok {
+		return bytes.Clone(data)
 	}
-	return out
-}
-
-func sleb128(v int32) []byte {
-	var out []byte
-	uv := uint32(v)
-	for {
-		b := byte(uv & 0x7f)
-		uv >>= 7
-		if (uv == 0 && (b&0x40) == 0) || (uv == ^uint32(0) && (b&0x40) != 0) {
-			out = append(out, b)
-			break
-		}
-		out = append(out, b|0x80)
-	}
-	return out
-}
-
-func wasmSection(id byte, payload []byte) []byte {
-	var b bytes.Buffer
-	b.WriteByte(id)
-	b.Write(uleb128(uint32(len(payload))))
-	b.Write(payload)
-	return b.Bytes()
-}
-
-// BuildOfficialPluginWASM generates a compact valid WebAssembly binary module compatible with pkg/plugin.Runtime.
-// It imports whysignage.ws_log and whysignage.ws_kv_set, exports memory + plugin_init()->i32 + plugin_on_event(i32,i32)->i32,
-// logs lifecycle initialization/events, and writes status=ready into isolated plugin KV.
-func BuildOfficialPluginWASM(pluginSlug string) []byte {
-	msg := []byte("plugin initialized: " + pluginSlug)
-	evMsg := []byte("event received: " + pluginSlug)
-	key := []byte("status")
-	val := []byte("ready")
-
-	const (
-		msgPtr   = uint32(16)
-		keyPtr   = uint32(256)
-		valPtr   = uint32(300)
-		evMsgPtr = uint32(352)
-	)
-
-	var mod bytes.Buffer
-	mod.Write([]byte{0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00})
-
-	// Type section:
-	// type 0 = (i32, i32, i32)->()
-	// type 1 = (i32, i32, i32, i32)->i32
-	// type 2 = ()->i32
-	// type 3 = (i32, i32)->i32
-	var typeSec bytes.Buffer
-	typeSec.WriteByte(4)
-	typeSec.Write([]byte{0x60, 3, 0x7f, 0x7f, 0x7f, 0})
-	typeSec.Write([]byte{0x60, 4, 0x7f, 0x7f, 0x7f, 0x7f, 1, 0x7f})
-	typeSec.Write([]byte{0x60, 0, 1, 0x7f})
-	typeSec.Write([]byte{0x60, 2, 0x7f, 0x7f, 1, 0x7f})
-	mod.Write(wasmSection(1, typeSec.Bytes()))
-
-	// Import section: whysignage.ws_log (func 0, type 0), whysignage.ws_kv_set (func 1, type 1)
-	var impSec bytes.Buffer
-	impSec.WriteByte(2)
-	writeStr := func(b *bytes.Buffer, s string) {
-		b.Write(uleb128(uint32(len(s))))
-		b.WriteString(s)
-	}
-	writeStr(&impSec, "whysignage")
-	writeStr(&impSec, "ws_log")
-	impSec.Write([]byte{0x00, 0})
-	writeStr(&impSec, "whysignage")
-	writeStr(&impSec, "ws_kv_set")
-	impSec.Write([]byte{0x00, 1})
-	mod.Write(wasmSection(2, impSec.Bytes()))
-
-	// Function section: local func 2 -> type 2 (plugin_init), local func 3 -> type 3 (plugin_on_event)
-	mod.Write(wasmSection(3, []byte{2, 2, 3}))
-
-	// Memory section: 1 page
-	mod.Write(wasmSection(5, []byte{1, 0, 1}))
-
-	// Export section: memory, plugin_init, plugin_on_event
-	var expSec bytes.Buffer
-	expSec.WriteByte(3)
-	writeStr(&expSec, "memory")
-	expSec.Write([]byte{0x02, 0})
-	writeStr(&expSec, "plugin_init")
-	expSec.Write([]byte{0x00, 2})
-	writeStr(&expSec, "plugin_on_event")
-	expSec.Write([]byte{0x00, 3})
-	mod.Write(wasmSection(7, expSec.Bytes()))
-
-	writeI32 := func(b *bytes.Buffer, v int32) {
-		b.WriteByte(0x41)
-		b.Write(sleb128(v))
-	}
-
-	// Code body 0: plugin_init() -> i32
-	var initBody bytes.Buffer
-	initBody.WriteByte(0)
-	writeI32(&initBody, 1)
-	writeI32(&initBody, int32(msgPtr))
-	writeI32(&initBody, int32(len(msg)))
-	initBody.Write([]byte{0x10, 0})
-	writeI32(&initBody, int32(keyPtr))
-	writeI32(&initBody, int32(len(key)))
-	writeI32(&initBody, int32(valPtr))
-	writeI32(&initBody, int32(len(val)))
-	initBody.Write([]byte{0x10, 1, 0x1a})
-	writeI32(&initBody, 0)
-	initBody.WriteByte(0x0b)
-
-	// Code body 1: plugin_on_event(ptr, len) -> i32
-	var evBody bytes.Buffer
-	evBody.WriteByte(0)
-	writeI32(&evBody, 1)
-	writeI32(&evBody, int32(evMsgPtr))
-	writeI32(&evBody, int32(len(evMsg)))
-	evBody.Write([]byte{0x10, 0})
-	writeI32(&evBody, 0)
-	evBody.WriteByte(0x0b)
-
-	var codeSec bytes.Buffer
-	codeSec.WriteByte(2)
-	codeSec.Write(uleb128(uint32(initBody.Len())))
-	codeSec.Write(initBody.Bytes())
-	codeSec.Write(uleb128(uint32(evBody.Len())))
-	codeSec.Write(evBody.Bytes())
-	mod.Write(wasmSection(10, codeSec.Bytes()))
-
-	// Data section: active segments for msg, key, val, evMsg
-	var dataSec bytes.Buffer
-	dataSec.WriteByte(4)
-	writeSeg := func(offset uint32, raw []byte) {
-		dataSec.WriteByte(0)
-		dataSec.WriteByte(0x41)
-		dataSec.Write(sleb128(int32(offset)))
-		dataSec.WriteByte(0x0b)
-		dataSec.Write(uleb128(uint32(len(raw))))
-		dataSec.Write(raw)
-	}
-	writeSeg(msgPtr, msg)
-	writeSeg(keyPtr, key)
-	writeSeg(valPtr, val)
-	writeSeg(evMsgPtr, evMsg)
-	mod.Write(wasmSection(11, dataSec.Bytes()))
-
-	return mod.Bytes()
+	return bytes.Clone(officialModules["com.whysignage."+id])
 }
 
 func wrapDashboardHTML(escID, escName, escDesc, fieldsHTML, readExpr, fillExpr string) string {
@@ -182,7 +58,7 @@ func block2LocaleOptionsHTML() string {
 }
 
 func buildBlock2LocalizedWidget(css, bodyHTML, labelsJS, logicJS string) string {
-	const i18nBoot = `var ws=window.WhySignage,SUPPORTED=['it','en','es','fr','de','pt-PT','pt-BR','pl','ru','zh','hi','ja','ar','he'];function esc(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}function normLoc(r){var s=String(r||'').trim();if(!s||s==='auto')return '';var l=s.toLowerCase().replace(/_/g,'-');if(l==='pt-br')return 'pt-BR';if(l==='pt-pt'||l==='pt')return 'pt-PT';if(l==='zh-cn'||l==='zh-hans'||l==='zh')return 'zh';if(l==='ja-jp'||l==='ja')return 'ja';var b=l.split('-')[0];return SUPPORTED.indexOf(b)>=0?b:'';}function getLang(){var q='';try{q=new URLSearchParams(window.location.search).get('lang')||'';}catch(e){}var cfg=(ws&&ws.getConfig&&ws.getConfig())||{};var ctx=(ws&&ws.getContext&&ws.getContext())||{};var st='';try{st=localStorage.getItem('whysignage.locale')||'';}catch(e){}var nav=(navigator&&navigator.language)||'';return normLoc(q)||normLoc(cfg.locale)||normLoc(ctx.locale)||normLoc(st)||normLoc(nav)||'en';}function applyDir(loc){var d=document.documentElement;d.lang=loc;d.dir=(loc==='ar'||loc==='he')?'rtl':'ltr';}var curLoc=getLang();applyDir(curLoc);function T(k){var d=LABELS[curLoc]||LABELS[curLoc.split('-')[0]]||LABELS.en;return (d&&d[k])||(LABELS.en&&LABELS.en[k])||k;}`
+	const i18nBoot = `var ws=window.WhySignage,SUPPORTED=['it','en','es','fr','de','pt-PT','pt-BR','pl','ru','zh','hi','ja','ar','he'];function esc(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}function normLoc(r){var s=String(r||'').trim();if(!s||s==='auto')return '';var l=s.toLowerCase().replace(/_/g,'-');if(l==='pt-br')return 'pt-BR';if(l==='pt-pt'||l==='pt')return 'pt-PT';if(l==='zh-cn'||l==='zh-hans'||l==='zh')return 'zh';if(l==='ja-jp'||l==='ja')return 'ja';var b=l.split('-')[0];return SUPPORTED.indexOf(b)>=0?b:'';}function getLang(){var q='';try{q=new URLSearchParams(window.location.search).get('lang')||'';}catch(e){}var cfg=(ws&&ws.getConfig&&ws.getConfig())||{};var ctx=(ws&&ws.getContext&&ws.getContext())||{};var expCtx=ctx.locale||'';var st='';try{st=localStorage.getItem('whysignage.locale')||'';}catch(e){}var nav=(navigator&&navigator.language)||'';var cfgLoc=String(cfg.locale||'').trim().toLowerCase();if(cfgLoc==='auto'){return normLoc(q)||normLoc(st)||normLoc(nav)||normLoc(expCtx)||normLoc(ctx.locale)||'en';}return normLoc(q)||normLoc(cfg.locale)||normLoc(expCtx)||normLoc(st)||normLoc(nav)||normLoc(ctx.locale)||'en';}function applyDir(loc){var d=document.documentElement;d.lang=loc;d.dir=(loc==='ar'||loc==='he')?'rtl':'ltr';}var curLoc=getLang();applyDir(curLoc);function T(k){var d=LABELS[curLoc]||LABELS[curLoc.split('-')[0]]||LABELS.en;return (d&&d[k])||(LABELS.en&&LABELS.en[k])||k;}`
 	const i18nHooks = `function syncLocale(){var nl=getLang();if(nl!==curLoc){curLoc=nl;applyDir(curLoc);}if(typeof draw==='function')draw();}window.addEventListener('whysignage:ready',function(){syncLocale();if(typeof load==='function')load();});window.addEventListener('whysignage:config',function(){syncLocale();if(typeof load==='function')load();});window.addEventListener('whysignage:locale.changed',function(ev){var nl=normLoc(ev&&ev.detail&&((ev.detail.locale||ev.detail.lang||ev.detail.loc)||ev.detail));if(nl&&nl!==curLoc){curLoc=nl;applyDir(curLoc);if(typeof draw==='function')draw();}});if(ws&&ws.events&&ws.events.on){ws.events.on('locale.changed',function(p){var nl=normLoc((p&&(p.locale||p.lang||p.loc))||p);if(nl&&nl!==curLoc){curLoc=nl;applyDir(curLoc);if(typeof draw==='function')draw();}});}`
 	return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><script src="/api/v1/device/sdk/whysignage-sdk.js"></script><style>*,*::before,*::after{box-sizing:border-box}` + css + `</style></head><body>` + bodyHTML + `<script>(function(){var LABELS=` + labelsJS + `;` + i18nBoot + logicJS + i18nHooks + `})();</script></body></html>`
 }
@@ -211,8 +87,8 @@ func buildSpecificDashboardHTML(id, escID, escName, escDesc string) string {
 			`document.getElementById('f_mode').value=c.mode||'digital';document.getElementById('f_tz').value=c.timezone||'Europe/Rome';`)
 	case "com.whysignage.radio-granellik":
 		return wrapDashboardHTML(escID, escName, escDesc,
-			`<label>Stream URL (Canale Negozi Free / Override)</label><input id="f_stream" value="https://stream.radiogranellik.it/live" placeholder="https://stream.radiogranellik.it/live"/><label>Canale</label><select id="f_chan"><option value="main-free">Canale Negozi Free (main-free)</option><option value="retail-pop">Pro · Retail Pop</option><option value="chill-spa">Pro · Chill &amp; Spa</option><option value="lounge-bar">Pro · Lounge Bar</option><option value="gym-energy">Pro · Gym Energy</option><option value="restaurant-acoustic">Pro · Restaurant Acoustic</option></select><label>API Token / License Key (opzionale Pro)</label><input id="f_token" type="password" placeholder="Token partner Radio Granellìk"/><label>Smart Feed Track-by-Track URL (opzionale)</label><input id="f_feed" placeholder="https://radiogranellik.it/api/smart-feed/lounge-bar.json"/><p style="margin:8px 0 4px;padding:8px 10px;border:1px solid #334155;border-radius:8px;background:#0f172a;color:#cbd5e1;font-size:11px;line-height:1.4">Nota legale: WhySignage è esclusivamente il software di riproduzione. Radio Granellìk rilascia una licenza che certifica che tutti i brani trasmessi sono royalty free (privi di diritti d'autore) e non si occupa di enti nazionali: ogni esercente deve verificare nella propria nazione se sia comunque dovuto qualcosa all'ente nazionale per poter trasmettere musica nel proprio negozio, anche se libera da royalties.</p>`,
-			`{stream_url:document.getElementById('f_stream').value||'https://stream.radiogranellik.it/live',channel_id:document.getElementById('f_chan').value||'main-free',api_token:document.getElementById('f_token').value||'',smart_feed_url:document.getElementById('f_feed').value||''}`,
+			`<label>Stream URL (Canale Negozi Free / Override)</label><input id="f_stream" value="https://stream.radiogranellik.it/live" placeholder="https://stream.radiogranellik.it/live"/><label>Canale</label><select id="f_chan"><option value="main-free">Canale Negozi Free (main-free)</option><option value="retail-pop">Pro · Retail Pop</option><option value="chill-spa">Pro · Chill &amp; Spa</option><option value="lounge-bar">Pro · Lounge Bar</option><option value="gym-energy">Pro · Gym Energy</option><option value="restaurant-acoustic">Pro · Restaurant Acoustic</option></select><label>API Token / License Key (opzionale Pro — lascia vuoto per mantenere)</label><input id="f_token" type="password" placeholder="Token partner Radio Granellìk"/><label>Smart Feed Track-by-Track URL (opzionale)</label><input id="f_feed" placeholder="https://radiogranellik.it/api/smart-feed/lounge-bar.json"/><p style="margin:8px 0 4px;padding:8px 10px;border:1px solid #334155;border-radius:8px;background:#0f172a;color:#cbd5e1;font-size:11px;line-height:1.4">Nota legale: WhySignage è esclusivamente il software di riproduzione. Radio Granellìk rilascia una licenza che certifica che tutti i brani trasmessi sono royalty free (privi di diritti d'autore) e non si occupa di enti nazionali: ogni esercente deve verificare nella propria nazione se sia comunque dovuto qualcosa all'ente nazionale per poter trasmettere musica nel proprio negozio, anche se libera da royalties.</p>`,
+			`(function(){var o={stream_url:document.getElementById('f_stream').value||'https://stream.radiogranellik.it/live',channel_id:document.getElementById('f_chan').value||'main-free',smart_feed_url:document.getElementById('f_feed').value||''};var tok=(document.getElementById('f_token').value||'').trim();if(tok)o.api_token=tok;return o;})()`,
 			`document.getElementById('f_stream').value=c.stream_url||'https://stream.radiogranellik.it/live';document.getElementById('f_chan').value=c.channel_id||'main-free';document.getElementById('f_token').value=c.api_token||'';document.getElementById('f_feed').value=c.smart_feed_url||'';`)
 	case "com.whysignage.queue":
 		return wrapDashboardHTML(escID, escName, escDesc,
@@ -257,7 +133,7 @@ func buildSpecificDashboardHTML(id, escID, escName, escDesc string) string {
 	case "com.whysignage.grafana":
 		return wrapDashboardHTML(escID, escName, escDesc,
 			`<label>Grafana Kiosk URL</label><input id="f_url" placeholder="https://grafana.local/d/kiosk-id?kiosk"/><label>Auth Proxy Slug (opzionale)</label><input id="f_px" placeholder="grafana-kpi"/><label>Refresh (sec)</label><input id="f_ref" type="number" min="0" max="3600" value="30"/><label>Widget Locale</label><select id="f_loc">`+block2LocaleOptionsHTML()+`</select>`,
-			`{kiosk_url:document.getElementById('f_url').value||'',proxy_slug:document.getElementById('f_px').value||'',refresh_sec:Number(document.getElementById('f_ref').value||30),locale:document.getElementById('f_loc').value||'auto'}`,
+			`(function(){var o={kiosk_url:document.getElementById('f_url').value||'',proxy_slug:document.getElementById('f_px').value||'',refresh_sec:Number(document.getElementById('f_ref').value||30),locale:document.getElementById('f_loc').value||'auto'};return o;})()`,
 			`document.getElementById('f_url').value=c.kiosk_url||'';document.getElementById('f_px').value=c.proxy_slug||'';document.getElementById('f_ref').value=c.refresh_sec!=null?c.refresh_sec:30;document.getElementById('f_loc').value=c.locale||'auto';`)
 	case "com.whysignage.caldav":
 		return wrapDashboardHTML(escID, escName, escDesc,
@@ -287,7 +163,7 @@ func buildSpecificDashboardHTML(id, escID, escName, escDesc string) string {
 	case "com.whysignage.auth-dashboard-proxy":
 		return wrapDashboardHTML(escID, escName, escDesc,
 			`<label>Proxy Slug</label><input id="f_slug" placeholder="grafana-kpi"/><label>Server URL</label><input id="f_srv" placeholder="https://signage.local"/><label>Widget Locale</label><select id="f_loc">`+block2LocaleOptionsHTML()+`</select>`,
-			`{proxy_slug:document.getElementById('f_slug').value||'grafana-kpi',server_url:document.getElementById('f_srv').value||'',locale:document.getElementById('f_loc').value||'auto'}`,
+			`(function(){var o={proxy_slug:document.getElementById('f_slug').value||'grafana-kpi',server_url:document.getElementById('f_srv').value||'',locale:document.getElementById('f_loc').value||'auto'};return o;})()`,
 			`document.getElementById('f_slug').value=c.proxy_slug||'grafana-kpi';document.getElementById('f_srv').value=c.server_url||'';document.getElementById('f_loc').value=c.locale||'auto';`)
 	case "com.whysignage.room-signage":
 		return wrapDashboardHTML(escID, escName, escDesc,
@@ -301,9 +177,9 @@ func buildSpecificDashboardHTML(id, escID, escName, escDesc string) string {
 			`document.getElementById('f_hl').value=c.headline||'ALLERTA EMERGENZA';document.getElementById('f_mute').value=String(c.mute_radio!==false);document.getElementById('f_loc').value=c.locale||'auto';`)
 	case "com.whysignage.quick-store-remote":
 		return wrapDashboardHTML(escID, escName, escDesc,
-			`<label>Short Token</label><input id="f_tok" placeholder="vetrina-1"/><label>Widget Locale</label><select id="f_loc">`+block2LocaleOptionsHTML()+`</select>`,
-			`{short_token:document.getElementById('f_tok').value||'vetrina-1',locale:document.getElementById('f_loc').value||'auto'}`,
-			`document.getElementById('f_tok').value=c.short_token||'vetrina-1';document.getElementById('f_loc').value=c.locale||'auto';`)
+			`<label>Short Token (lascia vuoto per mantenere)</label><input id="f_tok" placeholder="vetrina-1"/><label>Widget Locale</label><select id="f_loc">`+block2LocaleOptionsHTML()+`</select>`,
+			`(function(){var o={locale:document.getElementById('f_loc').value||'auto'};var tok=(document.getElementById('f_tok').value||'').trim();if(tok)o.short_token=tok;return o;})()`,
+			`document.getElementById('f_tok').value=c.short_token||'';document.getElementById('f_loc').value=c.locale||'auto';`)
 	case "com.whysignage.social-reviews":
 		return wrapDashboardHTML(escID, escName, escDesc,
 			`<label>Reviews Slug</label><input id="f_slug" placeholder="google-reception"/><label>Widget Locale</label><select id="f_loc">`+block2LocaleOptionsHTML()+`</select>`,
@@ -424,7 +300,7 @@ func buildSpecificWidgetHTML(id, escName, escDesc string) string {
 			`html,body{margin:0;width:100%;height:100%;background:#070b14;color:#f8fafc;font-family:'Hiragino Sans','Noto Sans JP',system-ui,sans-serif;padding:18px;box-sizing:border-box}.card{height:100%;border-radius:16px;background:#0f172a;border:1px solid #1e293b;padding:18px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between}.qr{background:#fff;border-radius:10px;padding:8px;width:120px;height:120px}.qr svg{width:100%;height:100%;display:block}.sh{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}`,
 			`<div id="out" class="card"></div>`,
 			`{it:{loading:'Caricamento orari...',title:'Orari',open:'APERTO',closed:'CHIUSO',on_duty:'Di turno',regular:'Orario regolare attivo'},en:{loading:'Loading hours...',title:'Store Hours',open:'OPEN',closed:'CLOSED',on_duty:'On Duty',regular:'Regular hours active'},es:{loading:'Cargando horario...',title:'Horarios',open:'ABIERTO',closed:'CERRADO',on_duty:'De guardia',regular:'Horario habitual activo'},fr:{loading:'Chargement des horaires...',title:'Horaires',open:'OUVERT',closed:'FERMÉ',on_duty:'De garde',regular:'Horaires habituels actifs'},de:{loading:'Öffnungszeiten werden geladen...',title:'Öffnungszeiten',open:'GEÖFFNET',closed:'GESCHLOSSEN',on_duty:'Notdienst',regular:'Reguläre Zeiten aktiv'},'pt-PT':{loading:'A carregar horários...',title:'Horários',open:'ABERTO',closed:'FECHADO',on_duty:'De serviço',regular:'Horário normal ativo'},'pt-BR':{loading:'Carregando horários...',title:'Horários',open:'ABERTO',closed:'FECHADO',on_duty:'Plantão',regular:'Horário normal ativo'},pl:{loading:'Ładowanie godzin...',title:'Godziny otwarcia',open:'OTWARTE',closed:'ZAMKNIĘTE',on_duty:'Dyżur',regular:'Standardowe godziny'},ru:{loading:'Загрузка расписания...',title:'Часы работы',open:'ОТКРЫТО',closed:'ЗАКРЫТО',on_duty:'Дежурный',regular:'Обычный режим'},zh:{loading:'正在加载营业时间...',title:'营业时间',open:'营业中',closed:'已休息',on_duty:'值班',regular:'正常营业时间'},hi:{loading:'समय लोड हो रहा है...',title:'समय सारणी',open:'खुला',closed:'बंद',on_duty:'ड्यूटी पर',regular:'सामान्य समय सक्रिय'},ja:{loading:'営業時間を読込中...',title:'営業時間',open:'営業中',closed:'閉店',on_duty:'当番薬局',regular:'通常営業時間中'},ar:{loading:'جارٍ تحميل أوقات العمل...',title:'ساعات العمل',open:'مفتوح',closed:'مغلق',on_duty:'مناوب',regular:'ساعات العمل الاعتيادية'},he:{loading:'טוען שעות פתיחה...',title:'שעות פתיחה',open:'פתוח',closed:'סגור',on_duty:'תורן',regular:'שעות פעילות רגילות'}}`,
-			`var lastPl='',st=null;function draw(){var el=document.getElementById('out');if(!st){el.textContent=T('loading');return;}var d=st,v=d.duty_venue,qr=d.offline_qr_svg||d.qr_svg||'',sh=(d.upcoming_shifts||[]).slice(0,3).map(function(s){return'<div style="background:#020617;padding:8px;border-radius:8px;font-size:12px"><strong>'+esc(s.duty_date)+'</strong><div>'+esc(s.venue_name)+'</div></div>';}).join('');el.innerHTML='<div style="display:flex;justify-content:space-between"><strong>'+esc(d.name||T('title'))+'</strong><span>'+esc(d.is_open?T('open'):T('closed'))+'</span></div>'+((!d.is_open&&v)?'<div style="display:flex;justify-content:space-between;align-items:center"><div><div style="color:#fbbf24">'+esc(d.closed_headline||T('on_duty'))+'</div><h2>'+esc(v.venue_name)+'</h2><div>'+esc(v.address)+'</div></div>'+(qr?'<div class="qr">'+qr+'</div>':'')+'</div>':'<div>'+esc(T('regular'))+'</div>')+(sh?'<div class="sh">'+sh+'</div>':'');}function load(){var cfg=(ws&&ws.getConfig&&ws.getConfig())||{};var slug=cfg.hours_slug||'farmacia-centrale';var base=(cfg.server_url||window.location.origin).replace(/\/+$/,'');fetch(base+'/api/v1/public/adv/hours-duty/'+encodeURIComponent(slug)+'/state').then(function(r){return r.json()}).then(function(d){st=d;if(d.active_playlist_id&&d.active_playlist_id!==lastPl){lastPl=d.active_playlist_id;ws&&ws.playlist&&ws.playlist.switch&&ws.playlist.switch('main',d.active_playlist_id);}draw();}).catch(function(){});}draw();load();setInterval(load,30000);`)
+			`var lastPl='',st=null;function draw(){var el=document.getElementById('out');if(!st){el.textContent=T('loading');return;}var d=st,v=d.duty_venue,qr=d.offline_qr_svg||d.qr_svg||'',sh=(d.upcoming_shifts||[]).slice(0,3).map(function(s){return'<div style="background:#020617;padding:8px;border-radius:8px;font-size:12px"><strong>'+esc(s.duty_date)+'</strong><div>'+esc(s.venue_name)+'</div></div>';}).join('');el.innerHTML='<div style="display:flex;justify-content:space-between"><strong>'+esc(d.name||T('title'))+'</strong><span>'+esc(d.is_open?T('open'):T('closed'))+'</span></div>'+((!d.is_open&&v)?'<div style="display:flex;justify-content:space-between;align-items:center"><div><div style="color:#fbbf24">'+esc(d.closed_headline||T('on_duty'))+'</div><h2>'+esc(v.venue_name)+'</h2><div>'+esc(v.address)+'</div></div>'+(qr?'<div class="qr">'+qr+'</div>':'')+'</div>':'<div>'+esc(T('regular'))+'</div>')+(sh?'<div class="sh">'+sh+'</div>':'');}function load(){var cfg=(ws&&ws.getConfig&&ws.getConfig())||{};var slug=cfg.hours_slug||'farmacia-centrale';var base=(cfg.server_url||window.location.origin).replace(/\/+$/,'');fetch(base+'/api/v1/public/adv/hours-duty/'+encodeURIComponent(slug)+'/state').then(function(r){return r.json()}).then(function(d){st=d;if(d.active_playlist_id&&d.active_playlist_id!==lastPl){if(ws&&ws.playlist&&ws.playlist.switch){var zone=(ws.getContext&&ws.getContext().zoneId)||'main';Promise.resolve(ws.playlist.switch(d.active_playlist_id,zone)).then(function(result){if(result&&result.dispatched)lastPl=d.active_playlist_id;}).catch(function(){});}}draw();}).catch(function(){});}draw();load();setInterval(load,30000);`)
 	default:
 		return buildRemainingLocalizedWidgetHTML(id, escName, escDesc)
 	}

@@ -158,7 +158,7 @@ func (s *Server) installPluginZipBytes(
 		License:          man.License,
 		VerifiedOfficial: verifiedOfficial,
 		Enabled:          enabled,
-		ManifestJSON:     string(manifestRaw),
+		ManifestJSON:     string(externalManifest(manifestRaw)),
 		ConfigJSON:       configJSON,
 		WASMSHA256:       wasmSHA,
 	}

@@ -681,33 +681,48 @@ func (r *Repository) ListTouchInteractions(ctx context.Context, workspaceID stri
 
 // Installed Plugins
 func (r *Repository) UpsertInstalledPlugin(ctx context.Context, p *InstalledPlugin) error {
+	return r.InstallPluginWithAssets(ctx, p, nil)
+}
+
+// InstallPluginWithAssets commits the metadata and the complete asset set together.
+// nil preserves the existing files for metadata-only changes.
+func (r *Repository) InstallPluginWithAssets(ctx context.Context, p *InstalledPlugin, assets []PluginAsset) error {
+	tx, err := r.db.SQL.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	now := nowRFC3339()
 	if p.ConfigJSON == "" {
 		p.ConfigJSON = "{}"
 	}
-	var count int
-	_ = r.db.QueryRow(ctx, `SELECT COUNT(*) FROM installed_plugins WHERE workspace_id = ? AND id = ?`, p.WorkspaceID, p.ID).Scan(&count)
-	if count > 0 {
-		p.UpdatedAt = now
-		_, err := r.db.Exec(ctx, `
-			UPDATE installed_plugins
-			SET name = ?, version = ?, author = ?, license = ?, verified_official = ?,
-			    enabled = ?, manifest_json = ?, config_json = ?, wasm_sha256 = ?, updated_at = ?
-			WHERE workspace_id = ? AND id = ?`,
-			p.Name, p.Version, p.Author, p.License, p.VerifiedOfficial,
-			p.Enabled, p.ManifestJSON, r.sealSecret("plugin-config:"+p.WorkspaceID+":"+p.ID, p.ConfigJSON), p.WASMSHA256, p.UpdatedAt, p.WorkspaceID, p.ID)
+	p.UpdatedAt = now
+	if p.InstalledAt == "" {
+		p.InstalledAt = now
+	}
+	_, err = tx.ExecContext(ctx, r.db.Rebind(`INSERT INTO installed_plugins
+ (id,workspace_id,name,version,author,license,verified_official,enabled,manifest_json,config_json,wasm_sha256,installed_at,updated_at)
+ VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+ ON CONFLICT(workspace_id,id) DO UPDATE SET
+ name=excluded.name,version=excluded.version,author=excluded.author,license=excluded.license,
+ verified_official=excluded.verified_official,enabled=excluded.enabled,manifest_json=excluded.manifest_json,
+ config_json=excluded.config_json,wasm_sha256=excluded.wasm_sha256,updated_at=excluded.updated_at`),
+		p.ID, p.WorkspaceID, p.Name, p.Version, p.Author, p.License, p.VerifiedOfficial, p.Enabled, p.ManifestJSON,
+		r.sealSecret("plugin-config:"+p.WorkspaceID+":"+p.ID, p.ConfigJSON), p.WASMSHA256, p.InstalledAt, now)
+	if err != nil {
 		return err
 	}
-	p.InstalledAt = now
-	p.UpdatedAt = now
-	_, err := r.db.Exec(ctx, `
-		INSERT INTO installed_plugins (
-			id, workspace_id, name, version, author, license, verified_official,
-			enabled, manifest_json, config_json, wasm_sha256, installed_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		p.ID, p.WorkspaceID, p.Name, p.Version, p.Author, p.License, p.VerifiedOfficial,
-		p.Enabled, p.ManifestJSON, r.sealSecret("plugin-config:"+p.WorkspaceID+":"+p.ID, p.ConfigJSON), p.WASMSHA256, p.InstalledAt, p.UpdatedAt)
-	return err
+	if assets != nil {
+		if _, err = tx.ExecContext(ctx, r.db.Rebind(`DELETE FROM plugin_assets WHERE workspace_id=? AND plugin_id=?`), p.WorkspaceID, p.ID); err != nil {
+			return err
+		}
+		for _, a := range assets {
+			if _, err = tx.ExecContext(ctx, r.db.Rebind(`INSERT INTO plugin_assets(workspace_id,plugin_id,asset_path,sha256,mime_type) VALUES (?,?,?,?,?)`), p.WorkspaceID, p.ID, a.AssetPath, a.SHA256, a.MimeType); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
 }
 
 func (r *Repository) ListInstalledPlugins(ctx context.Context, workspaceID string) ([]InstalledPlugin, error) {

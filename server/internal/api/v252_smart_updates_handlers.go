@@ -1333,26 +1333,31 @@ func (s *Server) stagePluginFromFiles(
 		WaveStartedAtUTC:         now.Format(time.RFC3339),
 		Status:                   status,
 	}
+	if len(files) == 0 {
+		return nil, errors.New("missing plugin assets")
+	}
 	if err := s.repo.CreateStagedPluginUpdate(ctx, upd); err != nil {
 		return nil, err
 	}
 	for relPath, content := range files {
 		meta, err := s.cas.Put(ctx, bytes.NewReader(content))
 		if err != nil {
-			continue
+			return nil, err
 		}
 		mt := mime.TypeByExtension(strings.ToLower(filepath.Ext(relPath)))
 		if mt == "" {
 			mt = "application/octet-stream"
 		}
-		_ = s.repo.UpsertStagedPluginAsset(ctx, &db.StagedPluginAsset{
+		if err := s.repo.UpsertStagedPluginAsset(ctx, &db.StagedPluginAsset{
 			UpdateID:    upd.ID,
 			WorkspaceID: workspaceID,
 			PluginID:    man.ID,
 			AssetPath:   relPath,
 			SHA256:      meta.SHA256,
 			MimeType:    mt,
-		})
+		}); err != nil {
+			return nil, err
+		}
 	}
 	return upd, nil
 }
@@ -1362,15 +1367,12 @@ func (s *Server) promoteStagedPluginUpdate(ctx context.Context, upd *db.StagedPl
 	if err != nil {
 		return nil, err
 	}
-	_ = s.repo.DeletePluginAssets(ctx, upd.WorkspaceID, upd.PluginID)
+	if len(assets) == 0 {
+		return nil, errors.New("staged plugin has no assets")
+	}
+	files := make([]db.PluginAsset, 0, len(assets))
 	for _, a := range assets {
-		_ = s.repo.UpsertPluginAsset(ctx, &db.PluginAsset{
-			WorkspaceID: upd.WorkspaceID,
-			PluginID:    upd.PluginID,
-			AssetPath:   a.AssetPath,
-			SHA256:      a.SHA256,
-			MimeType:    a.MimeType,
-		})
+		files = append(files, db.PluginAsset{AssetPath: a.AssetPath, SHA256: a.SHA256, MimeType: a.MimeType})
 	}
 	configJSON := "{}"
 	enabled := true
@@ -1413,7 +1415,7 @@ func (s *Server) promoteStagedPluginUpdate(ctx context.Context, upd *db.StagedPl
 		ConfigJSON:       configJSON,
 		WASMSHA256:       upd.WASMSHA256,
 	}
-	if err := s.repo.UpsertInstalledPlugin(ctx, installed); err != nil {
+	if err := s.repo.InstallPluginWithAssets(ctx, installed, files); err != nil {
 		return nil, err
 	}
 	upd.Status = "completed"
@@ -1524,7 +1526,15 @@ func (s *Server) handleStagePluginUpdate(w http.ResponseWriter, r *http.Request)
 			writeError(w, code, errMsg)
 			return
 		}
-		verified := req.SignedRegistry != nil
+		verified := false
+		if req.SignedRegistry != nil {
+			okVerified, vErr := verifySignedPluginRegistryForPackage(req.SignedRegistry, man.ID, man.Version, actualSHA)
+			if vErr != nil {
+				writeError(w, http.StatusUnauthorized, "signed_registry verification failed: "+vErr.Error())
+				return
+			}
+			verified = okVerified
+		}
 		upd, err := s.stagePluginFromFiles(
 			r.Context(), claims.WorkspaceID, man, manRaw, files, wasmSHA, verified,
 			req.TargetGroupIDs, req.WavesPct, soakMin, respectMW, schedAt,
@@ -1541,23 +1551,54 @@ func (s *Server) handleStagePluginUpdate(w http.ResponseWriter, r *http.Request)
 	var man plugin.Manifest
 	files := map[string][]byte{}
 	verified := false
+	wasmSHA := ""
+	fromCatalog := false
 	if req.Manifest != nil {
-		man = *req.Manifest
-		if err := man.Validate(); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
+		if id := strings.TrimSpace(req.PluginID); id != "" && len(req.InlineFiles) == 0 {
+			if entry, ok := pluginstore.FindByID(id); ok && pluginManifestsEqual(entry.Manifest, *req.Manifest) {
+				man = entry.Manifest
+				verified = entry.VerifiedOfficial
+				fromCatalog = true
+				if man.Layers.BackendWASM != nil {
+					wasmSHA = strings.TrimSpace(man.Layers.BackendWASM.SHA256)
+				}
+				for _, f := range pluginstore.CatalogPluginAssets(entry) {
+					files[f.Path] = f.Content
+					if f.MimeType == "application/wasm" && wasmSHA == "" {
+						wasmSHA = wscrypto.SHA256Bytes(f.Content)
+					}
+				}
+			}
 		}
-		for k, v := range req.InlineFiles {
-			clean := strings.TrimPrefix(path.Clean("/"+k), "/")
-			if clean != "" && !strings.HasPrefix(clean, "..") {
-				files[clean] = []byte(v)
+		if !fromCatalog {
+			man = *req.Manifest
+			if err := man.Validate(); err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			if man.Layers.BackendWASM != nil && strings.TrimSpace(man.Layers.BackendWASM.SHA256) != "" {
+				writeError(w, http.StatusBadRequest, "install the WASM through its package")
+				return
+			}
+			for k, v := range req.InlineFiles {
+				clean := strings.TrimPrefix(path.Clean("/"+k), "/")
+				if clean != "" && !strings.HasPrefix(clean, "..") {
+					files[clean] = []byte(v)
+				}
 			}
 		}
 	} else if entry, ok := pluginstore.FindByID(strings.TrimSpace(req.PluginID)); ok {
 		man = entry.Manifest
 		verified = entry.VerifiedOfficial
+		fromCatalog = true
+		if man.Layers.BackendWASM != nil {
+			wasmSHA = strings.TrimSpace(man.Layers.BackendWASM.SHA256)
+		}
 		for _, f := range pluginstore.CatalogPluginAssets(entry) {
 			files[f.Path] = f.Content
+			if f.MimeType == "application/wasm" && wasmSHA == "" {
+				wasmSHA = wscrypto.SHA256Bytes(f.Content)
+			}
 		}
 	} else {
 		writeError(w, http.StatusNotFound, "plugin not found in catalog and no download_url/manifest provided")
@@ -1568,8 +1609,11 @@ func (s *Server) handleStagePluginUpdate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	manRaw, _ := json.Marshal(man)
+	if fromCatalog {
+		manRaw = storedCatalogManifest(man)
+	}
 	upd, err := s.stagePluginFromFiles(
-		r.Context(), claims.WorkspaceID, man, manRaw, files, "", verified,
+		r.Context(), claims.WorkspaceID, man, manRaw, files, wasmSHA, verified,
 		req.TargetGroupIDs, req.WavesPct, soakMin, respectMW, schedAt,
 	)
 	if err != nil {
@@ -1577,6 +1621,49 @@ func (s *Server) handleStagePluginUpdate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, http.StatusCreated, upd)
+}
+
+func verifySignedPluginRegistryForPackage(env *plugin.SignedRegistryEnvelope, pluginID, pkgVersion, zipSHA256 string) (bool, error) {
+	if env == nil {
+		return false, nil
+	}
+	pubB64 := strings.TrimSpace(os.Getenv("WHYSIGNAGE_OFFICIAL_PLUGIN_PUBKEY_B64"))
+	if pubB64 == "" {
+		return false, errors.New("WHYSIGNAGE_OFFICIAL_PLUGIN_PUBKEY_B64 is not configured")
+	}
+	pub, err := wscrypto.DecodeBase64(pubB64)
+	if err != nil || len(pub) != ed25519.PublicKeySize {
+		return false, errors.New("invalid publisher public key")
+	}
+	mlPubB64u := strings.TrimSpace(os.Getenv("WHYSIGNAGE_OFFICIAL_PLUGIN_MLDSA65_PUBKEY_B64U"))
+	var doc *plugin.RegistryDocument
+	if env.EnvelopeV2 != nil && mlPubB64u != "" {
+		bundle := pqc.PublicBundle{
+			KeyID:          env.EnvelopeV2.KeyID,
+			Ed25519PubB64u: pqc.EncodeBase64URL(pub),
+			MLDSA65PubB64u: mlPubB64u,
+		}
+		doc, err = plugin.VerifySignedRegistryHybrid(*env, bundle, pqc.VerifyOptions{
+			MinCryptoProfile: pqc.ProfileHybridV2,
+			SkipReplayCheck:  true,
+		})
+	} else if db.RequirePQCHybridEnabled() {
+		return false, errors.New("REQUIRE_PQC_HYBRID=true requires signed hybrid v2 plugin registry envelope")
+	} else {
+		doc, err = plugin.VerifySignedRegistry(*env, ed25519.PublicKey(pub))
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range doc.Plugins {
+		if entry.ID == pluginID &&
+			strings.TrimSpace(entry.Version) == strings.TrimSpace(pkgVersion) &&
+			strings.TrimSpace(entry.ZipSHA256) != "" &&
+			strings.EqualFold(strings.TrimSpace(entry.ZipSHA256), strings.TrimSpace(zipSHA256)) {
+			return true, nil
+		}
+	}
+	return false, errors.New("signed registry does not contain matching plugin package")
 }
 
 func (s *Server) unpackAndValidatePluginZip(ctx context.Context, zipBytes []byte) (plugin.Manifest, []byte, map[string][]byte, string, int, string) {
@@ -1650,7 +1737,7 @@ func (s *Server) unpackAndValidatePluginZip(ctx context.Context, zipBytes []byte
 	if wasmEntry != "" {
 		delete(files, wasmEntry)
 	}
-	return man, manifestRaw, files, wasmSHA, 0, ""
+	return man, externalManifest(manifestRaw), files, wasmSHA, 0, ""
 }
 
 func (s *Server) handleStagedPluginUpdateAction(w http.ResponseWriter, r *http.Request) {
