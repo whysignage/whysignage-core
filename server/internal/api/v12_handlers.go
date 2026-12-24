@@ -357,7 +357,8 @@ func pluginSecretKey(k string) bool {
 	return key == "key" || key == "authorization" || strings.Contains(key, "token") ||
 		strings.Contains(key, "secret") || strings.Contains(key, "password") || strings.Contains(key, "apikey") ||
 		key == "credentials" || key == "privatekey" || key == "cookie" ||
-		key == "n8nkey" || key == "webhookkey" || key == "accesskey" || key == "appkey"
+		key == "n8nkey" || key == "webhookkey" || key == "accesskey" || key == "appkey" ||
+		key == "pin" || key == "initialpin"
 }
 
 func publicPluginConfig(value any) any {

@@ -108,9 +108,13 @@ func TestCatalogWidgetSignedConfigAndPublication(t *testing.T) {
 			}
 			marker := "mac-qa-update-" + strings.TrimPrefix(p.ID, "com.whysignage.")
 			previousNotifications := notificationCount
-			call("PUT", "/api/v1/plugins/"+p.ID+"/config", map[string]any{"config": map[string]any{"qa_marker": marker, "api_token": "qa-secret-not-for-display", "nested": map[string]any{"password": "qa-secret-not-for-display", "label": "safe"}}}, 200)
+			call("PUT", "/api/v1/plugins/"+p.ID+"/config", map[string]any{"config": map[string]any{"qa_marker": marker, "api_token": "qa-secret-not-for-display", "initial_pin": "qa-secret-not-for-display", "nested": map[string]any{"password": "qa-secret-not-for-display", "label": "safe"}}}, 200)
 			if notificationCount != previousNotifications+1 {
 				t.Fatal("configuration refresh did not reach connected player")
+			}
+			installed := doJSON(t, h, http.MethodGet, "/api/v1/plugins/installed", token, nil)
+			if installed.Code != 200 || bytes.Contains(installed.Body.Bytes(), []byte("qa-secret-not-for-display")) {
+				t.Fatalf("installed plugins failed or exposed secret: %d", installed.Code)
 			}
 			online := doDeviceSigned(t, h, http.MethodGet, path, dev, priv, nil)
 			if online.Code != 200 || !bytes.Contains(online.Body.Bytes(), []byte(marker)) || bytes.Contains(online.Body.Bytes(), []byte("qa-secret-not-for-display")) {
