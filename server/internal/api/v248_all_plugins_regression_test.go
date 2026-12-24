@@ -66,6 +66,31 @@ func TestV248RefreshOfficialPluginAssetsAndImplicitZonePermissions(t *testing.T)
 		}
 	}
 
+	checkEnabled := func(workspace string, want int) {
+		t.Helper()
+		got, err := repo.ListEnabledPluginManifests(ctx, workspace)
+		if err != nil || len(got) != want {
+			t.Fatalf("enabled manifests: got %d want %d err %v", len(got), want, err)
+		}
+		for _, m := range got {
+			if m.ManifestJSON == "" || (want == 4 && m.ID == "com.whysignage.clock") {
+				t.Fatalf("unexpected manifest %s", m.ID)
+			}
+		}
+	}
+	checkEnabled("unrelated", 0)
+	checkEnabled(wsModel.ID, 5)
+	for _, enabled := range []bool{false, true} {
+		if err := repo.TogglePlugin(ctx, wsModel.ID, "com.whysignage.clock", enabled); err != nil {
+			t.Fatal(err)
+		}
+		if enabled {
+			checkEnabled(wsModel.ID, 5)
+		} else {
+			checkEnabled(wsModel.ID, 4)
+		}
+	}
+
 	// Persist custom config on social-reviews to verify startup asset refresh never clobbers user config
 	cfgRec := doJSON(t, h1, http.MethodPut, "/api/v1/plugins/com.whysignage.social-reviews/config", adminToken, map[string]any{
 		"config": map[string]string{

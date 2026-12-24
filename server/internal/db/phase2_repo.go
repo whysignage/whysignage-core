@@ -925,3 +925,23 @@ func (r *Repository) DeleteWebhook(ctx context.Context, id string) error {
 	_, err := r.db.Exec(ctx, `DELETE FROM notification_webhooks WHERE id = ?`, id)
 	return err
 }
+
+// EnabledPluginManifest excludes config and secrets from permission resolution.
+type EnabledPluginManifest struct{ ID, ManifestJSON string }
+
+func (r *Repository) ListEnabledPluginManifests(ctx context.Context, workspaceID string) ([]EnabledPluginManifest, error) {
+	rows, err := r.db.Query(ctx, "SELECT id, manifest_json FROM installed_plugins WHERE workspace_id = ? AND enabled = TRUE", workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []EnabledPluginManifest
+	for rows.Next() {
+		var item EnabledPluginManifest
+		if err := rows.Scan(&item.ID, &item.ManifestJSON); err != nil {
+			return nil, err
+		}
+		result = append(result, item)
+	}
+	return result, rows.Err()
+}
