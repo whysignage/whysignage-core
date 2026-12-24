@@ -4121,33 +4121,34 @@ func (s *Server) populateImplicitZonePluginPermissions(
 	if s == nil || s.repo == nil || strings.TrimSpace(workspaceID) == "" {
 		return
 	}
-	installed, err := s.repo.ListInstalledPlugins(ctx, workspaceID)
-	if err != nil || len(installed) == 0 {
-		return
-	}
-	permsByPluginID := make(map[string][]string, len(installed))
-	for _, p := range installed {
-		if !p.Enabled {
-			continue
+	// A display without a plugin zone needs no plugin metadata. Resolve once
+	// per manifest so that updates and revocations are never cached across requests.
+	var permsByPluginID map[string][]string
+	loadPermissions := func() map[string][]string {
+		installed, err := s.repo.ListEnabledPluginManifests(ctx, workspaceID)
+		if err != nil || len(installed) == 0 {
+			return nil
 		}
-		var perms []string
-		if strings.TrimSpace(p.ManifestJSON) != "" {
-			var man plugin.Manifest
-			if json.Unmarshal([]byte(p.ManifestJSON), &man) == nil && len(man.Permissions) > 0 {
-				perms = man.Permissions
+		permsByPluginID := make(map[string][]string, len(installed))
+		for _, p := range installed {
+
+			var perms []string
+			if strings.TrimSpace(p.ManifestJSON) != "" {
+				var man plugin.Manifest
+				if json.Unmarshal([]byte(p.ManifestJSON), &man) == nil && len(man.Permissions) > 0 {
+					perms = man.Permissions
+				}
+			}
+			if len(perms) == 0 {
+				if entry, ok := pluginstore.FindByID(p.ID); ok && len(entry.Manifest.Permissions) > 0 {
+					perms = entry.Manifest.Permissions
+				}
+			}
+			if len(perms) > 0 {
+				permsByPluginID[p.ID] = perms
 			}
 		}
-		if len(perms) == 0 {
-			if entry, ok := pluginstore.FindByID(p.ID); ok && len(entry.Manifest.Permissions) > 0 {
-				perms = entry.Manifest.Permissions
-			}
-		}
-		if len(perms) > 0 {
-			permsByPluginID[p.ID] = perms
-		}
-	}
-	if len(permsByPluginID) == 0 {
-		return
+		return permsByPluginID
 	}
 	plItems := make(map[string][]protocol.PlaylistItemSpec, len(playlists))
 	for _, pl := range playlists {
@@ -4192,6 +4193,12 @@ func (s *Server) populateImplicitZonePluginPermissions(
 				pid := extractDevicePluginID(u)
 				if pid == "" {
 					continue
+				}
+				if permsByPluginID == nil {
+					permsByPluginID = loadPermissions()
+					if permsByPluginID == nil {
+						permsByPluginID = map[string][]string{}
+					}
 				}
 				for _, perm := range permsByPluginID[pid] {
 					clean := strings.TrimSpace(perm)
