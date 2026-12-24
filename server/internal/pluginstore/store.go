@@ -740,7 +740,7 @@ func OfficialCatalog() []CatalogEntry {
 					{Key: "source_url", Type: "url", TierUI: "easy", Required: true},
 					{Key: "theme_preset", Type: "select", TierUI: "easy", Default: "clean_light", Options: []string{"clean_light", "retail_price", "restaurant_menu", "gym_schedule"}},
 					{Key: "hide_out_of_stock", Type: "boolean", TierUI: "easy", Default: true},
-					{Key: "refresh_interval_sec", Type: "number", TierUI: "pro", Default: 300},
+					{Key: "refresh_interval_sec", Type: "number", TierUI: "pro", Default: 300, Min: settingBound(30), Max: settingBound(86400)},
 					{Key: "column_mapping_json", Type: "json", TierUI: "pro"},
 					{Key: "custom_css", Type: "code_css", TierUI: "pro"},
 				},
@@ -778,7 +778,7 @@ func OfficialCatalog() []CatalogEntry {
 					{Key: "proxy_slug", Type: "text", TierUI: "easy"},
 					{Key: "target_url", Type: "url", TierUI: "easy", Required: true},
 					{Key: "auth_type", Type: "select", TierUI: "easy", Default: "bearer", Options: []string{"bearer", "api_key", "basic", "cookie", "sso_snapshot"}},
-					{Key: "refresh_interval_sec", Type: "number", TierUI: "easy", Default: 300},
+					{Key: "refresh_interval_sec", Type: "number", TierUI: "easy", Default: 300, Min: settingBound(15), Max: settingBound(3600)},
 					{Key: "crop_rect_selector", Type: "text", TierUI: "pro"},
 					{Key: "strip_frame_headers", Type: "boolean", TierUI: "pro", Default: true},
 					{Key: "alert_on_error", Type: "boolean", TierUI: "pro", Default: true},
@@ -820,7 +820,7 @@ func OfficialCatalog() []CatalogEntry {
 					{Key: "theme", Type: "select", TierUI: "easy", Default: "classic_green_red", Options: []string{"classic_green_red", "dark_modern"}},
 					{Key: "privacy_mode", Type: "boolean", TierUI: "pro", Default: false},
 					{Key: "qr_instant_book", Type: "boolean", TierUI: "pro", Default: true},
-					{Key: "auto_release_min", Type: "number", TierUI: "pro", Default: 10},
+					{Key: "auto_release_min", Type: "number", TierUI: "pro", Default: 10, Min: settingBound(5), Max: settingBound(60)},
 				},
 				Layers: plugin.Layers{
 					DashboardUI:  &plugin.DashboardUILayer{Entrypoint: "dashboard/index.html", HeightPX: 540},
@@ -858,7 +858,7 @@ func OfficialCatalog() []CatalogEntry {
 					{Key: "mute_radio", Type: "boolean", TierUI: "easy", Default: true},
 					{Key: "cap_feed_url", Type: "url", TierUI: "pro"},
 					{Key: "mqtt_topic", Type: "text", TierUI: "pro"},
-					{Key: "auto_expire_min", Type: "number", TierUI: "pro", Default: 60},
+					{Key: "auto_expire_min", Type: "number", TierUI: "pro", Default: 60, Min: settingBound(5), Max: settingBound(1440)},
 				},
 				Layers: plugin.Layers{
 					DashboardUI:  &plugin.DashboardUILayer{Entrypoint: "dashboard/index.html", HeightPX: 540},
@@ -894,7 +894,7 @@ func OfficialCatalog() []CatalogEntry {
 					{Key: "short_token", Type: "password", TierUI: "easy"},
 					{Key: "name", Type: "text", TierUI: "easy", Required: true},
 					{Key: "initial_pin", Type: "password", TierUI: "easy", Required: true},
-					{Key: "default_duration_min", Type: "number", TierUI: "easy", Default: 15},
+					{Key: "default_duration_min", Type: "number", TierUI: "easy", Default: 15, Min: settingBound(1), Max: settingBound(480)},
 					{Key: "allow_custom_text", Type: "boolean", TierUI: "pro", Default: true},
 					{Key: "active_hours_start", Type: "text", TierUI: "pro"},
 					{Key: "active_hours_end", Type: "text", TierUI: "pro"},
@@ -932,10 +932,10 @@ func OfficialCatalog() []CatalogEntry {
 				SettingsSchema: []plugin.SettingFieldSchema{
 					{Key: "source_slug", Type: "text", TierUI: "easy"},
 					{Key: "place_id", Type: "text", TierUI: "easy"},
-					{Key: "min_stars", Type: "number", TierUI: "easy", Default: 4},
+					{Key: "min_stars", Type: "number", TierUI: "easy", Default: 4, Min: settingBound(1), Max: settingBound(5)},
 					{Key: "review_cta_url", Type: "url", TierUI: "easy"},
 					{Key: "exclude_keywords", Type: "text", TierUI: "pro"},
-					{Key: "dwell_sec", Type: "number", TierUI: "pro", Default: 8},
+					{Key: "dwell_sec", Type: "number", TierUI: "pro", Default: 8, Min: settingBound(3), Max: settingBound(60)},
 					{Key: "layout", Type: "select", TierUI: "pro", Default: "horizontal", Options: []string{"horizontal", "vertical", "grid"}},
 				},
 				Layers: plugin.Layers{
@@ -971,8 +971,8 @@ func OfficialCatalog() []CatalogEntry {
 				SettingsSchema: []plugin.SettingFieldSchema{
 					{Key: "sponsor_name", Type: "text", TierUI: "easy", Required: true},
 					{Key: "campaign_tag", Type: "text", TierUI: "easy", Required: true},
-					{Key: "guaranteed_plays_per_hour", Type: "number", TierUI: "easy", Default: 6},
-					{Key: "sov_weight_pct", Type: "number", TierUI: "pro", Default: 20},
+					{Key: "guaranteed_plays_per_hour", Type: "number", TierUI: "easy", Default: 6, Min: settingBound(1), Max: settingBound(300)},
+					{Key: "sov_weight_pct", Type: "number", TierUI: "pro", Default: 20, Min: settingBound(1), Max: settingBound(100)},
 					{Key: "white_label_brand", Type: "text", TierUI: "pro"},
 					{Key: "alert_under_delivery", Type: "boolean", TierUI: "pro", Default: true},
 				},
@@ -1010,7 +1010,7 @@ func OfficialCatalog() []CatalogEntry {
 					{Key: "preset_condition", Type: "select", TierUI: "easy", Default: "hot_28c", Options: []string{"hot_28c", "rain", "cold_5c", "wind_40kmh"}},
 					{Key: "playlist_id", Type: "text", TierUI: "easy"},
 					{Key: "logic_op", Type: "select", TierUI: "pro", Default: "AND", Options: []string{"AND", "OR"}},
-					{Key: "hysteresis_hold_min", Type: "number", TierUI: "pro", Default: 30},
+					{Key: "hysteresis_hold_min", Type: "number", TierUI: "pro", Default: 30, Min: settingBound(5), Max: settingBound(360)},
 					{Key: "valid_hours_start", Type: "text", TierUI: "pro"},
 				},
 				Layers: plugin.Layers{
@@ -1087,7 +1087,7 @@ func OfficialCatalog() []CatalogEntry {
 					{Key: "close_time", Type: "text", TierUI: "easy", Default: "20:30"},
 					{Key: "auto_sunset_dim", Type: "boolean", TierUI: "easy", Default: true},
 					{Key: "protocol", Type: "select", TierUI: "pro", Default: "auto", Options: []string{"auto", "hdmi_cec", "ddc_ci", "rs232", "blackout_fallback"}},
-					{Key: "panel_wattage", Type: "number", TierUI: "pro", Default: 65},
+					{Key: "panel_wattage", Type: "number", TierUI: "pro", Default: 65, Min: settingBound(10), Max: settingBound(1500)},
 					{Key: "kwh_tariff_eur", Type: "number", TierUI: "pro", Default: 0.28},
 				},
 				Layers: plugin.Layers{
@@ -1160,7 +1160,7 @@ func OfficialCatalog() []CatalogEntry {
 				SettingsSchema: []plugin.SettingFieldSchema{
 					{Key: "slide_slug", Type: "text", TierUI: "easy", Default: "lobby-welcome", Required: true},
 					{Key: "locale", Type: "select", TierUI: "easy", Default: "auto", Options: []string{"auto", "it", "en", "es", "fr", "de", "pt-PT", "pt-BR", "pl", "ru", "zh", "hi", "ja", "ar", "he"}},
-					{Key: "rotation_sec", Type: "number", TierUI: "easy", Default: 8},
+					{Key: "rotation_sec", Type: "number", TierUI: "easy", Default: 8, Min: settingBound(3), Max: settingBound(120)},
 					{Key: "qr_switcher_enabled", Type: "boolean", TierUI: "pro", Default: true},
 					{Key: "qr_override_sec", Type: "number", TierUI: "pro", Default: 45},
 				},
@@ -1197,8 +1197,8 @@ func OfficialCatalog() []CatalogEntry {
 				SettingsSchema: []plugin.SettingFieldSchema{
 					{Key: "board_slug", Type: "text", TierUI: "easy", Default: "hotel-duomo-transit", Required: true},
 					{Key: "locale", Type: "select", TierUI: "easy", Default: "auto", Options: []string{"auto", "it", "en", "es", "fr", "de", "pt-PT", "pt-BR", "pl", "ru", "zh", "hi", "ja", "ar", "he"}},
-					{Key: "radius_meters", Type: "number", TierUI: "easy", Default: 500},
-					{Key: "min_walk_minutes", Type: "number", TierUI: "pro", Default: 2},
+					{Key: "radius_meters", Type: "number", TierUI: "easy", Default: 500, Min: settingBound(100), Max: settingBound(5000)},
+					{Key: "min_walk_minutes", Type: "number", TierUI: "pro", Default: 2, Min: settingBound(0), Max: settingBound(30)},
 					{Key: "multi_stop", Type: "boolean", TierUI: "pro", Default: true},
 				},
 				Layers: plugin.Layers{
@@ -1236,7 +1236,7 @@ func OfficialCatalog() []CatalogEntry {
 					{Key: "locale", Type: "select", TierUI: "easy", Default: "auto", Options: []string{"auto", "it", "en", "es", "fr", "de", "pt-PT", "pt-BR", "pl", "ru", "zh", "hi", "ja", "ar", "he"}},
 					{Key: "hide_cookie_banners", Type: "boolean", TierUI: "easy", Default: true},
 					{Key: "clip_selector", Type: "text", TierUI: "pro", Default: "#kpi-board"},
-					{Key: "failure_threshold", Type: "number", TierUI: "pro", Default: 3},
+					{Key: "failure_threshold", Type: "number", TierUI: "pro", Default: 3, Min: settingBound(1), Max: settingBound(20)},
 				},
 				Layers: plugin.Layers{
 					DashboardUI:  &plugin.DashboardUILayer{Entrypoint: "dashboard/index.html", HeightPX: 540},
@@ -1272,7 +1272,7 @@ func OfficialCatalog() []CatalogEntry {
 					{Key: "kiosk_slug", Type: "text", TierUI: "easy", Default: "grocery-1", Required: true},
 					{Key: "locale", Type: "select", TierUI: "easy", Default: "auto", Options: []string{"auto", "it", "en", "es", "fr", "de", "pt-PT", "pt-BR", "pl", "ru", "zh", "hi", "ja", "ar", "he"}},
 					{Key: "currency", Type: "select", TierUI: "easy", Default: "EUR", Options: []string{"EUR", "USD", "GBP", "CHF", "JPY"}},
-					{Key: "display_timeout_sec", Type: "number", TierUI: "pro", Default: 12},
+					{Key: "display_timeout_sec", Type: "number", TierUI: "pro", Default: 12, Min: settingBound(3), Max: settingBound(120)},
 					{Key: "enable_cross_sell", Type: "boolean", TierUI: "pro", Default: true},
 				},
 				Layers: plugin.Layers{
@@ -1307,9 +1307,9 @@ func OfficialCatalog() []CatalogEntry {
 				SettingsSchema: []plugin.SettingFieldSchema{
 					{Key: "slot_slug", Type: "text", TierUI: "easy", Default: "galleria-vast", Required: true},
 					{Key: "locale", Type: "select", TierUI: "easy", Default: "auto", Options: []string{"auto", "it", "en", "es", "fr", "de", "pt-PT", "pt-BR", "pl", "ru", "zh", "hi", "ja", "ar", "he"}},
-					{Key: "floor_cpm", Type: "number", TierUI: "easy", Default: 8},
+					{Key: "floor_cpm", Type: "number", TierUI: "easy", Default: 8, Min: settingBound(0), Max: settingBound(1000)},
 					{Key: "blocked_iab_categories", Type: "text", TierUI: "pro", Default: "IAB25,IAB26-1"},
-					{Key: "max_duration_sec", Type: "number", TierUI: "pro", Default: 30},
+					{Key: "max_duration_sec", Type: "number", TierUI: "pro", Default: 30, Min: settingBound(5), Max: settingBound(120)},
 				},
 				Layers: plugin.Layers{
 					DashboardUI:  &plugin.DashboardUILayer{Entrypoint: "dashboard/index.html", HeightPX: 540},
@@ -1398,3 +1398,5 @@ func FindByID(id string) (CatalogEntry, bool) {
 	}
 	return CatalogEntry{}, false
 }
+
+func settingBound(n float64) *float64 { return &n }

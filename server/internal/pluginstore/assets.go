@@ -212,7 +212,7 @@ func buildSpecificDashboardHTML(id, escID, escName, escDesc string) string {
 			`document.getElementById('f_slug').value=c.slide_slug||'lobby-welcome';document.getElementById('f_rot').value=c.rotation_sec||8;document.getElementById('f_loc').value=c.locale||'auto';`)
 	case "com.whysignage.transit-departures":
 		return wrapDashboardHTML(escID, escName, escDesc,
-			`<label>Board Slug</label><input id="f_slug" placeholder="hotel-duomo-transit"/><label>Raggio fermate (m)</label><input id="f_rad" type="number" min="50" max="5000" value="500"/><label>Widget Locale</label><select id="f_loc">`+block2LocaleOptionsHTML()+`</select>`,
+			`<label>Board Slug</label><input id="f_slug" placeholder="hotel-duomo-transit"/><label>Raggio fermate (m)</label><input id="f_rad" type="number" min="100" max="5000" value="500"/><label>Widget Locale</label><select id="f_loc">`+block2LocaleOptionsHTML()+`</select>`,
 			`{board_slug:document.getElementById('f_slug').value||'hotel-duomo-transit',radius_meters:Number(document.getElementById('f_rad').value||500),locale:document.getElementById('f_loc').value||'auto'}`,
 			`document.getElementById('f_slug').value=c.board_slug||'hotel-duomo-transit';document.getElementById('f_rad').value=c.radius_meters||500;document.getElementById('f_loc').value=c.locale||'auto';`)
 	case "com.whysignage.smart-web-clipper":

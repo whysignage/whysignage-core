@@ -2617,6 +2617,12 @@ func validateSuppliedPluginConfigSchema(existing *db.InstalledPlugin, id string,
 			loaded = true
 		}
 	}
+	if existing != nil && existing.VerifiedOfficial {
+		if entry, ok := pluginstore.FindByID(id); ok && entry.Manifest.Version == existing.Version {
+			man = entry.Manifest
+			loaded = true
+		}
+	}
 	if !loaded || len(man.SettingsSchema) == 0 {
 		return nil
 	}
