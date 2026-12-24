@@ -378,3 +378,47 @@ func TestV217PublishKeepsGroup(t *testing.T) {
 		}
 	}
 }
+
+func TestGroupRoleDeletionOrder(t *testing.T) {
+	h, repo, _ := newTestServer(t)
+	token := setupAdminToken(t, h)
+	group := doJSON(t, h, http.MethodPost, "/api/v1/groups", token, map[string]any{"name": "Sample"})
+	var g db.DeviceGroup
+	if json.Unmarshal(group.Body.Bytes(), &g) != nil || g.ID == "" {
+		t.Fatal(group.Code)
+	}
+	payload := map[string]any{"name": "Sample viewer", "permissions": []string{"devices.read"}, "allowed_group_ids": []string{g.ID}}
+	rec := doJSON(t, h, http.MethodPost, "/api/v1/roles", token, payload)
+	var role db.Role
+	if json.Unmarshal(rec.Body.Bytes(), &role) != nil || role.ID == "" {
+		t.Fatal(rec.Code)
+	}
+	if got := doJSON(t, h, http.MethodDelete, "/api/v1/groups/"+g.ID, token, nil); got.Code != http.StatusConflict {
+		t.Fatal(got.Code)
+	}
+	user := doJSON(t, h, http.MethodPost, "/api/v1/users", token, map[string]any{"email": "sample@example.invalid", "name": "Sample", "password": "Sample-password-test-942!", "role": role.Slug})
+	var assigned db.User
+	if user.Code != http.StatusCreated || json.Unmarshal(user.Body.Bytes(), &assigned) != nil || assigned.ID == "" {
+		t.Fatal(user.Code)
+	}
+	// Reproduce a legacy group deletion without granting any new rights.
+	if err := repo.DeleteGroup(context.Background(), g.ID); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v1/roles/" + role.ID
+	if got := doJSON(t, h, http.MethodPut, path, token, payload); got.Code != http.StatusForbidden {
+		t.Fatal(got.Code)
+	}
+	if got := doJSON(t, h, http.MethodDelete, path, token, nil); got.Code != http.StatusForbidden {
+		t.Fatal("assigned orphan", got.Code)
+	}
+	if err := repo.DeleteUser(context.Background(), assigned.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := doJSON(t, h, http.MethodDelete, path, token, nil); got.Code/100 != 2 {
+		t.Fatal(got.Code)
+	}
+	if _, err := repo.GetRole(context.Background(), role.ID); err == nil {
+		t.Fatal("role still present")
+	}
+}

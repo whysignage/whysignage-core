@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"math"
@@ -255,6 +256,43 @@ func (s *Server) handleUpdateRole(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, role)
 }
 
+// Allow only a workspace administrator to remove an unused custom role
+// left by an earlier group deletion. Never change its stored scope or grant it.
+func (s *Server) mayDeleteUnusedOrphan(r *http.Request, claims *UserClaims, role *db.Role) bool {
+	if role == nil || role.IsSystem || role.WorkspaceID != claims.WorkspaceID || claims.Role != "super_admin" {
+		return false
+	}
+	candidate := *role
+	candidate.AllowedGroupIDs = nil
+	if !s.mayDelegateRole(r, claims, &candidate) {
+		return false
+	}
+	missing := false
+	for _, id := range role.AllowedGroupIDs {
+		g, err := s.repo.GetGroup(r.Context(), id)
+		if errors.Is(err, db.ErrNotFound) {
+			missing = true
+			continue
+		}
+		if err != nil || g.WorkspaceID != claims.WorkspaceID {
+			return false
+		}
+	}
+	if !missing {
+		return false
+	}
+	users, err := s.repo.ListUsers(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		return false
+	}
+	for _, u := range users {
+		if u.RoleID == role.ID || strings.EqualFold(u.Role, role.Slug) {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Server) handleDeleteRole(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	id := r.PathValue("id")
@@ -263,7 +301,7 @@ func (s *Server) handleDeleteRole(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "role not found")
 		return
 	}
-	if !s.mayDelegateRole(r, claims, role) {
+	if !s.mayDelegateRole(r, claims, role) && !s.mayDeleteUnusedOrphan(r, claims, role) {
 		writeError(w, http.StatusForbidden, "forbidden workspace")
 		return
 	}
