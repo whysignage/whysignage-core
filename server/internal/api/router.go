@@ -1893,6 +1893,17 @@ func (s *Server) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden workspace")
 		return
 	}
+	roles, err := s.repo.ListRoles(r.Context(), claims.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "cannot check group references")
+		return
+	}
+	for _, role := range roles {
+		if slices.Contains(role.AllowedGroupIDs, id) {
+			writeError(w, http.StatusConflict, "group referenced by a role; update or remove the role first")
+			return
+		}
+	}
 	var affectedIDs []string
 	if devs, listErr := s.repo.ListDevices(r.Context(), claims.WorkspaceID); listErr == nil {
 		for _, d := range devs {
