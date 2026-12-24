@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -2598,6 +2599,93 @@ func (s *Server) notifyPluginManifestChange(ctx context.Context, workspaceID, pl
 	}
 }
 
+func validateSuppliedPluginConfigSchema(existing *db.InstalledPlugin, id string, next map[string]any) error {
+	if len(next) == 0 {
+		return nil
+	}
+
+	var man plugin.Manifest
+	loaded := false
+	if existing != nil && existing.ManifestJSON != "" {
+		if err := json.Unmarshal([]byte(existing.ManifestJSON), &man); err == nil {
+			loaded = true
+		}
+	}
+	if !loaded {
+		if entry, ok := pluginstore.FindByID(id); ok {
+			man = entry.Manifest
+			loaded = true
+		}
+	}
+	if !loaded || len(man.SettingsSchema) == 0 {
+		return nil
+	}
+
+	for _, field := range man.SettingsSchema {
+		raw, ok := next[field.Key]
+		if !ok || raw == nil {
+			continue
+		}
+
+		if len(field.Options) > 0 {
+			s, ok := raw.(string)
+			if !ok {
+				return fmt.Errorf("field %q must be a string", field.Key)
+			}
+			if !slices.Contains(field.Options, s) {
+				return fmt.Errorf("field %q has invalid option %q", field.Key, s)
+			}
+		}
+
+		if field.Min != nil || field.Max != nil {
+			var num float64
+			switch v := raw.(type) {
+			case float64:
+				num = v
+			case float32:
+				num = float64(v)
+			case int:
+				num = float64(v)
+			case int64:
+				num = float64(v)
+			case int32:
+				num = float64(v)
+			case int16:
+				num = float64(v)
+			case int8:
+				num = float64(v)
+			case uint:
+				num = float64(v)
+			case uint64:
+				num = float64(v)
+			case uint32:
+				num = float64(v)
+			case uint16:
+				num = float64(v)
+			case uint8:
+				num = float64(v)
+			case json.Number:
+				parsed, err := v.Float64()
+				if err != nil {
+					return fmt.Errorf("field %q must be a number", field.Key)
+				}
+				num = parsed
+			default:
+				return fmt.Errorf("field %q must be a number", field.Key)
+			}
+
+			if field.Min != nil && num < *field.Min {
+				return fmt.Errorf("field %q must be >= %v", field.Key, *field.Min)
+			}
+			if field.Max != nil && num > *field.Max {
+				return fmt.Errorf("field %q must be <= %v", field.Key, *field.Max)
+			}
+		}
+	}
+
+	return nil
+}
+
 func (s *Server) handleUpdatePluginConfig(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
 	id := r.PathValue("id")
@@ -2624,6 +2712,10 @@ func (s *Server) handleUpdatePluginConfig(w http.ResponseWriter, r *http.Request
 			writeError(w, http.StatusBadRequest, "QR target exceeds 213 bytes")
 			return
 		}
+	}
+	if err := validateSuppliedPluginConfigSchema(existing, id, next); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 	preservePluginSecrets(current, next)
 	cfg, err := json.Marshal(next)

@@ -685,6 +685,7 @@ func TestV249RealChromiumVirtualPasskeyRegisterAndPasswordlessLogin(t *testing.T
 
 	// Execute real browser WebAuthn registration + passwordless login ceremonies via navigator.credentials
 	script := fmt.Sprintf(`(async () => {
+		try {
 		const b64uToBuf = (s) => {
 			const c = s.replace(/-/g, '+').replace(/_/g, '/');
 			const p = c.length %% 4 === 0 ? '' : '='.repeat(4 - (c.length %% 4));
@@ -778,11 +779,18 @@ func TestV249RealChromiumVirtualPasskeyRegisterAndPasswordlessLogin(t *testing.T
 			loggedInEmail: logFin.user.email,
 			hasJWT: Boolean(logFin.token)
 		});
+		} catch (err) {
+			const msg = err && (err.stack || (err.name ? err.name + ': ' + err.message : err.message)) ? (err.stack || (err.name ? err.name + ': ' + err.message : err.message)) : String(err);
+			return JSON.stringify({ __jsError: msg });
+		}
 	})()`, adminToken)
 
 	resJSON, err := evalAsync(script)
 	if err != nil {
 		t.Fatalf("Chromium virtual WebAuthn ceremony failed: %v", err)
+	}
+	if strings.Contains(resJSON, `"__jsError"`) {
+		t.Fatalf("Chromium virtual WebAuthn JS exception: %s", resJSON)
 	}
 	if !strings.Contains(resJSON, `"hasJWT":true`) || !strings.Contains(resJSON, `"recoveryCount":8`) || !strings.Contains(resJSON, `"admin@whysignage.com"`) {
 		t.Fatalf("unexpected Chromium WebAuthn E2E result: %s", resJSON)

@@ -229,7 +229,7 @@ func buildSpecificDashboardHTML(id, escID, escName, escDesc string) string {
 		return wrapDashboardHTML(escID, escName, escDesc,
 			`<label>VAST Slot Slug</label><input id="f_slug" placeholder="galleria-vast"/><label>Floor CPM (€)</label><input id="f_cpm" type="number" min="0" step="0.5" value="8"/><label>Widget Locale</label><select id="f_loc">`+block2LocaleOptionsHTML()+`</select>`,
 			`{slot_slug:document.getElementById('f_slug').value||'galleria-vast',floor_cpm:Number(document.getElementById('f_cpm').value||8),locale:document.getElementById('f_loc').value||'auto'}`,
-			`document.getElementById('f_slug').value=c.slot_slug||'galleria-vast';document.getElementById('f_cpm').value=c.floor_cpm||8;document.getElementById('f_loc').value=c.locale||'auto';`)
+			`document.getElementById('f_slug').value=c.slot_slug||'galleria-vast';document.getElementById('f_cpm').value=c.floor_cpm===null||c.floor_cpm===undefined||c.floor_cpm===''?8:c.floor_cpm;document.getElementById('f_loc').value=c.locale||'auto';`)
 	case "com.whysignage.smart-hours-duty":
 		return wrapDashboardHTML(escID, escName, escDesc,
 			`<label>Location Slug</label><input id="f_slug" placeholder="farmacia-centrale"/><label>Timezone IANA</label><input id="f_tz" placeholder="Europe/Rome"/><label>Widget Locale</label><select id="f_loc">`+block2LocaleOptionsHTML()+`</select>`,
