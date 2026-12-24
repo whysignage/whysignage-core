@@ -107,6 +107,7 @@ func TestAllCatalogWidgetsLocalizedAndNoSDKReadyFallback(t *testing.T) {
 		"com.whysignage.queue":                true,
 		"com.whysignage.menu":                 true,
 		"com.whysignage.qr-hub":               true,
+		"com.whysignage.weather-widget":       true,
 		"com.whysignage.auth-dashboard-proxy": true,
 		"com.whysignage.room-signage":         true,
 		"com.whysignage.sheets-sync":          true,
@@ -710,6 +711,274 @@ func TestQueueMenuQRHubAndAuthProxyImageUnavailableAndRecovery(t *testing.T) {
 		}
 		if got := evalJSString(t, vm, "document.getElementById('snap').style.display + '|' + document.getElementById('pbox').style.display + '|' + document.getElementById('pbadge').textContent"); got != "none|block|NON DISPONIBILE" {
 			t.Fatalf("expected broken image hidden again on subsequent failure, got %q", got)
+		}
+	})
+}
+
+func TestSheetsSyncAndWeatherWidgetUnavailableOfflineAndFalsyEscaping(t *testing.T) {
+	t.Run("sheets-sync shows localized unavailable on 404 or bad payload, preserves 0 and false with escaping, and preserves offline cache on transient failures", func(t *testing.T) {
+		vm := goja.New()
+		script := extractCatalogInlineWidgetScript(t, "com.whysignage.sheets-sync")
+		if _, err := vm.RunString(catalogWidgetHarnessJS + "\n" + script); err != nil {
+			t.Fatalf("boot sheets-sync widget: %v", err)
+		}
+
+		// Initial 404 must render localized unavailable state, never loading forever or "Nessuna riga sincronizzata"
+		tbHTML404 := evalJSString(t, vm, "document.getElementById('tb').innerHTML")
+		tbTxt404 := evalJSString(t, vm, "document.getElementById('tb').textContent")
+		if !strings.Contains(tbHTML404, "badge unavailable") || !strings.Contains(tbTxt404, "NON DISPONIBILE") {
+			t.Fatalf("expected Italian unavailable state on 404, got html=%q txt=%q", tbHTML404, tbTxt404)
+		}
+		for _, forbidden := range []string{"Caricamento tabella", "Loading sheet", "Nessuna riga sincronizzata", "No cached rows", "<table"} {
+			if strings.Contains(tbHTML404, forbidden) || strings.Contains(tbTxt404, forbidden) {
+				t.Fatalf("sheets-sync 404 output leaked %q in html=%q txt=%q", forbidden, tbHTML404, tbTxt404)
+			}
+		}
+		if !evalJSBool(t, vm, "localStorage.getItem('ws_sheet_cache_menu-bar-live') === null") {
+			t.Fatal("404 response must not be cached in localStorage")
+		}
+
+		// Locale switching & RTL while unavailable
+		if got := evalJSString(t, vm, "__setLocale('en'); document.getElementById('tb').textContent"); !strings.Contains(got, "UNAVAILABLE") || strings.Contains(got, "No cached rows") {
+			t.Fatalf("expected English UNAVAILABLE on 404, got %q", got)
+		}
+		if got := evalJSString(t, vm, "__setLocale('ja'); document.getElementById('tb').textContent"); !strings.Contains(got, "利用不可") {
+			t.Fatalf("expected Japanese unavailable on 404, got %q", got)
+		}
+		if got := evalJSString(t, vm, "__setLocale('ar'); document.getElementById('tb').textContent + '|' + document.documentElement.dir"); !strings.Contains(got, "غير متاح") || !strings.HasSuffix(got, "|rtl") {
+			t.Fatalf("expected Arabic unavailable with RTL on 404, got %q", got)
+		}
+		_, _ = vm.RunString("__setLocale('it')")
+
+		// Malformed JSON or invalid 200 payload must not be used or cached
+		for _, badCase := range []string{
+			`__nextResp = { status: 200, invalidJSON: true }; __triggerPoll();`,
+			`__nextResp = { status: 200, body: { error: 'sheets feed not found' } }; __triggerPoll();`,
+			`__nextResp = { status: 200, body: {} }; __triggerPoll();`,
+			`__nextResp = { status: 200, body: { rows: [null] } }; __triggerPoll();`,
+		} {
+			if _, err := vm.RunString(badCase); err != nil {
+				t.Fatalf("poll bad payload (%s): %v", badCase, err)
+			}
+			if got := evalJSString(t, vm, "document.getElementById('tb').textContent"); !strings.Contains(got, "NON DISPONIBILE") {
+				t.Fatalf("expected unavailable on bad payload (%s), got %q", badCase, got)
+			}
+			if !evalJSBool(t, vm, "localStorage.getItem('ws_sheet_cache_menu-bar-live') === null") {
+				t.Fatalf("bad payload (%s) must not be cached in localStorage", badCase)
+			}
+		}
+
+		// Valid HTTP 200 preserves 0 and false (including HTML escaping) and hides underscore metadata columns
+		if _, err := vm.RunString(`__nextResp = { status: 200, body: { name: 'Menu Bar Live', slug: 'menu-bar-live', rows: [{ Prodotto: 'Acqua <0 & false>', Prezzo: 0, Promo: false, Note: null, _highlight_color: '#b91c1c' }] } }; __triggerPoll();`); err != nil {
+			t.Fatalf("poll valid sheets data: %v", err)
+		}
+		validHTML := evalJSString(t, vm, "document.getElementById('tb').innerHTML")
+		for _, want := range []string{
+			"<th>Prodotto</th>",
+			"<td>Acqua &lt;0 &amp; false&gt;</td>",
+			"<td>0</td>",
+			"<td>false</td>",
+			"<td></td>",
+		} {
+			if !strings.Contains(validHTML, want) {
+				t.Fatalf("expected rendered table HTML to contain %q, got %q", want, validHTML)
+			}
+		}
+		if strings.Contains(validHTML, "_highlight_color") || strings.Contains(validHTML, "NON DISPONIBILE") {
+			t.Fatalf("unexpected internal column or unavailable text in valid table: %q", validHTML)
+		}
+		if !evalJSBool(t, vm, "localStorage.getItem('ws_sheet_cache_menu-bar-live') !== null") {
+			t.Fatal("valid sheets payload must be cached in localStorage")
+		}
+
+		// Transient network error and transient 503 preserve valid cached offline table
+		for _, transientCase := range []string{
+			`__nextResp = { networkError: true }; __triggerPoll();`,
+			`__nextResp = { status: 503, body: { error: 'temporarily unavailable' } }; __triggerPoll();`,
+		} {
+			if _, err := vm.RunString(transientCase); err != nil {
+				t.Fatalf("poll transient failure (%s): %v", transientCase, err)
+			}
+			offlineHTML := evalJSString(t, vm, "document.getElementById('tb').innerHTML")
+			if !strings.Contains(offlineHTML, "<td>0</td>") || !strings.Contains(offlineHTML, "<td>false</td>") || strings.Contains(offlineHTML, "NON DISPONIBILE") {
+				t.Fatalf("expected cached table preserved on transient failure (%s), got %q", transientCase, offlineHTML)
+			}
+		}
+
+		// Subsequent 404 (deleted slug) purges stale cache and shows unavailable, even if followed by offline error
+		if _, err := vm.RunString(`__nextResp = { status: 404, body: { error: 'sheets feed not found' } }; __triggerPoll();`); err != nil {
+			t.Fatalf("poll subsequent 404: %v", err)
+		}
+		if got := evalJSString(t, vm, "document.getElementById('tb').textContent"); !strings.Contains(got, "NON DISPONIBILE") || strings.Contains(got, "Acqua") {
+			t.Fatalf("expected unavailable without stale data after 404, got %q", got)
+		}
+		if !evalJSBool(t, vm, "localStorage.getItem('ws_sheet_cache_menu-bar-live') === null") {
+			t.Fatal("expected stale sheets cache purged on 404")
+		}
+		if _, err := vm.RunString(`__nextResp = { networkError: true }; __triggerPoll();`); err != nil {
+			t.Fatalf("poll offline after 404: %v", err)
+		}
+		if got := evalJSString(t, vm, "document.getElementById('tb').textContent"); !strings.Contains(got, "NON DISPONIBILE") {
+			t.Fatalf("expected unavailable after offline following 404 cache purge, got %q", got)
+		}
+
+		// Valid configured feed with empty rows: [] renders localized empty rows message
+		if _, err := vm.RunString(`__nextResp = { status: 200, body: { name: 'Menu Bar Live', slug: 'menu-bar-live', rows: [] } }; __triggerPoll();`); err != nil {
+			t.Fatalf("poll valid empty feed: %v", err)
+		}
+		if got := evalJSString(t, vm, "document.getElementById('tb').textContent"); got != "Nessuna riga sincronizzata" {
+			t.Fatalf("expected localized empty state for valid empty rows feed, got %q", got)
+		}
+
+		// Blank feed_slug config shows localized unavailable state
+		if _, err := vm.RunString(`__cfg.feed_slug = '   '; __triggerPoll();`); err != nil {
+			t.Fatalf("poll blank feed_slug: %v", err)
+		}
+		if got := evalJSString(t, vm, "document.getElementById('tb').textContent"); !strings.Contains(got, "NON DISPONIBILE") {
+			t.Fatalf("expected unavailable on blank feed_slug, got %q", got)
+		}
+	})
+
+	t.Run("weather-widget shows localized unavailable on 404 or bad payload, preserves offline cache on transient failures, and clears stale state", func(t *testing.T) {
+		vm := goja.New()
+		script := extractCatalogInlineWidgetScript(t, "com.whysignage.weather-widget")
+		if _, err := vm.RunString(catalogWidgetHarnessJS + "\n__cfg.layout = 'forecast-wall';\n" + script); err != nil {
+			t.Fatalf("boot weather-widget: %v", err)
+		}
+
+		// Initial 404 must render localized unavailable state, never "Caricamento meteo..." forever
+		if got := evalJSString(t, vm, "document.getElementById('wcity').textContent + '|' + document.getElementById('wtemp').textContent + '|' + document.getElementById('wcond').textContent + '|' + document.getElementById('wwind').textContent"); got != "Meteo Pro|--°C|NON DISPONIBILE · Meteo non disponibile|" {
+			t.Fatalf("expected Italian unavailable weather state on 404, got %q", got)
+		}
+		if !evalJSBool(t, vm, "localStorage.getItem('ws_weather_cache_milan-lobby') === null") {
+			t.Fatal("404 weather response must not be cached in localStorage")
+		}
+
+		// Locale switching & RTL while unavailable
+		if got := evalJSString(t, vm, "__setLocale('en'); document.getElementById('wcity').textContent + '|' + document.getElementById('wcond').textContent"); got != "Weather Pro|UNAVAILABLE · Weather unavailable" {
+			t.Fatalf("expected English unavailable weather state, got %q", got)
+		}
+		if got := evalJSString(t, vm, "__setLocale('ja'); document.getElementById('wcity').textContent + '|' + document.getElementById('wcond').textContent"); got != "ウェザーPro|利用不可 · 天気情報を取得できません" {
+			t.Fatalf("expected Japanese unavailable weather state, got %q", got)
+		}
+		if got := evalJSString(t, vm, "__setLocale('ar'); document.getElementById('wcond').textContent + '|' + document.documentElement.dir"); !strings.Contains(got, "غير متاح") || !strings.HasSuffix(got, "|rtl") {
+			t.Fatalf("expected Arabic unavailable weather state with RTL, got %q", got)
+		}
+		_, _ = vm.RunString("__setLocale('it')")
+
+		// Malformed JSON or missing/empty snapshot on HTTP 200 must not be used or cached
+		for _, badCase := range []string{
+			`__nextResp = { status: 200, invalidJSON: true }; __triggerPoll();`,
+			`__nextResp = { status: 200, body: { error: 'weather config not found' } }; __triggerPoll();`,
+			`__nextResp = { status: 200, body: {} }; __triggerPoll();`,
+			`__nextResp = { status: 200, body: { config: { city: 'Milano' }, snapshot: null } }; __triggerPoll();`,
+			`__nextResp = { status: 200, body: { config: { city: 'Milano' }, snapshot: {} } }; __triggerPoll();`,
+		} {
+			if _, err := vm.RunString(badCase); err != nil {
+				t.Fatalf("poll bad weather payload (%s): %v", badCase, err)
+			}
+			if got := evalJSString(t, vm, "document.getElementById('wcond').textContent"); !strings.Contains(got, "NON DISPONIBILE") {
+				t.Fatalf("expected unavailable on bad weather payload (%s), got %q", badCase, got)
+			}
+			if !evalJSBool(t, vm, "localStorage.getItem('ws_weather_cache_milan-lobby') === null") {
+				t.Fatalf("bad weather payload (%s) must not be cached in localStorage", badCase)
+			}
+		}
+
+		// Valid HTTP 200 renders live weather and daily forecast (including 0° forecast) and caches snapshot
+		if _, err := vm.RunString(`__nextResp = { status: 200, body: { config: { slug: 'milan-lobby', city: 'Milano' }, snapshot: { temp_c: 21.4, condition: 'Sereno', attribution: 'MET Norway', wind_kmh: 14.2, daily: [{ date: '2026-12-25', temp_max_c: 0 }, { date: '2026-12-26', temp_max_c: 8.6 }] } } }; __triggerPoll();`); err != nil {
+			t.Fatalf("poll valid weather: %v", err)
+		}
+		if got := evalJSString(t, vm, "document.getElementById('wcity').textContent + '|' + document.getElementById('wtemp').textContent + '|' + document.getElementById('wcond').textContent + '|' + document.getElementById('wwind').textContent"); got != "Milano|21°C|Sereno · MET Norway|14 km/h" {
+			t.Fatalf("expected live weather state, got %q", got)
+		}
+		if fc := evalJSString(t, vm, "document.getElementById('wfc').innerHTML"); !strings.Contains(fc, "2026-12-25") || !strings.Contains(fc, "<strong>0°</strong>") || !strings.Contains(fc, "<strong>9°</strong>") {
+			t.Fatalf("expected daily forecast with 0° and 9°, got %q", fc)
+		}
+		if !evalJSBool(t, vm, "localStorage.getItem('ws_weather_cache_milan-lobby') !== null") {
+			t.Fatal("valid weather response must be cached in localStorage")
+		}
+
+		// Transient network error and transient 502 preserve cached weather offline
+		for _, transientCase := range []string{
+			`__nextResp = { networkError: true }; __triggerPoll();`,
+			`__nextResp = { status: 502, body: { error: 'bad gateway' } }; __triggerPoll();`,
+		} {
+			if _, err := vm.RunString(transientCase); err != nil {
+				t.Fatalf("poll transient weather failure (%s): %v", transientCase, err)
+			}
+			if got := evalJSString(t, vm, "document.getElementById('wcity').textContent + '|' + document.getElementById('wtemp').textContent + '|' + document.getElementById('wcond').textContent + '|' + document.getElementById('wwind').textContent"); got != "Milano|21°C|Sereno · MET Norway|14 km/h" {
+				t.Fatalf("expected cached weather preserved on transient failure (%s), got %q", transientCase, got)
+			}
+		}
+
+		// Subsequent 404 clears stale city/temp/wind/forecast and purges localStorage cache
+		if _, err := vm.RunString(`__nextResp = { status: 404, body: { error: 'weather config not found' } }; __triggerPoll();`); err != nil {
+			t.Fatalf("poll subsequent weather 404: %v", err)
+		}
+		if got := evalJSString(t, vm, "document.getElementById('wcity').textContent + '|' + document.getElementById('wtemp').textContent + '|' + document.getElementById('wcond').textContent + '|' + document.getElementById('wwind').textContent + '|' + document.getElementById('wfc').innerHTML"); got != "Meteo Pro|--°C|NON DISPONIBILE · Meteo non disponibile||" {
+			t.Fatalf("expected stale weather fields cleared on 404, got %q", got)
+		}
+		if !evalJSBool(t, vm, "localStorage.getItem('ws_weather_cache_milan-lobby') === null") {
+			t.Fatal("expected stale weather cache purged on 404")
+		}
+
+		// Recovery with 0°C and 0 km/h values renders numeric zeros properly
+		if _, err := vm.RunString(`__nextResp = { status: 200, body: { config: { slug: 'milan-lobby', city: 'Bolzano' }, snapshot: { temp_c: 0, condition: 'Neve', wind_kmh: 0 } } }; __triggerPoll();`); err != nil {
+			t.Fatalf("poll 0C weather recovery: %v", err)
+		}
+		if got := evalJSString(t, vm, "document.getElementById('wcity').textContent + '|' + document.getElementById('wtemp').textContent + '|' + document.getElementById('wcond').textContent + '|' + document.getElementById('wwind').textContent"); got != "Bolzano|0°C|Neve|0 km/h" {
+			t.Fatalf("expected 0°C and 0 km/h rendered cleanly, got %q", got)
+		}
+
+		// Blank config_slug shows localized unavailable state
+		if _, err := vm.RunString(`__cfg.config_slug = '  '; __triggerPoll();`); err != nil {
+			t.Fatalf("poll blank config_slug: %v", err)
+		}
+		if got := evalJSString(t, vm, "document.getElementById('wcity').textContent + '|' + document.getElementById('wtemp').textContent + '|' + document.getElementById('wcond').textContent + '|' + document.getElementById('wwind').textContent"); got != "Meteo Pro|--°C|NON DISPONIBILE · Meteo non disponibile|" {
+			t.Fatalf("expected unavailable on blank config_slug, got %q", got)
+		}
+	})
+
+	t.Run("cold-boot offline uses valid cached data and rejects poisoned cache entries", func(t *testing.T) {
+		// Cold-boot offline with valid cached sheets & weather payloads
+		vmSheet := goja.New()
+		sheetScript := extractCatalogInlineWidgetScript(t, "com.whysignage.sheets-sync")
+		bootSheetOffline := catalogWidgetHarnessJS + "\n" +
+			`localStorage.setItem('ws_sheet_cache_menu-bar-live', JSON.stringify({ rows: [{ Articolo: 'Caffè', Costo: 0, Attivo: false }] }));` + "\n" +
+			`__nextResp = { networkError: true };` + "\n" + sheetScript
+		if _, err := vmSheet.RunString(bootSheetOffline); err != nil {
+			t.Fatalf("cold-boot offline sheets-sync: %v", err)
+		}
+		if got := evalJSString(t, vmSheet, "document.getElementById('tb').innerHTML"); !strings.Contains(got, "<td>0</td>") || !strings.Contains(got, "<td>false</td>") {
+			t.Fatalf("expected cold-boot offline sheets cache rendered, got %q", got)
+		}
+
+		// Cold-boot offline with poisoned 404 cache entry must purge and show unavailable
+		vmPoison := goja.New()
+		bootPoison := catalogWidgetHarnessJS + "\n" +
+			`localStorage.setItem('ws_sheet_cache_menu-bar-live', JSON.stringify({ error: 'sheets feed not found' }));` + "\n" +
+			`__nextResp = { networkError: true };` + "\n" + sheetScript
+		if _, err := vmPoison.RunString(bootPoison); err != nil {
+			t.Fatalf("cold-boot poisoned sheets-sync: %v", err)
+		}
+		if got := evalJSString(t, vmPoison, "document.getElementById('tb').textContent"); !strings.Contains(got, "NON DISPONIBILE") || strings.Contains(got, "Nessuna riga") {
+			t.Fatalf("expected poisoned sheets cache rejected as unavailable, got %q", got)
+		}
+		if !evalJSBool(t, vmPoison, "localStorage.getItem('ws_sheet_cache_menu-bar-live') === null") {
+			t.Fatal("expected poisoned sheets cache entry removed")
+		}
+
+		vmWeather := goja.New()
+		weatherScript := extractCatalogInlineWidgetScript(t, "com.whysignage.weather-widget")
+		bootWeatherOffline := catalogWidgetHarnessJS + "\n" +
+			`localStorage.setItem('ws_weather_cache_milan-lobby', JSON.stringify({ config: { city: 'Torino' }, snapshot: { temp_c: 12.2, condition: 'Nuvoloso', wind_kmh: 6 } }));` + "\n" +
+			`__nextResp = { networkError: true };` + "\n" + weatherScript
+		if _, err := vmWeather.RunString(bootWeatherOffline); err != nil {
+			t.Fatalf("cold-boot offline weather-widget: %v", err)
+		}
+		if got := evalJSString(t, vmWeather, "document.getElementById('wcity').textContent + '|' + document.getElementById('wtemp').textContent"); got != "Torino|12°C" {
+			t.Fatalf("expected cold-boot offline weather cache rendered, got %q", got)
 		}
 	})
 }
