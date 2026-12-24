@@ -395,6 +395,15 @@ type AssetSpec struct {
 	ExpiresAt      string         `json:"expires_at,omitempty"`
 	ImpressionURLs []string       `json:"impression_urls,omitempty"`
 	NURL           string         `json:"nurl,omitempty"`
+	PluginWidgetContext *PluginWidgetContext `json:"plugin_widget_context,omitempty"`
+}
+
+// PluginWidgetContext carries the display-safe configuration inside the signed
+// manifest, separately from the immutable, content-addressed plugin bytes.
+// Never include credentials or short-lived access tokens here.
+type PluginWidgetContext struct {
+	PluginID string         `json:"pluginId"`
+	Config   map[string]any `json:"config"`
 }
 
 // SignedManifestEnvelope wraps canonical manifest JSON bytes with an Ed25519 signature

@@ -2580,7 +2580,22 @@ func (s *Server) handleInstallPlugin(w http.ResponseWriter, r *http.Request) {
 		DetailsJSON: detailsJSON,
 	})
 	installed.ConfigJSON = redactPluginConfigJSON(installed.ConfigJSON)
+	s.notifyPluginManifestChange(r.Context(), claims.WorkspaceID, installed.ID)
 	writeJSON(w, http.StatusCreated, installed)
+}
+
+// Send a manifest refresh to paired players, not only to dashboard browsers.
+func (s *Server) notifyPluginManifestChange(ctx context.Context, workspaceID, pluginID string) {
+	if s.hub == nil {
+		return
+	}
+	devices, err := s.repo.ListDevices(ctx, workspaceID)
+	if err != nil {
+		return
+	}
+	for _, dev := range devices {
+		s.hub.SendToDevice(dev.ID, "manifest_update", map[string]string{"reason": "plugin_changed", "plugin_id": pluginID})
+	}
 }
 
 func (s *Server) handleUpdatePluginConfig(w http.ResponseWriter, r *http.Request) {
@@ -2620,6 +2635,7 @@ func (s *Server) handleUpdatePluginConfig(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.notifyPluginManifestChange(r.Context(), claims.WorkspaceID, id)
 	writeJSON(w, http.StatusOK, map[string]string{"id": id, "status": "updated"})
 }
 
@@ -2641,6 +2657,7 @@ func (s *Server) handleTogglePlugin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.notifyPluginManifestChange(r.Context(), claims.WorkspaceID, id)
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "enabled": req.Enabled})
 }
 
@@ -2657,6 +2674,7 @@ func (s *Server) handleUninstallPlugin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.notifyPluginManifestChange(r.Context(), claims.WorkspaceID, id)
 	w.WriteHeader(http.StatusNoContent)
 }
 

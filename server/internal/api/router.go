@@ -3352,7 +3352,11 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	manifest := s.buildDeviceManifest(r.Context(), wsModel, dev, strings.TrimSpace(r.URL.Query().Get("output")), r.Host)
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	manifest := s.buildDeviceManifest(r.Context(), wsModel, dev, strings.TrimSpace(r.URL.Query().Get("output")), r.Host, scheme+"://"+r.Host)
 	env, status, errMsg := s.dualSignManifestForDevice(r.Context(), wsModel, dev, manifest)
 	if errMsg != "" {
 		writeError(w, status, errMsg)
@@ -3361,7 +3365,7 @@ func (s *Server) handleDeviceManifest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, env)
 }
 
-func (s *Server) buildDeviceManifest(ctx context.Context, wsModel *db.Workspace, dev *db.Device, outputQuery, requestHost string) protocol.Manifest {
+func (s *Server) buildDeviceManifest(ctx context.Context, wsModel *db.Workspace, dev *db.Device, outputQuery, requestHost string, requestOrigin ...string) protocol.Manifest {
 
 	tplSpec := protocol.TemplateSpec{
 		ID:     "fallback-default",
@@ -3383,6 +3387,14 @@ func (s *Server) buildDeviceManifest(ctx context.Context, wsModel *db.Workspace,
 			return
 		}
 		pluginSeen[pluginID] = true
+		installed, err := s.repo.GetInstalledPlugin(ctx, wsModel.ID, pluginID)
+		if err != nil || installed == nil || !installed.Enabled {
+			return
+		}
+		widgetContext := &protocol.PluginWidgetContext{
+			PluginID: pluginID,
+			Config:   pluginWidgetManifestConfig(installed, requestOrigin),
+		}
 		pAssets, pErr := s.repo.ListPluginAssets(ctx, wsModel.ID, pluginID)
 		if pErr != nil {
 			return
@@ -3392,7 +3404,7 @@ func (s *Server) buildDeviceManifest(ctx context.Context, wsModel *db.Workspace,
 			if _, exists := assetMap[key]; exists {
 				continue
 			}
-			assetMap[key] = protocol.AssetSpec{
+			asset := protocol.AssetSpec{
 				ID:           key,
 				Filename:     pa.AssetPath,
 				MimeType:     pa.MimeType,
@@ -3400,6 +3412,10 @@ func (s *Server) buildDeviceManifest(ctx context.Context, wsModel *db.Workspace,
 				DownloadPath: "/api/v1/device/blobs/" + pa.SHA256,
 				Tags:         []string{"plugin_asset", "plugin:" + pluginID},
 			}
+			if strings.Contains(strings.ToLower(pa.MimeType), "text/html") {
+				asset.PluginWidgetContext = widgetContext
+			}
+			assetMap[key] = asset
 		}
 	}
 

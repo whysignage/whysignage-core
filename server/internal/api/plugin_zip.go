@@ -173,6 +173,7 @@ func (s *Server) installPluginZipBytes(
 		TargetID:    installed.ID,
 		DetailsJSON: detailsJSON,
 	})
+	s.notifyPluginManifestChange(ctx, workspaceID, installed.ID)
 	return installed, http.StatusCreated, ""
 }
 

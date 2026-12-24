@@ -380,6 +380,34 @@ func publicPluginConfig(value any) any {
 	return value
 }
 
+// pluginWidgetManifestConfig mirrors the public widget configuration without
+// persisting ephemeral proxy credentials in offline manifests.
+func pluginWidgetManifestConfig(installed *db.InstalledPlugin, requestOrigin []string) map[string]any {
+	cfg := map[string]any{}
+	var parsed map[string]any
+	if json.Unmarshal([]byte(installed.ConfigJSON), &parsed) == nil && parsed != nil {
+		cfg = publicPluginConfig(parsed).(map[string]any)
+	}
+	if installed.ID == "com.whysignage.qr-feedback" {
+		target, _ := cfg["target_url"].(string)
+		if target == "" {
+			origin := strings.TrimRight(os.Getenv("PUBLIC_ORIGIN"), "/")
+			if origin == "" && len(requestOrigin) > 0 {
+				origin = requestOrigin[0]
+			}
+			target = origin
+		}
+		delete(cfg, "feedback_qr")
+		if target != "" {
+			cfg["target_url"] = target
+			if svg, err := qrcode.RenderSVG(target, 4); err == nil {
+				cfg["feedback_qr"] = base64.StdEncoding.EncodeToString([]byte(svg))
+			}
+		}
+	}
+	return cfg
+}
+
 func trustedPluginParentOrigin(raw string) string {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil ||

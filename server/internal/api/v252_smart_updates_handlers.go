@@ -1436,6 +1436,7 @@ func (s *Server) promoteStagedPluginUpdate(ctx context.Context, upd *db.StagedPl
 			"version":   upd.TargetVersion,
 		})
 	}
+	s.notifyPluginManifestChange(ctx, upd.WorkspaceID, upd.PluginID)
 	return installed, nil
 }
 

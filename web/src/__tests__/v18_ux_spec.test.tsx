@@ -361,9 +361,36 @@ describe('v1.8.0 UX Fixes, Infinite Playlist, Drag Layer Stacking & Spec Feature
       expect(screen.getByText('Riepilogo per Contenuto')).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByText('Esporta JSON'));
-    await waitFor(() => {
-      expect(api.exportProofOfPlay).toHaveBeenCalledWith('json', expect.objectContaining({ device_id: 'dev-1' }));
-    });
+    if (typeof URL.createObjectURL !== 'function') {
+      Object.defineProperty(URL, 'createObjectURL', {
+        value: () => '',
+        configurable: true,
+        writable: true,
+      });
+    }
+    if (typeof URL.revokeObjectURL !== 'function') {
+      Object.defineProperty(URL, 'revokeObjectURL', {
+        value: () => {},
+        configurable: true,
+        writable: true,
+      });
+    }
+    const createObjectURLSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:whysignage-pop-json');
+    const revokeObjectURLSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const anchorClickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    try {
+      fireEvent.click(screen.getByText('Esporta JSON'));
+      await waitFor(() => {
+        expect(api.exportProofOfPlay).toHaveBeenCalledWith('json', expect.objectContaining({ device_id: 'dev-1' }));
+        expect(createObjectURLSpy).toHaveBeenCalledTimes(1);
+        expect(createObjectURLSpy.mock.calls[0]?.[0]).toBeInstanceOf(Blob);
+        expect(anchorClickSpy).toHaveBeenCalledTimes(1);
+        expect(revokeObjectURLSpy).toHaveBeenCalledWith('blob:whysignage-pop-json');
+      });
+    } finally {
+      createObjectURLSpy.mockRestore();
+      revokeObjectURLSpy.mockRestore();
+      anchorClickSpy.mockRestore();
+    }
   });
 });
