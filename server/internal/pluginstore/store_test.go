@@ -98,18 +98,20 @@ func TestAllCatalogWidgetsLocalizedAndNoSDKReadyFallback(t *testing.T) {
 	}
 
 	needI18n := map[string]bool{
-		"com.whysignage.wayfinder":           true,
-		"com.whysignage.wordpress":           true,
-		"com.whysignage.grafana":             true,
-		"com.whysignage.caldav":              true,
-		"com.whysignage.ai-audience-counter": true,
-		"com.whysignage.ai-voice-kiosk":      true,
-		"com.whysignage.queue":               true,
-		"com.whysignage.menu":                true,
-		"com.whysignage.room-signage":        true,
-		"com.whysignage.sheets-sync":         true,
-		"com.whysignage.emergency-override":  true,
-		"com.whysignage.ai-studio":           true,
+		"com.whysignage.wayfinder":            true,
+		"com.whysignage.wordpress":            true,
+		"com.whysignage.grafana":              true,
+		"com.whysignage.caldav":               true,
+		"com.whysignage.ai-audience-counter":  true,
+		"com.whysignage.ai-voice-kiosk":       true,
+		"com.whysignage.queue":                true,
+		"com.whysignage.menu":                 true,
+		"com.whysignage.qr-hub":               true,
+		"com.whysignage.auth-dashboard-proxy": true,
+		"com.whysignage.room-signage":         true,
+		"com.whysignage.sheets-sync":          true,
+		"com.whysignage.emergency-override":   true,
+		"com.whysignage.ai-studio":            true,
 	}
 
 	foundWidgets := 0
@@ -210,17 +212,52 @@ URLSearchParams.prototype.get = function(k) {
   return Object.prototype.hasOwnProperty.call(this._m, k) ? this._m[k] : null;
 };
 var __els = {};
+var __imgLoads = [];
+var __imgOk = true;
 function __mkEl(id) {
   if (!__els[id]) {
-    var _html = '', _txt = '';
-    var node = { id: id, className: '', style: {} };
+    var _html = '', _txt = '', _src = '';
+    var node = {
+      id: id,
+      className: '',
+      alt: '',
+      dataset: {},
+      style: {},
+      children: [],
+      onload: null,
+      onerror: null,
+      appendChild: function(ch) {
+        this.children.push(ch);
+        if (ch && typeof ch.innerHTML === 'string') {
+          _html += ch.innerHTML;
+          _txt = _html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+        }
+        return ch;
+      },
+      removeAttribute: function(attr) {
+        if (attr === 'src') _src = '';
+      }
+    };
+    Object.defineProperty(node, 'src', {
+      get: function() { return _src; },
+      set: function(v) {
+        _src = String(v == null ? '' : v);
+        if (!_src) return;
+        __imgLoads.push(_src);
+        if (__imgOk) {
+          if (typeof node.onload === 'function') node.onload();
+        } else {
+          if (typeof node.onerror === 'function') node.onerror();
+        }
+      }
+    });
     Object.defineProperty(node, 'textContent', {
       get: function() { return _txt; },
-      set: function(v) { _txt = String(v == null ? '' : v); _html = _txt; }
+      set: function(v) { _txt = String(v == null ? '' : v); _html = _txt; node.children = []; }
     });
     Object.defineProperty(node, 'innerHTML', {
       get: function() { return _html; },
-      set: function(v) { _html = String(v == null ? '' : v); _txt = _html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(); }
+      set: function(v) { _html = String(v == null ? '' : v); _txt = _html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(); node.children = []; }
     });
     __els[id] = node;
   }
@@ -228,6 +265,8 @@ function __mkEl(id) {
 }
 var document = {
   documentElement: { lang: 'en', dir: 'ltr' },
+  body: { className: '', dataset: {}, style: {} },
+  createElement: function(tag) { return __mkEl('__dyn_' + tag + '_' + Object.keys(__els).length); },
   getElementById: function(id) { return __mkEl(id); }
 };
 var navigator = { language: 'it-IT' };
@@ -463,6 +502,214 @@ func TestRoomSignageAndSmartHoursDuty404UnavailableAndRecovery(t *testing.T) {
 		closedHTML := evalJSString(t, vm, "document.getElementById('out').innerHTML")
 		if !strings.Contains(closedHTML, "badge closed") || !strings.Contains(closedHTML, "CHIUSO") || !strings.Contains(closedHTML, "Farmacia Notturna") || strings.Contains(closedHTML, "NON DISPONIBILE") {
 			t.Fatalf("expected recovery to closed on-duty state, got %q", closedHTML)
+		}
+	})
+}
+
+func TestQueueMenuQRHubAndAuthProxyImageUnavailableAndRecovery(t *testing.T) {
+	t.Run("queue hides broken QR and scan prompt on 404 or image error, preserves offline cache, and recovers", func(t *testing.T) {
+		vm := goja.New()
+		script := extractCatalogInlineWidgetScript(t, "com.whysignage.queue")
+		if _, err := vm.RunString(catalogWidgetHarnessJS + "\n__imgOk = false;\n" + script); err != nil {
+			t.Fatalf("boot queue widget: %v", err)
+		}
+
+		// Initial 404 must hide QR box, avoid misleading scan prompt, and display localized unavailable state
+		if got := evalJSString(t, vm, "document.getElementById('qqr').style.display"); got != "none" {
+			t.Fatalf("expected queue QR hidden on 404, got display=%q", got)
+		}
+		if got := evalJSString(t, vm, "document.getElementById('qwait').textContent"); got != "NON DISPONIBILE" {
+			t.Fatalf("expected Italian NON DISPONIBILE on 404, got %q", got)
+		}
+		if got := evalJSString(t, vm, "document.getElementById('qrecent').textContent"); got != "Coda o QR non disponibile" {
+			t.Fatalf("expected Italian unavailable subtitle on 404, got %q", got)
+		}
+		if strings.Contains(evalJSString(t, vm, "document.getElementById('qrecent').textContent"), "Scansiona") {
+			t.Fatal("queue must not show misleading scan prompt on 404")
+		}
+		if !evalJSBool(t, vm, "__imgLoads.length === 0") {
+			t.Fatal("queue should not request qr.svg when /state fails with 404")
+		}
+
+		// Locale switch & RTL while unavailable
+		if got := evalJSString(t, vm, "__setLocale('en'); document.getElementById('qwait').textContent + '|' + document.getElementById('qrecent').textContent"); got != "UNAVAILABLE|Queue or QR unavailable" {
+			t.Fatalf("expected English unavailable state, got %q", got)
+		}
+		if got := evalJSString(t, vm, "__setLocale('ar'); document.getElementById('qwait').textContent + '|' + document.documentElement.dir"); got != "غير متاح|rtl" {
+			t.Fatalf("expected Arabic unavailable with RTL, got %q", got)
+		}
+		_, _ = vm.RunString("__setLocale('it')")
+
+		// State succeeds (HTTP 200), but QR image request fails -> hide broken QR and hide scan prompt
+		if _, err := vm.RunString(`__imgOk = false; __nextResp = { status: 200, body: { location: { id: 'loc-1', slug: 'main-desk', name: 'Sportello Centrale' }, total_waiting: 3, current_call: { ticket_code: 'A012', counter_name: 'Sportello 2' }, recent_calls: [] } }; __triggerPoll();`); err != nil {
+			t.Fatalf("poll valid queue with failing QR image: %v", err)
+		}
+		if got := evalJSString(t, vm, "document.getElementById('qname').textContent + '|' + document.getElementById('qcode').textContent + '|' + document.getElementById('qqr').style.display"); got != "Sportello Centrale|A012|none" {
+			t.Fatalf("expected live queue ticket with hidden QR when image fails, got %q", got)
+		}
+		if got := evalJSString(t, vm, "document.getElementById('qrecent').textContent"); got != "Coda o QR non disponibile" {
+			t.Fatalf("expected unavailable footer instead of scan prompt when QR image fails, got %q", got)
+		}
+
+		// Later QR image success restores QR image and scan prompt
+		if _, err := vm.RunString(`__imgOk = true; __triggerPoll();`); err != nil {
+			t.Fatalf("poll queue with working QR image: %v", err)
+		}
+		if got := evalJSString(t, vm, "document.getElementById('qqr').style.display + '|' + document.getElementById('qrecent').textContent"); got != "block|Scansiona il QR per prendere il numero" {
+			t.Fatalf("expected QR image and scan prompt restored on image success, got %q", got)
+		}
+
+		// Network offline preserves cached queue data while hiding unverified live QR
+		if _, err := vm.RunString(`__nextResp = { networkError: true }; __triggerPoll();`); err != nil {
+			t.Fatalf("poll offline queue: %v", err)
+		}
+		if got := evalJSString(t, vm, "document.getElementById('qname').textContent + '|' + document.getElementById('qcode').textContent + '|' + document.getElementById('qqr').style.display"); got != "Sportello Centrale|A012|none" {
+			t.Fatalf("expected cached queue state preserved offline with hidden QR, got %q", got)
+		}
+	})
+
+	t.Run("menu hides broken QR and scan prompt on 404 or image error, preserves offline cache, and recovers", func(t *testing.T) {
+		vm := goja.New()
+		script := extractCatalogInlineWidgetScript(t, "com.whysignage.menu")
+		if _, err := vm.RunString(catalogWidgetHarnessJS + "\n__imgOk = false;\n" + script); err != nil {
+			t.Fatalf("boot menu widget: %v", err)
+		}
+
+		// Initial 404 must hide QR box, avoid fake Daily Specials / scan prompt, and display localized unavailable state
+		if got := evalJSString(t, vm, "document.getElementById('mqr').style.display"); got != "none" {
+			t.Fatalf("expected menu QR hidden on 404, got display=%q", got)
+		}
+		if got := evalJSString(t, vm, "document.getElementById('mbadge').textContent + '|' + document.getElementById('mtitle').textContent + '|' + document.getElementById('mfoot').textContent"); got != "NON DISPONIBILE|Menu o QR non disponibile|Menu o QR non disponibile" {
+			t.Fatalf("expected Italian unavailable menu state on 404, got %q", got)
+		}
+		if !evalJSBool(t, vm, "__imgLoads.length === 0") {
+			t.Fatal("menu should not request qr.svg when /state fails with 404")
+		}
+
+		// Locale switch while unavailable
+		if got := evalJSString(t, vm, "__setLocale('en'); document.getElementById('mbadge').textContent + '|' + document.getElementById('mfoot').textContent"); got != "UNAVAILABLE|Menu or QR unavailable" {
+			t.Fatalf("expected English unavailable menu state, got %q", got)
+		}
+		_, _ = vm.RunString("__setLocale('it')")
+
+		// Valid menu state with failing QR image hides QR and scan prompt while rendering menu items
+		if _, err := vm.RunString(`__imgOk = false; __nextResp = { status: 200, body: { venue: { id: 'v-1', slug: 'bistro-centrale', name: 'Bistrò Centrale', currency: 'EUR' }, items: [{ name: 'Risotto allo Zafferano', description: 'Carnaroli DOP', price_cents: 1400, promo_price_cents: 0 }], featured_items: [], promotions: [] } }; __triggerPoll();`); err != nil {
+			t.Fatalf("poll valid menu with failing QR: %v", err)
+		}
+		if got := evalJSString(t, vm, "document.getElementById('mname').textContent + '|' + document.getElementById('mtitle').textContent + '|' + document.getElementById('mqr').style.display"); got != "Bistrò Centrale|Risotto allo Zafferano|none" {
+			t.Fatalf("expected menu items with hidden QR on image failure, got %q", got)
+		}
+		if strings.Contains(evalJSString(t, vm, "document.getElementById('mfoot').textContent"), "Scansiona") {
+			t.Fatalf("menu must not show scan prompt when QR image fails: %q", evalJSString(t, vm, "document.getElementById('mfoot').textContent"))
+		}
+
+		// Later QR image success restores QR image and scan prompt
+		if _, err := vm.RunString(`__imgOk = true; __triggerPoll();`); err != nil {
+			t.Fatalf("poll valid menu with working QR: %v", err)
+		}
+		if got := evalJSString(t, vm, "document.getElementById('mqr').style.display + '|' + document.getElementById('mfoot').textContent"); got != "block|Scansiona il QR per il menu completo e ordina al tavolo" {
+			t.Fatalf("expected menu QR and scan prompt restored on image success, got %q", got)
+		}
+
+		// Offline network error preserves cached menu items while hiding broken QR
+		if _, err := vm.RunString(`__nextResp = { networkError: true }; __triggerPoll();`); err != nil {
+			t.Fatalf("poll offline menu: %v", err)
+		}
+		if got := evalJSString(t, vm, "document.getElementById('mname').textContent + '|' + document.getElementById('mtitle').textContent + '|' + document.getElementById('mqr').style.display"); got != "Bistrò Centrale|Risotto allo Zafferano|none" {
+			t.Fatalf("expected cached menu preserved offline with hidden QR, got %q", got)
+		}
+	})
+
+	t.Run("qr-hub handles empty config, 404/inactive campaign, failed QR image, and restores on success without inventing QR", func(t *testing.T) {
+		vm := goja.New()
+		script := extractCatalogInlineWidgetScript(t, "com.whysignage.qr-hub")
+		if _, err := vm.RunString(catalogWidgetHarnessJS + "\n__cfg.short_code = '   ';\n__imgOk = false;\n" + script); err != nil {
+			t.Fatalf("boot qr-hub widget with empty short_code: %v", err)
+		}
+
+		// Empty short_code config -> localized empty state, hidden QR box, no invented QR or network request
+		if got := evalJSString(t, vm, "document.getElementById('qimg').style.display + '|' + document.getElementById('qbadge').textContent + '|' + document.getElementById('qsub').textContent"); got != "none|NON DISPONIBILE|Nessun QR configurato" {
+			t.Fatalf("expected localized empty QR hub state, got %q", got)
+		}
+		if !evalJSBool(t, vm, "__imgLoads.length === 0") {
+			t.Fatal("empty qr-hub state must not request or invent a QR image")
+		}
+		if got := evalJSString(t, vm, "__setLocale('en'); document.getElementById('qbadge').textContent + '|' + document.getElementById('qsub').textContent"); got != "UNAVAILABLE|No QR code configured" {
+			t.Fatalf("expected English empty QR hub state, got %q", got)
+		}
+		_, _ = vm.RunString("__setLocale('it')")
+
+		// Configured short_code returning 404 -> localized unavailable, hidden QR box, no scan prompt
+		if _, err := vm.RunString(`__cfg.short_code = 'lobby-wifi'; __nextResp = { status: 404, body: { error: 'qr campaign not found' } }; __triggerPoll();`); err != nil {
+			t.Fatalf("poll 404 qr-hub: %v", err)
+		}
+		if got := evalJSString(t, vm, "document.getElementById('qimg').style.display + '|' + document.getElementById('qbadge').textContent + '|' + document.getElementById('qsub').textContent"); got != "none|NON DISPONIBILE|Campagna QR non disponibile o disattivata" {
+			t.Fatalf("expected unavailable QR hub on 404, got %q", got)
+		}
+
+		// Inactive campaign (active: false) -> unavailable, hidden QR box
+		if _, err := vm.RunString(`__imgOk = true; __nextResp = { status: 200, body: { id: 'qr-1', short_code: 'lobby-wifi', name: 'Wi-Fi Ospiti', display_title: 'Wi-Fi Ospiti', active: false } }; __triggerPoll();`); err != nil {
+			t.Fatalf("poll inactive qr-hub: %v", err)
+		}
+		if got := evalJSString(t, vm, "document.getElementById('qimg').style.display + '|' + document.getElementById('qtitle').textContent + '|' + document.getElementById('qsub').textContent"); got != "none|Wi-Fi Ospiti|Campagna QR non disponibile o disattivata" {
+			t.Fatalf("expected inactive QR campaign to hide QR and scan prompt, got %q", got)
+		}
+
+		// Active campaign, but qr.svg image request fails -> hide white QR box and scan prompt
+		if _, err := vm.RunString(`__imgOk = false; __nextResp = { status: 200, body: { id: 'qr-1', short_code: 'lobby-wifi', name: 'Wi-Fi Ospiti', display_title: 'Wi-Fi Ospiti', display_subtitle: 'Inquadra per collegarti', active: true, qr_svg_url: '/api/v1/public/qr/lobby-wifi/qr.svg' } }; __triggerPoll();`); err != nil {
+			t.Fatalf("poll active qr-hub with failing image: %v", err)
+		}
+		if got := evalJSString(t, vm, "document.getElementById('qimg').style.display + '|' + document.getElementById('qbadge').style.display + '|' + document.getElementById('qsub').textContent"); got != "none|inline-block|Campagna QR non disponibile o disattivata" {
+			t.Fatalf("expected hidden QR and unavailable message when qr.svg fails, got %q", got)
+		}
+
+		// Later qr.svg image load succeeds -> restore QR image and subtitle
+		if _, err := vm.RunString(`__imgOk = true; __triggerPoll();`); err != nil {
+			t.Fatalf("poll active qr-hub with working image: %v", err)
+		}
+		if got := evalJSString(t, vm, "document.getElementById('qimg').style.display + '|' + document.getElementById('qbadge').style.display + '|' + document.getElementById('qtitle').textContent + '|' + document.getElementById('qsub').textContent"); got != "inline-block|none|Wi-Fi Ospiti|Inquadra per collegarti" {
+			t.Fatalf("expected restored QR hub display on image success, got %q", got)
+		}
+	})
+
+	t.Run("auth-dashboard-proxy hides broken image on failure or empty config, shows localized placeholder, and restores on success", func(t *testing.T) {
+		vm := goja.New()
+		script := extractCatalogInlineWidgetScript(t, "com.whysignage.auth-dashboard-proxy")
+		if _, err := vm.RunString(catalogWidgetHarnessJS + "\n__imgOk = false;\n" + script); err != nil {
+			t.Fatalf("boot auth-dashboard-proxy widget: %v", err)
+		}
+
+		// Initial failed snapshot request (401/404) hides broken <img> and displays localized unavailable placeholder
+		if got := evalJSString(t, vm, "document.getElementById('snap').style.display + '|' + document.getElementById('pbox').style.display + '|' + document.getElementById('pbadge').textContent + '|' + document.getElementById('psub').textContent"); got != "none|block|NON DISPONIBILE|Snapshot dashboard non disponibile o token scaduto" {
+			t.Fatalf("expected hidden broken image and Italian unavailable card, got %q", got)
+		}
+		if got := evalJSString(t, vm, "__setLocale('ja'); document.getElementById('pbadge').textContent + '|' + document.getElementById('psub').textContent"); got != "利用不可|スナップショットが利用不可またはトークン期限切れです" {
+			t.Fatalf("expected Japanese unavailable card, got %q", got)
+		}
+		_, _ = vm.RunString("__setLocale('it')")
+
+		// Empty proxy_slug config shows localized empty configuration placeholder
+		if _, err := vm.RunString(`__cfg.proxy_slug = ''; __triggerPoll();`); err != nil {
+			t.Fatalf("poll empty proxy_slug: %v", err)
+		}
+		if got := evalJSString(t, vm, "document.getElementById('snap').style.display + '|' + document.getElementById('psub').textContent"); got != "none|Configura Proxy Slug nelle impostazioni" {
+			t.Fatalf("expected empty config placeholder, got %q", got)
+		}
+
+		// Later snapshot image success hides placeholder card and restores snapshot image
+		if _, err := vm.RunString(`__cfg.proxy_slug = 'grafana-kpi'; __imgOk = true; __triggerPoll();`); err != nil {
+			t.Fatalf("poll working snapshot: %v", err)
+		}
+		if got := evalJSString(t, vm, "document.getElementById('snap').style.display + '|' + document.getElementById('pbox').style.display"); got != "block|none" {
+			t.Fatalf("expected snapshot image restored and placeholder hidden, got %q", got)
+		}
+
+		// Subsequent snapshot failure hides stale/broken image again and shows unavailable card
+		if _, err := vm.RunString(`__imgOk = false; __triggerPoll();`); err != nil {
+			t.Fatalf("poll failing snapshot after success: %v", err)
+		}
+		if got := evalJSString(t, vm, "document.getElementById('snap').style.display + '|' + document.getElementById('pbox').style.display + '|' + document.getElementById('pbadge').textContent"); got != "none|block|NON DISPONIBILE" {
+			t.Fatalf("expected broken image hidden again on subsequent failure, got %q", got)
 		}
 	})
 }
