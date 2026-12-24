@@ -672,15 +672,20 @@ func TestV249RealChromiumVirtualPasskeyRegisterAndPasswordlessLogin(t *testing.T
 		t.Fatalf("CDP WebAuthn.addVirtualAuthenticator failed: %v", err)
 	}
 
-	if _, err := callCDP("Page.navigate", map[string]any{"url": appURL + "/"}); err != nil {
+	if _, err := callCDP("Page.navigate", map[string]any{"url": appURL + "/healthz"}); err != nil {
 		t.Fatalf("navigate failed: %v", err)
 	}
 	deadline := time.Now().Add(10 * time.Second)
+	pageReady := false
 	for time.Now().Before(deadline) {
-		if rs, err := evalAsync("document.readyState"); err == nil && rs == "complete" {
+		if rs, err := evalAsync(`location.pathname === "/healthz" && document.readyState === "complete" ? "ready" : ""`); err == nil && rs == "ready" {
+			pageReady = true
 			break
 		}
 		time.Sleep(150 * time.Millisecond)
+	}
+	if !pageReady {
+		t.Fatalf("timed out waiting for /healthz page ready")
 	}
 
 	// Execute real browser WebAuthn registration + passwordless login ceremonies via navigator.credentials
