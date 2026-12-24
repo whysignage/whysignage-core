@@ -231,8 +231,8 @@ func (s *Server) withCORS(next http.Handler) http.Handler {
 			}
 		}
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Device-ID, X-Device-Timestamp, X-Device-Signature, X-WhySignage-Timestamp, X-WhySignage-Nonce, X-WhySignage-Signature, X-WhySignage-API-Key, X-WhySignage-Embed-Token, Mcp-Session-Id, MCP-Protocol-Version, X-Agent-Timestamp, X-Agent-Nonce, X-Agent-Signature, X-WhySignage-Agent-Token")
-		w.Header().Set("Access-Control-Expose-Headers", "Mcp-Session-Id, MCP-Protocol-Version")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Device-ID, X-Device-Timestamp, X-Device-Signature, X-Device-Min-Core-Version, X-WhySignage-Timestamp, X-WhySignage-Nonce, X-WhySignage-Signature, X-WhySignage-API-Key, X-WhySignage-Embed-Token, Mcp-Session-Id, MCP-Protocol-Version, X-Agent-Timestamp, X-Agent-Nonce, X-Agent-Signature, X-WhySignage-Agent-Token")
+		w.Header().Set("Access-Control-Expose-Headers", "Mcp-Session-Id, MCP-Protocol-Version, X-WhySignage-Core-Version")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
