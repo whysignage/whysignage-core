@@ -23,7 +23,7 @@ import (
 )
 
 // Run against the real, locally packaged SDK artifact: MATCHDAY_TEST_ZIP=/path/to/matchday.zip
-// go test -ldflags '-X github.com/whysignage/whysignage-core/pkg/version.CoreVersion=2.54.7' ...
+// go test -ldflags '-X github.com/whysignage/whysignage-core/pkg/version.CoreVersion=2.54.8' ...
 func TestMatchdayRegistryInstallationAndPlayback(t *testing.T) {
 	artifact := os.Getenv("MATCHDAY_TEST_ZIP")
 	if artifact == "" {
@@ -52,7 +52,7 @@ func TestMatchdayRegistryInstallationAndPlayback(t *testing.T) {
 	t.Setenv("WHYSIGNAGE_OFFICIAL_REGISTRY_KEY_ID", bundle.KeyID)
 	t.Setenv("WHYSIGNAGE_OFFICIAL_REGISTRY_PUBKEY_B64", wscrypto.EncodeBase64(kp.EdPub))
 	t.Setenv("WHYSIGNAGE_OFFICIAL_REGISTRY_MLDSA65_PUBKEY_B64U", bundle.MLDSA65PubB64u)
-	entry := plugin.RegistryEntry{ID: "com.whysignage.matchday", Name: "Matchday", Version: "0.1.0", DownloadURL: fixture.URL + "/matchday.zip", ZipSHA256: sum, VerifiedOfficial: true}
+	entry := plugin.RegistryEntry{ID: "com.whysignage.matchday", Name: "Matchday", Version: "0.2.0", MinCoreVersion: "2.54.8", DownloadURL: fixture.URL + "/matchday.zip", ZipSHA256: sum, VerifiedOfficial: true}
 	envelope, err := plugin.SignRegistryHybrid(plugin.RegistryDocument{Version: 1, GeneratedAtUTC: time.Now().UTC().Format(time.RFC3339), Plugins: []plugin.RegistryEntry{entry}}, kp, bundle.KeyID, 1)
 	if err != nil {
 		t.Fatal(err)

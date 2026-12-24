@@ -1,6 +1,6 @@
 import {execFileSync} from 'node:child_process';
 import {writeFileSync} from 'node:fs';
-const expected='c2983871f4da50844256e15338edd6ddc7bf82c5';
+const expected='af154ab0a7d7cad56b2c0d6d7117812d9e94ed43';
 const source=process.argv[2];
 if(!source)throw Error('Use: node bundle.mjs /path/to/whysignage-sdk');
 const names=['baseball','field-sports','football','volleyball','racket','rally','gridiron','match'];
