@@ -1533,3 +1533,9 @@ func (r *Repository) WorkspaceReferencesSHA256(ctx context.Context, workspaceID,
 
 	return false, nil
 }
+
+// PublishDeviceTemplate preserves the device's current group and name.
+func (r *Repository) PublishDeviceTemplate(ctx context.Context, workspaceID, id, templateID string) error {
+	_, err := r.db.Exec(ctx, "UPDATE devices SET template_id = NULLIF(?, '') WHERE workspace_id = ? AND id = ?", templateID, workspaceID, id)
+	return err
+}

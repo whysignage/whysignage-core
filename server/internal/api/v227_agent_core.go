@@ -1990,7 +1990,7 @@ func (s *Server) executeChangeSetAtomic(ctx context.Context, cs *db.AgentChangeS
 					snap.PreviousDeviceAssignments = append(snap.PreviousDeviceAssignments, dev)
 					seenDevices[dev.ID] = struct{}{}
 				}
-				if err := s.repo.UpdateDeviceAssignment(ctx, dev.ID, dev.Name, dev.GroupID, p.TemplateID); err != nil {
+				if err := s.repo.PublishDeviceTemplate(ctx, dev.WorkspaceID, dev.ID, p.TemplateID); err != nil {
 					return failAndRestore(err)
 				}
 				snap.PostCommitDeviceTemplates[dev.ID] = p.TemplateID
@@ -2167,7 +2167,7 @@ func (s *Server) restoreRollbackSnapshotWithOptions(ctx context.Context, workspa
 				}
 			}
 		}
-		if err := s.repo.UpdateDeviceAssignment(ctx, dev.ID, dev.Name, dev.GroupID, dev.TemplateID); err != nil {
+		if err := s.repo.PublishDeviceTemplate(ctx, dev.WorkspaceID, dev.ID, dev.TemplateID); err != nil {
 			errs = append(errs, fmt.Errorf("restore device %s: %w", dev.ID, err))
 			continue
 		}

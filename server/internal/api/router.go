@@ -1640,7 +1640,7 @@ func (s *Server) handleBulkDevices(w http.ResponseWriter, r *http.Request) {
 				skippedLocked = append(skippedLocked, dev.ID)
 				continue
 			}
-			if err := s.repo.UpdateDeviceAssignment(r.Context(), dev.ID, dev.Name, dev.GroupID, req.TemplateID); err != nil {
+			if err := s.repo.PublishDeviceTemplate(r.Context(), claims.WorkspaceID, dev.ID, req.TemplateID); err != nil {
 				writeError(w, http.StatusInternalServerError, err.Error())
 				return
 			}
@@ -3174,7 +3174,7 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 		}
-		if err := s.repo.UpdateDeviceAssignment(r.Context(), devID, "", "", req.TemplateID); err == nil {
+		if err := s.repo.PublishDeviceTemplate(r.Context(), claims.WorkspaceID, devID, req.TemplateID); err == nil {
 			s.hub.SendToDevice(devID, "manifest_update", map[string]string{"template_id": req.TemplateID})
 			updated = append(updated, devID)
 		}

@@ -702,7 +702,7 @@ func (s *Server) applyApprovedPayload(ctx context.Context, ar *db.ApprovalReques
 				if dev.AssignmentLocked && dev.TemplateID != payload.TemplateID {
 					continue
 				}
-				if err := s.repo.UpdateDeviceAssignment(ctx, dev.ID, dev.Name, dev.GroupID, payload.TemplateID); err == nil {
+				if err := s.repo.PublishDeviceTemplate(ctx, dev.WorkspaceID, dev.ID, payload.TemplateID); err == nil {
 					s.hub.SendToDevice(dev.ID, "manifest_update", map[string]string{"template_id": payload.TemplateID})
 					updated = append(updated, dev.ID)
 				}
