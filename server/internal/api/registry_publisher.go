@@ -2,8 +2,10 @@ package api
 
 import (
 	"crypto/ed25519"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -18,9 +20,36 @@ import (
 //go:embed trust/registry-publisher.json
 var officialRegistryPublisherJSON []byte
 
+//go:embed trust/registry-publisher-2026-12.json
+var archivedRegistryPublisherJSON []byte
+
+// Keep the two previously trusted SDK releases readable until their original
+// expiry. The selector only chooses a local pin. verifyPinnedRegistry still
+// verifies the complete hybrid envelope before any entry is trusted.
+func archivedRegistry(env *plugin.SignedRegistryEnvelope) bool {
+	if env == nil || env.EnvelopeV2 == nil || env.EnvelopeV2.KeyID != "whysignage-sdk-prod-2026-12" || len(env.EnvelopeV2.PayloadB64u) > 8<<20 {
+		return false
+	}
+	payload, err := pqc.DecodeStrictBase64URL(env.EnvelopeV2.PayloadB64u)
+	if err != nil {
+		return false
+	}
+	sum := sha256.Sum256(payload)
+	switch hex.EncodeToString(sum[:]) {
+	case "a9dfb69201842f88b218eb4597f5956bac8897f3349d8068fc96a2221297e5d5", // v2.32.1
+		"aa6c4b5a4b9f17723fd2d21ee977f856a1320286105c42872340a0f066301065": // v2.32.2
+		return true
+	}
+	return false
+}
+
 // registryPublisher never pins keys advertised by a downloaded catalog. For the
 // default registry, bootstrap with the public trust anchor shipped in Core.
 func registryPublisher(regURL string) (pqc.PublicBundle, bool, error) {
+	return registryPublisherFor(regURL, nil)
+}
+
+func registryPublisherFor(regURL string, env *plugin.SignedRegistryEnvelope) (pqc.PublicBundle, bool, error) {
 	firstSet := func(names ...string) string {
 		for _, name := range names {
 			if v := strings.TrimSpace(os.Getenv(name)); v != "" {
@@ -37,7 +66,11 @@ func registryPublisher(regURL string) (pqc.PublicBundle, bool, error) {
 			return pqc.PublicBundle{}, false, nil
 		}
 		var bundled pqc.PublicBundle
-		if err := json.Unmarshal(officialRegistryPublisherJSON, &bundled); err != nil {
+		pin := officialRegistryPublisherJSON
+		if archivedRegistry(env) {
+			pin = archivedRegistryPublisherJSON
+		}
+		if err := json.Unmarshal(pin, &bundled); err != nil {
 			return bundled, false, err
 		}
 		if bundled.KeyID == "" || bundled.Ed25519PubB64u == "" || bundled.MLDSA65PubB64u == "" {

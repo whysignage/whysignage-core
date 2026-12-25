@@ -17,7 +17,7 @@ func TestOfficialDefaultRegistryPublisherPin(t *testing.T) {
 	}
 	material, _ := json.Marshal([]string{pin.KeyID, pin.Ed25519PubB64u, pin.MLDSA65PubB64u})
 	hash := sha256.Sum256(material)
-	if got := hex.EncodeToString(hash[:]); got != "17c607181889844f30d5c306989db0e3c9a7832119bd72b1aaa378149ecca43a" {
+	if got := hex.EncodeToString(hash[:]); got != "a593a26c3621087edbd555e214687a44a46c0fec04eeda19363dc1463d22cdb0" {
 		t.Fatalf("default publisher fingerprint differs: %s", got)
 	}
 	if _, trusted, err := registryPublisher("https://registry.example.test/catalog.json"); err != nil || trusted {
