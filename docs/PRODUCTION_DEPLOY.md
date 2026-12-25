@@ -84,3 +84,7 @@ official registry, review the new public fingerprint through a trusted channel
 before replacing old registry environment pins or removing those overrides on
 Core 2.54.6. A custom registry never uses a key supplied by a response as an
 official trust anchor. Do not copy private signing material into Core.
+
+## Offline plugin installation
+
+To install a plugin offline in a private, isolated deployment, submit a `multipart/form-data` request to `POST /api/v1/plugins/upload-zip` containing the plugin ZIP archive in the `file` field and the complete contents of `registry.signed.json` in the `signed_registry` text field. When `signed_registry` is included, the server performs pinned hybrid publisher verification using the configured publisher and validates that the uploaded archive matches the exact digest, plugin ID, and version recorded in the signed registry. Omitting `signed_registry` processes the archive as an ordinary unverified plugin upload. Do not upload signing keys. The archive limit is 32 MiB and the registry limit is 8 MiB. A rejected registry fails the request.
