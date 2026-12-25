@@ -7,8 +7,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime"
+	"mime/multipart"
 	"net/http"
 	"path"
 	"path/filepath"
@@ -26,7 +28,7 @@ func (s *Server) installPluginZipBytes(
 	workspaceID string,
 	actorID string,
 	zipBytes []byte,
-	verifiedOfficial bool,
+	official *plugin.RegistryEntry,
 ) (*db.InstalledPlugin, int, string) {
 	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
 	if err != nil {
@@ -76,6 +78,9 @@ func (s *Server) installPluginZipBytes(
 	var man plugin.Manifest
 	if err := json.Unmarshal(manifestRaw, &man); err != nil {
 		return nil, http.StatusBadRequest, "invalid plugin.json: " + err.Error()
+	}
+	if official != nil && (man.ID != official.ID || man.Version != official.Version) {
+		return nil, http.StatusBadRequest, "signed registry does not match plugin manifest"
 	}
 	if err := man.Validate(); err != nil {
 		return nil, http.StatusBadRequest, err.Error()
@@ -156,7 +161,7 @@ func (s *Server) installPluginZipBytes(
 		Version:          man.Version,
 		Author:           man.Author,
 		License:          man.License,
-		VerifiedOfficial: verifiedOfficial,
+		VerifiedOfficial: official != nil,
 		Enabled:          enabled,
 		ManifestJSON:     string(externalManifest(manifestRaw)),
 		ConfigJSON:       configJSON,
@@ -179,6 +184,7 @@ func (s *Server) installPluginZipBytes(
 
 func (s *Server) handleUploadPluginZip(w http.ResponseWriter, r *http.Request) {
 	claims := r.Context().Value(ctxUserClaims).(*UserClaims)
+	r.Body = http.MaxBytesReader(w, r.Body, 42<<20)
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid multipart plugin zip upload")
 		return
@@ -190,16 +196,47 @@ func (s *Server) handleUploadPluginZip(w http.ResponseWriter, r *http.Request) {
 	}
 	defer file.Close()
 
-	zipBytes, err := io.ReadAll(io.LimitReader(file, 32<<20))
+	zipBytes, err := io.ReadAll(io.LimitReader(file, (32<<20)+1))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "failed reading plugin zip")
+		return
+	}
+	if len(zipBytes) > 32<<20 {
+		writeError(w, http.StatusRequestEntityTooLarge, "plugin zip too large")
 		return
 	}
 	if err := ValidateZipMagicBytes(header.Filename, zipBytes); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	installed, code, errMsg := s.installPluginZipBytes(r.Context(), claims.WorkspaceID, claims.UserID, zipBytes, false)
+	// Offline imports may carry the release registry as a text field. A supplied
+	// registry must validate against the server pin, never a key from the upload.
+	var official *plugin.RegistryEntry
+	registry, present, err := offlineRegistryField(r.MultipartForm)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if present {
+		var envelope plugin.SignedRegistryEnvelope
+		publisher, pinned, err := registryPublisher(s.resolvedPluginRegistryURL())
+		if err != nil || !pinned || publisher.MLDSA65PubB64u == "" || json.Unmarshal([]byte(registry), &envelope) != nil {
+			writeError(w, http.StatusBadRequest, "invalid offline registry")
+			return
+		}
+		doc, err := verifyPinnedRegistry(envelope, publisher)
+		if err != nil || doc == nil {
+			writeError(w, http.StatusBadRequest, "unverified offline registry")
+			return
+		}
+		digest := sha256.Sum256(zipBytes)
+		official = officialEntry(doc, hex.EncodeToString(digest[:]), "")
+		if official == nil {
+			writeError(w, http.StatusBadRequest, "archive absent from official registry")
+			return
+		}
+	}
+	installed, code, errMsg := s.installPluginZipBytes(r.Context(), claims.WorkspaceID, claims.UserID, zipBytes, official)
 	if errMsg != "" {
 		if code == http.StatusConflict && strings.HasPrefix(errMsg, "core_version_too_old:") {
 			writeCoreVersionIncompatibleError(w, strings.TrimPrefix(errMsg, "core_version_too_old:"))
@@ -260,24 +297,16 @@ func (s *Server) handleInstallRegistryPlugin(w http.ResponseWriter, r *http.Requ
 	}
 
 	// Never trust client-claimed VerifiedOfficial flag; require an Ed25519 (or Hybrid PQC v2) verified official registry match.
-	verifiedOfficial := false
+	var official *plugin.RegistryEntry
 	if req.SignedRegistry != nil {
 		publisher, pinned, pinErr := registryPublisher(s.resolvedPluginRegistryURL())
 		if pinErr == nil && pinned {
-			regDoc, verifyErr := verifyPinnedRegistry(*req.SignedRegistry, publisher)
-			if verifyErr == nil && regDoc != nil {
-				for _, entry := range regDoc.Plugins {
-					if strings.EqualFold(entry.ZipSHA256, actualSHA) &&
-						(req.PluginID == "" || entry.ID == req.PluginID) && entry.VerifiedOfficial {
-						verifiedOfficial = true
-						break
-					}
-				}
+			if doc, err := verifyPinnedRegistry(*req.SignedRegistry, publisher); err == nil && doc != nil {
+				official = officialEntry(doc, actualSHA, req.PluginID)
 			}
 		}
 	}
-
-	installed, code, errMsg := s.installPluginZipBytes(r.Context(), claims.WorkspaceID, claims.UserID, zipBytes, verifiedOfficial)
+	installed, code, errMsg := s.installPluginZipBytes(r.Context(), claims.WorkspaceID, claims.UserID, zipBytes, official)
 	if errMsg != "" {
 		if code == http.StatusConflict && strings.HasPrefix(errMsg, "core_version_too_old:") {
 			writeCoreVersionIncompatibleError(w, strings.TrimPrefix(errMsg, "core_version_too_old:"))
@@ -288,4 +317,42 @@ func (s *Server) handleInstallRegistryPlugin(w http.ResponseWriter, r *http.Requ
 	}
 	installed.ConfigJSON = redactPluginConfigJSON(installed.ConfigJSON)
 	writeJSON(w, http.StatusCreated, installed)
+}
+
+func officialEntry(doc *plugin.RegistryDocument, digest, id string) *plugin.RegistryEntry {
+	var match *plugin.RegistryEntry
+	for i := range doc.Plugins {
+		e := &doc.Plugins[i]
+		if strings.EqualFold(e.ZipSHA256, digest) && (id == "" || e.ID == id) && e.VerifiedOfficial {
+			if match != nil {
+				return nil
+			}
+			match = e
+		}
+	}
+	return match
+}
+
+func offlineRegistryField(form *multipart.Form) (string, bool, error) {
+	if form == nil {
+		return "", false, nil
+	}
+	if len(form.File["signed_registry"]) > 0 {
+		return "", false, errors.New("signed_registry must not be a file")
+	}
+	vals, ok := form.Value["signed_registry"]
+	if !ok || len(vals) == 0 {
+		return "", false, nil
+	}
+	if len(vals) > 1 {
+		return "", false, errors.New("duplicate signed_registry field")
+	}
+	val := vals[0]
+	if val == "" {
+		return "", false, errors.New("signed_registry must not be empty")
+	}
+	if len(val) > 8*1024*1024 {
+		return "", false, errors.New("signed_registry exceeds 8 MiB")
+	}
+	return val, true, nil
 }
