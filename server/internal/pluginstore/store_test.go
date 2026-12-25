@@ -982,3 +982,263 @@ func TestSheetsSyncAndWeatherWidgetUnavailableOfflineAndFalsyEscaping(t *testing
 		}
 	})
 }
+
+func extractCatalogWidgetHTML(t *testing.T, pluginID string) string {
+	t.Helper()
+	entry, ok := FindByID(pluginID)
+	if !ok {
+		t.Fatalf("missing plugin %s in OfficialCatalog", pluginID)
+	}
+	if entry.Manifest.Layers.ClientWidget == nil {
+		t.Fatalf("plugin %s missing ClientWidget layer", pluginID)
+	}
+	for _, a := range CatalogPluginAssets(entry) {
+		if a.Path == entry.Manifest.Layers.ClientWidget.Entrypoint {
+			return string(a.Content)
+		}
+	}
+	t.Fatalf("plugin %s returned empty widget HTML", pluginID)
+	return ""
+}
+
+func TestRoomSignageThemeSwitchingAndAccessibleAvailabilityStates(t *testing.T) {
+	widgetHTML := extractCatalogWidgetHTML(t, "com.whysignage.room-signage")
+	for _, cssRule := range []string{
+		`body[data-theme="classic_green_red"][data-room-state="free"]`,
+		`body[data-theme="classic_green_red"][data-room-state="busy"]`,
+		`body[data-theme="classic_green_red"][data-room-state="unavailable"]`,
+		`body[data-theme="dark_modern"]`,
+		`body[data-theme="dark_modern"][data-room-state="free"]`,
+		`body[data-theme="dark_modern"][data-room-state="busy"]`,
+		`body[data-theme="dark_modern"][data-room-state="unavailable"]`,
+		`body[data-theme="dark_modern"] .badge.free`,
+		`body[data-theme="dark_modern"] .badge.busy`,
+		`body[data-theme="dark_modern"] .badge.unavailable`,
+		`.free{background:#059669`,
+		`.busy{background:#e11d48`,
+		`.unavailable{background:#334155;color:#cbd5e1}`,
+	} {
+		if !strings.Contains(widgetHTML, cssRule) {
+			t.Fatalf("expected room-signage widget CSS to contain %q", cssRule)
+		}
+	}
+
+	vm := goja.New()
+	script := extractCatalogInlineWidgetScript(t, "com.whysignage.room-signage")
+	if _, err := vm.RunString(catalogWidgetHarnessJS + "\n" + script); err != nil {
+		t.Fatalf("boot room-signage widget: %v", err)
+	}
+
+	// Default (unset theme) on initial 404 falls back to classic_green_red + unavailable
+	if got := evalJSString(t, vm, "document.body.dataset.theme + '|' + document.body.dataset.roomState + '|' + document.getElementById('rs').className"); got != "classic_green_red|unavailable|badge unavailable" {
+		t.Fatalf("expected default classic_green_red unavailable state, got %q", got)
+	}
+
+	// Unknown configured theme falls back to server room.theme when valid, else classic_green_red
+	if _, err := vm.RunString(`__cfg.theme = 'unknown_theme'; __nextResp = { status: 200, body: { room: { name: 'Sala Alfa', theme: 'dark_modern' }, status: 'free', timeline_24h: [] } }; __triggerPoll();`); err != nil {
+		t.Fatalf("poll dark_modern room from backend payload: %v", err)
+	}
+	if got := evalJSString(t, vm, "document.body.dataset.theme + '|' + document.body.dataset.roomState + '|' + document.getElementById('rs').className"); got != "dark_modern|free|badge free" {
+		t.Fatalf("expected fallback to backend room.theme=dark_modern on free room, got %q", got)
+	}
+
+	// Explicit widget config theme overrides backend room.theme across free, busy, and unavailable
+	if _, err := vm.RunString(`__cfg.theme = 'classic_green_red'; (__winEv['whysignage:config'] || []).forEach(function(fn) { fn(); });`); err != nil {
+		t.Fatalf("switch config to classic_green_red: %v", err)
+	}
+	if got := evalJSString(t, vm, "document.body.dataset.theme + '|' + document.body.dataset.roomState + '|' + document.getElementById('rs').className"); got != "classic_green_red|free|badge free" {
+		t.Fatalf("expected explicit classic_green_red override on free room, got %q", got)
+	}
+
+	// Switch to dark_modern with busy event
+	if _, err := vm.RunString(`__cfg.theme = 'dark_modern'; __nextResp = { status: 200, body: { room: { name: 'Sala Alfa', theme: 'classic_green_red' }, status: 'busy', timeline_24h: [{ uid: '1', title: 'Design Review', start_utc: new Date(Date.now() - 60000).toISOString(), end_utc: new Date(Date.now() + 600000).toISOString() }] } }; __triggerPoll();`); err != nil {
+		t.Fatalf("poll dark_modern busy room: %v", err)
+	}
+	if got := evalJSString(t, vm, "document.body.dataset.theme + '|' + document.body.dataset.roomState + '|' + document.getElementById('rs').className + '|' + document.getElementById('rs').textContent"); got != "dark_modern|busy|badge busy|OCCUPATA" {
+		t.Fatalf("expected dark_modern busy state, got %q", got)
+	}
+
+	// 404 while dark_modern is configured preserves dark_modern theme with unavailable roomState
+	if _, err := vm.RunString(`__nextResp = { status: 404, body: { error: 'not found' } }; __triggerPoll();`); err != nil {
+		t.Fatalf("poll dark_modern 404: %v", err)
+	}
+	if got := evalJSString(t, vm, "document.body.dataset.theme + '|' + document.body.dataset.roomState + '|' + document.getElementById('rs').className + '|' + document.getElementById('rs').textContent"); got != "dark_modern|unavailable|badge unavailable|NON DISPONIBILE" {
+		t.Fatalf("expected dark_modern unavailable state on 404, got %q", got)
+	}
+}
+
+func TestScanAndCheckConfiguredCurrencyFallbackWithoutRelabelingSourcePrice(t *testing.T) {
+	script := extractCatalogInlineWidgetScript(t, "com.whysignage.scan-and-check")
+
+	newScanVM := func(t *testing.T, cfgCurrency string) *goja.Runtime {
+		t.Helper()
+		vm := goja.New()
+		harness := catalogWidgetHarnessJS + `
+var __fetchByPath = {};
+function fetch(url) {
+  var u = String(url || '');
+  var cur = __nextResp;
+  if (u.indexOf('/catalog') >= 0 && __fetchByPath.catalog) cur = __fetchByPath.catalog;
+  if (u.indexOf('/lookup') >= 0 && __fetchByPath.lookup) cur = __fetchByPath.lookup;
+  if (cur.networkError) return Promise.reject(new Error('offline'));
+  return Promise.resolve({
+    ok: cur.status >= 200 && cur.status < 300,
+    status: cur.status,
+    json: function() { return Promise.resolve(cur.body); }
+  });
+}
+function __scan(barcode) {
+  (__sdkEv['barcode_scanned'] || []).forEach(function(fn) { fn({ barcode: barcode }); });
+}
+__cfg.currency = ` + "`" + cfgCurrency + "`" + `;
+`
+		if _, err := vm.RunString(harness); err != nil {
+			t.Fatalf("init scan harness: %v", err)
+		}
+		return vm
+	}
+
+	t.Run("uses configured valid currency (USD/GBP/CHF/JPY/EUR) when backend catalog and lookup lack currency", func(t *testing.T) {
+		cases := []struct {
+			cfgCur    string
+			cents     int
+			wantMain  string
+			relCents  int
+			wantCross string
+		}{
+			{cfgCur: "USD", cents: 1250, wantMain: "12.50 USD", relCents: 399, wantCross: "3.99 USD"},
+			{cfgCur: "GBP", cents: 890, wantMain: "8.90 GBP", relCents: 250, wantCross: "2.50 GBP"},
+			{cfgCur: "CHF", cents: 1500, wantMain: "15.00 CHF", relCents: 450, wantCross: "4.50 CHF"},
+			{cfgCur: "JPY", cents: 198000, wantMain: "¥1,980", relCents: 50000, wantCross: "¥500"},
+			{cfgCur: "EUR", cents: 420, wantMain: "4.20 EUR", relCents: 180, wantCross: "1.80 EUR"},
+			// Invalid configured currency falls back safely to EUR when backend omits currency
+			{cfgCur: "BTC", cents: 999, wantMain: "9.99 EUR", relCents: 199, wantCross: "1.99 EUR"},
+		}
+
+		for _, tc := range cases {
+			vm := newScanVM(t, tc.cfgCur)
+			setupJS := `
+__fetchByPath.catalog = {
+  status: 200,
+  body: {
+    currency: '',
+    products: [{ barcode: '800111', name: 'Caffè Arabica', price_cents: ` + itoaTest(tc.cents) + `, promo_price_cents: 0, stock_qty: 12 }]
+  }
+};
+__fetchByPath.lookup = {
+  status: 200,
+  body: {
+    found: true,
+    currency: '',
+    product: { barcode: '800111', name: 'Caffè Arabica', price_cents: ` + itoaTest(tc.cents) + `, promo_price_cents: 0, stock_qty: 12 },
+    related_products: [{ barcode: '800222', name: 'Biscotti', price_cents: ` + itoaTest(tc.relCents) + `, promo_price_cents: 0, stock_qty: 5 }]
+  }
+};
+`
+			if _, err := vm.RunString(setupJS + "\n" + script + "\n__scan('800111');"); err != nil {
+				t.Fatalf("run scan-and-check for cfg=%s: %v", tc.cfgCur, err)
+			}
+			got := evalJSString(t, vm, "document.getElementById('out').textContent")
+			if !strings.Contains(got, tc.wantMain) || !strings.Contains(got, tc.wantCross) {
+				t.Fatalf("cfg=%s: expected output to contain %q and %q, got %q", tc.cfgCur, tc.wantMain, tc.wantCross, got)
+			}
+		}
+	})
+
+	t.Run("does not relabel explicit backend catalog, product, or pre-formatted source prices", func(t *testing.T) {
+		// Configured USD must NOT override explicit backend EUR catalog/lookup currency, product currency, or formatted_price
+		vm := newScanVM(t, "USD")
+		setupJS := `
+__fetchByPath.catalog = {
+  status: 200,
+  body: {
+    currency: 'CHF',
+    products: [
+      { barcode: '900001', name: 'Cioccolato Svizzero', price_cents: 650, stock_qty: 8 },
+      { barcode: '900002', name: 'Tè Matcha Import', price_cents: 120000, currency: 'JPY', stock_qty: 4 },
+      { barcode: '900003', name: 'Vino Riserva', price_cents: 2400, formatted_price: '€ 24,00 IVA incl.', stock_qty: 3 }
+    ]
+  }
+};
+__fetchByPath.lookup = { networkError: true };
+`
+		if _, err := vm.RunString(setupJS + "\n" + script); err != nil {
+			t.Fatalf("boot scan-and-check with explicit catalog currency: %v", err)
+		}
+
+		// 1. Offline lookup inherits explicit catalog currency CHF, not configured USD
+		if _, err := vm.RunString(`__scan('900001');`); err != nil {
+			t.Fatalf("scan 900001: %v", err)
+		}
+		if got := evalJSString(t, vm, "document.getElementById('out').textContent"); !strings.Contains(got, "6.50 CHF") || strings.Contains(got, "USD") {
+			t.Fatalf("expected explicit catalog currency 6.50 CHF (not relabeled to USD), got %q", got)
+		}
+
+		// 2. Product with its own explicit currency (JPY) keeps JPY even inside CHF catalog and USD config
+		if _, err := vm.RunString(`__scan('900002');`); err != nil {
+			t.Fatalf("scan 900002: %v", err)
+		}
+		if got := evalJSString(t, vm, "document.getElementById('out').textContent"); !strings.Contains(got, "¥1,200") || strings.Contains(got, "USD") || strings.Contains(got, "CHF") {
+			t.Fatalf("expected explicit product currency ¥1,200 preserved, got %q", got)
+		}
+
+		// 3. Product with explicit pre-formatted source price string is preserved verbatim without relabeling
+		if _, err := vm.RunString(`__scan('900003');`); err != nil {
+			t.Fatalf("scan 900003: %v", err)
+		}
+		if got := evalJSString(t, vm, "document.getElementById('out').textContent"); !strings.Contains(got, "€ 24,00 IVA incl.") || strings.Contains(got, "USD") || strings.Contains(got, "CHF") {
+			t.Fatalf("expected explicit formatted_price preserved without relabeling, got %q", got)
+		}
+
+		// 4. Live lookup with explicit GBP currency and mixed cross-sell product currencies preserves each source price
+		liveJS := `
+__fetchByPath.lookup = {
+  status: 200,
+  body: {
+    found: true,
+    currency: 'GBP',
+    product: { barcode: '900004', name: 'English Breakfast Tea', price_cents: 540, stock_qty: 10 },
+    related_products: [
+      { barcode: '900005', name: 'Shortbread', price_cents: 320, stock_qty: 6 },
+      { barcode: '900006', name: 'Swiss Honey', price_cents: 790, currency: 'EUR', stock_qty: 2 }
+    ]
+  }
+};
+__scan('900004');
+`
+		if _, err := vm.RunString(liveJS); err != nil {
+			t.Fatalf("scan 900004 live: %v", err)
+		}
+		gotLive := evalJSString(t, vm, "document.getElementById('out').textContent")
+		for _, want := range []string{"5.40 GBP", "3.20 GBP", "7.90 EUR"} {
+			if !strings.Contains(gotLive, want) {
+				t.Fatalf("expected live lookup output to contain %q, got %q", want, gotLive)
+			}
+		}
+		if strings.Contains(gotLive, "USD") {
+			t.Fatalf("configured USD fallback must not relabel explicit live GBP/EUR prices: %q", gotLive)
+		}
+	})
+}
+
+func itoaTest(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	var b [20]byte
+	i := len(b)
+	for n > 0 {
+		i--
+		b[i] = byte('0' + n%10)
+		n /= 10
+	}
+	if neg {
+		i--
+		b[i] = '-'
+	}
+	return string(b[i:])
+}
