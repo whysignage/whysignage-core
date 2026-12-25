@@ -1975,7 +1975,7 @@ func (s *Server) fetchAndVerifyRemotePluginRegistry(ctx context.Context) (*plugi
 		return nil, nil, false, errors.New("invalid signed plugin registry envelope")
 	}
 
-	bundle, trustedOfficial, err := registryPublisher(regURL)
+	bundle, trustedOfficial, err := registryPublisherFor(regURL, &env)
 	if err != nil {
 		return nil, nil, false, err
 	}

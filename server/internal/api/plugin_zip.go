@@ -219,8 +219,12 @@ func (s *Server) handleUploadPluginZip(w http.ResponseWriter, r *http.Request) {
 	}
 	if present {
 		var envelope plugin.SignedRegistryEnvelope
-		publisher, pinned, err := registryPublisher(s.resolvedPluginRegistryURL())
-		if err != nil || !pinned || publisher.MLDSA65PubB64u == "" || json.Unmarshal([]byte(registry), &envelope) != nil {
+		if json.Unmarshal([]byte(registry), &envelope) != nil {
+			writeError(w, http.StatusBadRequest, "invalid offline registry")
+			return
+		}
+		publisher, pinned, err := registryPublisherFor(s.resolvedPluginRegistryURL(), &envelope)
+		if err != nil || !pinned || publisher.MLDSA65PubB64u == "" {
 			writeError(w, http.StatusBadRequest, "invalid offline registry")
 			return
 		}
@@ -299,7 +303,7 @@ func (s *Server) handleInstallRegistryPlugin(w http.ResponseWriter, r *http.Requ
 	// Never trust client-claimed VerifiedOfficial flag; require an Ed25519 (or Hybrid PQC v2) verified official registry match.
 	var official *plugin.RegistryEntry
 	if req.SignedRegistry != nil {
-		publisher, pinned, pinErr := registryPublisher(s.resolvedPluginRegistryURL())
+		publisher, pinned, pinErr := registryPublisherFor(s.resolvedPluginRegistryURL(), req.SignedRegistry)
 		if pinErr == nil && pinned {
 			if doc, err := verifyPinnedRegistry(*req.SignedRegistry, publisher); err == nil && doc != nil {
 				official = officialEntry(doc, actualSHA, req.PluginID)
