@@ -111,7 +111,11 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
 }) => {
   const { t } = useI18n();
   const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [uhd, setUhd] = useState(false);
   const [preset, setPreset] = useState<PresetDef>(PRESETS[0]);
+  const canUseUhd = Math.max(preset.width, preset.height) === 1920 && Math.min(preset.width, preset.height) === 1080;
+  const scale = uhd && canUseUhd ? 2 : 1;
+  const resolution = `${preset.width * scale}×${preset.height * scale}`;
   const [zoneMedia, setZoneMedia] = useState<Record<string, string[]>>({});
   const [zoneUrls, setZoneUrls] = useState<Record<string, string>>({});
   const [zoneAudio, setZoneAudio] = useState<Record<string, boolean>>({ main: true, video: true });
@@ -218,8 +222,8 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
 
       const tpl = await api.createTemplate({
         name: `${preset.label} (${new Date().toLocaleTimeString()})`,
-        width: preset.width,
-        height: preset.height,
+        width: preset.width * scale,
+        height: preset.height * scale,
         zones: zonesSpec,
       });
 
@@ -274,6 +278,12 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
               <LayoutTemplate className="w-4 h-4 text-indigo-400" />
               1. Scegli un layout pronto
             </h3>
+            {canUseUhd && (
+              <label className="flex items-center gap-2 text-sm text-slate-200">
+                <input type="checkbox" checked={uhd} onChange={(e) => setUhd(e.target.checked)} />
+                4K UHD ({preset.width * 2}×{preset.height * 2})
+              </label>
+            )}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {PRESETS.map((p) => (
                 <button
@@ -541,7 +551,7 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
       <AssignmentConfirmModal
         open={confirmOpen}
         title="Conferma Pubblicazione Layout"
-        targetSummary={`Preset: ${preset.label}`}
+        targetSummary={`Preset: ${preset.label} · ${resolution}`}
         devices={
           selectedDevices.length > 0
             ? approvedDevices.filter((d) => selectedDevices.includes(d.id) && !d.assignment_locked)

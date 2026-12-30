@@ -28,6 +28,11 @@ describe('WhySignage Web Dashboard', () => {
     );
     expect(screen.getByText('Pubblica in 3 Semplici Passi')).toBeInTheDocument();
     expect(screen.getByText('1. Scegli un layout pronto')).toBeInTheDocument();
+    const uhd = screen.getByLabelText('4K UHD (3840×2160)');
+    expect(uhd).not.toBeChecked();
+    fireEvent.click(uhd);
+    fireEvent.click(screen.getByText('Totem Verticale (9:16)'));
+    expect(screen.getByLabelText('4K UHD (2160×3840)')).toBeChecked();
     fireEvent.click(screen.getByText('Continua ai Contenuti'));
     expect(
       screen.getByText('2. Carica o seleziona foto, video, PDF o link per ogni zona')

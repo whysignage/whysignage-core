@@ -63,6 +63,8 @@ interface TemplateEditorViewProps {
 const ASPECT_PRESETS = [
   { label: '16:9 Landscape (1920x1080)', w: 1920, h: 1080 },
   { label: '9:16 Vertical (1080x1920)', w: 1080, h: 1920 },
+  { label: '4K UHD Landscape (3840x2160)', w: 3840, h: 2160 },
+  { label: '4K UHD Vertical (2160x3840)', w: 2160, h: 3840 },
   { label: '21:9 Ultrawide (2560x1080)', w: 2560, h: 1080 },
 ];
 
