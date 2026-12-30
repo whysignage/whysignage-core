@@ -47,6 +47,20 @@ describe('v1.6.0 Spec Closure Web Workflows', () => {
     vi.clearAllMocks();
   });
 
+  it.each([[3840, 2160], [2160, 3840]])('saves UHD %dx%d', async (width, height) => {
+    render(
+      <TemplateEditorView templates={[]} playlists={[]} devices={[]}
+        onRefresh={async () => {}} onNotify={vi.fn()} />
+    );
+    fireEvent.change(screen.getByLabelText('Risoluzione Template'), {
+      target: { value: `${width}x${height}` },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Salva' }));
+    await waitFor(() => expect(api.createTemplate).toHaveBeenCalledWith(
+      expect.objectContaining({ width, height })
+    ));
+  });
+
   it('opens faithful LiveTemplatePreviewModal with playback controls and duplicates templates', async () => {
     const onRefresh = vi.fn().mockResolvedValue(undefined);
     const onNotify = vi.fn();

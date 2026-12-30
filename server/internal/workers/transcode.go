@@ -568,12 +568,12 @@ func defaultTranscodeExecWithProgress(
 		args := []string{"-y", "-i", inputPath, "-progress", "pipe:1", "-nostats"}
 		if profile == "4k_h265" {
 			args = append(args,
-				"-vf", "scale='min(3840,iw)':'min(2160,ih)':force_original_aspect_ratio=decrease",
+				"-vf", "scale='min(iw,if(gte(iw,ih),3840,2160))':'min(ih,if(gte(iw,ih),2160,3840))':force_original_aspect_ratio=decrease:force_divisible_by=2",
 				"-c:v", "libx265", "-tag:v", "hvc1", "-pix_fmt", "yuv420p",
 			)
 		} else {
 			args = append(args,
-				"-vf", "scale='min(1920,iw)':'min(1080,ih)':force_original_aspect_ratio=decrease",
+				"-vf", "scale='min(iw,if(gte(iw,ih),1920,1080))':'min(ih,if(gte(iw,ih),1080,1920))':force_original_aspect_ratio=decrease:force_divisible_by=2",
 				"-c:v", "libx264", "-profile:v", "high", "-level", "4.1", "-pix_fmt", "yuv420p",
 			)
 		}
