@@ -385,7 +385,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
       setConfirmSas('');
       setApproveMethod('code');
       await onRefresh();
-      onNotify('Dispositivo approvato e pinnato con chiave Ed25519!');
+      onNotify(t('console.devices.deviceApprovedAndPublicKeyPinned'));
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Codice di conferma non valido');
     }
@@ -400,7 +400,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
     });
     setCreatedToken({ token: res.token, qr_payload: res.qr_payload });
     await onRefresh();
-    onNotify('Enrollment Token generato');
+    onNotify(t('console.devices.enrollmentTokenGenerated'));
   };
 
   const groupNames = new Map(groups.map(group => [group.id, group.name]));
@@ -471,24 +471,23 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
           <div className="xl:col-span-2 rounded-2xl border border-slate-800 bg-[var(--ws-panel)] p-5 flex flex-col sm:flex-row gap-4 justify-between">
             <div className="space-y-2.5">
               <h3 className="text-sm font-semibold text-white">
-                Onboarding Zero-Config
+                {t('console.devices.automaticPairing')}
               </h3>
               <div className="flex items-center gap-2">
                 <span className="font-mono text-lg break-all font-bold text-white">{workspace.server_id}</span>
                 <button
                   onClick={() => {
                     navigator.clipboard?.writeText(workspace.server_id);
-                    onNotify('Server ID copiato');
+                    onNotify(t('console.devices.copyServerId'));
                   }}
                   className="rounded-md border border-slate-700 bg-[var(--ws-recessed)] hover:border-slate-600 p-1.5 text-slate-300 transition-colors"
-                  title="Copia Server ID"
+                  title={t('console.overview.copyServerId')}
                 >
                   <Copy className="w-4 h-4" />
                 </button>
               </div>
               <p className="text-xs text-slate-400 max-w-md leading-relaxed">
-                Inserisci questo Server ID nell&apos;app player (o inquadra il QR). Conoscere il Server ID
-                non espone alcun dato finché non confermi il codice visualizzato sullo schermo fisico.
+                {t('console.devices.enterThisServerIdInThePlayer')}
               </p>
 
               <div className="pt-2 flex flex-wrap items-center gap-2">
@@ -502,38 +501,38 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                   {isWindowOpen ? <LockOpen className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
                   {isWindowOpen
                     ? `Finestra Aperta (${Math.floor(remainingSec / 60)}m ${remainingSec % 60}s)`
-                    : 'Pairing Lock Mode: Bloccato'}
+                    : t('console.devices.pairingLocked')}
                 </span>
 
                 <button
                   onClick={() => handlePairingWindow(15)}
                   className="rounded-lg bg-[#2563eb] hover:bg-[#1d4ed8] px-3 py-1.5 text-xs font-semibold text-white transition-colors"
                 >
-                  Apri 15 min
+                  {t('console.devices.openFor15Minutes')}
                 </button>
                 <button
                   onClick={() => handlePairingWindow(60)}
                   className="rounded-lg border border-slate-700 bg-[var(--ws-recessed)] hover:border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors"
                 >
-                  Apri 60 min
+                  {t('console.devices.openFor60Minutes')}
                 </button>
                 {isWindowOpen && (
                   <button
                     onClick={() => handlePairingWindow(0)}
                     className="rounded-lg bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 px-3 py-1.5 text-xs font-semibold text-rose-300 transition-colors"
                   >
-                    Blocca Ora
+                    {t('console.devices.lockNow')}
                   </button>
                 )}
               </div>
               <p className="text-[11px] text-slate-400">
-                Apri la finestra prima di inviare la richiesta dal Player, poi approva il dispositivo qui sotto.
+                {t('console.devices.openPairingBeforeSendingARequestFrom')}
               </p>
 
               <div className="pt-2 border-t border-slate-800/80 flex flex-wrap items-center gap-2 text-xs">
-                <span className="text-slate-400">Limite Coda Pending:</span>
+                <span className="text-slate-400">{t('console.devices.pendingRequestLimit')}</span>
                 <input
-                  aria-label="Max Dispositivi in Attesa"
+                  aria-label={t('console.devices.maximumPendingDevices')}
                   type="number"
                   min={1}
                   max={500}
@@ -550,7 +549,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                   }}
                   className="rounded-lg border border-slate-700 bg-[var(--ws-recessed)] hover:border-blue-500 px-2.5 py-1 text-xs font-semibold text-slate-200"
                 >
-                  Salva Limite
+                  {t('console.devices.saveLimit')}
                 </button>
               </div>
             </div>
@@ -563,22 +562,22 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
           <div className="rounded-2xl border border-slate-800 bg-[var(--ws-panel)] p-5 flex flex-col justify-between space-y-3">
             <div className="space-y-2.5">
               <h3 className="text-sm font-semibold text-white">
-                Deploy Massivo (Enrollment Token)
+                {t('console.devices.bulkEnrollment')}
               </h3>
               <p className="text-xs text-slate-400 leading-relaxed">
-                Genera un QR crittografico (128-bit) con scadenza, utilizzi massimi e gruppo pre-assegnato.
+                {t('console.devices.createASecureQrCodeWithAn')}
               </p>
 
               <div className="grid grid-cols-3 gap-2 text-[11px]">
                 <label className="block col-span-3 sm:col-span-1">
-                  <span className="text-slate-400">Gruppo</span>
+                  <span className="text-slate-400">{t('console.devices.group')}</span>
                   <select
-                    aria-label="Gruppo Enrollment Token"
+                    aria-label={t('console.devices.enrollmentGroup')}
                     value={tokenGroupId}
                     onChange={(e) => setTokenGroupId(e.target.value)}
                     className="mt-0.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-white"
                   >
-                    <option value="">-- Nessuno --</option>
+                    <option value="">{t('console.devices.noGroup')}</option>
                     {groups.map((g) => (
                       <option key={g.id} value={g.id}>
                         {g.name}
@@ -587,9 +586,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                   </select>
                 </label>
                 <label className="block">
-                  <span className="text-slate-400">Max Utilizzi</span>
+                  <span className="text-slate-400">{t('console.devices.maximumUses')}</span>
                   <input
-                    aria-label="Max Utilizzi Token"
+                    aria-label={t('console.devices.tokenUsageLimit')}
                     type="number"
                     min={1}
                     max={1000}
@@ -599,9 +598,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                   />
                 </label>
                 <label className="block">
-                  <span className="text-slate-400">Scadenza (min)</span>
+                  <span className="text-slate-400">{t('console.devices.expiresInMinutes')}</span>
                   <input
-                    aria-label="Scadenza Token Minuti"
+                    aria-label={t('console.devices.tokenLifetimeInMinutes')}
                     type="number"
                     min={1}
                     max={10080}
@@ -614,13 +613,13 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
 
               <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
                 <input
-                  aria-label="Richiedi approvazione manuale token"
+                  aria-label={t('console.devices.requireManualApproval')}
                   type="checkbox"
                   checked={tokenRequireManual}
                   onChange={(e) => setTokenRequireManual(e.target.checked)}
                   className="accent-sky-500"
                 />
-                <span>Richiedi comunque approvazione manuale (SAS)</span>
+                <span>{t('console.devices.requireManualApprovalSas')}</span>
               </label>
             </div>
 
@@ -630,7 +629,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                   <QRCodeSVG value={createdToken.qr_payload} size={64} />
                 </div>
                 <div className="min-w-0">
-                  <div className="text-[11px] text-blue-300 font-semibold">Token Generato</div>
+                  <div className="text-[11px] text-blue-300 font-semibold">{t('console.devices.generatedToken')}</div>
                   <div className="font-mono text-xs text-white truncate">{createdToken.token}</div>
                 </div>
               </div>
@@ -641,7 +640,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
               className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-700 hover:border-blue-500 bg-[var(--ws-recessed)] px-3 py-2 text-xs font-semibold text-white transition-colors"
             >
               <QrCode className="w-4 h-4 text-blue-400" />
-              Genera Enrollment QR ({tokens.length} attivi)
+              {t('console.devices.generateQrCode')}{tokens.length} {t('console.devices.active')}
             </button>
 
             {tokens.length > 0 && (
@@ -656,7 +655,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5 flex-wrap text-slate-200 font-medium">
                           <span>
-                            {tk.used_count}/{tk.max_uses} usi
+                            {tk.used_count}/{tk.max_uses} {t('console.devices.uses')}
                           </span>
                           {grpName && (
                             <span className="rounded bg-indigo-500/15 border border-indigo-500/35 px-1.5 py-0.5 text-[10px] text-indigo-300">
@@ -664,24 +663,24 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                             </span>
                           )}
                           <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
-                            {tk.require_manual_approval ? 'Manuale' : 'Auto'}
+                            {tk.require_manual_approval ? t('console.devices.manual') : t('console.devices.automatic')}
                           </span>
                         </div>
                         <div className="text-[10px] text-slate-400 font-mono">
-                          Scade: {tk.expires_at.slice(0, 16).replace('T', ' ')} UTC
+                          {t('console.devices.expires')} {tk.expires_at.slice(0, 16).replace('T', ' ')} UTC
                         </div>
                       </div>
                       <button
                         type="button"
-                        aria-label={`Revoca token ${tk.id}`}
+                        aria-label={`${t('console.devices.revokeToken')} ${tk.id}`}
                         onClick={async () => {
                           await api.deleteEnrollmentToken(tk.id);
                           await onRefresh();
-                          onNotify('Enrollment Token revocato');
+                          onNotify(t('console.devices.tokenRevoked'));
                         }}
                         className="rounded border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 px-2 py-0.5 text-[10px] font-semibold text-rose-300 shrink-0"
                       >
-                        Revoca
+                        {t('console.devices.revoke')}
                       </button>
                     </div>
                   );
@@ -696,16 +695,16 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                 className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition-colors"
               >
                 <HardDrive className="w-3.5 h-3.5 text-emerald-300" />
-                Provisioning USB / Appliance OS
+                {t('console.devices.usbProvisioning')}
               </button>
 
               {usbOpen && (
                 <div className="rounded-lg border border-slate-800 bg-[var(--ws-recessed)] p-3 space-y-2 text-[11px]">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <label className="block text-slate-300">
-                      Hostname Prefix
+                      {t('console.devices.hostnamePrefix')}
                       <input
-                        aria-label="Hostname Prefix Appliance"
+                        aria-label={t('console.devices.applianceHostnamePrefix')}
                         type="text"
                         value={usbHostnamePrefix}
                         onChange={(e) => setUsbHostnamePrefix(e.target.value)}
@@ -713,9 +712,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                       />
                     </label>
                     <label className="block text-slate-300">
-                      Timezone
+                      {t('console.devices.timeZone')}
                       <input
-                        aria-label="Timezone Appliance"
+                        aria-label={t('console.devices.applianceTimeZone')}
                         type="text"
                         value={usbTimezone}
                         onChange={(e) => setUsbTimezone(e.target.value)}
@@ -723,9 +722,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                       />
                     </label>
                     <label className="block text-slate-300">
-                      Wi-Fi SSID (opzionale)
+                      {t('console.devices.wiFiNetworkOptional')}
                       <input
-                        aria-label="Wi-Fi SSID Appliance"
+                        aria-label={t('console.devices.applianceWiFiNetwork')}
                         type="text"
                         value={usbWifiSsid}
                         onChange={(e) => setUsbWifiSsid(e.target.value)}
@@ -734,9 +733,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                       />
                     </label>
                     <label className="block text-slate-300">
-                      Wi-Fi PSK
+                      {t('console.devices.wiFiPassword')}
                       <input
-                        aria-label="Wi-Fi PSK Appliance"
+                        aria-label={t('console.devices.applianceWiFiPassword')}
                         type="password"
                         value={usbWifiPsk}
                         onChange={(e) => setUsbWifiPsk(e.target.value)}
@@ -745,9 +744,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                       />
                     </label>
                     <label className="block text-slate-300">
-                      Paese Wi-Fi (ISO)
+                      {t('console.devices.wiFiCountryCode')}
                       <input
-                        aria-label="Paese Wi-Fi Appliance"
+                        aria-label={t('console.devices.applianceWiFiCountryCode')}
                         type="text"
                         value={usbWifiCountry}
                         onChange={(e) => setUsbWifiCountry(e.target.value)}
@@ -756,9 +755,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                       />
                     </label>
                     <label className="block text-slate-300">
-                      Server NTP (opzionale)
+                      {t('console.devices.ntpServersOptional')}
                       <input
-                        aria-label="NTP Server Appliance"
+                        aria-label={t('console.devices.applianceNtpServers')}
                         type="text"
                         value={usbNtpServer}
                         onChange={(e) => setUsbNtpServer(e.target.value)}
@@ -767,9 +766,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                       />
                     </label>
                     <label className="block text-slate-300">
-                      Rotazione Display
+                      {t('console.devices.screenRotation770')}
                       <select
-                        aria-label="Rotazione Display Appliance"
+                        aria-label={t('console.devices.applianceScreenRotation')}
                         value={usbDisplayRotation}
                         onChange={(e) => setUsbDisplayRotation(Number(e.target.value))}
                         className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white"
@@ -788,7 +787,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                       onChange={(e) => setUsbReadOnly(e.target.checked)}
                       className="accent-emerald-500"
                     />
-                    Abilita OverlayFS Read-Only RootFS (Appliance OS)
+                    {t('console.devices.enableReadOnlyRootFilesystemOverlayfs')}
                   </label>
                   <button
                     type="button"
@@ -831,11 +830,11 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                     }}
                     className="w-full rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 py-1.5 font-semibold text-white"
                   >
-                    {usbBusy ? 'Generazione...' : 'Genera whysignage-init.json'}
+                    {usbBusy ? t('console.devices.generating') : t('console.devices.generateWhysignageInit')}
                   </button>
                   {usbResult && (
                     <div className="rounded border border-emerald-500/35 bg-emerald-950/30 p-2 font-mono text-[10px] text-emerald-200 break-all">
-                      Token: {usbResult.enrollment_token} | Sig: {usbResult.envelope.signature_b64.slice(0, 24)}...
+                      {t('console.devices.token')} {usbResult.enrollment_token} {t('console.devices.signature')} {usbResult.envelope.signature_b64.slice(0, 24)}...
                     </div>
                   )}
                 </div>
@@ -851,10 +850,10 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
             <div>
               <h3 className="text-sm font-semibold text-white">
-                Sicurezza Sblocco Kiosk (Password Remota)
+                {t('console.devices.kioskSecurity')}
               </h3>
               <p className="text-xs text-slate-400 mt-1">
-                Richiedi una password dopo 10 pressioni di ESC sul player. Priorità: singolo display &gt; gruppo &gt; tutti i display. La riattivazione Kiosk (10 × K) non richiede password.
+                {t('console.devices.pressEsc10TimesToUnlockThe')}
               </p>
             </div>
             <span
@@ -864,37 +863,37 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                   : 'bg-[var(--ws-recessed)] text-slate-300 border border-slate-700'
               }`}
             >
-              {workspace.kiosk_password_set ? 'Password Globale Attiva' : 'Nessuna Password Globale'}
+              {workspace.kiosk_password_set ? t('console.devices.globalPasswordEnabled') : t('console.devices.noGlobalPassword')}
             </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-[var(--ws-recessed)] p-3.5">
             <span className="text-xs font-semibold text-slate-200 min-w-[140px]">
-              Tutti i display
+              {t('console.devices.allScreens')}
             </span>
             <input
-              aria-label="Password Kiosk Globale"
+              aria-label={t('console.devices.globalKioskPassword')}
               type="password"
               value={workspaceKioskPassword}
               onChange={(e) => setWorkspaceKioskPassword(e.target.value)}
-              placeholder="Nuova password globale (min. 4 caratteri)"
+              placeholder={t('console.devices.newPasswordAtLeast4Characters')}
               className="flex-1 min-w-[200px] rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
             />
             <button
               type="button"
               onClick={async () => {
                 if (workspaceKioskPassword.length < 4) {
-                  onNotify('La password Kiosk deve avere almeno 4 caratteri');
+                  onNotify(t('console.devices.enterAtLeast4Characters'));
                   return;
                 }
                 await api.updateWorkspace({ kiosk_unlock_password: workspaceKioskPassword });
                 setWorkspaceKioskPassword('');
                 await onRefresh();
-                onNotify('Password Kiosk globale impostata per tutti i display');
+                onNotify(t('console.devices.globalKioskPasswordSaved'));
               }}
               className="rounded-lg bg-[#2563eb] hover:bg-[#1d4ed8] px-3 py-1.5 text-xs font-semibold text-white transition-colors"
             >
-              Imposta per Tutti
+              {t('console.devices.applyToAll')}
             </button>
             {workspace.kiosk_password_set && (
               <button
@@ -903,11 +902,11 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                   await api.updateWorkspace({ kiosk_unlock_password: '' });
                   setWorkspaceKioskPassword('');
                   await onRefresh();
-                  onNotify('Password Kiosk globale rimossa');
+                  onNotify(t('console.devices.globalPasswordRemoved'));
                 }}
                 className="rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 px-3 py-1.5 text-xs font-semibold text-rose-300 transition-colors"
               >
-                Rimuovi Globale
+                {t('console.devices.removeGlobalPassword')}
               </button>
             )}
           </div>
@@ -915,15 +914,15 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
           <div className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold text-slate-300">
-                Gruppi Display ({groups.length})
+                {t('console.devices.displayGroups')}{groups.length})
               </span>
               <div className="flex items-center gap-2">
                 <input
-                  aria-label="Nome Nuovo Gruppo"
+                  aria-label={t('console.devices.newGroupName')}
                   type="text"
                   value={newGroupName}
                   onChange={(e) => setNewGroupName(e.target.value)}
-                  placeholder="Nome nuovo gruppo (es. Vetrine)"
+                  placeholder={t('console.devices.groupNameEGLobby')}
                   className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
                 />
                 <button
@@ -931,7 +930,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                   onClick={async () => {
                     const clean = newGroupName.trim();
                     if (!clean) {
-                      onNotify('Inserisci un nome per il gruppo');
+                      onNotify(t('console.devices.enterAGroupName'));
                       return;
                     }
                     await api.createGroup({ name: clean, description: '' });
@@ -941,7 +940,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                   }}
                   className="rounded-lg border border-slate-700 bg-[var(--ws-recessed)] hover:border-blue-500 px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors"
                 >
-                  Crea Gruppo
+                  {t('console.devices.createGroup')}
                 </button>
               </div>
             </div>
@@ -958,7 +957,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                     >
                       <span className="font-semibold text-white min-w-[120px]">{g.name}</span>
                       <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300 ws-kpi-num">
-                        {memberCount} display
+                        {memberCount} {t('console.devices.screens')}
                       </span>
                       <span
                         className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
@@ -967,10 +966,10 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                             : 'bg-slate-800 text-slate-400 border border-slate-700'
                         }`}
                       >
-                        {g.kiosk_password_set ? 'Password Gruppo Attiva' : 'Eredita Globale'}
+                        {g.kiosk_password_set ? t('console.devices.groupPasswordEnabled') : t('console.devices.useGlobalSettings')}
                       </span>
                       <select
-                        aria-label={`Policy Approvazione Gruppo ${g.name}`}
+                        aria-label={`${t('console.devices.groupApprovalPolicy')} ${g.name}`}
                         value={g.approval_policy || 'none'}
                         onChange={async (e) => {
                           const policy = e.target.value as 'none' | 'single' | 'quorum' | 'unanimous';
@@ -987,14 +986,14 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                         }}
                         className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-slate-200"
                       >
-                        <option value="none">Pubblicazione libera</option>
-                        <option value="single">Approvazione singola</option>
-                        <option value="quorum">Quorum multi-revisore</option>
-                        <option value="unanimous">Approvazione unanime</option>
+                        <option value="none">{t('console.devices.noApprovalRequired')}</option>
+                        <option value="single">{t('console.devices.oneApproval')}</option>
+                        <option value="quorum">{t('console.devices.multipleReviewers')}</option>
+                        <option value="unanimous">{t('console.devices.unanimousApproval')}</option>
                       </select>
                       {(g.approval_policy === 'quorum' || g.approval_policy === 'unanimous') && (
                         <input
-                          aria-label={`Voti Richiesti Gruppo ${g.name}`}
+                          aria-label={`${t('console.devices.requiredVotes')} ${g.name}`}
                           type="number"
                           min={2}
                           max={10}
@@ -1011,20 +1010,20 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                         />
                       )}
                       <input
-                        aria-label={`Password Kiosk Gruppo ${g.name}`}
+                        aria-label={`${t('console.devices.groupKioskPassword')} ${g.name}`}
                         type="password"
                         value={draft}
                         onChange={(e) =>
                           setGroupPasswordDrafts((prev) => ({ ...prev, [g.id]: e.target.value }))
                         }
-                        placeholder="Password gruppo (min. 4 caratteri)"
+                        placeholder={t('console.devices.groupPasswordAtLeast4Characters')}
                         className="flex-1 min-w-[170px] rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
                       />
                       <button
                         type="button"
                         onClick={async () => {
                           if (draft.length < 4) {
-                            onNotify('La password Kiosk del gruppo deve avere almeno 4 caratteri');
+                            onNotify(t('console.devices.enterAtLeast4Characters1027'));
                             return;
                           }
                           await api.updateGroup(g.id, { kiosk_unlock_password: draft });
@@ -1034,7 +1033,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                         }}
                         className="rounded-lg bg-sky-600 hover:bg-sky-500 px-2.5 py-1.5 font-semibold text-white transition-colors"
                       >
-                        Salva Password
+                        {t('console.devices.savePassword')}
                       </button>
                       {g.kiosk_password_set && (
                         <button
@@ -1047,11 +1046,11 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                           }}
                           className="rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-1.5 font-semibold text-rose-300 transition-colors"
                         >
-                          Rimuovi Password
+                          {t('console.devices.removePassword')}
                         </button>
                       )}
                       <ConfirmAction
-                        aria-label={`Elimina gruppo ${g.name}`}
+                        aria-label={`${t('console.devices.deleteGroup')} ${g.name}`}
                         action={t('ops.delete')} targetName={g.name}
                         onConfirm={async () => {
                           await api.deleteGroup(g.id);
@@ -1093,7 +1092,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
       {pendingDevices.length > 0 && (
         <div className="rounded-xl border border-amber-500/30 bg-[var(--ws-panel)] p-4">
           <h3 className="text-sm font-semibold text-white mb-3">
-            Dispositivi in Attesa di Approvazione ({pendingDevices.length})
+            {t('console.devices.devicesAwaitingApproval')}{pendingDevices.length})
           </h3>
           <div className="space-y-3">
             {pendingDevices.map((d) => (
@@ -1128,10 +1127,10 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                     className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-white"
                   >
                     <ShieldCheck className="w-4 h-4" />
-                    Approva e Assegna
+                    {t('console.devices.approveAndAssign')}
                   </button>
                   <ConfirmAction
-                    aria-label={`Elimina dispositivo ${d.name || d.id}`}
+                    aria-label={`${t('console.devices.deleteDevice')} ${d.name || d.id}`}
                     action={t('ops.delete')} targetName={d.name || d.hostname || d.id}
                     onConfirm={async () => {
                       await api.deleteDevice(d.id);
@@ -1157,9 +1156,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
               <select aria-label={t('console.status')} value={fleetStatus} onChange={event => setFleetStatus(event.target.value)}
                 className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-3 py-2 text-sm sm:flex-none">
                 <option value="">{t('console.status')}</option>
-                <option value="online">Online</option>
-                <option value="offline">Offline</option>
-                <option value="tamper_alert">Tamper alert</option>
+                <option value="online">{t('console.devices.online')}</option>
+                <option value="offline">{t('console.devices.offline')}</option>
+                <option value="tamper_alert">{t('console.devices.tamperAlert')}</option>
                 <option value="revoked">{t('agents.statusRevoked')}</option>
               </select>
               <select aria-label={t('console.groups')} value={fleetGroup} onChange={event => setFleetGroup(event.target.value)}
@@ -1190,8 +1189,8 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
               className="rounded-lg border border-slate-700 bg-[var(--ws-recessed)] hover:border-sky-500 px-2.5 py-1 text-xs font-semibold text-slate-200"
             >
               {selectedVisible.length === approvedActiveIds.length
-                ? 'Deseleziona tutti'
-                : 'Seleziona tutti'}
+                ? t('console.devices.clearSelection')
+                : t('console.devices.selectAll')}
             </button>
           )}
         </div>
@@ -1199,15 +1198,15 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
         {selectedVisible.length > 0 && (
           <div className="mb-4 rounded-xl border border-sky-500/40 bg-sky-500/10 p-3 flex flex-wrap items-center gap-2 text-xs">
             <span className="font-semibold text-sky-300">
-              {selectedVisible.length} selezionati:
+              {selectedVisible.length} {t('console.devices.selected')}
             </span>
             <select
-              aria-label="Template Azione Massiva"
+              aria-label={t('console.devices.layoutForSelectedScreens')}
               value={bulkTemplateId}
               onChange={(e) => setBulkTemplateId(e.target.value)}
               className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-white"
             >
-              <option value="">-- Template Bulk --</option>
+              <option value="">{t('console.devices.chooseLayout')}</option>
               {templates.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.name}
@@ -1220,16 +1219,16 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
               onClick={() => void runBulkAction('assign_template')}
               className="rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 px-2.5 py-1 font-semibold text-white"
             >
-              Assegna Template Bulk
+              {t('console.devices.assignLayout')}
             </button>
 
             <select
-              aria-label="Gruppo Azione Massiva"
+              aria-label={t('console.devices.groupForSelectedScreens')}
               value={bulkGroupId}
               onChange={(e) => setBulkGroupId(e.target.value)}
               className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-white"
             >
-              <option value="">-- Gruppo Bulk --</option>
+              <option value="">{t('console.devices.chooseGroup')}</option>
               {groups.map((g) => (
                 <option key={g.id} value={g.id}>
                   {g.name}
@@ -1242,7 +1241,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
               onClick={() => void runBulkAction('assign_group')}
               className="rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 px-2.5 py-1 font-semibold text-white"
             >
-              Assegna Gruppo Bulk
+              {t('console.devices.assignGroup')}
             </button>
 
             <button
@@ -1251,7 +1250,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
               onClick={() => void runBulkAction('display_on')}
               className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 font-semibold text-emerald-300"
             >
-              Bulk Schermo ON
+              {t('console.devices.turnScreensOn')}
             </button>
             <button
               type="button"
@@ -1259,7 +1258,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
               onClick={() => void runBulkAction('display_off')}
               className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 font-semibold text-amber-300"
             >
-              Bulk Schermo OFF
+              {t('console.devices.turnScreensOff')}
             </button>
             {canManageOTA && (
               <button
@@ -1278,7 +1277,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
               className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 font-semibold text-sky-200"
             >
               <RotateCw className="w-3 h-3" />
-              Bulk Reload
+              {t('console.devices.reloadPlayers')}
             </button>
             <ConfirmAction
               disabled={bulkBusy}
@@ -1289,17 +1288,17 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
               className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 font-semibold text-rose-300"
             >
               <RotateCw className="w-3 h-3" />
-              Bulk Riavvia
+              {t('console.devices.restartPlayers')}
             </ConfirmAction>
           </div>
         )}
 
         {activeDevices.length > 0 && (
           <details className="mb-3 space-y-2 text-xs">
-            <summary className="w-fit cursor-pointer font-semibold text-blue-300">Pubblica per Tag</summary>
+            <summary className="w-fit cursor-pointer font-semibold text-blue-300">{t('console.devices.publishByTag')}</summary>
             <div className="flex flex-wrap items-center gap-2">
               <input
-                aria-label="Espressione Tag Pubblicazione"
+                aria-label={t('console.devices.tagExpression')}
                 type="text"
                 value={tagPublishExpr}
                 onChange={(e) => {
@@ -1310,12 +1309,12 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                 className="flex-1 min-w-[200px] rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white font-mono"
               />
               <select
-                aria-label="Template Pubblicazione per Tag"
+                aria-label={t('console.devices.layoutToPublish')}
                 value={tagPublishTemplateId}
                 onChange={(e) => setTagPublishTemplateId(e.target.value)}
                 className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-white"
               >
-                <option value="">-- Seleziona Template --</option>
+                <option value="">{t('console.devices.chooseLayout1318')}</option>
                 {templates.map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.name}
@@ -1336,7 +1335,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                 }}
                 className="rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 font-semibold text-white"
               >
-                Anteprima Tag
+                {t('console.devices.previewMatches')}
               </button>
               <button
                 type="button"
@@ -1349,14 +1348,14 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                       target_tag_expr: tagPublishExpr.trim(),
                     });
                     await onRefresh();
-                    onNotify('Template pubblicato sui display corrispondenti ai tag');
+                    onNotify(t('console.devices.layoutPublishedToMatchingScreens'));
                   } catch (err) {
                     onNotify(err instanceof Error ? err.message : 'Pubblicazione fallita');
                   }
                 }}
                 className="rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 px-3 py-1.5 font-semibold text-white"
               >
-                Pubblica su Tag
+                {t('console.devices.publishToMatchedScreens')}
               </button>
             </div>
             {tagPublishPreview?.error && (
@@ -1364,14 +1363,14 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
             )}
             {typeof tagPublishPreview?.count === 'number' && !tagPublishPreview.error && (
               <div className="text-[11px] text-emerald-300">
-                {tagPublishPreview.count} display corrispondenti all&apos;espressione
+                {tagPublishPreview.count} {t('console.devices.matchingScreens')}
               </div>
             )}
           </details>
         )}
 
         {activeDevices.length === 0 ? (
-          <p className="text-xs text-slate-400">Nessun dispositivo abbinato.</p>
+          <p className="text-xs text-slate-400">{t('console.devices.noMatchingDevices')}</p>
         ) : (
           <div className="space-y-3">
             {filteredDevices.map((d) => {
@@ -1394,7 +1393,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                     <div className="flex items-start gap-2.5">
                       {d.pairing_status === 'approved' && (
                         <input
-                          aria-label={`Seleziona ${d.name || d.id}`}
+                          aria-label={`${t('console.devices.select')} ${d.name || d.id}`}
                           type="checkbox"
                           checked={isSelected}
                           onChange={(e) => {
@@ -1413,11 +1412,11 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-semibold text-white text-sm">{d.name || d.hostname || d.id}</span>
                           <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${badgeColor}`}>
-                            {d.pairing_status === 'revoked' ? 'REVOCATO' : d.status.toUpperCase()}
+                            {d.pairing_status === 'revoked' ? t('console.devices.revoked') : d.status.toUpperCase()}
                           </span>
                           {d.device_mode === 'audio_only' && (
                             <span
-                              title="Player Audio-Only / Headless"
+                              title={t('console.devices.audioPlayer')}
                               className="inline-flex items-center gap-1 rounded-full bg-indigo-500/20 border border-indigo-500/40 px-2 py-0.5 text-[10px] font-semibold text-indigo-200"
                             >
                               <Headphones className="w-3 h-3" /> Audio Point
@@ -1425,7 +1424,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                           )}
                           {d.device_mode === 'hybrid' && (
                             <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 border border-sky-500/35 px-2 py-0.5 text-[10px] font-semibold text-sky-300">
-                              <Radio className="w-3 h-3" /> Hybrid Audio
+                              <Radio className="w-3 h-3" /> {t('console.devices.hybridAudio')}
                             </span>
                           )}
                           {d.crypto_profile === 'hybrid-ed25519-mldsa65-v2' && (
@@ -1456,15 +1455,15 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                           )}
                           {d.device_capabilities?.capabilities.auto_boot_supported === false && (
                             <span
-                              title="Questo schermo non supporta l'avvio automatico all'accensione elettrica: configurare URL Launcher o apertura browser manuale"
+                              title={t('console.devices.automaticStartupUnavailableConfigureTheUrlLauncher')}
                               className="inline-flex items-center gap-1 rounded-full bg-slate-800/80 border border-amber-500/30 px-2 py-0.5 text-[10px] text-amber-200"
                             >
-                              Avvio Manuale
+                              {t('console.devices.manualStartup')}
                             </span>
                           )}
                           {d.assignment_locked && (
                             <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/35 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
-                              <Lock className="w-3 h-3" /> Bloccato
+                              <Lock className="w-3 h-3" /> {t('console.devices.locked')}
                             </span>
                           )}
                           {(() => {
@@ -1486,7 +1485,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                           )}
                         </div>
                         <div className="text-xs text-slate-400 mt-1 ws-kpi-num">
-                          {d.os_type} • {d.resolution} • {extractCityFromLocation(d.location_label, d.lat, d.lng)} • ID: <span className="font-mono text-slate-300">{d.id}</span>
+                          {d.os_type} • {d.resolution} • {extractCityFromLocation(d.location_label, d.lat, d.lng, t('console.common.location'))} • ID: <span className="font-mono text-slate-300">{d.id}</span>
                         </div>
                         {d.tags && d.tags.length > 0 && (
                           <div className="flex flex-wrap items-center gap-1 mt-1.5">
@@ -1531,7 +1530,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
 
                     <div className="flex flex-wrap items-center gap-2 [&_select]:max-w-full">
                       <select
-                        aria-label={`Modalità ${d.name || d.id}`}
+                        aria-label={`${t('console.devices.mode')} ${d.name || d.id}`}
                         value={d.device_mode || 'signage'}
                         disabled={d.pairing_status === 'revoked'}
                         onChange={async (e) => {
@@ -1539,26 +1538,26 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                             device_mode: e.target.value as DeviceMode,
                           });
                           await onRefresh();
-                          onNotify('Modalità dispositivo aggiornata');
+                          onNotify(t('console.devices.deviceModeUpdated'));
                         }}
                         className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white"
                       >
                         <option value="signage">Signage</option>
-                        <option value="hybrid">Hybrid (+Radio)</option>
+                        <option value="hybrid">{t('console.devices.hybridRadio')}</option>
                         <option value="audio_only">Audio Point</option>
                       </select>
                       <select
-                        aria-label={`Gruppo per ${d.name || d.id}`}
+                        aria-label={`${t('console.devices.groupFor')} ${d.name || d.id}`}
                         value={d.group_id || ''}
                         disabled={d.pairing_status === 'revoked'}
                         onChange={async (e) => {
                           await api.patchDevice(d.id, { group_id: e.target.value });
                           await onRefresh();
-                          onNotify('Gruppo display aggiornato');
+                          onNotify(t('console.devices.displayGroupUpdated'));
                         }}
                         className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
                       >
-                        <option value="">-- Nessun Gruppo --</option>
+                        <option value="">{t('console.devices.noGroup1561')}</option>
                         {groups.map((g) => (
                           <option key={g.id} value={g.id}>
                             {g.name}
@@ -1567,7 +1566,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                       </select>
 
                       <select
-                        aria-label={`Template per ${d.name || d.id}`}
+                        aria-label={`${t('console.devices.layout')} ${d.name || d.id}`}
                         value={d.template_id || ''}
                         disabled={d.pairing_status === 'revoked' || Boolean(d.assignment_locked)}
                         onChange={async (e) => {
@@ -1590,7 +1589,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                         }}
                         className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white disabled:opacity-50"
                       >
-                        <option value="">-- Nessun Template --</option>
+                        <option value="">{t('console.devices.noLayout')}</option>
                         {templates.map((t) => (
                           <option key={t.id} value={t.id}>
                             {t.name}
@@ -1601,12 +1600,12 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                       {d.pairing_status !== 'revoked' && (
                         <button
                           type="button"
-                          aria-label={`Blocca assegnazione ${d.name || d.id}`}
+                          aria-label={`${t('console.devices.lockAssignment')} ${d.name || d.id}`}
                           aria-pressed={Boolean(d.assignment_locked)}
                           title={
                             d.assignment_locked
-                              ? 'Sblocca assegnazione template/videowall'
-                              : 'Blocca assegnazione template/videowall con lucchetto'
+                              ? t('console.devices.unlockLayoutAssignment')
+                              : t('console.devices.lockLayoutAssignment')
                           }
                           onClick={async () => {
                             await api.patchDevice(d.id, { assignment_locked: !d.assignment_locked });
@@ -1646,7 +1645,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                             className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/30 bg-indigo-500/10 hover:bg-indigo-500/20 px-2.5 py-1.5 text-xs font-semibold text-indigo-300"
                           >
                             <Camera className="w-3.5 h-3.5" />
-                            Aggiorna Anteprima
+                            {t('console.devices.refreshPreview')}
                           </button>
                         )}
                         {canStream && (
@@ -1657,7 +1656,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                             className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 px-2.5 py-1.5 text-xs font-semibold text-emerald-300"
                           >
                             <Radio className="w-3.5 h-3.5" />
-                            Streaming Live
+                            {t('console.devices.liveStream')}
                           </button>
                         )}
                         <details className="group/actions open:w-full">
@@ -1727,14 +1726,14 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                               className="inline-flex items-center gap-1 rounded-lg border border-sky-500/30 bg-sky-500/10 hover:bg-sky-500/20 px-2.5 py-1.5 text-xs font-semibold text-sky-300"
                             >
                               <SlidersHorizontal className="w-3.5 h-3.5" />
-                              Config Remota
+                              {t('console.devices.remoteSettings')}
                             </button>
                             <button
                               disabled={d.device_capabilities?.capabilities.hdmi_cec === false}
                               title={
                                 d.device_capabilities?.capabilities.hdmi_cec === false
-                                  ? 'Controllo HDMI-CEC non disponibile su questo modello Smart TV / Browser'
-                                  : 'Accendi display remoto (HDMI-CEC/DDC su hardware supportato + uscita da standby nero sul player)'
+                                  ? t('console.devices.hdmiCecUnavailableOnThisDevice')
+                                  : t('console.devices.turnOnTheRemoteScreen')
                               }
                               onClick={async () => {
                                 const res = await api.sendDeviceCommand(d.id, 'display_on');
@@ -1742,14 +1741,14 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                               }}
                               className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-40 disabled:cursor-not-allowed px-2 py-1.5 text-xs font-semibold text-emerald-300"
                             >
-                              Schermo ON
+                              {t('console.devices.screenOn')}
                             </button>
                             <button
                               disabled={d.device_capabilities?.capabilities.hdmi_cec === false}
                               title={
                                 d.device_capabilities?.capabilities.hdmi_cec === false
-                                  ? 'Controllo HDMI-CEC non disponibile su questo modello Smart TV / Browser'
-                                  : 'Spegni o metti in standby nero il display remoto (HDMI-CEC/DDC + schermata nera senza audio)'
+                                  ? t('console.devices.hdmiCecUnavailableOnThisDevice')
+                                  : t('console.devices.turnOffTheRemoteScreenOrEnter')
                               }
                               onClick={async () => {
                                 const res = await api.sendDeviceCommand(d.id, 'display_off');
@@ -1757,23 +1756,23 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                               }}
                               className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 disabled:opacity-40 disabled:cursor-not-allowed px-2 py-1.5 text-xs font-semibold text-amber-300"
                             >
-                              Schermo OFF
+                              {t('console.devices.screenOff')}
                             </button>
                             {canManageOTA && (
                               <button
-                                title="Over-The-Air: verifica e scarica aggiornamenti firmati del software Player caricati nella sezione Analytics & OTA"
+                                title={t('console.devices.checkForSignedPlayerUpdates')}
                                 onClick={async () => {
                                   const res = await api.sendDeviceCommand(d.id, 'check_ota');
                                   onNotify(res?.message || 'Controllo aggiornamento OTA inviato al dispositivo');
                                 }}
                                 className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20 px-2 py-1.5 text-xs font-semibold text-cyan-300"
                               >
-                                Verifica OTA
+                                {t('console.devices.checkForUpdates')}
                               </button>
                             )}
                             <ConfirmAction
-                              aria-label={`Riavvia ${d.name || d.id}`}
-                              title="Invia comando di riavvio remoto al Supervisor/Player"
+                              aria-label={`${t('console.devices.restart')} ${d.name || d.id}`}
+                              title={t('console.devices.restartTheRemotePlayer')}
                               action={t('console.reboot')} targetName={d.name || d.hostname || d.id}
                               onConfirm={async () => {
                                 const res = await api.sendDeviceCommand(d.id, 'reboot');
@@ -1782,21 +1781,21 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                               className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-2 py-1.5 text-xs font-semibold text-rose-300"
                             >
                               <RotateCw className="w-3.5 h-3.5" />
-                              Riavvia
+                              {t('console.devices.restart')}
                             </ConfirmAction>
                             <button
                               type="button"
-                              aria-label={`Log eventi ${d.name || d.id}`}
+                              aria-label={`${t('console.devices.eventLog')} ${d.name || d.id}`}
                               onClick={() => void toggleDeviceEvents(d.id)}
                               className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 hover:border-indigo-500 px-2 py-1.5 text-xs font-semibold text-slate-200"
                             >
                               <History className="w-3.5 h-3.5 text-indigo-300" />
-                              Log Eventi
+                              {t('console.devices.events')}
                             </button>
                             {canShell && (
                               <button
                                 type="button"
-                                aria-label={`Terminale e Log ${d.name || d.id}`}
+                                aria-label={`${t('console.devices.terminalAndLogs')} ${d.name || d.id}`}
                                 onClick={() => {
                                   const prevId = diagOpenDeviceId;
                                   const opening = prevId !== d.id;
@@ -1828,7 +1827,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                 className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/35 bg-cyan-500/10 hover:bg-cyan-500/20 px-2 py-1.5 text-xs font-semibold text-cyan-200"
                               >
                                 <Terminal className="w-3.5 h-3.5 text-cyan-300" />
-                                Terminale &amp; Log
+                                {t('console.devices.terminalAndLogs1831')}
                               </button>
                             )}
                             <ConfirmAction
@@ -1836,12 +1835,12 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                               onConfirm={async () => {
                                 await api.revokeDevice(d.id);
                                 await onRefresh();
-                                onNotify('Dispositivo revocato istantaneamente');
+                                onNotify(t('console.devices.deviceAccessRevoked'));
                               }}
                               className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-1.5 text-xs font-semibold text-rose-300"
                             >
                               <UserX className="w-3.5 h-3.5" />
-                              Revoca
+                              {t('console.devices.revoke')}
                             </ConfirmAction>
                           </div>
                         </details>
@@ -1857,11 +1856,11 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                       <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
                         <div className="font-semibold text-white flex items-center gap-2">
                           <SlidersHorizontal className="w-4 h-4 text-sky-400" />
-                          Configurazione Remota — {d.name || d.hostname || d.id}
+                          {t('console.devices.remoteSettings1860')} {d.name || d.hostname || d.id}
                         </div>
                         <button
                           type="button"
-                          aria-label={`Chiudi configurazione ${d.name || d.id}`}
+                          aria-label={`${t('console.devices.closeSettings')} ${d.name || d.id}`}
                           onClick={() => setEditingCfgDeviceId(null)}
                           className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
                         >
@@ -1870,9 +1869,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
                         <label className="block">
-                          <span className="text-slate-400">Rotazione Schermo</span>
+                          <span className="text-slate-400">{t('console.devices.screenRotation')}</span>
                           <select
-                            aria-label="Rotazione Schermo"
+                            aria-label={t('console.devices.screenRotation')}
                             value={cfgDraft.rotation_degrees}
                             onChange={(e) =>
                               setCfgDraft({
@@ -1889,9 +1888,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                           </select>
                         </label>
                         <label className="block">
-                          <span className="text-slate-400">Volume Master (%)</span>
+                          <span className="text-slate-400">{t('console.devices.masterVolume')}</span>
                           <input
-                            aria-label="Volume Master"
+                            aria-label={t('console.devices.masterVolume1894')}
                             type="number"
                             min={0}
                             max={100}
@@ -1901,9 +1900,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                           />
                         </label>
                         <label className="block">
-                          <span className="text-slate-400">Limite Banda (kbps)</span>
+                          <span className="text-slate-400">{t('console.devices.bandwidthLimitKbps')}</span>
                           <input
-                            aria-label="Limite Banda"
+                            aria-label={t('console.devices.bandwidthLimit')}
                             type="number"
                             min={0}
                             value={cfgDraft.bandwidth_kbps}
@@ -1912,9 +1911,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                           />
                         </label>
                         <label className="block">
-                          <span className="text-slate-400">Frequenza Anteprima</span>
+                          <span className="text-slate-400">{t('console.devices.previewInterval')}</span>
                           <select
-                            aria-label="Frequenza Anteprima"
+                            aria-label={t('console.devices.previewInterval')}
                             value={cfgDraft.screenshot_interval_sec ?? 300}
                             onChange={(e) =>
                               setCfgDraft({
@@ -1924,17 +1923,17 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                             }
                             className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
                           >
-                            <option value={0}>Solo su richiesta</option>
-                            <option value={60}>Ogni 1 minuto (60s)</option>
-                            <option value={300}>Ogni 5 minuti (Default 300s)</option>
-                            <option value={900}>Ogni 15 minuti (900s)</option>
-                            <option value={3600}>Ogni 60 minuti (3600s)</option>
+                            <option value={0}>{t('console.devices.onDemand')}</option>
+                            <option value={60}>{t('console.devices.everyMinute')}</option>
+                            <option value={300}>{t('console.devices.every5MinutesDefault')}</option>
+                            <option value={900}>{t('console.devices.every15Minutes')}</option>
+                            <option value={3600}>{t('console.devices.everyHour')}</option>
                           </select>
                         </label>
                         <label className="block">
-                          <span className="text-slate-400">Risoluzione Target</span>
+                          <span className="text-slate-400">{t('console.devices.targetResolution')}</span>
                           <input
-                            aria-label="Risoluzione Target"
+                            aria-label={t('console.devices.targetResolution')}
                             placeholder="1920x1080"
                             value={cfgDraft.resolution ?? ''}
                             onChange={(e) => setCfgDraft({ ...cfgDraft, resolution: e.target.value })}
@@ -1942,9 +1941,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                           />
                         </label>
                         <label className="block">
-                          <span className="text-slate-400">Server NTP Custom</span>
+                          <span className="text-slate-400">{t('console.devices.customNtpServer')}</span>
                           <input
-                            aria-label="Server NTP"
+                            aria-label={t('console.devices.ntpServer')}
                             placeholder="pool.ntp.org"
                             value={cfgDraft.ntp_server ?? ''}
                             onChange={(e) => setCfgDraft({ ...cfgDraft, ntp_server: e.target.value })}
@@ -1952,24 +1951,24 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                           />
                         </label>
                         <label className="block">
-                          <span className="text-slate-400">Canale OTA Display</span>
+                          <span className="text-slate-400">{t('console.devices.updateChannel')}</span>
                           <select
-                            aria-label="Canale OTA Display"
+                            aria-label={t('console.devices.updateChannel')}
                             value={otaChannelDraft}
                             onChange={(e) =>
                               setOtaChannelDraft(e.target.value as 'stable' | 'beta' | 'canary')
                             }
                             className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
                           >
-                            <option value="stable">Stable</option>
+                            <option value="stable">{t('console.devices.stable')}</option>
                             <option value="beta">Beta</option>
                             <option value="canary">Canary</option>
                           </select>
                         </label>
                         <label className="block">
-                          <span className="text-slate-400">LAN Edge Cache Proxy URL</span>
+                          <span className="text-slate-400">{t('console.devices.lanCacheProxyUrl')}</span>
                           <input
-                            aria-label="LAN Edge Cache Proxy URL"
+                            aria-label={t('console.devices.lanCacheProxyUrl')}
                             placeholder="http://192.168.1.10:8095"
                             value={cfgDraft.edge_cache_url ?? ''}
                             onChange={(e) =>
@@ -1979,11 +1978,11 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                           />
                         </label>
                         <label className="block">
-                          <span className="text-slate-400">LAN Edge Cache Token</span>
+                          <span className="text-slate-400">{t('console.devices.lanCacheToken')}</span>
                           <input
-                            aria-label="LAN Edge Cache Token"
+                            aria-label={t('console.devices.lanCacheToken')}
                             type="password"
-                            placeholder="Bearer token locale (opzionale)"
+                            placeholder={t('console.devices.localBearerTokenOptional')}
                             value={cfgDraft.edge_cache_token ?? ''}
                             onChange={(e) =>
                               setCfgDraft({ ...cfgDraft, edge_cache_token: e.target.value })
@@ -1995,12 +1994,12 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
 
                       <div className="pt-3 border-t border-slate-800 space-y-2">
                         <div className="text-[11px] font-semibold uppercase tracking-wider text-sky-400">
-                          Finestra &amp; Modalità Kiosk Remota
+                          {t('console.devices.kioskAndWindowSettings')}
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                           <label className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2 text-slate-200 cursor-pointer">
                             <input
-                              aria-label="Schermo Intero"
+                              aria-label={t('console.devices.fullScreen')}
                               type="checkbox"
                               checked={Boolean(cfgDraft.fullscreen || cfgDraft.kiosk_mode)}
                               onChange={(e) => {
@@ -2012,11 +2011,11 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                 });
                               }}
                             />
-                            <span>Schermo Intero (Fullscreen)</span>
+                            <span>{t('console.devices.fullScreen2015')}</span>
                           </label>
                           <label className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2 text-slate-200 cursor-pointer">
                             <input
-                              aria-label="Sempre in Primo Piano"
+                              aria-label={t('console.devices.alwaysOnTop')}
                               type="checkbox"
                               checked={Boolean(cfgDraft.always_on_top || cfgDraft.kiosk_mode)}
                               onChange={(e) => {
@@ -2028,11 +2027,11 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                 });
                               }}
                             />
-                            <span>Sempre in Primo Piano</span>
+                            <span>{t('console.devices.alwaysOnTop')}</span>
                           </label>
                           <label className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-amber-200 cursor-pointer">
                             <input
-                              aria-label="Modalità Kiosk"
+                              aria-label={t('console.devices.kioskMode')}
                               type="checkbox"
                               checked={Boolean(cfgDraft.kiosk_mode)}
                               onChange={(e) => {
@@ -2044,15 +2043,15 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                 });
                               }}
                             />
-                            <span>Modalità Kiosk (Blocca finestra)</span>
+                            <span>{t('console.devices.lockWindowInKioskMode')}</span>
                           </label>
                         </div>
                         <p className="text-[11px] text-slate-400">
-                          La Modalità Kiosk forza schermo intero, finestra sempre sopra tutto e nasconde Dock/barra di sistema. Premi <strong className="text-slate-200">ESC 10 volte di seguito entro 10 secondi</strong> per sbloccare (chiede la password Kiosk se configurata), oppure premi <strong className="text-slate-200">K 10 volte di seguito entro 10 secondi</strong> per riattivare Kiosk senza password.
+                          {t('console.devices.kioskModeKeepsThePlayerOnTop')} <strong className="text-slate-200">{t('console.devices.esc10TimesWithin10Seconds')}</strong> {t('console.devices.toUnlockWithTheConfiguredPasswordOr')} <strong className="text-slate-200">{t('console.devices.k10TimesWithin10Seconds')}</strong> {t('console.devices.toResumeKioskModeWithoutAPassword')}
                         </p>
 
                         <div className="pt-2 flex flex-wrap items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/50 p-2.5">
-                          <span className="text-slate-300 font-semibold">Password Kiosk Singolo Display:</span>
+                          <span className="text-slate-300 font-semibold">{t('console.devices.screenPassword')}</span>
                           <span
                             className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
                               cfgDraft.kiosk_password_set && !clearDeviceKioskPassword
@@ -2061,11 +2060,11 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                             }`}
                           >
                             {cfgDraft.kiosk_password_set && !clearDeviceKioskPassword
-                              ? 'Password Display Attiva'
-                              : 'Eredita da Gruppo / Tutti'}
+                              ? t('console.devices.screenPasswordEnabled')
+                              : t('console.devices.useGroupOrGlobalSettings')}
                           </span>
                           <input
-                            aria-label="Password Sblocco Kiosk Display"
+                            aria-label={t('console.devices.unlockPassword')}
                             type="password"
                             value={deviceKioskPasswordDraft}
                             onChange={(e) => {
@@ -2074,13 +2073,13 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                 setClearDeviceKioskPassword(false);
                               }
                             }}
-                            placeholder="Nuova password display (min. 4 caratteri)"
+                            placeholder={t('console.devices.newPasswordAtLeast4Characters2077')}
                             className="flex-1 min-w-[200px] rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
                           />
                           {cfgDraft.kiosk_password_set && (
                             <label className="flex items-center gap-1.5 text-rose-300 cursor-pointer">
                               <input
-                                aria-label="Rimuovi password display"
+                                aria-label={t('console.devices.removeScreenPassword')}
                                 type="checkbox"
                                 checked={clearDeviceKioskPassword}
                                 onChange={(e) => {
@@ -2090,19 +2089,19 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                   }
                                 }}
                               />
-                              <span>Rimuovi password display</span>
+                              <span>{t('console.devices.removeScreenPassword')}</span>
                             </label>
                           )}
                         </div>
 
                         <div className="pt-3 border-t border-slate-800 space-y-2.5">
                           <div className="text-[11px] font-semibold text-sky-400">
-                            Risoluzione &amp; Proporzioni Contenuti
+                            {t('console.devices.resolutionAndAspectRatio')}
                           </div>
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
                             <label className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2 text-slate-200 cursor-pointer">
                               <input
-                                aria-label="Forza Risoluzione Template"
+                                aria-label={t('console.devices.forceLayoutResolution')}
                                 type="checkbox"
                                 checked={Boolean(cfgDraft.force_template_resolution)}
                                 onChange={(e) =>
@@ -2112,13 +2111,13 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                   })
                                 }
                               />
-                              <span>Forza risoluzione del template</span>
+                              <span>{t('console.devices.screenLayoutResolution')}</span>
                             </label>
 
                             <label className="block">
-                              <span className="text-slate-400">Adattamento Contenuti</span>
+                              <span className="text-slate-400">{t('console.devices.contentScaling')}</span>
                               <select
-                                aria-label="Adattamento Contenuti Schermo"
+                                aria-label={t('console.devices.screenContentScaling')}
                                 value={cfgDraft.display_fit || 'contain'}
                                 onChange={(e) =>
                                   setCfgDraft({
@@ -2128,17 +2127,17 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                 }
                                 className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
                               >
-                                <option value="contain">Mantieni proporzioni (aggiungi bande)</option>
-                                <option value="cover">Riempi tutto lo spazio (taglia sbordi)</option>
-                                <option value="fill">Stira al 100% (deforma senza bande)</option>
+                                <option value="contain">{t('console.devices.preserveProportions')}</option>
+                                <option value="cover">{t('console.devices.fillAndCrop')}</option>
+                                <option value="fill">{t('console.devices.stretchToFill')}</option>
                               </select>
                             </label>
 
                             <div className="flex items-end gap-2">
                               <label className="block flex-1">
-                                <span className="text-slate-400">Sfondo Bande</span>
+                                <span className="text-slate-400">{t('console.devices.background')}</span>
                                 <select
-                                  aria-label="Sfondo Bande"
+                                  aria-label={t('console.devices.background')}
                                   value={cfgDraft.letterbox_color === 'transparent' ? 'transparent' : 'solid'}
                                   onChange={(e) =>
                                     setCfgDraft({
@@ -2153,15 +2152,15 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                   }
                                   className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
                                 >
-                                  <option value="solid">Colore solido</option>
-                                  <option value="transparent">Trasparente</option>
+                                  <option value="solid">{t('console.devices.solidColor')}</option>
+                                  <option value="transparent">{t('console.devices.transparent')}</option>
                                 </select>
                               </label>
                               {cfgDraft.letterbox_color !== 'transparent' && (
                                 <label className="block">
-                                  <span className="text-slate-400">Colore</span>
+                                  <span className="text-slate-400">{t('console.devices.color')}</span>
                                   <input
-                                    aria-label="Colore Bande"
+                                    aria-label={t('console.devices.backgroundColor')}
                                     type="color"
                                     value={cfgDraft.letterbox_color || '#000000'}
                                     onChange={(e) =>
@@ -2179,12 +2178,12 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                         </div>
                         <div className="pt-2 border-t border-slate-800 space-y-2">
                           <div className="text-[11px] font-semibold text-rose-300">
-                            Freccia Direzione Emergenza (opzionale)
+                            {t('console.devices.emergencyArrow')}
                           </div>
                           <div className="flex flex-wrap items-center gap-4">
                             <div
                               role="group"
-                              aria-label="Direzione freccia emergenza"
+                              aria-label={t('console.devices.arrowDirection')}
                               className="grid grid-cols-3 gap-1.5 w-32"
                             >
                               {EMERGENCY_ARROW_OPTIONS.map((opt) => {
@@ -2194,7 +2193,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                   <button
                                     key={opt.dir || 'none'}
                                     type="button"
-                                    aria-label={`Freccia emergenza: ${opt.label}`}
+                                    aria-label={`${t('console.devices.emergencyArrow2197')} ${opt.label}`}
                                     aria-pressed={active}
                                     title={opt.label}
                                     onClick={() =>
@@ -2217,14 +2216,14 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                               })}
                             </div>
                             <p className="flex-1 min-w-[200px] text-[11px] text-slate-400">
-                              Quando viene attivata una schermata di Emergenza (Priorità 1), questo display mostrerà la freccia selezionata insieme al testo di allerta. Se lasciata su <strong className="text-slate-200">Nessuna</strong>, verrà mostrato solo il testo.
+                              {t('console.devices.duringAnEmergencyThisScreenShowsThe')} <strong className="text-slate-200">{t('console.devices.none2220')}</strong>{t('console.devices.onlyTheTextAppears')}
                             </p>
                           </div>
                         </div>
 
                         <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
                           <span className="text-[11px] text-slate-500">
-                            Geolocalizzazione automatica (se OS preciso ≤ 150m): prima volta automatica, poi solo su richiesta.
+                            {t('console.devices.locateAutomaticallyOnceIfAccuracyIsWithin')}
                           </span>
                           <button
                             type="button"
@@ -2234,20 +2233,20 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                             }}
                             className="rounded-lg border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 px-2.5 py-1.5 text-xs font-semibold text-sky-300 transition-colors"
                           >
-                            Rileva Posizione OS
+                            {t('console.devices.useSystemLocation')}
                           </button>
                         </div>
                       </div>
 
                       <div className="pt-2 border-t border-slate-800 space-y-2.5">
                         <p className="text-[11px] text-slate-400">
-                          Controllo del solo schermo (il player resta attivo in background): usa comandi hardware HDMI-CEC / DDC-CI dove supportato; sugli altri display/PC imposta automaticamente il player in Standby nero con audio muto.
+                          {t('console.devices.thePlayerKeepsRunningUnsupportedScreensSwitch')}
                         </p>
                         <div className="grid grid-cols-1 sm:grid-cols-5 gap-3 items-end">
                           <label className="block">
-                            <span className="text-slate-400">Fuso Orario Power</span>
+                            <span className="text-slate-400">{t('console.devices.powerSchedule')}</span>
                             <select
-                              aria-label="Fuso Orario Power Schedule"
+                              aria-label={t('console.devices.scheduleTimeZone')}
                               value={powerDraft.time_mode === 'utc' ? 'utc' : 'local'}
                               onChange={(e) =>
                                 setPowerDraft({
@@ -2257,16 +2256,16 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                               }
                               className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
                             >
-                              <option value="local">Orario Locale Display</option>
-                              <option value="utc">Orario Assoluto UTC</option>
+                              <option value="local">{t('console.devices.screenTime')}</option>
+                              <option value="utc">{t('console.devices.universalTimeUtc')}</option>
                             </select>
                           </label>
                           <label className="block">
                             <span className="text-slate-400">
-                              Accensione ({powerDraft.time_mode === 'utc' ? 'UTC' : 'Locale'})
+                              {t('console.devices.powerOn')}{powerDraft.time_mode === 'utc' ? 'UTC' : t('console.devices.local')})
                             </span>
                             <input
-                              aria-label="Accensione Schermo"
+                              aria-label={t('console.devices.turnScreenOn')}
                               type="time"
                               value={powerDraft.on_hhmm}
                               onChange={(e) => setPowerDraft({ ...powerDraft, on_hhmm: e.target.value })}
@@ -2275,10 +2274,10 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                           </label>
                           <label className="block">
                             <span className="text-slate-400">
-                              Spegnimento ({powerDraft.time_mode === 'utc' ? 'UTC' : 'Locale'})
+                              {t('console.devices.powerOff')}{powerDraft.time_mode === 'utc' ? 'UTC' : t('console.devices.local')})
                             </span>
                             <input
-                              aria-label="Spegnimento Schermo"
+                              aria-label={t('console.devices.turnScreenOff')}
                               type="time"
                               value={powerDraft.off_hhmm}
                               onChange={(e) => setPowerDraft({ ...powerDraft, off_hhmm: e.target.value })}
@@ -2286,9 +2285,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                             />
                           </label>
                           <label className="block">
-                            <span className="text-slate-400">Ingresso HDMI-CEC</span>
+                            <span className="text-slate-400">{t('console.devices.hdmiCecInput')}</span>
                             <input
-                              aria-label="Ingresso HDMI-CEC"
+                              aria-label={t('console.devices.hdmiCecInput')}
                               value={powerDraft.default_input || 'HDMI1'}
                               onChange={(e) => setPowerDraft({ ...powerDraft, default_input: e.target.value })}
                               className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white font-mono"
@@ -2301,19 +2300,19 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                               onChange={(e) => setPowerDraft({ ...powerDraft, enabled: e.target.checked })}
                               className="accent-sky-400"
                             />
-                            Power Schedule Attivo
+                            {t('console.devices.enableSchedule')}
                           </label>
                         </div>
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                           <div className="flex flex-wrap items-center gap-1">
-                            <span className="text-[11px] text-slate-400 mr-1">Giorni attivi:</span>
+                            <span className="text-[11px] text-slate-400 mr-1">{t('console.devices.activeDays')}</span>
                             {POWER_WEEKDAYS.map((wd) => {
                               const active = (powerDraft.days || []).includes(wd.val);
                               return (
                                 <button
                                   key={wd.val}
                                   type="button"
-                                  aria-label={`Power giorno ${wd.label}`}
+                                  aria-label={`${t('console.devices.scheduledDay')} ${wd.label}`}
                                   onClick={() => {
                                     const cur = powerDraft.days || [];
                                     const next = active
@@ -2336,7 +2335,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                             type="button"
                             onClick={async () => {
                               if (!clearDeviceKioskPassword && deviceKioskPasswordDraft.length > 0 && deviceKioskPasswordDraft.length < 4) {
-                                onNotify('La password Kiosk del display deve avere almeno 4 caratteri');
+                                onNotify(t('console.devices.enterAtLeast4Characters2339'));
                                 return;
                               }
                               await api.updateDeviceConfig(d.id, {
@@ -2390,11 +2389,11 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                               setClearDeviceKioskPassword(false);
                               setEditingCfgDeviceId(null);
                               await onRefresh();
-                              onNotify('Configurazione remota e orari accensione salvati');
+                              onNotify(t('console.devices.settingsAndPowerScheduleSaved'));
                             }}
                               className="rounded-lg bg-sky-600 hover:bg-sky-500 px-3 py-2 font-semibold text-white"
                           >
-                            Salva Config
+                            {t('console.devices.saveSettings')}
                           </button>
                         </div>
 
@@ -2402,10 +2401,10 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                         <div className="pt-3 border-t border-slate-800 space-y-3 text-xs">
                           <label className="block">
                             <span className="text-slate-300 font-semibold">
-                              Tag Dispositivo (separati da virgola)
+                              {t('console.devices.screenTags')}
                             </span>
                             <input
-                              aria-label={`Tag dispositivo ${d.name || d.id}`}
+                              aria-label={`${t('console.devices.deviceTags')} ${d.name || d.id}`}
                               type="text"
                               value={tagsDraft}
                               onChange={(e) => setTagsDraft(e.target.value)}
@@ -2416,11 +2415,11 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
 
                           <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3 space-y-2.5">
                             <div className="font-semibold text-white">
-                              Uscite Multi-Schermo (HDMI / DisplayPort)
+                              {t('console.devices.displayOutputsHdmiDisplayport')}
                             </div>
                             {(outputsByDevice[d.id] || []).length === 0 ? (
                               <div className="text-slate-400">
-                                Nessuna uscita secondaria configurata: lo schermo usa il template principale.
+                                {t('console.devices.noSecondaryOutputsConfiguredTheScreenUses')}
                               </div>
                             ) : (
                               <div className="space-y-1.5">
@@ -2452,7 +2451,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                                 : 'bg-slate-800 border border-slate-700 text-slate-400'
                                             }`}
                                           >
-                                            {out.connected ? 'Connessa' : 'Scollegata'}
+                                            {out.connected ? t('console.devices.connected') : t('console.devices.disconnected')}
                                           </span>
                                         )}
                                         {(out.detected_resolution || out.refresh_hz) && (
@@ -2463,19 +2462,19 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                         )}
                                         {out.last_seen_at && (
                                           <span className="text-[10px] font-mono text-slate-500">
-                                            visto {out.last_seen_at}
+                                            {t('console.devices.lastSeen')} {out.last_seen_at}
                                           </span>
                                         )}
                                         {out.mode === 'extended_videowall' && (
                                           <span className="rounded bg-indigo-500/20 border border-indigo-500/40 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-200">
-                                            Videowall Esteso
+                                            {t('console.devices.extendedVideoWall')}
                                           </span>
                                         )}
                                       </div>
                                       <div className="flex items-center gap-1.5">
                                         <button
                                           type="button"
-                                          aria-label={`Modifica uscita ${out.output_port}`}
+                                          aria-label={`${t('console.devices.editOutput')} ${out.output_port}`}
                                           onClick={() => {
                                             setEditingOutputId(out.id);
                                             setOutPortDraft(out.output_port);
@@ -2496,11 +2495,11 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                           }}
                                           className="rounded border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 px-2 py-0.5 text-[11px] font-semibold text-sky-200"
                                         >
-                                          Modifica
+                                          {t('console.devices.edit')}
                                         </button>
                                         <button
                                           type="button"
-                                          aria-label={`Elimina uscita ${out.output_port}`}
+                                          aria-label={`${t('console.devices.deleteOutput')} ${out.output_port}`}
                                           onClick={async () => {
                                             await api.deleteDeviceOutput(d.id, out.id);
                                             const refreshed = await api.listDeviceOutputs(d.id);
@@ -2509,7 +2508,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                           }}
                                           className="rounded border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 px-2 py-0.5 text-[11px] font-semibold text-rose-300"
                                         >
-                                          Rimuovi
+                                          {t('console.devices.remove')}
                                         </button>
                                       </div>
                                     </div>
@@ -2520,7 +2519,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
 
                             <div className="grid grid-cols-1 sm:grid-cols-6 gap-2 pt-1">
                               <input
-                                aria-label="Porta Uscita"
+                                aria-label={t('console.devices.outputPort')}
                                 type="text"
                                 value={outPortDraft}
                                 onChange={(e) => setOutPortDraft(e.target.value)}
@@ -2528,20 +2527,20 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                 className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-white font-mono"
                               />
                               <input
-                                aria-label="Nome Uscita"
+                                aria-label={t('console.devices.outputName')}
                                 type="text"
                                 value={outNameDraft}
                                 onChange={(e) => setOutNameDraft(e.target.value)}
-                                placeholder="Nome (es. Menu)"
+                                placeholder={t('console.devices.nameEGMenu')}
                                 className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-white"
                               />
                               <select
-                                aria-label="Template Uscita"
+                                aria-label={t('console.devices.outputLayout')}
                                 value={outTplDraft}
                                 onChange={(e) => setOutTplDraft(e.target.value)}
                                 className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-white"
                               >
-                                <option value="">-- Template Uscita --</option>
+                                <option value="">{t('console.devices.chooseOutputLayout')}</option>
                                 {templates.map((t) => (
                                   <option key={t.id} value={t.id}>
                                     {t.name}
@@ -2549,12 +2548,12 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                 ))}
                               </select>
                               <select
-                                aria-label="Playlist Diretta Uscita"
+                                aria-label={t('console.devices.outputPlaylist')}
                                 value={outPlaylistDraft}
                                 onChange={(e) => setOutPlaylistDraft(e.target.value)}
                                 className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-white"
                               >
-                                <option value="">-- Playlist Diretta --</option>
+                                <option value="">{t('console.devices.choosePlaylist')}</option>
                                 {playlists.map((pl) => (
                                   <option key={pl.id} value={pl.id}>
                                     {pl.name}
@@ -2562,7 +2561,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                 ))}
                               </select>
                               <input
-                                aria-label="Risoluzione Uscita"
+                                aria-label={t('console.devices.outputResolution')}
                                 type="text"
                                 value={outResDraft}
                                 onChange={(e) => setOutResDraft(e.target.value)}
@@ -2570,22 +2569,22 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                 className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-white font-mono"
                               />
                               <select
-                                aria-label="Orientamento Uscita"
+                                aria-label={t('console.devices.outputOrientation')}
                                 value={outOrientDraft}
                                 onChange={(e) =>
                                   setOutOrientDraft(e.target.value as DisplayOutput['orientation'])
                                 }
                                 className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-white"
                               >
-                                <option value="landscape">Landscape</option>
-                                <option value="portrait">Portrait</option>
-                                <option value="landscape_inverted">Landscape 180°</option>
-                                <option value="portrait_inverted">Portrait 270°</option>
+                                <option value="landscape">{t('console.devices.landscape')}</option>
+                                <option value="portrait">{t('console.devices.portrait')}</option>
+                                <option value="landscape_inverted">{t('console.devices.landscape180')}</option>
+                                <option value="portrait_inverted">{t('console.devices.portrait270')}</option>
                               </select>
                             </div>
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
                               <select
-                                aria-label="Modalità Uscita"
+                                aria-label={t('console.devices.outputMode')}
                                 value={outModeDraft}
                                 onChange={(e) =>
                                   setOutModeDraft(
@@ -2594,13 +2593,13 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                 }
                                 className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-white"
                               >
-                                <option value="independent">Indipendente</option>
-                                <option value="extended_videowall">Videowall Esteso</option>
+                                <option value="independent">{t('console.devices.independent')}</option>
+                                <option value="extended_videowall">{t('console.devices.extendedVideoWall')}</option>
                               </select>
                               <label className="flex items-center gap-1.5 text-slate-300">
-                                <span>X Offset (px)</span>
+                                <span>{t('console.devices.horizontalOffsetPx')}</span>
                                 <input
-                                  aria-label="X Offset Uscita"
+                                  aria-label={t('console.devices.horizontalOffset')}
                                   type="number"
                                   value={outXDraft}
                                   onChange={(e) => setOutXDraft(Number(e.target.value))}
@@ -2608,9 +2607,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                 />
                               </label>
                               <label className="flex items-center gap-1.5 text-slate-300">
-                                <span>Y Offset (px)</span>
+                                <span>{t('console.devices.verticalOffsetPx')}</span>
                                 <input
-                                  aria-label="Y Offset Uscita"
+                                  aria-label={t('console.devices.verticalOffset')}
                                   type="number"
                                   value={outYDraft}
                                   onChange={(e) => setOutYDraft(Number(e.target.value))}
@@ -2621,9 +2620,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                             {outModeDraft === 'extended_videowall' && (
                               <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 pt-1">
                                 <label className="text-slate-300">
-                                  Bezel Top (mm)
+                                  {t('console.devices.topBezelMm')}
                                   <input
-                                    aria-label="Bezel Top mm"
+                                    aria-label={t('console.devices.topBezel')}
                                     type="number"
                                     min={0}
                                     value={outBezelTopMm}
@@ -2632,9 +2631,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                   />
                                 </label>
                                 <label className="text-slate-300">
-                                  Bezel Destro (mm)
+                                  {t('console.devices.rightBezelMm')}
                                   <input
-                                    aria-label="Bezel Destro mm"
+                                    aria-label={t('console.devices.rightBezel')}
                                     type="number"
                                     min={0}
                                     value={outBezelRightMm}
@@ -2643,9 +2642,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                   />
                                 </label>
                                 <label className="text-slate-300">
-                                  Bezel Bottom (mm)
+                                  {t('console.devices.bottomBezelMm')}
                                   <input
-                                    aria-label="Bezel Bottom mm"
+                                    aria-label={t('console.devices.bottomBezel')}
                                     type="number"
                                     min={0}
                                     value={outBezelBottomMm}
@@ -2654,9 +2653,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                   />
                                 </label>
                                 <label className="text-slate-300">
-                                  Bezel Sinistro (mm)
+                                  {t('console.devices.leftBezelMm')}
                                   <input
-                                    aria-label="Bezel Sinistro mm"
+                                    aria-label={t('console.devices.leftBezel')}
                                     type="number"
                                     min={0}
                                     value={outBezelLeftMm}
@@ -2665,9 +2664,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                   />
                                 </label>
                                 <label className="text-slate-300">
-                                  Canvas Totale W (px)
+                                  {t('console.devices.canvasWidthPx')}
                                   <input
-                                    aria-label="Canvas Totale Larghezza"
+                                    aria-label={t('console.devices.canvasWidth')}
                                     type="number"
                                     min={640}
                                     value={outCanvasWidthPx}
@@ -2676,9 +2675,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                   />
                                 </label>
                                 <label className="text-slate-300">
-                                  Canvas Totale H (px)
+                                  {t('console.devices.canvasHeightPx')}
                                   <input
-                                    aria-label="Canvas Totale Altezza"
+                                    aria-label={t('console.devices.canvasHeight')}
                                     type="number"
                                     min={480}
                                     value={outCanvasHeightPx}
@@ -2701,7 +2700,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                   }}
                                   className="rounded-lg border border-slate-700 px-3 py-1.5 font-semibold text-slate-300"
                                 >
-                                  Annulla Modifica
+                                  {t('console.devices.cancelEditing')}
                                 </button>
                               )}
                               <button
@@ -2745,7 +2744,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                 }}
                                 className="rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 px-3 py-1.5 font-semibold text-white"
                               >
-                                {editingOutputId ? 'Aggiorna Uscita' : 'Salva Uscita'}
+                                {editingOutputId ? t('console.devices.outputUpdated') : t('console.devices.saveOutput')}
                               </button>
                             </div>
                           </div>
@@ -2761,20 +2760,20 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                       <div className="flex items-center justify-between">
                         <span className="font-semibold text-white flex items-center gap-1.5">
                           <History className="w-3.5 h-3.5 text-indigo-300" />
-                          Ultimi Eventi Audit — {d.name || d.id}
+                          {t('console.devices.recentEvents')} {d.name || d.id}
                         </span>
                         <button
                           type="button"
                           onClick={() => setDeviceEventsOpenId(null)}
                           className="text-slate-400 hover:text-white"
                         >
-                          Chiudi
+                          {t('console.devices.close')}
                         </button>
                       </div>
                       {deviceEventsLoading[d.id] ? (
-                        <div className="text-slate-400">Caricamento eventi...</div>
+                        <div className="text-slate-400">{t('console.devices.loadingEvents')}</div>
                       ) : (deviceEventsByDevice[d.id] || []).length === 0 ? (
-                        <div className="text-slate-400">Nessun evento audit registrato per questo display.</div>
+                        <div className="text-slate-400">{t('console.devices.noEventsRecordedForThisScreen')}</div>
                       ) : (
                         <div className="space-y-1 max-h-40 overflow-y-auto">
                           {(deviceEventsByDevice[d.id] || []).slice(0, 10).map((ev) => (
@@ -2815,7 +2814,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                       <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
                         <span className="font-semibold text-white flex items-center gap-1.5">
                           <Terminal className="w-4 h-4 text-cyan-300" />
-                          Diagnostica Remota &amp; Support Bundle — {d.name || d.id}
+                          {t('console.devices.remoteDiagnosticsAndSupport')} {d.name || d.id}
                         </span>
                         <div className="flex items-center gap-2">
                           <button
@@ -2848,7 +2847,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                             className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 px-2.5 py-1 font-semibold text-emerald-200"
                           >
                             <Download className="w-3.5 h-3.5" />
-                            {bundleBusy ? 'Preparazione...' : 'Scarica Support Bundle (.zip)'}
+                            {bundleBusy ? t('console.devices.preparing') : t('console.devices.downloadSupportBundle')}
                           </button>
                           <button
                             type="button"
@@ -2865,14 +2864,14 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                             }}
                             className="text-slate-400 hover:text-white"
                           >
-                            Chiudi
+                            {t('console.devices.close')}
                           </button>
                         </div>
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
                         <span className="text-[11px] font-semibold text-slate-200">
-                          Modalità Terminale Interattivo (PTY)
+                          {t('console.devices.interactiveTerminal')}
                         </span>
                         <div className="flex items-center gap-2">
                           {ptyModeByDevice[d.id] && ptySessionByDevice[d.id] ? (
@@ -2885,7 +2884,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                                     const sid = ptySessionByDevice[d.id];
                                     if (!sid || !api.resizeDevicePTY) return;
                                     await api.resizeDevicePTY(d.id, sid, 36, 120);
-                                    onNotify('PTY ridimensionato (120×36)');
+                                    onNotify(t('console.devices.resizeTerminal'));
                                   }}
                                   className="rounded border border-slate-700 bg-slate-900 hover:border-cyan-500 px-2 py-1 text-[11px] font-semibold text-slate-200"
                                 >
@@ -2937,7 +2936,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                       {ptyModeByDevice[d.id] && ptySessionByDevice[d.id] && (
                         <div className="rounded-lg border border-cyan-500/30 bg-slate-950 p-2.5 space-y-2">
                           <pre className="max-h-44 overflow-y-auto whitespace-pre-wrap break-all font-mono text-[11px] text-emerald-300">
-                            {ptyOutputByDevice[d.id] || '(in attesa output PTY...)'}
+                            {ptyOutputByDevice[d.id] || t('console.devices.waitingForOutput')}
                           </pre>
                           <form
                             onSubmit={async (e) => {
@@ -2951,20 +2950,20 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                             className="flex items-center gap-2"
                           >
                             <input
-                              aria-label={`Input PTY ${d.name || d.id}`}
+                              aria-label={`${t('console.devices.terminalInput')} ${d.name || d.id}`}
                               type="text"
                               value={ptyInputByDevice[d.id] || ''}
                               onChange={(e) =>
                                 setPtyInputByDevice((prev) => ({ ...prev, [d.id]: e.target.value }))
                               }
-                              placeholder="Input PTY + Invio"
+                              placeholder={t('console.devices.pressEnterToSend')}
                               className="flex-1 rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-white font-mono"
                             />
                             <button
                               type="submit"
                               className="rounded bg-cyan-600 hover:bg-cyan-500 px-2.5 py-1 font-semibold text-white"
                             >
-                              Invia
+                              {t('console.overview.send')}
                             </button>
                             <button
                               type="button"
@@ -2986,7 +2985,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                         <label className="flex-1 text-slate-300">
                           <span className="flex items-center justify-between gap-2">
                             <span>
-                              Comando Shell Remoto
+                              {t('console.devices.remoteCommand')}
                               {shellResultByDevice[d.id]?.cwd && (
                                 <span className="ml-2 font-mono text-[10px] text-cyan-300">
                                   cwd: {shellResultByDevice[d.id].cwd}
@@ -3002,11 +3001,11 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                               }}
                               className="text-[10px] text-slate-400 hover:text-cyan-300 underline"
                             >
-                              Nuova sessione
+                              {t('console.devices.newSession')}
                             </button>
                           </span>
                           <input
-                            aria-label={`Comando shell remoto ${d.name || d.id}`}
+                            aria-label={`${t('console.devices.remoteShellCommand')} ${d.name || d.id}`}
                             type="text"
                             value={shellCmdDraft}
                             onChange={(e) => setShellCmdDraft(e.target.value)}
@@ -3066,12 +3065,12 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                           }}
                           className="self-end rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 px-3 py-1.5 font-semibold text-white"
                         >
-                          {shellBusy ? 'Esecuzione...' : 'Esegui'}
+                          {shellBusy ? t('console.devices.running') : t('console.devices.run')}
                         </button>
                         {api.interruptDeviceShell && canShell && (
                           <button
                             type="button"
-                            aria-label={`Interrompi shell ${d.name || d.id}`}
+                            aria-label={`${t('console.devices.stopShell')} ${d.name || d.id}`}
                             onClick={async () => {
                               try {
                                 await api.interruptDeviceShell(d.id, shellSessionByDevice[d.id]);
@@ -3092,7 +3091,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                       {shellResultByDevice[d.id] && (
                         <div className="rounded-lg border border-slate-800 bg-slate-950 p-2.5 font-mono text-[11px] space-y-1">
                           <div className="flex items-center justify-between text-slate-400">
-                            <span>Exit code: {shellResultByDevice[d.id].exit_code}</span>
+                            <span>{t('console.devices.exitCode')} {shellResultByDevice[d.id].exit_code}</span>
                             <span>{shellResultByDevice[d.id].duration_ms} ms</span>
                           </div>
                           {shellResultByDevice[d.id].stdout && (
@@ -3110,7 +3109,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
 
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between">
-                          <span className="font-semibold text-slate-300">Log Live Streaming</span>
+                          <span className="font-semibold text-slate-300">{t('console.devices.liveLogs')}</span>
                           <button
                             type="button"
                             disabled={logsBusy}
@@ -3133,7 +3132,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                             }}
                             className="rounded border border-slate-700 bg-slate-900 hover:border-cyan-500 px-2.5 py-1 text-[11px] font-semibold text-slate-200"
                           >
-                            {logsBusy ? 'Caricamento...' : 'Aggiorna Log Live'}
+                            {logsBusy ? t('console.devices.loading') : t('console.devices.refreshLiveLogs')}
                           </button>
                         </div>
                         {(() => {
@@ -3153,7 +3152,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                           if (mergedLogs.length === 0) {
                             return (
                               <div className="text-slate-400 text-[11px]">
-                                Nessuna riga di log acquisita. Premi &quot;Aggiorna Log Live&quot; per sottoscrivere lo stream.
+                                {t('console.devices.refreshLiveLogsToStartStreaming')}
                               </div>
                             );
                           }
@@ -3185,7 +3184,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                     return (
                       <div key={`prev-${d.id}`} className="rounded-xl border border-slate-800 bg-slate-950 p-2.5 space-y-1.5 text-xs">
                         <div className="flex items-center justify-between text-slate-300 font-semibold">
-                          <span>Anteprima Schermo: {d.name || d.hostname}</span>
+                          <span>{t('console.devices.screenPreview')} {d.name || d.hostname}</span>
                           <span className="text-[10px] text-slate-500">{shot.captured_at.slice(11, 19)}</span>
                         </div>
                         <div className="rounded-lg bg-slate-800/70 p-2.5 flex flex-col items-center justify-center gap-1.5 border border-slate-700/60">
@@ -3195,12 +3194,12 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                           >
                             <img
                               src={`data:image/png;base64,${shot.image_b64}`}
-                              alt={`Anteprima ${d.name || d.id}`}
+                              alt={`${t('console.devices.preview')} ${d.name || d.id}`}
                               className="block max-h-36 max-w-full w-auto h-auto"
                             />
                           </div>
                           <span className="text-[10px] text-slate-400">
-                            Area fisica schermo • {d.resolution || 'auto'}
+                            {t('console.devices.physicalScreenArea')} {d.resolution || 'auto'}
                           </span>
                         </div>
                       </div>
@@ -3214,7 +3213,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
 
       <AssignmentConfirmModal
         open={Boolean(pendingTemplateAssign)}
-        title="Conferma Cambio Template"
+        title={t('console.devices.confirmLayoutChange')}
         targetSummary={
           pendingTemplateAssign
             ? `Template: ${
@@ -3237,7 +3236,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
             });
             setPendingTemplateAssign(null);
             await onRefresh();
-            onNotify('Template assegnato e notificato al player');
+            onNotify(t('console.devices.layoutAssignedAndPlayerNotified'));
           } catch (err) {
             onNotify(err instanceof Error ? err.message : 'Assegnazione bloccata o non riuscita');
           } finally {
@@ -3250,17 +3249,17 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
       {/* Explicit Confirmation Code Modal */}
       {approvingDevice && (
         <ModalDialog
-          ariaLabel="Conferma Abbinamento Schermo"
+          ariaLabel={t('console.devices.confirmScreenPairing')}
           onClose={() => setApprovingDevice(null)}
         >
           <form
             onSubmit={handleApproveSubmit}
             className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-6 space-y-4 shadow-2xl"
           >
-            <h3 className="text-lg font-bold text-white">Conferma Abbinamento Schermo</h3>
+            <h3 className="text-lg font-bold text-white">{t('console.devices.confirmScreenPairing')}</h3>
             <p className="text-xs text-slate-400">
-              Verifica lo schermo fisico{' '}
-              <strong className="text-white">{approvingDevice.hostname}</strong> tramite codice monouso oppure Fingerprint SAS ({' '}
+              {t('console.devices.verifyThePhysicalScreen')}{' '}
+              <strong className="text-white">{approvingDevice.hostname}</strong> {t('console.devices.usingAOneTimeCodeOrSas')}{' '}
               <span className="font-mono text-amber-300">{approvingDevice.sas}</span>).
             </p>
 
@@ -3274,7 +3273,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
-                Codice Monouso
+                {t('console.devices.oneTimeCode')}
               </button>
               <button
                 type="button"
@@ -3285,14 +3284,14 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
-                Fingerprint SAS
+                {t('console.devices.sasFingerprint')}
               </button>
             </div>
 
             {approveMethod === 'code' ? (
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Codice di Verifica Schermo (es. K7X9-M2P4)
+                  {t('console.devices.screenVerificationCode')}
                 </label>
                 <input
                   type="text"
@@ -3307,7 +3306,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
             ) : (
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Conferma Fingerprint SAS sullo schermo ({approvingDevice.sas})
+                  {t('console.devices.sasFingerprintVerified')}{approvingDevice.sas})
                 </label>
                 <input
                   type="text"
@@ -3322,7 +3321,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
             )}
 
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">Nome Schermo</label>
+              <label className="block text-xs font-medium text-slate-300 mb-1">{t('console.devices.screenName')}</label>
               <input
                 type="text"
                 value={deviceName}
@@ -3333,13 +3332,13 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
 
             <div className="grid grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Gruppo</label>
+                <label className="block text-xs font-medium text-slate-300 mb-1">{t('console.devices.group')}</label>
                 <select
                   value={assignGroupId}
                   onChange={(e) => setAssignGroupId(e.target.value)}
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-white"
                 >
-                  <option value="">Nessuno</option>
+                  <option value="">{t('console.devices.none')}</option>
                   {groups.map((g) => (
                     <option key={g.id} value={g.id}>
                       {g.name}
@@ -3348,7 +3347,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Modalità</label>
+                <label className="block text-xs font-medium text-slate-300 mb-1">{t('console.devices.mode')}</label>
                 <select
                   value={assignDeviceMode}
                   onChange={(e) => setAssignDeviceMode(e.target.value as DeviceMode)}
@@ -3360,13 +3359,13 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Template</label>
+                <label className="block text-xs font-medium text-slate-300 mb-1">{t('console.devices.layout3363')}</label>
                 <select
                   value={assignTemplateId}
                   onChange={(e) => setAssignTemplateId(e.target.value)}
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-white"
                 >
-                  <option value="">Nessuno</option>
+                  <option value="">{t('console.devices.none')}</option>
                   {templates.map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.name}
@@ -3382,13 +3381,13 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                 onClick={() => setApprovingDevice(null)}
                 className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-semibold text-slate-300"
               >
-                Annulla
+                {t('console.devices.cancel')}
               </button>
               <button
                 type="submit"
                 className="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-xs font-semibold text-white"
               >
-                Approva e Assegna
+                {t('console.devices.approveAndAssign')}
               </button>
             </div>
           </form>

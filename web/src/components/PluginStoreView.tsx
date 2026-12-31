@@ -382,7 +382,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                       key={perm}
                       className="rounded-full bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[10px] font-mono text-amber-300"
                     >
-                      perm:{perm}
+                      {t('console.pluginstore.permissions')}{perm}
                     </span>
                   ))}
                 </div>
@@ -392,7 +392,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
               {(meta.layers.includes('WASM') || Boolean(p.wasm_sha256)) && (
                 <button
                   type="button"
-                  aria-label={`Testa WASM ${p.id}`}
+                  aria-label={`${t('console.pluginstore.testWasm')} ${p.id}`}
                   onClick={async () => {
                     try {
                       const res = await api.invokePluginWasm(p.id);
@@ -418,17 +418,17 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                   className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-sky-300"
                 >
                   <Play className="w-3 h-3" />
-                  Testa WASM
+                  {t('console.pluginstore.testWasm')}
                 </button>
               )}
               <button
                 type="button"
-                aria-label={`Storage KV ${p.id}`}
+                aria-label={`${t('console.pluginstore.keyValueStorage')} ${p.id}`}
                 onClick={() => openKvModal(p)}
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-0.5 text-[11px] font-semibold text-slate-200 hover:border-indigo-500"
               >
                 <Database className="w-3 h-3 text-indigo-400" />
-                Storage KV
+                {t('console.pluginstore.keyValueStorage')}
               </button>
               {dashLayer && (
                 <button
@@ -454,7 +454,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                   className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-300"
                 >
                   <Settings className="w-3 h-3" />
-                  Configura UI
+                  {t('console.pluginstore.configure')}
                 </button>
               )}
               <button
@@ -468,13 +468,13 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                   p.enabled ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'
                 }`}
               >
-                {p.enabled ? 'Attivo' : 'Disabilitato'}
+                {p.enabled ? t('console.pluginstore.enabled') : t('console.pluginstore.disabled')}
               </button>
             </div>
             {wasmResultByPlugin[p.id] && (
               <div className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-[11px] font-mono">
                 {wasmResultByPlugin[p.id].error ? (
-                  <span className="text-rose-300">WASM errore: {wasmResultByPlugin[p.id].error}</span>
+                  <span className="text-rose-300">{t('console.pluginstore.wasmError')} {wasmResultByPlugin[p.id].error}</span>
                 ) : (
                   <span className="text-emerald-300">
                     WASM OK (exit_code={wasmResultByPlugin[p.id].exit_code} · logs={wasmResultByPlugin[p.id].logs_count} · events={wasmResultByPlugin[p.id].events_count} · kv={Object.keys(wasmResultByPlugin[p.id].kv || {}).length})
@@ -522,7 +522,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
         </div>
         <div className="flex flex-wrap items-center gap-2 border-t border-slate-800 pt-3">
           <label className="cursor-pointer rounded-lg has-disabled:opacity-50 focus-within:ring-2 focus-within:ring-blue-500 bg-emerald-600 hover:bg-emerald-500 px-2.5 py-1.5 text-xs font-semibold text-white">
-            Carica Plugin .ZIP
+            {t('console.pluginstore.uploadPluginZip')}
             <input
               type="file"
               accept=".zip"
@@ -554,7 +554,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
             }}
             className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-2.5 py-1.5 text-xs font-semibold text-white"
           >
-            <ShieldCheck className="w-3.5 h-3.5" /> Verifica Registry Firmato
+            <ShieldCheck className="w-3.5 h-3.5" /> {t('console.pluginstore.verifyRegistry')}
           </button>
         </div>
       </div>
@@ -702,7 +702,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                           className="inline-flex items-center gap-1 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 disabled:cursor-not-allowed px-2.5 py-1.5 text-xs font-semibold text-white"
                         >
                           <Download className="w-3.5 h-3.5" />
-                          Aggiorna a v{entry.version}
+                          {t('console.pluginstore.updateToV')}{entry.version}
                         </button>
                         <button
                           type="button"
@@ -739,7 +739,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                         }}
                         className="inline-flex items-center gap-1 rounded-lg bg-rose-600/20 border border-rose-500/40 px-3 py-1.5 text-xs font-semibold text-rose-300"
                       >
-                        <Trash2 className="w-3.5 h-3.5" /> Rimuovi
+                        <Trash2 className="w-3.5 h-3.5" /> {t('console.devices.remove')}
                       </ConfirmAction>
                     )}
                   </div>
@@ -768,7 +768,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
 
       {registryModalOpen && (
         <ModalDialog
-          ariaLabel="Verifica Registry Plugin Firmato"
+          ariaLabel={t('console.pluginstore.verifyRegistry771')}
           onClose={() => setRegistryModalOpen(false)}
           closeOnBackdrop
         >
@@ -779,11 +779,11 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
             <div className="flex items-center justify-between">
               <h4 className="font-semibold text-white text-sm flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-indigo-400" />
-                Verifica Registry Plugin Firmato (Ed25519)
+                {t('console.pluginstore.verifySignedPluginRegistryEd25519')}
               </h4>
               <button
                 type="button"
-                aria-label="Chiudi Verifica Registry"
+                aria-label={t('console.pluginstore.closeRegistryVerification')}
                 onClick={() => setRegistryModalOpen(false)}
                 className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
               >
@@ -798,7 +798,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
             <label className="block text-xs space-y-1">
               <span className="text-slate-400">Envelope Registry JSON (registry_bytes_b64, signature_b64, publisher_public_key_b64)</span>
               <textarea
-                aria-label="Registry Envelope JSON"
+                aria-label={t('console.pluginstore.registryJson')}
                 rows={4}
                 required
                 value={registryEnvelopeJson}
@@ -808,12 +808,12 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
               />
             </label>
             <label className="block text-xs space-y-1">
-              <span className="text-slate-400">Chiave Pubblica Ed25519 Trusted (Base64, opzionale)</span>
+              <span className="text-slate-400">{t('console.pluginstore.trustedEd25519PublicKeyBase64Optional')}</span>
               <input
-                aria-label="Chiave Pubblica Ed25519 Registry"
+                aria-label={t('console.pluginstore.registryPublicKey')}
                 value={registryPubKeyB64}
                 onChange={(e) => setRegistryPubKeyB64(e.target.value)}
-                placeholder="Lascia vuoto per chiave ufficiale embedded"
+                placeholder={t('console.pluginstore.leaveBlankToUseTheOfficialKey')}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
               />
             </label>
@@ -823,13 +823,13 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                 onClick={() => setRegistryModalOpen(false)}
                 className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200"
               >
-                Annulla
+                {t('console.devices.cancel')}
               </button>
               <button
                 type="submit"
                 className="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white"
               >
-                Verifica &amp; Carica Catalogo
+                {t('console.pluginstore.verifyAndLoad')}
               </button>
             </div>
           </form>
@@ -838,7 +838,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
 
       {configPlugin && (
         <ModalDialog
-          ariaLabel={`Impostazioni Plugin ${configPlugin.plugin.name}`}
+          ariaLabel={`${t('console.pluginstore.pluginSettings')} ${configPlugin.plugin.name}`}
           onClose={() => setConfigPlugin(null)}
           closeOnBackdrop
         >
@@ -846,12 +846,12 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
             <div className="flex items-center justify-between">
               <div>
                 <h4 className="font-semibold text-white text-sm">
-                  Impostazioni Plugin — {configPlugin.plugin.name}
+                  {t('console.pluginstore.pluginSettings849')} {configPlugin.plugin.name}
                 </h4>
                 <p className="text-[11px] font-mono text-slate-400">{configPlugin.entrypoint}</p>
               </div>
               <button
-                aria-label="Chiudi Configurazione Plugin"
+                aria-label={t('console.pluginstore.closePluginSettings')}
                 onClick={() => setConfigPlugin(null)}
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
               >
@@ -860,7 +860,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
             </div>
             <iframe
               ref={configIframeRef}
-              title={`Configurazione ${configPlugin.plugin.name}`}
+              title={`${t('console.pluginstore.settings')} ${configPlugin.plugin.name}`}
               sandbox="allow-scripts"
               referrerPolicy="no-referrer"
               src={configPlugin.url}
@@ -873,7 +873,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
 
       {kvPlugin && (
         <ModalDialog
-          ariaLabel="Storage KV Plugin"
+          ariaLabel={t('console.pluginstore.pluginStorage')}
           onClose={() => setKvPlugin(null)}
           closeOnBackdrop
         >
@@ -882,13 +882,13 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
               <div>
                 <h4 className="font-semibold text-white text-sm flex items-center gap-2">
                   <Database className="w-4 h-4 text-indigo-400" />
-                  Storage KV — {kvPlugin.name}
+                  {t('console.pluginstore.storage')} {kvPlugin.name}
                 </h4>
                 <p className="text-[11px] font-mono text-slate-400">plugin_{kvPlugin.id}_*</p>
               </div>
               <button
                 type="button"
-                aria-label="Chiudi Storage KV Plugin"
+                aria-label={t('console.pluginstore.closePluginStorage')}
                 onClick={() => setKvPlugin(null)}
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
               >
@@ -922,15 +922,15 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
               className="flex flex-col sm:flex-row gap-2 text-xs"
             >
               <input
-                aria-label="Chiave KV"
-                placeholder="Chiave"
+                aria-label={t('console.pluginstore.storageKey')}
+                placeholder={t('console.pluginstore.key')}
                 value={kvNewKey}
                 onChange={(e) => setKvNewKey(e.target.value)}
                 className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-white"
               />
               <input
-                aria-label="Valore KV"
-                placeholder="Valore"
+                aria-label={t('console.pluginstore.storedValue')}
+                placeholder={t('console.pluginstore.value')}
                 value={kvNewVal}
                 onChange={(e) => setKvNewVal(e.target.value)}
                 className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
@@ -939,13 +939,13 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                 type="submit"
                 className="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 font-semibold text-white shrink-0"
               >
-                Salva chiave
+                {t('console.pluginstore.saveKey')}
               </button>
             </form>
 
             <div className="space-y-1.5 max-h-64 overflow-y-auto">
               {Object.keys(kvEntries).length === 0 ? (
-                <p className="text-xs text-slate-400">Nessuna chiave KV salvata.</p>
+                <p className="text-xs text-slate-400">{t('console.pluginstore.noSavedKeys')}</p>
               ) : (
                 Object.entries(kvEntries).map(([k, v]) => (
                   <div
@@ -959,7 +959,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                     </div>
                     <button
                       type="button"
-                      aria-label={`Elimina chiave ${k}`}
+                      aria-label={`${t('console.pluginstore.deleteKey')} ${k}`}
                       onClick={async () => {
                         setKvError('');
                         try {

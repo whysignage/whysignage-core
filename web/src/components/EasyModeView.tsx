@@ -22,68 +22,68 @@ interface PresetDef {
   zones: Array<{ id: string; name: string; x: number; y: number; w: number; h: number }>;
 }
 
-const PRESETS: PresetDef[] = [
+const layoutPresets = (t: (key: string) => string): PresetDef[] => [
   {
     id: 'full-16-9',
-    label: '1 Zona Full-Screen (16:9)',
-    description: 'Schermo intero per video, immagini o presentazioni.',
+    label: t('console.easymode.fullScreen169'),
+    description: t('console.easymode.useOneZoneForVideosImagesOr'),
     width: 1920,
     height: 1080,
-    zones: [{ id: 'main', name: 'Principale', x: 0, y: 0, w: 1, h: 1 }],
+    zones: [{ id: 'main', name: t('console.easymode.main'), x: 0, y: 0, w: 1, h: 1 }],
   },
   {
     id: 'vertical-9-16',
-    label: 'Totem Verticale (9:16)',
-    description: 'Ideale per vetrine verticali e totem informativi.',
+    label: t('console.easymode.portrait916'),
+    description: t('console.easymode.forVerticalDisplaysAndInformationKiosks'),
     width: 1080,
     height: 1920,
-    zones: [{ id: 'main', name: 'Principale Verticale', x: 0, y: 0, w: 1, h: 1 }],
+    zones: [{ id: 'main', name: t('console.easymode.portraitPanel'), x: 0, y: 0, w: 1, h: 1 }],
   },
   {
     id: 'split-2',
-    label: '2 Zone Orizzontali (70% / 30%)',
-    description: 'Video/promo principale a sinistra e bacheca laterale.',
+    label: t('console.easymode.twoZones7030'),
+    description: t('console.easymode.showAVideoOnTheLeftAnd'),
     width: 1920,
     height: 1080,
     zones: [
-      { id: 'left', name: 'Area Principale', x: 0, y: 0, w: 0.7, h: 1 },
-      { id: 'right', name: 'Barra Laterale', x: 0.7, y: 0, w: 0.3, h: 1 },
+      { id: 'left', name: t('console.easymode.mainArea'), x: 0, y: 0, w: 0.7, h: 1 },
+      { id: 'right', name: t('console.easymode.sidebar'), x: 0.7, y: 0, w: 0.3, h: 1 },
     ],
   },
   {
     id: 'lbar-3',
-    label: '3 Zone L-Bar',
-    description: 'Video + colonna info + ticker inferiore.',
+    label: t('console.easymode.threeZonesLShape'),
+    description: t('console.easymode.videoInformationPanelAndScrollingText'),
     width: 1920,
     height: 1080,
     zones: [
-      { id: 'video', name: 'Video Principale', x: 0, y: 0, w: 0.75, h: 0.85 },
-      { id: 'sidebar', name: 'Info / Meteo', x: 0.75, y: 0, w: 0.25, h: 0.85 },
-      { id: 'ticker', name: 'Ticker Inferiore', x: 0, y: 0.85, w: 1, h: 0.15 },
+      { id: 'video', name: t('console.easymode.mainVideo'), x: 0, y: 0, w: 0.75, h: 0.85 },
+      { id: 'sidebar', name: t('console.easymode.weatherAndInformation'), x: 0.75, y: 0, w: 0.25, h: 0.85 },
+      { id: 'ticker', name: t('console.easymode.bottomTicker'), x: 0, y: 0.85, w: 1, h: 0.15 },
     ],
   },
   {
     id: 'ultrawide-21-9',
-    label: 'Ultrawide (21:9)',
-    description: 'Pannello panoramico 2560x1080 con 2 zone.',
+    label: t('console.easymode.ultrawide219'),
+    description: t('console.easymode.twoZonesOnA25601080Display'),
     width: 2560,
     height: 1080,
     zones: [
-      { id: 'main', name: 'Area Principale', x: 0, y: 0, w: 0.65, h: 1 },
-      { id: 'side', name: 'Info / Feed', x: 0.65, y: 0, w: 0.35, h: 1 },
+      { id: 'main', name: t('console.easymode.mainArea'), x: 0, y: 0, w: 0.65, h: 1 },
+      { id: 'side', name: t('console.easymode.newsFeed'), x: 0.65, y: 0, w: 0.35, h: 1 },
     ],
   },
   {
     id: 'grid-4',
-    label: '4 Zone (Griglia 2x2)',
-    description: 'Quattro quadranti indipendenti 16:9.',
+    label: t('console.easymode.fourZones22'),
+    description: t('console.easymode.fourIndependentPanels'),
     width: 1920,
     height: 1080,
     zones: [
-      { id: 'tl', name: 'Quadrante 1', x: 0, y: 0, w: 0.5, h: 0.5 },
-      { id: 'tr', name: 'Quadrante 2', x: 0.5, y: 0, w: 0.5, h: 0.5 },
-      { id: 'bl', name: 'Quadrante 3', x: 0, y: 0.5, w: 0.5, h: 0.5 },
-      { id: 'br', name: 'Quadrante 4', x: 0.5, y: 0.5, w: 0.5, h: 0.5 },
+      { id: 'tl', name: t('console.easymode.panel1'), x: 0, y: 0, w: 0.5, h: 0.5 },
+      { id: 'tr', name: t('console.easymode.panel2'), x: 0.5, y: 0, w: 0.5, h: 0.5 },
+      { id: 'bl', name: t('console.easymode.panel3'), x: 0, y: 0.5, w: 0.5, h: 0.5 },
+      { id: 'br', name: t('console.easymode.panel4'), x: 0.5, y: 0.5, w: 0.5, h: 0.5 },
     ],
   },
 ];
@@ -112,7 +112,9 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
   const { t } = useI18n();
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [uhd, setUhd] = useState(false);
-  const [preset, setPreset] = useState<PresetDef>(PRESETS[0]);
+  const presets = layoutPresets(t);
+  const [presetId, setPresetId] = useState(presets[0].id);
+  const preset = presets.find(item => item.id === presetId) ?? presets[0];
   const canUseUhd = Math.max(preset.width, preset.height) === 1920 && Math.min(preset.width, preset.height) === 1080;
   const scale = uhd && canUseUhd ? 2 : 1;
   const resolution = `${preset.width * scale}×${preset.height * scale}`;
@@ -250,9 +252,9 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-5 mb-6 border-b border-slate-800/80">
           <div>
             <span className="inline-flex items-center rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-medium text-emerald-300 border border-emerald-500/30">
-              Modalità Rapida (Easy Mode)
+              {t('console.easymode.quickMode')}
             </span>
-            <h2 className="text-xl font-bold text-white mt-2">Pubblica in 3 Semplici Passi</h2>
+            <h2 className="text-xl font-bold text-white mt-2">{t('console.easymode.publishInThreeSteps')}</h2>
           </div>
 
           <div className="flex items-center rounded-xl border border-slate-800 bg-[var(--ws-recessed)] p-1 gap-1">
@@ -266,7 +268,7 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
                     : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
                 }`}
               >
-                Passo {n}
+                {t('console.easymode.step')} {n}
               </button>
             ))}
           </div>
@@ -276,7 +278,7 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
           <div className="space-y-4">
             <h3 className="text-sm font-semibold text-slate-300 flex items-center gap-2">
               <LayoutTemplate className="w-4 h-4 text-indigo-400" />
-              1. Scegli un layout pronto
+              {t('console.easymode.1ChooseALayout')}
             </h3>
             {canUseUhd && (
               <label className="flex items-center gap-2 text-sm text-slate-200">
@@ -285,10 +287,10 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
               </label>
             )}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {PRESETS.map((p) => (
+              {presets.map((p) => (
                 <button
                   key={p.id}
-                  onClick={() => setPreset(p)}
+                  onClick={() => setPresetId(p.id)}
                   className={`text-left rounded-xl border p-4 transition-colors ${
                     preset.id === p.id
                       ? 'border-blue-500 bg-blue-500/10'
@@ -300,10 +302,10 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
                     <div className="flex items-center gap-1.5">
                       <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-medium text-slate-300">
                         {p.height > p.width
-                          ? 'Verticale 9:16'
+                          ? t('console.easymode.portrait916305')
                           : p.width / p.height > 2
-                          ? 'Ultrawide 21:9'
-                          : 'Orizzontale 16:9'}
+                          ? t('console.easymode.ultrawide219307')
+                          : t('console.easymode.landscape169')}
                       </span>
                       {preset.id === p.id && <CheckCircle2 className="w-5 h-5 text-indigo-400" />}
                     </div>
@@ -344,7 +346,7 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
                 onClick={() => setStep(2)}
                 className="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-5 py-2.5 text-sm font-semibold text-white"
               >
-                Continua ai Contenuti
+                {t('console.easymode.chooseContent')}
               </button>
             </div>
           </div>
@@ -354,7 +356,7 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
           <div className="space-y-4">
             <h3 className="text-sm font-semibold text-slate-300 flex items-center gap-2">
               <Upload className="w-4 h-4 text-indigo-400" />
-              2. Carica o seleziona foto, video, PDF o link per ogni zona
+              {t('console.easymode.2AddPhotosVideosPdfsOrLinks')}
             </h3>
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               {preset.zones.map((z) => {
@@ -374,7 +376,7 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
                         }`}
                       >
                         {audioOn ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-                        {audioOn ? 'Audio ON' : 'Muto'}
+                        {audioOn ? t('console.easymode.soundOn') : t('console.easymode.mute')}
                       </button>
                     </div>
 
@@ -397,7 +399,7 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
                       }`}
                     >
                       <Upload className="w-5 h-5 text-slate-400 mb-1" />
-                      <span className="text-xs text-slate-300">Trascina o clicca per caricare media</span>
+                      <span className="text-xs text-slate-300">{t('console.easymode.dropFilesHereOrClickToUpload')}</span>
                       <input
                         type="file"
                         multiple
@@ -414,7 +416,7 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
                       <Globe className="w-4 h-4 text-slate-400 shrink-0" />
                       <input
                         type="url"
-                        placeholder="URL web o stream live (https://, rtsp://, .m3u8)"
+                        placeholder={t('console.easymode.webAddressOrLiveStreamHttpsRtsp')}
                         value={zoneUrls[z.id] || ''}
                         onChange={(e) => setZoneUrls((prev) => ({ ...prev, [z.id]: e.target.value }))}
                         className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
@@ -443,7 +445,7 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
                     )}
                     {chosen.length > 1 && (
                       <p className="text-[11px] text-indigo-300/90">
-                        {chosen.length} contenuti selezionati: ruoteranno automaticamente in sequenza (immagini ogni 10s, video alla loro durata reale; modificabili nella scheda Playlist).
+                        {chosen.length} {t('console.easymode.itemsSelectedImagesPlayFor10Seconds')}
                       </p>
                     )}
                   </div>
@@ -455,13 +457,13 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
                 onClick={() => setStep(1)}
                 className="rounded-lg border border-slate-700 px-4 py-2 text-sm text-slate-300"
               >
-                Indietro
+                {t('console.easymode.back')}
               </button>
               <button
                 onClick={() => setStep(3)}
                 className="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-5 py-2.5 text-sm font-semibold text-white"
               >
-                Scegli Schermi
+                {t('console.easymode.chooseScreens')}
               </button>
             </div>
           </div>
@@ -471,12 +473,12 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
           <div className="space-y-4">
             <h3 className="text-sm font-semibold text-slate-300 flex items-center gap-2">
               <Monitor className="w-4 h-4 text-indigo-400" />
-              3. Seleziona gli schermi di destinazione e pubblica
+              {t('console.easymode.3ChooseScreensAndPublish')}
             </h3>
 
             {approvedDevices.length === 0 ? (
               <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-200">
-                Nessuno schermo ancora approvato. Abbina uno schermo nella sezione Dispositivi oppure salva il template.
+                {t('console.easymode.noApprovedScreensYetPairAScreen')}
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -523,7 +525,7 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
                 onClick={() => setStep(2)}
                 className="rounded-lg border border-slate-700 px-4 py-2 text-sm text-slate-300"
               >
-                Indietro
+                {t('console.easymode.back')}
               </button>
               <button
                 onClick={() => {
@@ -541,7 +543,7 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
                 className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-6 py-2.5 text-sm font-semibold text-white"
               >
                 <Send className="w-4 h-4" />
-                {publishing ? 'Pubblicazione...' : t('easy.publishBtn')}
+                {publishing ? t('console.easymode.publishing') : t('easy.publishBtn')}
               </button>
             </div>
           </div>
@@ -550,7 +552,7 @@ export const EasyModeView: React.FC<EasyModeViewProps> = ({
 
       <AssignmentConfirmModal
         open={confirmOpen}
-        title="Conferma Pubblicazione Layout"
+        title={t('console.easymode.publishLayout')}
         targetSummary={`Preset: ${preset.label} · ${resolution}`}
         devices={
           selectedDevices.length > 0

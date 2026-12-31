@@ -70,55 +70,55 @@ const ASPECT_PRESETS = [
   { label: '21:9 Ultrawide (2560x1080)', w: 2560, h: 1080 },
 ];
 
-const LAYOUT_PRESETS: Array<{ id: string; label: string; zones: ZoneSpec[] }> = [
+const layoutPresets = (translate: (key: string) => string): Array<{ id: string; label: string; zones: ZoneSpec[] }> => [
   {
     id: 'preset-1z',
-    label: '1 Zona (Fullscreen)',
+    label: translate('console.templateeditor.oneZoneFullScreen'),
     zones: [
-      { id: 'zone-main', name: 'Fullscreen', x: 0, y: 0, w: 1, h: 1, z_index: 1, audio_enabled: true, volume: 80, interactive: false, playlist_id: '' },
+      { id: 'zone-main', name: translate('console.templateeditor.fullScreen'), x: 0, y: 0, w: 1, h: 1, z_index: 1, audio_enabled: true, volume: 80, interactive: false, playlist_id: '' },
     ],
   },
   {
     id: 'preset-2z',
-    label: '2 Zone (Split 70/30)',
+    label: translate('console.templateeditor.twoZones7030'),
     zones: [
-      { id: 'zone-1', name: 'Video Principale', x: 0, y: 0, w: 0.7, h: 1, z_index: 1, audio_enabled: true, volume: 80, interactive: false, playlist_id: '' },
-      { id: 'zone-2', name: 'Sidebar Info', x: 0.7, y: 0, w: 0.3, h: 1, z_index: 2, audio_enabled: false, volume: 0, interactive: true, playlist_id: '' },
+      { id: 'zone-1', name: translate('console.easymode.mainVideo'), x: 0, y: 0, w: 0.7, h: 1, z_index: 1, audio_enabled: true, volume: 80, interactive: false, playlist_id: '' },
+      { id: 'zone-2', name: translate('console.templateeditor.sidebar'), x: 0.7, y: 0, w: 0.3, h: 1, z_index: 2, audio_enabled: false, volume: 0, interactive: true, playlist_id: '' },
     ],
   },
   {
     id: 'preset-3z',
-    label: '3 Zone (Main + Sidebar + Ticker)',
+    label: translate('console.templateeditor.threeZonesMainSidebarAndTicker'),
     zones: [
-      { id: 'zone-1', name: 'Main Stage', x: 0, y: 0, w: 0.75, h: 0.85, z_index: 1, audio_enabled: true, volume: 80, interactive: false, playlist_id: '' },
-      { id: 'zone-2', name: 'Sidebar', x: 0.75, y: 0, w: 0.25, h: 0.85, z_index: 2, audio_enabled: false, volume: 0, interactive: true, playlist_id: '' },
-      { id: 'zone-3', name: 'Ticker Footer', x: 0, y: 0.85, w: 1, h: 0.15, z_index: 3, audio_enabled: false, volume: 0, interactive: false, playlist_id: '' },
+      { id: 'zone-1', name: translate('console.templateeditor.mainArea'), x: 0, y: 0, w: 0.75, h: 0.85, z_index: 1, audio_enabled: true, volume: 80, interactive: false, playlist_id: '' },
+      { id: 'zone-2', name: translate('console.templateeditor.sidebar94'), x: 0.75, y: 0, w: 0.25, h: 0.85, z_index: 2, audio_enabled: false, volume: 0, interactive: true, playlist_id: '' },
+      { id: 'zone-3', name: translate('console.templateeditor.bottomTicker'), x: 0, y: 0.85, w: 1, h: 0.15, z_index: 3, audio_enabled: false, volume: 0, interactive: false, playlist_id: '' },
     ],
   },
   {
     id: 'preset-4z',
-    label: '4 Zone (Griglia 2x2)',
+    label: translate('console.easymode.fourZones22'),
     zones: [
-      { id: 'zone-1', name: 'Top-Left', x: 0, y: 0, w: 0.5, h: 0.5, z_index: 1, audio_enabled: true, volume: 80, interactive: false, playlist_id: '' },
-      { id: 'zone-2', name: 'Top-Right', x: 0.5, y: 0, w: 0.5, h: 0.5, z_index: 2, audio_enabled: false, volume: 0, interactive: false, playlist_id: '' },
-      { id: 'zone-3', name: 'Bottom-Left', x: 0, y: 0.5, w: 0.5, h: 0.5, z_index: 3, audio_enabled: false, volume: 0, interactive: true, playlist_id: '' },
-      { id: 'zone-4', name: 'Bottom-Right', x: 0.5, y: 0.5, w: 0.5, h: 0.5, z_index: 4, audio_enabled: false, volume: 0, interactive: true, playlist_id: '' },
+      { id: 'zone-1', name: translate('console.templateeditor.topLeft'), x: 0, y: 0, w: 0.5, h: 0.5, z_index: 1, audio_enabled: true, volume: 80, interactive: false, playlist_id: '' },
+      { id: 'zone-2', name: translate('console.templateeditor.topRight'), x: 0.5, y: 0, w: 0.5, h: 0.5, z_index: 2, audio_enabled: false, volume: 0, interactive: false, playlist_id: '' },
+      { id: 'zone-3', name: translate('console.templateeditor.bottomLeft'), x: 0, y: 0.5, w: 0.5, h: 0.5, z_index: 3, audio_enabled: false, volume: 0, interactive: true, playlist_id: '' },
+      { id: 'zone-4', name: translate('console.templateeditor.bottomRight'), x: 0.5, y: 0.5, w: 0.5, h: 0.5, z_index: 4, audio_enabled: false, volume: 0, interactive: true, playlist_id: '' },
     ],
   },
   {
     id: 'preset-pip',
-    label: 'Picture-in-Picture (Sfondo + Riquadro)',
+    label: translate('console.templateeditor.pictureInPicture'),
     zones: [
-      { id: 'zone-bg', name: 'Sfondo Fullscreen', x: 0, y: 0, w: 1, h: 1, z_index: 1, audio_enabled: true, volume: 80, interactive: false, playlist_id: '', fit: 'cover', opacity: 1 },
-      { id: 'zone-pip', name: 'Riquadro PiP (Sovrapponibile)', x: 0.64, y: 0.58, w: 0.32, h: 0.36, z_index: 2, audio_enabled: false, volume: 0, interactive: false, playlist_id: '', background: 'transparent', fit: 'contain', opacity: 1 },
+      { id: 'zone-bg', name: translate('console.templateeditor.fullScreenBackground'), x: 0, y: 0, w: 1, h: 1, z_index: 1, audio_enabled: true, volume: 80, interactive: false, playlist_id: '', fit: 'cover', opacity: 1 },
+      { id: 'zone-pip', name: translate('console.templateeditor.insetPanel'), x: 0.64, y: 0.58, w: 0.32, h: 0.36, z_index: 2, audio_enabled: false, volume: 0, interactive: false, playlist_id: '', background: 'transparent', fit: 'contain', opacity: 1 },
     ],
   },
   {
     id: 'preset-logo',
-    label: 'Sfondo + Logo/Greenscreen Sovraimpresso',
+    label: translate('console.templateeditor.backgroundWithOverlay'),
     zones: [
-      { id: 'zone-base', name: 'Contenuto Base', x: 0, y: 0, w: 1, h: 1, z_index: 1, audio_enabled: true, volume: 80, interactive: false, playlist_id: '', fit: 'cover', opacity: 1 },
-      { id: 'zone-overlay', name: 'Overlay Trasparente / Logo', x: 0.76, y: 0.04, w: 0.2, h: 0.2, z_index: 2, audio_enabled: false, volume: 0, interactive: false, playlist_id: '', background: 'transparent', fit: 'contain', opacity: 1 },
+      { id: 'zone-base', name: translate('console.templateeditor.content'), x: 0, y: 0, w: 1, h: 1, z_index: 1, audio_enabled: true, volume: 80, interactive: false, playlist_id: '', fit: 'cover', opacity: 1 },
+      { id: 'zone-overlay', name: translate('console.templateeditor.transparentOverlay'), x: 0.76, y: 0.04, w: 0.2, h: 0.2, z_index: 2, audio_enabled: false, volume: 0, interactive: false, playlist_id: '', background: 'transparent', fit: 'contain', opacity: 1 },
     ],
   },
 ];
@@ -137,14 +137,15 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
   onNotify,
 }) => {
   const { t: translate } = useI18n();
+  const presets = layoutPresets(translate);
   const [templateQuery, setTemplateQuery] = useState('');
   const [editingId, setEditingId] = useState<string>('');
-  const [name, setName] = useState('Nuovo Layout Multizona');
+  const [name, setName] = useState(translate('console.templateeditor.newMultiZoneLayout'));
   const [canvasDim, setCanvasDim] = useState({ width: 1920, height: 1080 });
   const [zones, setZones] = useState<ZoneSpec[]>([
     {
       id: 'zone-1',
-      name: 'Video Principale',
+      name: translate('console.easymode.mainVideo'),
       x: 0,
       y: 0,
       w: 0.72,
@@ -157,7 +158,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
     },
     {
       id: 'zone-2',
-      name: 'Barra Info',
+      name: translate('console.templateeditor.informationBar'),
       x: 0.72,
       y: 0,
       w: 0.28,
@@ -339,12 +340,12 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
     };
     if (maybePending.status === 'pending_approval' || maybePending.approval_request) {
       await onRefresh();
-      onNotify('Modifica zona protetta inviata in Governance per approvazione');
+      onNotify(translate('console.templateeditor.zoneChangesSubmittedForApproval'));
       return maybePending.template || (saved as Template);
     }
     setEditingId(saved.id);
     await onRefresh();
-    onNotify('Template salvato');
+    onNotify(translate('console.templateeditor.layoutSaved'));
     return saved;
   };
 
@@ -436,7 +437,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
       },
     });
     await onRefresh();
-    onNotify('Richiesta di approvazione inviata in Governance');
+    onNotify(translate('console.templateeditor.approvalRequested'));
   };
 
   const loadTemplate = (t: Template) => {
@@ -521,7 +522,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
       {templates.length > 0 && (
         <details className="ws-panel rounded-xl border p-3 sm:px-4">
           <summary className="cursor-pointer text-sm font-semibold text-slate-100">
-            Template Salvati ({templates.length})
+            {translate('console.templateeditor.savedLayouts')}{templates.length})
           </summary>
           <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center">
             <SearchField label={translate('console.layoutSearch')} value={templateQuery} onChange={setTemplateQuery} />
@@ -543,20 +544,20 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                   onClick={() => loadTemplate(t)}
                   className="flex-1 text-start truncate"
                 >
-                  {t.name} ({t.zones.length} zone)
+                  {t.name} ({t.zones.length} {translate('console.templateeditor.zones')}
                 </button>
                 <button
                   type="button"
-                  aria-label={`Duplica template ${t.name}`}
-                  title="Duplica template"
+                  aria-label={`${translate('console.templateeditor.duplicateLayout')} ${t.name}`}
+                  title={translate('console.templateeditor.duplicateLayout')}
                   onClick={() => void handleDuplicateTemplate(t)}
                   className="rounded p-1 text-slate-400 hover:text-white shrink-0"
                 >
                   <Copy className="w-3.5 h-3.5" />
                 </button>
                 <ConfirmAction
-                  aria-label={`Elimina template ${t.name}`}
-                  title="Elimina template"
+                  aria-label={`${translate('console.templateeditor.deleteLayout')} ${t.name}`}
+                  title={translate('console.templateeditor.deleteLayout')}
                   action={translate('ops.delete')} targetName={t.name}
                   onConfirm={() => handleDeleteTemplate(t)}
                   className="rounded p-1 text-slate-400 hover:text-rose-400 shrink-0"
@@ -574,13 +575,13 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <input
             type="text"
-            aria-label="Nome Template"
+            aria-label={translate('console.templateeditor.layoutName')}
             value={name}
             onChange={(e) => setName(e.target.value)}
             className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm font-semibold text-white"
           />
           <select
-            aria-label="Risoluzione Template"
+            aria-label={translate('console.templateeditor.layoutResolution')}
             value={
               ASPECT_PRESETS.some((p) => p.w === canvasDim.width && p.h === canvasDim.height)
                 ? `${canvasDim.width}x${canvasDim.height}`
@@ -598,11 +599,11 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                 {p.label}
               </option>
             ))}
-            <option value="custom">Custom ({canvasDim.width}x{canvasDim.height})</option>
+            <option value="custom">{translate('console.templateeditor.custom')}{canvasDim.width}x{canvasDim.height})</option>
           </select>
           <div className="inline-flex items-center gap-1 text-xs">
             <input
-              aria-label="Larghezza Canvas px"
+              aria-label={translate('console.templateeditor.canvasWidthInPixels')}
               type="number"
               min={320}
               max={7680}
@@ -617,7 +618,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
             />
             <span className="text-slate-400">×</span>
             <input
-              aria-label="Altezza Canvas px"
+              aria-label={translate('console.templateeditor.canvasHeightInPixels')}
               type="number"
               min={240}
               max={4320}
@@ -632,10 +633,10 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
             />
           </div>
           <select
-            aria-label="Preset Layout Zone"
+            aria-label={translate('console.templateeditor.zonePresets')}
             defaultValue=""
             onChange={(e) => {
-              const found = LAYOUT_PRESETS.find((p) => p.id === e.target.value);
+              const found = presets.find((p) => p.id === e.target.value);
               if (found) {
                 commitZones(found.zones);
                 setSelectedZoneId(found.zones[0]?.id ?? '');
@@ -644,8 +645,8 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
             }}
             className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200"
           >
-            <option value="">-- Preset Zone (1/2/3/4) --</option>
-            {LAYOUT_PRESETS.map((p) => (
+            <option value="">{translate('console.templateeditor.chooseAPreset')}</option>
+            {presets.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.label}
               </option>
@@ -660,14 +661,14 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
             className="inline-flex items-center gap-1 rounded-lg bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs font-semibold text-white"
           >
             <Plus className="w-3.5 h-3.5" />
-            Zona
+            {translate('console.templateeditor.zone')}
           </button>
           <button
             type="button"
             onClick={duplicateSelected}
             disabled={!selectedZone}
             className="inline-flex items-center gap-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 px-2.5 py-1.5 text-xs text-slate-200"
-            title="Duplica zona"
+            title={translate('console.templateeditor.duplicateZone')}
           >
             <Copy className="w-3.5 h-3.5" />
           </button>
@@ -676,7 +677,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
             onClick={undo}
             disabled={history.length === 0}
             className="rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 p-1.5 text-slate-200"
-            title="Annulla"
+            title={translate('console.devices.cancel')}
           >
             <Undo2 className="w-4 h-4" />
           </button>
@@ -685,7 +686,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
             onClick={redo}
             disabled={future.length === 0}
             className="rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 p-1.5 text-slate-200"
-            title="Ripristina"
+            title={translate('console.media.restore')}
           >
             <Redo2 className="w-4 h-4" />
           </button>
@@ -695,7 +696,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
             className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-200"
           >
             <Eye className="w-3.5 h-3.5" />
-            Anteprima
+            {translate('console.devices.preview')}
           </button>
           {hasApprovalPolicy && (
             <button
@@ -704,7 +705,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
               className="inline-flex items-center gap-1 rounded-lg bg-amber-600 hover:bg-amber-500 px-3 py-1.5 text-xs font-semibold text-white"
             >
               <ShieldCheck className="w-3.5 h-3.5" />
-              Richiedi Approvazione
+              {translate('console.templateeditor.requestApproval')}
             </button>
           )}
           <button
@@ -713,7 +714,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
             className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3.5 py-1.5 text-xs font-semibold text-white"
           >
             <Save className="w-3.5 h-3.5" />
-            Salva
+            {translate('console.media.save')}
           </button>
           <button
             type="button"
@@ -721,7 +722,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
             className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-white"
           >
             <Send className="w-3.5 h-3.5" />
-            Pubblica
+            {translate('console.templateeditor.publish')}
           </button>
         </div>
       </div>
@@ -752,20 +753,20 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
               <div>
                 <h3 className="text-sm font-semibold text-white flex items-center gap-2">
                   <ListVideo className="w-4 h-4 text-blue-400" />
-                  Playlist Assegnabili ({playlists.length})
+                  {translate('console.templateeditor.availablePlaylists')}{playlists.length})
                 </h3>
                 <p className="text-[11px] text-slate-400">
-                  Trascina una playlist sopra una zona dello schermo oppure clicca Assegna per la zona selezionata ({selectedZone?.name || 'nessuna'}).
+                  {translate('console.templateeditor.dragAPlaylistOntoAZoneOr')}{selectedZone?.name || 'nessuna'}).
                 </p>
               </div>
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
-                  aria-label="Cerca playlist dock"
+                  aria-label={translate('console.templateeditor.searchAvailablePlaylists')}
                   value={playlistQuery}
                   onChange={(e) => setPlaylistQuery(e.target.value)}
-                  placeholder="Cerca playlist..."
+                  placeholder={translate('console.templateeditor.searchPlaylists')}
                   className="rounded-lg border border-slate-700 bg-slate-950 pl-8 pr-2.5 py-1 text-xs text-white"
                 />
               </div>
@@ -773,7 +774,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
 
             {filteredPlaylists.length === 0 ? (
               <p className="text-xs text-slate-400">
-                Nessuna playlist disponibile. Creane una nella scheda Playlist.
+                {translate('console.templateeditor.createAPlaylistInPlaylistsToSee')}
               </p>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
@@ -804,15 +805,15 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                             {pl.name}
                           </div>
                           <div className="text-[10px] text-slate-400 ws-kpi-num">
-                            {pl.items.length} contenuti •{' '}
-                            {pl.items.some((it) => it.infinite) ? '∞ Illimitata' : `${totalSec}s`}
+                            {pl.items.length} {translate(pl.items.length === 1 ? 'console.playlists.item' : 'console.playlists.items')}{' '}
+                            {pl.items.some((it) => it.infinite) ? translate('console.templateeditor.unlimited') : `${totalSec}s`}
                           </div>
                         </div>
                       </div>
                       <button
                         type="button"
                         disabled={!selectedZone || selectedZoneLocked}
-                        aria-label={`Assegna playlist ${pl.name} alla zona selezionata`}
+                        aria-label={`${translate('console.common.assign')} ${pl.name} ${translate('console.common.toZone')}`}
                         onClick={() =>
                           selectedZone && assignPlaylistToZone(selectedZone.id, pl.id)
                         }
@@ -822,7 +823,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                             : 'bg-blue-600 hover:bg-blue-500 text-white'
                         }`}
                       >
-                        {assignedHere ? 'Attiva' : 'Assegna'}
+                        {assignedHere ? translate('console.templateeditor.active') : translate('console.templateeditor.assign')}
                       </button>
                     </div>
                   );
@@ -839,9 +840,9 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-semibold text-white flex items-center gap-1.5">
                 <Layers className="w-3.5 h-3.5 text-indigo-400" />
-                Livelli & Sovrapposizione (Z-Index)
+                {translate('console.templateeditor.layerOrder')}
               </h3>
-              <span className="text-[10px] text-slate-400">Trascina o usa ↑↓</span>
+              <span className="text-[10px] text-slate-400">{translate('console.templateeditor.dragOrUse')}</span>
             </div>
             <div className="space-y-1">
               {layersTopDown.map((z, idx) => (
@@ -905,27 +906,27 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                   <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
-                      aria-label={`Porta sopra ${z.name}`}
+                      aria-label={`${translate('console.templateeditor.moveUp')} ${z.name}`}
                       disabled={idx === 0 || isZoneLockedByOwner(z) || isZoneLockedByOwner(layersTopDown[idx - 1])}
                       onClick={(e) => {
                         e.stopPropagation();
                         moveZoneLayer(z.id, -1);
                       }}
                       className="rounded p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-30"
-                      title="Porta in primo piano"
+                      title={translate('console.templateeditor.bringToFront')}
                     >
                       <ArrowUp className="w-3 h-3" />
                     </button>
                     <button
                       type="button"
-                      aria-label={`Porta sotto ${z.name}`}
+                      aria-label={`${translate('console.templateeditor.moveDown')} ${z.name}`}
                       disabled={idx === layersTopDown.length - 1 || isZoneLockedByOwner(z) || isZoneLockedByOwner(layersTopDown[idx + 1])}
                       onClick={(e) => {
                         e.stopPropagation();
                         moveZoneLayer(z.id, 1);
                       }}
                       className="rounded p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-30"
-                      title="Porta sullo sfondo"
+                      title={translate('console.templateeditor.sendToBack')}
                     >
                       <ArrowDown className="w-3 h-3" />
                     </button>
@@ -938,12 +939,12 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold text-white flex items-center gap-2">
               <Layers className="w-4 h-4 text-indigo-400" />
-              Ispettore Zona
+              {translate('console.templateeditor.zoneSettings')}
             </h3>
             {selectedZone && zones.length > 1 && !selectedZoneLocked && (
               <button
                 type="button"
-                aria-label="Elimina zona selezionata"
+                aria-label={translate('console.templateeditor.deleteSelectedZone')}
                 onClick={() => {
                   const next = zones.filter((z) => z.id !== selectedZone.id);
                   commitZones(next);
@@ -961,14 +962,14 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
               {selectedZoneLocked && (
                 <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] font-medium text-amber-300 flex items-center gap-1.5">
                   <Lock className="w-3.5 h-3.5 shrink-0" />
-                  <span>Zona di proprietà di un altro ruolo (sola lettura)</span>
+                  <span>{translate('console.templateeditor.readOnlyAnotherRoleOwnsThisZone')}</span>
                 </div>
               )}
               <div>
-                <label className="block text-slate-400 mb-1">Nome Zona</label>
+                <label className="block text-slate-400 mb-1">{translate('console.templateeditor.name')}</label>
                 <input
                   type="text"
-                  aria-label="Nome Zona"
+                  aria-label={translate('console.templateeditor.name')}
                   readOnly={selectedZoneLocked}
                   value={selectedZone.name}
                   onChange={(e) => updateSelected({ name: e.target.value })}
@@ -1000,7 +1001,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-400 mb-1">Larghezza (%)</label>
+                  <label className="block text-slate-400 mb-1">{translate('console.templateeditor.width')}</label>
                   <input
                     type="number"
                     min={5}
@@ -1011,7 +1012,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-400 mb-1">Altezza (%)</label>
+                  <label className="block text-slate-400 mb-1">{translate('console.templateeditor.height')}</label>
                   <input
                     type="number"
                     min={5}
@@ -1024,7 +1025,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
               </div>
 
               <div>
-                <label className="block text-slate-400 mb-1">Livello Z-Index</label>
+                <label className="block text-slate-400 mb-1">{translate('console.templateeditor.layerOrder1028')}</label>
                 <input
                   type="number"
                   value={selectedZone.z_index}
@@ -1036,28 +1037,28 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
               {/* Layer Transparency, Fit & Background */}
               <div className="rounded-lg border border-slate-800 bg-slate-950/80 p-3 space-y-2.5">
                 <div className="font-semibold text-slate-200">
-                  Sovrapposizione, Trasparenza & Adattamento
+                  {translate('console.templateeditor.appearanceAndScaling')}
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="block text-slate-400 mb-1">Adattamento Media (Fit)</label>
+                    <label className="block text-slate-400 mb-1">{translate('console.templateeditor.mediaFit')}</label>
                     <select
-                      aria-label="Adattamento Media Zona"
+                      aria-label={translate('console.templateeditor.zoneMediaFit')}
                       value={selectedZone.fit || 'cover'}
                       onChange={(e) =>
                         updateSelected({ fit: e.target.value as ZoneSpec['fit'] })
                       }
                       className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-white"
                     >
-                      <option value="cover">Cover (Riempi e taglia sbordi)</option>
-                      <option value="contain">Contain (Mantieni proporzioni con bande)</option>
-                      <option value="fill">Fill (Stira al 100%)</option>
+                      <option value="cover">{translate('console.templateeditor.coverCrop')}</option>
+                      <option value="contain">{translate('console.templateeditor.containPreserveProportions')}</option>
+                      <option value="fill">{translate('console.templateeditor.stretchToFit')}</option>
                     </select>
                   </div>
                   <div>
-                    <label className="block text-slate-400 mb-1">Sfondo Zona</label>
+                    <label className="block text-slate-400 mb-1">{translate('console.templateeditor.background')}</label>
                     <select
-                      aria-label="Sfondo Zona"
+                      aria-label={translate('console.templateeditor.background')}
                       value={
                         !selectedZone.background || selectedZone.background === 'transparent'
                           ? 'transparent'
@@ -1070,15 +1071,15 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                       }
                       className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-white"
                     >
-                      <option value="transparent">Trasparente</option>
-                      <option value="solid">Colore Solido</option>
+                      <option value="transparent">{translate('console.devices.transparent')}</option>
+                      <option value="solid">{translate('console.templateeditor.solidColor')}</option>
                     </select>
                   </div>
                 </div>
 
                 {selectedZone.background && selectedZone.background !== 'transparent' && (
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-slate-400">Colore Sfondo</span>
+                    <span className="text-slate-400">{translate('console.templateeditor.backgroundColor')}</span>
                     <input
                       type="color"
                       value={selectedZone.background}
@@ -1090,14 +1091,14 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
 
                 <div>
                   <div className="flex justify-between text-slate-400 mb-1">
-                    <span>Opacità Livello</span>
+                    <span>{translate('console.templateeditor.opacity')}</span>
                     <span className="font-mono text-white">
                       {Math.round((selectedZone.opacity ?? 1) * 100)}%
                     </span>
                   </div>
                   <input
                     type="range"
-                    aria-label="Opacità Livello Zona"
+                    aria-label={translate('console.templateeditor.layerOpacity')}
                     min={0.1}
                     max={1}
                     step={0.05}
@@ -1109,10 +1110,10 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
 
                 <div className="grid grid-cols-3 gap-2 pt-1 border-t border-slate-800/70">
                   <div>
-                    <label className="block text-slate-400 mb-1">Rotazione (°)</label>
+                    <label className="block text-slate-400 mb-1">{translate('console.templateeditor.rotation')}</label>
                     <input
                       type="number"
-                      aria-label="Rotazione Zona"
+                      aria-label={translate('console.templateeditor.zoneRotation')}
                       min={-180}
                       max={180}
                       step={1}
@@ -1122,10 +1123,10 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="block text-slate-400 mb-1">Bordo (px)</label>
+                    <label className="block text-slate-400 mb-1">{translate('console.templateeditor.borderPx')}</label>
                     <input
                       type="number"
-                      aria-label="Spessore Bordo Zona"
+                      aria-label={translate('console.templateeditor.borderWidth')}
                       min={0}
                       max={24}
                       value={selectedZone.border_width ?? 0}
@@ -1134,10 +1135,10 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="block text-slate-400 mb-1">Raggio (px)</label>
+                    <label className="block text-slate-400 mb-1">{translate('console.templateeditor.cornerRadiusPx')}</label>
                     <input
                       type="number"
-                      aria-label="Raggio Bordo Zona"
+                      aria-label={translate('console.templateeditor.cornerRadius')}
                       min={0}
                       max={64}
                       value={selectedZone.border_radius ?? 0}
@@ -1148,10 +1149,10 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                 </div>
                 {(selectedZone.border_width ?? 0) > 0 && (
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-slate-400">Colore Bordo</span>
+                    <span className="text-slate-400">{translate('console.templateeditor.borderColor')}</span>
                     <input
                       type="color"
-                      aria-label="Colore Bordo Zona"
+                      aria-label={translate('console.templateeditor.zoneBorderColor')}
                       value={selectedZone.border_color || '#ffffff'}
                       onChange={(e) => updateSelected({ border_color: e.target.value })}
                       className="h-7 w-12 rounded border border-slate-700 bg-slate-950"
@@ -1162,7 +1163,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
 
               <div className="rounded-lg border border-slate-800 bg-slate-950/80 p-3 space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-slate-200">Audio Zona</span>
+                  <span className="font-semibold text-slate-200">{translate('console.templateeditor.zoneAudio')}</span>
                   <button
                     type="button"
                     onClick={() => updateSelected({ audio_enabled: !selectedZone.audio_enabled })}
@@ -1189,7 +1190,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                   onChange={(e) => updateSelected({ volume: Number(e.target.value) })}
                   className="w-full"
                 />
-                <div className="text-right text-[11px] text-slate-400">Volume: {selectedZone.volume}%</div>
+                <div className="text-right text-[11px] text-slate-400">{translate('console.templateeditor.volume')} {selectedZone.volume}%</div>
               </div>
 
               <label className="flex items-center gap-2 text-slate-200 cursor-pointer">
@@ -1198,15 +1199,15 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                   checked={selectedZone.interactive}
                   onChange={(e) => updateSelected({ interactive: e.target.checked })}
                 />
-                Zona Interattiva (Touch / Click Abilitato)
+                {translate('console.templateeditor.enableTouchAndClicks')}
               </label>
 
               <div className="space-y-2.5 rounded-lg border border-slate-800 bg-slate-950/70 p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-semibold text-slate-200">Contenuto Zona</span>
+                  <span className="font-semibold text-slate-200">{translate('console.templateeditor.content1207')}</span>
                   <div
                     role="group"
-                    aria-label="Modalità contenuto zona"
+                    aria-label={translate('console.templateeditor.zoneContent')}
                     className="inline-flex rounded-lg border border-slate-700 bg-slate-900 p-0.5 text-[11px]"
                   >
                     <button
@@ -1218,7 +1219,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                           : 'text-slate-400 hover:text-white'
                       }`}
                     >
-                      Playlist
+                      {translate('console.templateeditor.playlist')}
                     </button>
                     <button
                       type="button"
@@ -1241,23 +1242,23 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                           : 'text-slate-400 hover:text-white'
                       }`}
                     >
-                      Contenuto Fisso
+                      {translate('console.templateeditor.fixedContent')}
                     </button>
                   </div>
                 </div>
 
                 {!selectedZone.fixed_item ? (
                   <div>
-                    <label className="block text-slate-400 mb-1">Playlist Assegnata</label>
+                    <label className="block text-slate-400 mb-1">{translate('console.templateeditor.assignedPlaylist')}</label>
                     <select
-                      aria-label="Playlist Assegnata Zona"
+                      aria-label={translate('console.templateeditor.zonePlaylist')}
                       value={selectedZone.playlist_id}
                       onChange={(e) =>
                         updateSelected({ playlist_id: e.target.value, fixed_item: undefined })
                       }
                       className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
                     >
-                      <option value="">-- Seleziona Playlist --</option>
+                      <option value="">{translate('console.templateeditor.choosePlaylist')}</option>
                       {playlists.map((pl) => (
                         <option key={pl.id} value={pl.id}>
                           {pl.name}
@@ -1268,9 +1269,9 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                 ) : (
                   <div className="space-y-2.5">
                     <div>
-                      <label className="block text-slate-400 mb-1">Tipo Contenuto Fisso</label>
+                      <label className="block text-slate-400 mb-1">{translate('console.templateeditor.contentType')}</label>
                       <select
-                        aria-label="Tipo Contenuto Fisso Zona"
+                        aria-label={translate('console.templateeditor.fixedContentType')}
                         value={selectedZone.fixed_item.type}
                         onChange={(e) => {
                           const nextType = e.target.value as PlaylistItemSpec['type'];
@@ -1295,12 +1296,12 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                         }}
                         className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
                       >
-                        <option value="clock">Orologio Analogico / Digitale</option>
-                        <option value="image">Immagine</option>
-                        <option value="video">Video</option>
+                        <option value="clock">{translate('console.templateeditor.analogOrDigitalClock')}</option>
+                        <option value="image">{translate('console.templateeditor.image')}</option>
+                        <option value="video">{translate('console.templateeditor.video')}</option>
                         <option value="pdf">PDF</option>
-                        <option value="web">Pagina Web (URL)</option>
-                        <option value="databound">Widget Dati Collegati</option>
+                        <option value="web">{translate('console.templateeditor.webPageUrl')}</option>
+                        <option value="databound">{translate('console.templateeditor.liveDataWidget')}</option>
                       </select>
                     </div>
 
@@ -1308,7 +1309,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                       selectedZone.fixed_item.type === 'video' ||
                       selectedZone.fixed_item.type === 'pdf') && (
                       <select
-                        aria-label="Media Fisso Zona"
+                        aria-label={translate('console.templateeditor.zoneMedia')}
                         value={selectedZone.fixed_item.media_id || ''}
                         onChange={(e) =>
                           updateSelected({
@@ -1320,7 +1321,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                         }
                         className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
                       >
-                        <option value="">-- Seleziona Media --</option>
+                        <option value="">{translate('console.templateeditor.chooseMedia')}</option>
                         {media.map((m) => (
                           <option key={m.id} value={m.id}>
                             {m.filename}
@@ -1332,7 +1333,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                     {selectedZone.fixed_item.type === 'web' && (
                       <input
                         type="url"
-                        aria-label="URL Contenuto Fisso Zona"
+                        aria-label={translate('console.templateeditor.contentUrl')}
                         value={selectedZone.fixed_item.url || ''}
                         onChange={(e) =>
                           updateSelected({
@@ -1347,7 +1348,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                     {selectedZone.fixed_item.type === 'databound' && (
                       <div className="grid grid-cols-2 gap-2">
                         <select
-                          aria-label="Fonte Dati Zona Fissa"
+                          aria-label={translate('console.templateeditor.dataSource')}
                           value={selectedZone.fixed_item.data_source_id || ''}
                           onChange={(e) =>
                             updateSelected({
@@ -1359,7 +1360,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                           }
                           className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-white"
                         >
-                          <option value="">-- Fonte --</option>
+                          <option value="">{translate('console.templateeditor.chooseSource')}</option>
                           {dataSources.map((s) => (
                             <option key={s.id} value={s.id}>
                               {s.name}
@@ -1367,7 +1368,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                           ))}
                         </select>
                         <select
-                          aria-label="Layout Dati Zona Fissa"
+                          aria-label={translate('console.templateeditor.dataLayout')}
                           value={selectedZone.fixed_item.widget_layout || 'table'}
                           onChange={(e) =>
                             updateSelected({
@@ -1379,10 +1380,10 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                           }
                           className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-white"
                         >
-                          <option value="table">Tabella</option>
-                          <option value="menu">Menù</option>
-                          <option value="cards">Card</option>
-                          <option value="ticker">Ticker</option>
+                          <option value="table">{translate('console.playlists.table')}</option>
+                          <option value="menu">{translate('console.templateeditor.menu')}</option>
+                          <option value="cards">{translate('console.templateeditor.card')}</option>
+                          <option value="ticker">{translate('console.templateeditor.ticker')}</option>
                         </select>
                       </div>
                     )}
@@ -1411,7 +1412,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
 
                     <div className="flex items-center justify-between gap-2 pt-1">
                       <span className="text-[10px] text-slate-400">
-                        Rapido per widget singoli. Vuoi più slot o rotazioni?
+                        {translate('console.templateeditor.needSeveralItemsInRotation')}
                       </span>
                       <button
                         type="button"
@@ -1419,7 +1420,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                         className="inline-flex items-center gap-1 rounded-md border border-blue-500/40 bg-blue-500/15 hover:bg-blue-500/25 px-2 py-1 text-[11px] font-semibold text-blue-200 shrink-0"
                       >
                         <Clock className="w-3 h-3" />
-                        Converti in Playlist
+                        {translate('console.templateeditor.convertToPlaylist')}
                       </button>
                     </div>
                   </div>
@@ -1429,13 +1430,13 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
               {/* Governance & Interactivity Controls */}
               <div className="pt-2 border-t border-slate-800 space-y-2.5">
                 <div>
-                  <label className="block text-slate-400 mb-1">Ruolo Proprietario Zona</label>
+                  <label className="block text-slate-400 mb-1">{translate('console.templateeditor.zoneOwner')}</label>
                   <select
                     value={selectedZone.owner_role_id || ''}
                     onChange={(e) => updateSelected({ owner_role_id: e.target.value })}
                     className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
                   >
-                    <option value="">Tutti gli Editor/Admin</option>
+                    <option value="">{translate('console.templateeditor.allEditorsAndAdministrators')}</option>
                     {roles.map((r) => (
                       <option key={r.id} value={r.id}>
                         {r.name}
@@ -1446,9 +1447,9 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
 
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="block text-slate-400 mb-1">Policy Approvazione</label>
+                    <label className="block text-slate-400 mb-1">{translate('console.templateeditor.approvalPolicy')}</label>
                     <select
-                      aria-label="Policy Approvazione Zona"
+                      aria-label={translate('console.templateeditor.zoneApprovalPolicy')}
                       value={selectedZone.approval_policy || 'none'}
                       onChange={(e) =>
                         updateSelected({
@@ -1457,14 +1458,14 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                       }
                       className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-white"
                     >
-                      <option value="none">Nessuna</option>
-                      <option value="single">Singola (1)</option>
-                      <option value="quorum">Quorum (2+)</option>
-                      <option value="unanimous">Unanime</option>
+                      <option value="none">{translate('console.devices.none2220')}</option>
+                      <option value="single">{translate('console.templateeditor.oneReviewer')}</option>
+                      <option value="quorum">{translate('console.templateeditor.quorum2')}</option>
+                      <option value="unanimous">{translate('console.templateeditor.unanimous')}</option>
                     </select>
                   </div>
                   <div>
-                    <label className="block text-slate-400 mb-1">Timeout Inattività (s)</label>
+                    <label className="block text-slate-400 mb-1">{translate('console.templateeditor.idleTimeoutS')}</label>
                     <input
                       type="number"
                       min={0}
@@ -1480,10 +1481,10 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                 {selectedZone.approval_policy === 'quorum' && (
                   <div>
                     <label className="block text-slate-400 mb-1">
-                      Quorum Approvazioni Richiesto (2-10)
+                      {translate('console.templateeditor.requiredApprovals')}
                     </label>
                     <input
-                      aria-label="Quorum Approvazioni Zona"
+                      aria-label={translate('console.templateeditor.zoneQuorum')}
                       type="number"
                       min={2}
                       max={10}
@@ -1503,7 +1504,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                   roles.length > 0 && (
                     <div>
                       <label className="block text-slate-400 mb-1">
-                        Ruoli Revisori Designati
+                        {translate('console.templateeditor.reviewerRoles')}
                       </label>
                       <div className="flex flex-wrap gap-1.5">
                         {roles.map((r) => {
@@ -1513,7 +1514,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                             <button
                               key={r.id}
                               type="button"
-                              aria-label={`Revisore ${r.name}`}
+                              aria-label={`${translate('console.templateeditor.reviewer')} ${r.name}`}
                               aria-pressed={active}
                               onClick={() =>
                                 updateSelected({
@@ -1537,14 +1538,14 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                   )}
 
                 <div>
-                  <label className="block text-slate-400 mb-1">Template di Ritorno (Inattività)</label>
+                  <label className="block text-slate-400 mb-1">{translate('console.templateeditor.returnLayoutAfterInactivity')}</label>
                   <select
-                    aria-label="Template di ritorno inattività"
+                    aria-label={translate('console.templateeditor.returnLayout')}
                     value={selectedZone.return_template_id || ''}
                     onChange={(e) => updateSelected({ return_template_id: e.target.value || undefined })}
                     className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
                   >
-                    <option value="">Template Base Predefinito</option>
+                    <option value="">{translate('console.templateeditor.defaultLayout')}</option>
                     {templates.map((t) => (
                       <option key={t.id} value={t.id}>
                         {t.name}
@@ -1587,7 +1588,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
               </div>
             </div>
           ) : (
-            <p className="text-xs text-slate-400">Seleziona una zona sul canvas.</p>
+            <p className="text-xs text-slate-400">{translate('console.templateeditor.selectAZoneOnTheCanvas')}</p>
           )}
 
 
@@ -1610,7 +1611,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
       {/* Targeted Screen & Group Publish Modal */}
       {publishModalOpen && (
         <ModalDialog
-          ariaLabel="Assegna e Pubblica su Schermi"
+          ariaLabel={translate('console.templateeditor.assignAndPublishToScreens')}
           onClose={() => setPublishModalOpen(false)}
           closeOnBackdrop
         >
@@ -1619,15 +1620,15 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
               <div className="flex items-center gap-2">
                 <Monitor className="w-5 h-5 text-emerald-400" />
                 <div>
-                  <h3 className="text-sm font-bold text-white">Assegna & Pubblica su Schermi</h3>
+                  <h3 className="text-sm font-bold text-white">{translate('console.templateeditor.assignAndPublish')}</h3>
                   <p className="text-[11px] text-slate-400">
-                    Template: {name} ({zones.length} zone)
+                    {translate('console.templateeditor.layout')} {name} ({zones.length} {translate('console.templateeditor.zones')}
                   </p>
                 </div>
               </div>
               <button
                 type="button"
-                aria-label="Chiudi finestra pubblicazione"
+                aria-label={translate('console.templateeditor.closePublishingWindow')}
                 onClick={() => setPublishModalOpen(false)}
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
               >
@@ -1637,7 +1638,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
 
             {groups.length > 0 && (
               <div className="space-y-1.5 text-xs">
-                <div className="font-semibold text-slate-300">Gruppi di Schermi</div>
+                <div className="font-semibold text-slate-300">{translate('console.templateeditor.screenGroups')}</div>
                 <div className="flex flex-wrap gap-1.5">
                   {groups.map((g) => {
                     const active = targetGroupIds.includes(g.id);
@@ -1668,7 +1669,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
             <div className="space-y-2 text-xs">
               <div className="flex items-center justify-between">
                 <span className="font-semibold text-slate-300">
-                  Singoli Display Approvati ({approvedDevices.length})
+                  {translate('console.templateeditor.approvedScreens')}{approvedDevices.length})
                 </span>
                 <button
                   type="button"
@@ -1682,24 +1683,24 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                   className="text-[11px] text-blue-400 hover:underline"
                 >
                   {targetDeviceIds.length === approvedDevices.length
-                    ? 'Deseleziona tutti'
-                    : 'Seleziona tutti'}
+                    ? translate('console.devices.clearSelection')
+                    : translate('console.devices.selectAll')}
                 </button>
               </div>
               {approvedDevices.length === 0 ? (
-                <p className="text-slate-400">Nessuno schermo approvato disponibile.</p>
+                <p className="text-slate-400">{translate('console.templateeditor.noApprovedScreensAvailable')}</p>
               ) : (
                 <div className="max-h-52 overflow-y-auto space-y-1.5">
                   {approvedDevices.map((d) => {
                     const locked = Boolean(d.assignment_locked);
                     const checked = !locked && targetDeviceIds.includes(d.id);
-                    const city = extractCityFromLocation(d.location_label, d.lat, d.lng);
+                    const city = extractCityFromLocation(d.location_label, d.lat, d.lng, translate('console.common.location'));
                     return (
                       <button
                         key={d.id}
                         type="button"
                         disabled={locked}
-                        aria-label={`Seleziona schermo ${d.name}`}
+                        aria-label={`${translate('console.templateeditor.selectScreen')} ${d.name}`}
                         onClick={() =>
                           setTargetDeviceIds((prev) =>
                             checked ? prev.filter((id) => id !== d.id) : [...prev, d.id]
@@ -1732,9 +1733,9 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
 
             <div className="space-y-1 text-xs">
               <label className="block text-slate-300 font-medium">
-                Target Tag Expression (opzionale, es. location:milano AND floor:1)
+                {translate('console.templateeditor.optionalTagExpression')}
                 <input
-                  aria-label="Target Tag Expression Publish"
+                  aria-label={translate('console.templateeditor.targetTagExpression')}
                   type="text"
                   value={publishTagExpr}
                   onChange={(e) => setPublishTagExpr(e.target.value)}
@@ -1750,7 +1751,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                 onClick={() => setPublishModalOpen(false)}
                 className="rounded-lg border border-slate-700 px-3 py-1.5 font-semibold text-slate-300"
               >
-                Annulla
+                {translate('console.devices.cancel')}
               </button>
               <button
                 type="button"
@@ -1759,7 +1760,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 px-4 py-1.5 font-semibold text-white"
               >
                 <Send className="w-3.5 h-3.5" />
-                Pubblica su {targetSummary.unlocked.length} Schermi
+                {translate('console.templateeditor.publishedOn')} {targetSummary.unlocked.length} {translate('console.templateeditor.screens')}
               </button>
             </div>
           </div>
@@ -1768,7 +1769,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
 
       <AssignmentConfirmModal
         open={publishConfirmOpen}
-        title="Conferma Assegnazione & Pubblicazione Template"
+        title={translate('console.templateeditor.confirmAndPublish')}
         targetSummary={`Template: ${name} (${zones.length} zone)`}
         devices={targetSummary.unlocked}
         lockedDevices={targetSummary.locked}

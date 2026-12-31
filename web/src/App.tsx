@@ -464,7 +464,7 @@ const AppInner: React.FC = () => {
             return;
           }
           if (msg.type === 'live_stream_stopped') {
-            notify('Sessione streaming live terminata');
+            notify(t('console.app.liveStreamEnded'));
             return;
           }
           if (msg.type === 'screenshot_updated' && msg.payload?.device_id) {
@@ -524,7 +524,7 @@ const AppInner: React.FC = () => {
             return;
           }
           if (msg.type === 'emergency_cleared') {
-            notify('Allerta di emergenza terminata');
+            notify(t('console.app.emergencyAlertEnded'));
             scheduleSliceRefresh('overrides');
             return;
           }
@@ -532,7 +532,7 @@ const AppInner: React.FC = () => {
             if (msg.type === 'device_offline') {
               notify(`Dispositivo offline: ${String(msg.payload?.name || msg.payload?.device_id || 'Display')}`);
             } else if (msg.type === 'device_pending') {
-              notify('Nuovo dispositivo in attesa di approvazione');
+              notify(t('console.app.newDeviceAwaitingApproval'));
             }
             scheduleSliceRefresh('devices');
             return;
@@ -551,12 +551,12 @@ const AppInner: React.FC = () => {
             return;
           }
           if (msg.type === 'tamper_alert') {
-            notify('ALLARME INTEGRITÀ: Rilevata manomissione file su un dispositivo!');
+            notify(t('console.app.fileTamperingDetectedOnADevice'));
             scheduleSliceRefresh('devices');
             return;
           }
           if (msg.type === 'approval_created') {
-            notify('Nuova richiesta in attesa di approvazione');
+            notify(t('console.app.newApprovalRequest'));
             scheduleSliceRefresh('approvals');
             return;
           }
@@ -1424,7 +1424,7 @@ const AppInner: React.FC = () => {
         </nav>
       )}
 
-      <div role="region" aria-label="Notifiche">
+      <div role="region" aria-label={t('console.app.notifications')}>
         <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
           {toast}
         </div>
@@ -1459,7 +1459,7 @@ const AppInner: React.FC = () => {
             <span>{toast}</span>
             <button
               type="button"
-              aria-label="Chiudi notifica"
+              aria-label={t('console.app.dismissNotification')}
               onClick={dismissToast}
               className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
             >
