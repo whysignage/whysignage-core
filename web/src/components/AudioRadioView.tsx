@@ -416,18 +416,18 @@ export const AudioRadioView: React.FC<AudioRadioViewProps> = ({
                       <div className="flex items-center gap-2 flex-wrap">
                         {mode === 'audio_only' ? (
                           <span
-                            title="Audio Point Headless"
+                            title={t('panel.point')}
                             className="inline-flex items-center gap-1 rounded-full bg-indigo-500/20 border border-indigo-500/40 px-2 py-0.5 text-[10px] font-semibold text-indigo-200"
                           >
-                            <Headphones className="w-3 h-3" /> Audio Point
+                            <Headphones className="w-3 h-3" /> {t('panel.point')}
                           </span>
                         ) : mode === 'hybrid' ? (
                           <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 border border-sky-500/35 px-2 py-0.5 text-[10px] font-semibold text-sky-300">
-                            <Volume2 className="w-3 h-3" /> Hybrid
+                            <Volume2 className="w-3 h-3" /> {t('panel.hybrid')}
                           </span>
                         ) : (
                           <span className="rounded-full bg-slate-800 border border-slate-700 px-2 py-0.5 text-[10px] font-semibold text-slate-400">
-                            Signage Only
+                            {t('panel.screens')}
                           </span>
                         )}
                         <span className="font-semibold text-sm text-white">
@@ -448,7 +448,7 @@ export const AudioRadioView: React.FC<AudioRadioViewProps> = ({
                         </span>
                         {typeof at?.timeshift_lag_sec === 'number' && at.timeshift_lag_sec > 0 && (
                           <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-mono text-amber-300">
-                            +{at.timeshift_lag_sec}s buffer
+                            +{at.timeshift_lag_sec}s · {t('panel.buffer')}
                           </span>
                         )}
                       </p>
@@ -490,9 +490,9 @@ export const AudioRadioView: React.FC<AudioRadioViewProps> = ({
                         }}
                         className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
                       >
-                        <option value="signage">signage</option>
-                        <option value="hybrid">hybrid</option>
-                        <option value="audio_only">audio_only (Headless)</option>
+                        <option value="signage">{t('panel.screens')}</option>
+                        <option value="hybrid">{t('panel.hybrid')}</option>
+                        <option value="audio_only">{t('panel.point')}</option>
                       </select>
                     </label>
 
@@ -666,7 +666,7 @@ export const AudioRadioView: React.FC<AudioRadioViewProps> = ({
                       {s.name}
                     </option>
                   ))}
-                <option value="custom">Custom HTTP / Icecast / Shoutcast URL</option>
+                <option value="custom">{t('panel.custom')}</option>
               </select>
             </label>
 
@@ -788,7 +788,7 @@ export const AudioRadioView: React.FC<AudioRadioViewProps> = ({
                 {approvedDevices[0] && (
                   <button
                     type="button"
-                    title="Test immediate playback on first device"
+                    title={t('panel.testPlay')}
                     onClick={async () => {
                       await api.sendDeviceCommand(approvedDevices[0].id, 'audio_trigger_jingle', {
                         jingle_id: rule.id,
@@ -797,7 +797,7 @@ export const AudioRadioView: React.FC<AudioRadioViewProps> = ({
                     }}
                     className="rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1.5 text-xs font-semibold text-sky-300 flex items-center gap-1"
                   >
-                    <Play className="w-3 h-3" /> Test
+                    <Play className="w-3 h-3" /> {t('aistudio.testBtn')}
                   </button>
                 )}
                 <button
@@ -812,7 +812,7 @@ export const AudioRadioView: React.FC<AudioRadioViewProps> = ({
               {editorMode === 'pro' && (
                 <div className="md:col-span-4 grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-800">
                   <label className="text-[11px] text-slate-400">
-                    Fade Out (ms)
+                    {t('panel.fadeOut')} (ms)
                     <input
                       type="number"
                       min={0}
@@ -827,7 +827,7 @@ export const AudioRadioView: React.FC<AudioRadioViewProps> = ({
                     />
                   </label>
                   <label className="text-[11px] text-slate-400">
-                    Fade In (ms)
+                    {t('panel.fadeIn')} (ms)
                     <input
                       type="number"
                       min={0}
@@ -842,7 +842,7 @@ export const AudioRadioView: React.FC<AudioRadioViewProps> = ({
                     />
                   </label>
                   <label className="text-[11px] text-slate-400">
-                    Duck Level (%)
+                    {t('panel.duck')} (%)
                     <input
                       type="number"
                       min={0}
@@ -860,7 +860,7 @@ export const AudioRadioView: React.FC<AudioRadioViewProps> = ({
                     />
                   </label>
                   <label className="text-[11px] text-slate-400">
-                    max_wait_timeout_sec
+                    {t('panel.timeout')} (s)
                     <input
                       type="number"
                       min={15}
@@ -921,7 +921,7 @@ export const AudioRadioView: React.FC<AudioRadioViewProps> = ({
                 className="rounded-lg border border-slate-800 bg-slate-900/70 p-3 grid grid-cols-1 md:grid-cols-6 gap-2 items-end"
               >
                 <label className="text-[11px] text-slate-400">
-                  Start (HH:MM)
+                  {t('panel.start')} (HH:MM)
                   <input
                     type="text"
                     value={slot.start_time}
@@ -934,7 +934,7 @@ export const AudioRadioView: React.FC<AudioRadioViewProps> = ({
                   />
                 </label>
                 <label className="text-[11px] text-slate-400">
-                  End (HH:MM)
+                  {t('panel.end')} (HH:MM)
                   <input
                     type="text"
                     value={slot.end_time}
@@ -947,7 +947,7 @@ export const AudioRadioView: React.FC<AudioRadioViewProps> = ({
                   />
                 </label>
                 <label className="text-[11px] text-slate-400">
-                  Vol (%)
+                  {t('radio.volume')} (%)
                   <input
                     type="number"
                     min={0}
@@ -962,7 +962,7 @@ export const AudioRadioView: React.FC<AudioRadioViewProps> = ({
                   />
                 </label>
                 <label className="text-[11px] text-slate-400">
-                  Mode
+                  {t('panel.mode')}
                   <select
                     value={slot.source.mode || 'icy_live'}
                     onChange={(e) => {
@@ -979,8 +979,8 @@ export const AudioRadioView: React.FC<AudioRadioViewProps> = ({
                     }}
                     className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-white"
                   >
-                    <option value="icy_live">icy_live</option>
-                    <option value="track_by_track">track_by_track (Smart Feed)</option>
+                    <option value="icy_live">{t('panel.icy')}</option>
+                    <option value="track_by_track">{t('panel.smart')}</option>
                   </select>
                 </label>
                 <label className="text-[11px] text-slate-400">
@@ -1035,7 +1035,7 @@ export const AudioRadioView: React.FC<AudioRadioViewProps> = ({
             <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Video Zone Auto-Ducking &amp; LUFS
+                  {t('panel.ducking')}
                 </h4>
                 <label className="inline-flex items-center gap-1.5 text-xs text-slate-300">
                   <input
@@ -1058,7 +1058,7 @@ export const AudioRadioView: React.FC<AudioRadioViewProps> = ({
               </div>
               <div className="grid grid-cols-3 gap-2">
                 <label className="text-[11px] text-slate-400">
-                  Duck (%)
+                  {t('panel.duck')} (%)
                   <input
                     type="number"
                     min={0}
@@ -1078,7 +1078,7 @@ export const AudioRadioView: React.FC<AudioRadioViewProps> = ({
                   />
                 </label>
                 <label className="text-[11px] text-slate-400">
-                  Fade (ms)
+                  {t('panel.fade')} (ms)
                   <input
                     type="number"
                     min={50}
@@ -1098,7 +1098,7 @@ export const AudioRadioView: React.FC<AudioRadioViewProps> = ({
                   />
                 </label>
                 <label className="text-[11px] text-slate-400">
-                  Target LUFS
+                  {t('panel.loudness')} (LUFS)
                   <input
                     type="number"
                     step={0.5}
@@ -1123,7 +1123,7 @@ export const AudioRadioView: React.FC<AudioRadioViewProps> = ({
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <label className="text-[11px] text-slate-400">
-                  Trigger Offline (sec)
+                  {t('panel.offline')} (s)
                   <input
                     type="number"
                     min={3}
@@ -1147,7 +1147,7 @@ export const AudioRadioView: React.FC<AudioRadioViewProps> = ({
                   />
                 </label>
                 <label className="text-[11px] text-slate-400">
-                  Recovery Stable (sec)
+                  {t('panel.stable')} (s)
                   <input
                     type="number"
                     min={3}
@@ -1240,11 +1240,11 @@ export const AudioRadioView: React.FC<AudioRadioViewProps> = ({
                 <table className="w-full text-left text-xs text-slate-300">
                   <thead>
                     <tr className="border-b border-slate-800 text-slate-400">
-                      <th className="py-1.5 pr-3">Device</th>
-                      <th className="py-1.5 pr-3">Jingle</th>
-                      <th className="py-1.5 pr-3">Strategy</th>
-                      <th className="py-1.5 pr-3">Duration</th>
-                      <th className="py-1.5">Played At (UTC)</th>
+                      <th className="py-1.5 pr-3">{t('panel.device')}</th>
+                      <th className="py-1.5 pr-3">{t('panel.jingle')}</th>
+                      <th className="py-1.5 pr-3">{t('panel.strategy')}</th>
+                      <th className="py-1.5 pr-3">{t('panel.duration')}</th>
+                      <th className="py-1.5">{t('panel.played')} (UTC)</th>
                     </tr>
                   </thead>
                   <tbody>
