@@ -79,7 +79,7 @@ describe('Phase 2 Web Dashboard Views & i18n RTL', () => {
     fireEvent.change(screen.getByPlaceholderText('Cerca plugin...'), {
       target: { value: 'Meteo' },
     });
-    expect(screen.getByText('Meteo Live')).toBeInTheDocument();
+    expect(screen.getByText('Meteo da più fonti')).toBeInTheDocument();
     expect(screen.queryByText('Hello Ticker')).not.toBeInTheDocument();
   });
 

@@ -101,7 +101,22 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
   onRefresh,
   onNotify,
 }) => {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+
+  // Display copy only. Never change signed metadata or the install payload.
+  function localized(plugin: CatalogPlugin | InstalledPlugin, field: 'title' | 'summary', fallback: string) {
+    if (!plugin.verified_official || !plugin.id.startsWith('com.whysignage.')) return fallback;
+    const key = 'plugin.' + field + '.' + plugin.id.slice('com.whysignage.'.length);
+    const value = t(key);
+    return value === key ? fallback : value;
+  }
+  const titleOf = (plugin: CatalogPlugin | InstalledPlugin) => localized(plugin, 'title', plugin.name);
+  const summaryOf = (plugin: CatalogPlugin) => localized(plugin, 'summary', plugin.description);
+  function categoryLabel(id: string) {
+    const key = 'plugin.ui.' + id;
+    const label = t(key);
+    return label === key ? id : label;
+  }
   const canManagePlugins = permissions.includes('*') || permissions.includes('plugins.manage');
   const [scope, setScope] = useState<'all' | 'installed' | 'updates'>('all');
   const [query, setQuery] = useState('');
@@ -195,13 +210,13 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
         if (ev.data.nonce !== configPlugin.nonce) return;
         await api.updatePluginConfig(configPlugin.plugin.id, ev.data.config || {});
         await onRefresh();
-        onNotify(`Configurazione plugin ${configPlugin.plugin.name} salvata`);
+        onNotify(`${t('plugin.ui.saved')} · ${titleOf(configPlugin.plugin)}`);
         setConfigPlugin(null);
       }
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [configPlugin, onRefresh, onNotify]);
+  }, [configPlugin, onRefresh, onNotify, t]);
 
   const getDashboardLayer = (p: InstalledPlugin): { entrypoint: string; heightPx: number } | null => {
     let manifest: Record<string, unknown> | undefined;
@@ -267,9 +282,9 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
   function matches(id: string, name: string) {
     const plugin = mergedCatalogMap.get(id);
     return (category === 'all' || plugin?.categories?.includes(category)) &&
-      (!search || `${id} ${name} ${plugin?.name || ''} ${plugin?.description || ''}`.toLowerCase().includes(search));
+      (!search || `${id} ${name} ${plugin?.name || ''} ${plugin?.description || ''} ${plugin ? titleOf(plugin) + ' ' + summaryOf(plugin) : ''}`.toLowerCase().includes(search));
   }
-  const visibleInstalled = installed.filter(plugin => matches(plugin.id, plugin.name));
+  const visibleInstalled = installed.filter(plugin => matches(plugin.id, titleOf(plugin) + ' ' + plugin.name));
   const results = scope === 'updates' ? updates : mergedCatalog;
   const filtered = results.filter(entry => matches(entry.id, entry.name) &&
     (scope !== 'installed' || installedById.has(entry.id)));
@@ -297,7 +312,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
       setVerifiedRegistryPlugins(res.plugins || []);
       setRemoteSignedRegistry(res.signed_registry);
       setRegistryMeta(
-        `Registry remoto v${res.version} sincronizzato (${res.plugins?.length ?? 0} plugin · ${res.updates_available?.length ?? 0} aggiornamenti disponibili)`
+        `${t('updates.pluginSyncDone')} v${res.version} · ${res.plugins?.length ?? 0} · ${t('console.updates')} ${res.updates_available?.length ?? 0}`
       );
       onNotify(
         `${t('updates.pluginSyncDone')}: ${res.updates_available?.length ?? 0} ${t('updates.updateAvailable').toLowerCase()}`
@@ -327,7 +342,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
       scheduled_start_utc: opts?.scheduledStartUtc || undefined,
     });
     await loadStagedPluginUpdates();
-    onNotify(`${entry.name} v${entry.version} — ${t('updates.pluginStagedSuccess')}`);
+    onNotify(`${titleOf(entry)} v${entry.version} — ${t('updates.pluginStagedSuccess')}`);
   };
 
   const handleVerifyRegistry = async (e: React.FormEvent) => {
@@ -339,10 +354,10 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
       setVerifiedRegistryPlugins(res.plugins || []);
       setRemoteSignedRegistry(env);
       setRegistryMeta(
-        `Registry v${res.version} verificato (${res.plugins?.length ?? 0} plugin · ${res.generated_at_utc})`
+        `${t('plugin.ui.verified')} v${res.version} · ${res.plugins?.length ?? 0} · ${res.generated_at_utc}`
       );
       setRegistryModalOpen(false);
-      onNotify(`Registry Ed25519 verificato: ${res.plugins?.length ?? 0} plugin caricati.`);
+      onNotify(`${t('plugin.ui.verified')} · Ed25519 · ${res.plugins?.length ?? 0}`);
     } catch (err) {
       setRegistryError((err as Error).message);
     }
@@ -364,7 +379,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
           >
             <div className="space-y-1">
               <div>
-                <span className="font-semibold text-white">{p.name}</span>
+                <span className="font-semibold text-white">{titleOf(p)}</span>
                 <span className="ml-2 font-mono text-slate-400">v{p.version}</span>
               </div>
               {(meta.layers.length > 0 || meta.permissions.length > 0) && (
@@ -405,7 +420,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                           kv: res.kv || {},
                         },
                       }));
-                      onNotify(`WASM ${p.name} eseguito (exit ${res.exit_code})`);
+                      onNotify(`WASM ${titleOf(p)} (exit_code=${res.exit_code})`);
                     } catch (err) {
                       const msg = (err as Error).message;
                       setWasmResultByPlugin((prev) => ({
@@ -448,7 +463,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                         nonce,
                       });
                     } catch (err) {
-                      onNotify(err instanceof Error ? err.message : 'Impossibile aprire il plugin');
+                      onNotify(err instanceof Error ? err.message : t('console.failed'));
                     }
                   }}
                   className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-300"
@@ -510,7 +525,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
           <select aria-label={t('console.categories')} value={category} onChange={event => setCategory(event.target.value)}
             className="min-w-0 rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-3 py-2 text-sm sm:max-w-56">
             <option value="all">{t('console.categories')}</option>
-            {categories.map(value => <option key={value} value={value}>{value}</option>)}
+            {categories.map(value => <option key={value} value={value}>{categoryLabel(value)}</option>)}
           </select>
           <FilterSummary count={scope === 'installed' ? visibleInstalled.length : filtered.length}
             total={scope === 'installed' ? installed.length : results.length}
@@ -533,7 +548,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                 if (!file) return;
                 await api.uploadPluginZip(file);
                 await onRefresh();
-                onNotify(`Plugin ZIP ${file.name} installato!`);
+                onNotify(`${t('plugin.ui.installed')} · ${file.name}`);
               }}
             />
           </label>
@@ -595,7 +610,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                       await api.stagedPluginUpdateAction(upd.id, 'promote');
                       await loadStagedPluginUpdates();
                       await onRefresh();
-                      onNotify(`${upd.plugin_name || upd.plugin_id} v${upd.target_version} applicato subito.`);
+                      onNotify(`${upd.plugin_name || upd.plugin_id} v${upd.target_version} · ${t('plugin.ui.updated')}`);
                     }}
                     className="rounded bg-emerald-600 hover:bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-white"
                   >
@@ -606,7 +621,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                     onClick={async () => {
                       await api.stagedPluginUpdateAction(upd.id, 'cancel');
                       await loadStagedPluginUpdates();
-                      onNotify(`${upd.plugin_name || upd.plugin_id}: rollback completato.`);
+                      onNotify(`${upd.plugin_name || upd.plugin_id} · ${t('plugin.ui.rollback')}`);
                     }}
                     className="rounded bg-rose-600/20 border border-rose-500/40 px-2.5 py-1 text-[11px] font-semibold text-rose-300"
                   >
@@ -639,7 +654,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
               <div>
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="font-bold text-white text-sm">{entry.name}</div>
+                    <div className="font-bold text-white text-sm">{titleOf(entry)}</div>
                     <div className="text-[11px] font-mono text-slate-400">
                       {entry.id} • v{entry.version}
                     </div>
@@ -680,8 +695,13 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                     {t('updates.coreTooOldNotice')} (≥ v{minCoreVer})
                   </p>
                 )}
-                <p className="text-xs text-slate-300 mt-2">{entry.description}</p>
-                <p className="text-[11px] text-slate-500 mt-1">{entry.changelog}</p>
+                <p className="text-xs text-slate-300 mt-2">{summaryOf(entry)}</p>
+                {entry.changelog && (
+                  <details className="mt-1 text-xs text-slate-400">
+                    <summary className="cursor-pointer">{t('agents.logReason')}</summary>
+                    <p dir="auto">{entry.changelog}</p>
+                  </details>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800">
@@ -697,7 +717,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                           onClick={async () => {
                             await installOrUpdateEntry(entry);
                             await onRefresh();
-                            onNotify(`Plugin ${entry.name} aggiornato a v${entry.version}!`);
+                            onNotify(`${t('plugin.ui.updated')} · ${titleOf(entry)} v${entry.version}`);
                           }}
                           className="inline-flex items-center gap-1 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 disabled:cursor-not-allowed px-2.5 py-1.5 text-xs font-semibold text-white"
                         >
@@ -731,11 +751,11 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                     )}
                     {canManagePlugins && (
                       <ConfirmAction
-                        action={t('console.uninstall')} targetName={entry.name}
+                        action={t('console.uninstall')} targetName={titleOf(entry)}
                         onConfirm={async () => {
                           await api.uninstallPlugin(entry.id);
                           await onRefresh();
-                          onNotify(`Plugin ${entry.name} disinstallato`);
+                          onNotify(`${t('plugin.ui.removed')} · ${titleOf(entry)}`);
                         }}
                         className="inline-flex items-center gap-1 rounded-lg bg-rose-600/20 border border-rose-500/40 px-3 py-1.5 text-xs font-semibold text-rose-300"
                       >
@@ -750,7 +770,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                     onClick={async () => {
                       await installOrUpdateEntry(entry);
                       await onRefresh();
-                      onNotify(`Plugin ${entry.name} installato!`);
+                      onNotify(`${t('plugin.ui.installed')} · ${titleOf(entry)}`);
                     }}
                     className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed px-3 py-1.5 text-xs font-semibold text-white"
                   >
@@ -838,7 +858,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
 
       {configPlugin && (
         <ModalDialog
-          ariaLabel={`${t('console.pluginstore.pluginSettings')} ${configPlugin.plugin.name}`}
+          ariaLabel={`${t('console.pluginstore.pluginSettings')} ${titleOf(configPlugin.plugin)}`}
           onClose={() => setConfigPlugin(null)}
           closeOnBackdrop
         >
@@ -846,7 +866,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
             <div className="flex items-center justify-between">
               <div>
                 <h4 className="font-semibold text-white text-sm">
-                  {t('console.pluginstore.pluginSettings849')} {configPlugin.plugin.name}
+                  {t('console.pluginstore.pluginSettings849')} {titleOf(configPlugin.plugin)}
                 </h4>
                 <p className="text-[11px] font-mono text-slate-400">{configPlugin.entrypoint}</p>
               </div>
@@ -860,10 +880,12 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
             </div>
             <iframe
               ref={configIframeRef}
-              title={`${t('console.pluginstore.settings')} ${configPlugin.plugin.name}`}
+              title={`${t('console.pluginstore.settings')} ${titleOf(configPlugin.plugin)}`}
               sandbox="allow-scripts"
               referrerPolicy="no-referrer"
-              src={configPlugin.url}
+              src={configPlugin.plugin.verified_official
+                ? configPlugin.url + '&ui_locale=' + encodeURIComponent(locale)
+                : configPlugin.url}
               style={{ height: `${configPlugin.heightPx}px` }}
               className="w-full rounded-xl border border-slate-800 bg-slate-950"
             />
@@ -882,7 +904,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
               <div>
                 <h4 className="font-semibold text-white text-sm flex items-center gap-2">
                   <Database className="w-4 h-4 text-indigo-400" />
-                  {t('console.pluginstore.storage')} {kvPlugin.name}
+                  {t('console.pluginstore.storage')} {titleOf(kvPlugin)}
                 </h4>
                 <p className="text-[11px] font-mono text-slate-400">plugin_{kvPlugin.id}_*</p>
               </div>
@@ -914,7 +936,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                   setKvEntries(res.kv || {});
                   setKvNewKey('');
                   setKvNewVal('');
-                  onNotify(`Chiave KV salvata su ${kvPlugin.name}`);
+                  onNotify(`${t('plugin.ui.keySaved')} · ${titleOf(kvPlugin)}`);
                 } catch (err) {
                   setKvError((err as Error).message);
                 }
@@ -1008,7 +1030,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
           >
             <div className="flex items-center justify-between">
               <div className="font-bold text-white text-sm">
-                {t('updates.scheduleWaves')} · {stageModalEntry.name} v{stageModalEntry.version}
+                {t('updates.scheduleWaves')} · {titleOf(stageModalEntry)} v{stageModalEntry.version}
               </div>
               <button
                 type="button"
