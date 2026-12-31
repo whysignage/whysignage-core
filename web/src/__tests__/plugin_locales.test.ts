@@ -35,3 +35,23 @@ describe('Screen orientation and layout approvals', () => {
     expect(DICTS.ja['console.devices.none2220']).toBe('なし');
   });
 });
+
+describe('Built-in panel translations', () => {
+  // Technical terms and cognates intentionally shared with English.
+  const shared: Record<string, string[]> = {
+    de: ['qrhub.fieldName','weather.layoutLabel','weather.toggleWind','aistudio.tabStudio'],
+    fr: ['radio.volume','qrhub.fieldNotes','weather.latLabel','weather.lonLabel','aistudio.tabStudio'],
+    it: ['radio.volume','radio.strategyCrossfade','qrhub.fieldEmail','qrhub.vcardEmail','weather.layoutLabel','aistudio.promptLabel'],
+    'pt-PT': ['radio.volume'],
+    'pt-BR': ['radio.volume'],
+  };
+  const keys = Object.keys(DICTS.en).filter(key => /^(radio|qrhub|aistudio|weather|airport)\./.test(key));
+  for (const [locale, dict] of Object.entries(DICTS)) {
+    if (locale === 'en') continue;
+    it('keeps interface strings localized in ' + locale, () => {
+      const missing = keys.filter(key => !dict[key]?.trim() ||
+        (dict[key] === DICTS.en[key] && !shared[locale]?.includes(key)));
+      expect(missing).toEqual([]);
+    });
+  }
+});
