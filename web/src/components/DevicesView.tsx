@@ -12,6 +12,8 @@ import {
   ArrowUpRight,
   Ban,
   Camera,
+  ChevronDown,
+  MonitorCog,
   Copy,
   Download,
   HardDrive,
@@ -33,6 +35,7 @@ import {
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { api } from '../api';
+import { ConfirmAction, FilterSummary, SearchField } from './ManagementControls';
 import { ModalDialog } from './ModalDialog';
 import { extractDeviceAudioTelemetry } from './AudioRadioView';
 import type {
@@ -246,6 +249,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
   const [tokenTtlMin, setTokenTtlMin] = useState(30);
   const [tokenRequireManual, setTokenRequireManual] = useState(false);
   const [maxPendingDraft, setMaxPendingDraft] = useState<number>(workspace?.max_pending_devices ?? 20);
+  const [fleetQuery, setFleetQuery] = useState('');
+  const [fleetStatus, setFleetStatus] = useState('');
+  const [fleetGroup, setFleetGroup] = useState('');
   const [selectedDeviceIds, setSelectedDeviceIds] = useState<string[]>([]);
   const [bulkTemplateId, setBulkTemplateId] = useState('');
   const [bulkGroupId, setBulkGroupId] = useState('');
@@ -397,18 +403,36 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
     onNotify('Enrollment Token generato');
   };
 
-  const approvedActiveIds = activeDevices
+  const groupNames = new Map(groups.map(group => [group.id, group.name]));
+  const templateNames = new Map(templates.map(template => [template.id, template.name]));
+  const search = fleetQuery.trim().toLowerCase();
+  const filteredDevices = activeDevices.filter(device => {
+    const status = device.pairing_status === 'revoked' ? 'revoked' : device.status;
+    if (fleetStatus && status !== fleetStatus) return false;
+    if (fleetGroup && device.group_id !== fleetGroup) return false;
+    return !search || [device.name, device.hostname, device.id, device.location_label, device.os_type,
+      groupNames.get(device.group_id || ''), templateNames.get(device.template_id || ''), ...(device.tags || [])]
+      .some(value => value?.toLowerCase().includes(search));
+  });
+  const approvedActiveIds = filteredDevices
     .filter((d) => d.pairing_status === 'approved')
     .map((d) => d.id);
+
+  // Never send a command to a hidden, removed or newly revoked display, even during a live refresh.
+  const selected = new Set(selectedDeviceIds);
+  const selectedVisible = approvedActiveIds.filter(id => selected.has(id));
+  useEffect(() => {
+    if (selectedVisible.length !== selectedDeviceIds.length) setSelectedDeviceIds(selectedVisible);
+  }, [selectedVisible, selectedDeviceIds.length]);
 
   const runBulkAction = async (
     action: 'assign_template' | 'assign_group' | 'display_on' | 'display_off' | 'check_ota' | 'reload_manifest' | 'reboot'
   ) => {
-    if (selectedDeviceIds.length === 0) return;
+    if (selectedVisible.length === 0) return;
     setBulkBusy(true);
     try {
       const res = await api.bulkDevices({
-        device_ids: selectedDeviceIds,
+        device_ids: selectedVisible,
         action,
         ...(action === 'assign_template' ? { template_id: bulkTemplateId } : {}),
         ...(action === 'assign_group' ? { group_id: bulkGroupId } : {}),
@@ -439,18 +463,18 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
     }
   };
 
-  return (
-    <div className="space-y-6">
+  const setupControls = (
+    <>
       {/* Server ID & Pairing Lock Mode */}
       {workspace && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <div className="lg:col-span-2 rounded-2xl border border-slate-800 bg-[var(--ws-panel)] p-5 flex flex-col sm:flex-row gap-4 justify-between">
+        <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+          <div className="xl:col-span-2 rounded-2xl border border-slate-800 bg-[var(--ws-panel)] p-5 flex flex-col sm:flex-row gap-4 justify-between">
             <div className="space-y-2.5">
               <h3 className="text-sm font-semibold text-white">
                 Onboarding Zero-Config
               </h3>
               <div className="flex items-center gap-2">
-                <span className="font-mono text-xl font-bold text-white">{workspace.server_id}</span>
+                <span className="font-mono text-lg break-all font-bold text-white">{workspace.server_id}</span>
                 <button
                   onClick={() => {
                     navigator.clipboard?.writeText(workspace.server_id);
@@ -1026,10 +1050,10 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                           Rimuovi Password
                         </button>
                       )}
-                      <button
-                        type="button"
+                      <ConfirmAction
                         aria-label={`Elimina gruppo ${g.name}`}
-                        onClick={async () => {
+                        action={t('ops.delete')} targetName={g.name}
+                        onConfirm={async () => {
                           await api.deleteGroup(g.id);
                           await onRefresh();
                           onNotify(`Gruppo ${g.name} eliminato`);
@@ -1037,7 +1061,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                         className="rounded-lg bg-slate-800 hover:bg-rose-600/30 p-1.5 text-slate-400 hover:text-rose-300"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      </ConfirmAction>
                     </div>
                   );
                 })}
@@ -1046,15 +1070,31 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
           </div>
         </div>
       )}
+    </>
+  );
+
+  return (
+    <div className="space-y-4 [&_select]:max-w-full">
+      {workspace && (
+        <details className="group/setup" open={activeDevices.length === 0 && pendingDevices.length === 0}>
+          <summary className="ws-panel flex cursor-pointer list-none flex-wrap items-center gap-2 rounded-xl border px-4 py-3 text-sm font-semibold text-slate-200 hover:border-blue-500/60">
+            <MonitorCog className="size-4 text-blue-400" />
+            <span className="min-w-0 flex-1">{t('console.pair')}</span>
+            {isWindowOpen && <span className="text-xs text-emerald-300">{remainingSec}s</span>}
+            <ChevronDown className="size-4 transition-transform group-open/setup:rotate-180" />
+          </summary>
+          <div className="mt-3 space-y-3">
+            {setupControls}
+          </div>
+        </details>
+      )}
 
       {/* Pending Quarantine Queue */}
-      <div className="rounded-2xl border border-slate-800 bg-[var(--ws-panel)] p-5">
-        <h3 className="text-sm font-semibold text-white mb-3">
-          Dispositivi in Attesa di Approvazione ({pendingDevices.length})
-        </h3>
-        {pendingDevices.length === 0 ? (
-          <p className="text-xs text-slate-400">Nessun dispositivo in quarantena.</p>
-        ) : (
+      {pendingDevices.length > 0 && (
+        <div className="rounded-xl border border-amber-500/30 bg-[var(--ws-panel)] p-4">
+          <h3 className="text-sm font-semibold text-white mb-3">
+            Dispositivi in Attesa di Approvazione ({pendingDevices.length})
+          </h3>
           <div className="space-y-3">
             {pendingDevices.map((d) => (
               <div
@@ -1068,7 +1108,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                       {d.os_type} {d.resolution}
                     </span>
                   </div>
-                  <div className="text-xs text-slate-400 mt-1 font-mono">
+                  <div className="text-xs text-slate-400 mt-1 font-mono break-all">
                     SAS: <span className="text-amber-300 font-bold">{d.sas}</span> • Key:{' '}
                     {d.pub_ed25519.slice(0, 16)}...
                   </div>
@@ -1090,33 +1130,58 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                     <ShieldCheck className="w-4 h-4" />
                     Approva e Assegna
                   </button>
-                  <button
-                    type="button"
+                  <ConfirmAction
                     aria-label={`Elimina dispositivo ${d.name || d.id}`}
-                    onClick={async () => {
+                    action={t('ops.delete')} targetName={d.name || d.hostname || d.id}
+                    onConfirm={async () => {
                       await api.deleteDevice(d.id);
                       await onRefresh();
                     }}
                     className="rounded-lg bg-slate-800 hover:bg-rose-600/30 p-2 text-slate-400 hover:text-rose-300"
                   >
                     <Trash2 className="w-4 h-4" />
-                  </button>
+                  </ConfirmAction>
                 </div>
               </div>
             ))}
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Active & Revoked Fleet */}
-      <div className="rounded-2xl border border-slate-800 bg-[var(--ws-panel)] p-5">
+      <div className="ws-panel rounded-xl border p-3 sm:p-4">
+        {activeDevices.length > 0 && (
+          <div className="mb-3 flex flex-col gap-2 sm:flex-row">
+            <SearchField label={t('console.displaySearch')} value={fleetQuery} onChange={setFleetQuery} />
+            <div className="flex min-w-0 flex-wrap gap-2">
+              <select aria-label={t('console.status')} value={fleetStatus} onChange={event => setFleetStatus(event.target.value)}
+                className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-3 py-2 text-sm sm:flex-none">
+                <option value="">{t('console.status')}</option>
+                <option value="online">Online</option>
+                <option value="offline">Offline</option>
+                <option value="tamper_alert">Tamper alert</option>
+                <option value="revoked">{t('agents.statusRevoked')}</option>
+              </select>
+              <select aria-label={t('console.groups')} value={fleetGroup} onChange={event => setFleetGroup(event.target.value)}
+                className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-3 py-2 text-sm sm:w-44 sm:flex-none">
+                <option value="">{t('console.groups')}</option>
+                {groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
+              </select>
+            </div>
+          </div>
+        )}
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <h3 className="text-sm font-semibold text-white">Flotta Dispositivi ({activeDevices.length})</h3>
+          <FilterSummary count={filteredDevices.length} total={activeDevices.length}
+            onReset={fleetQuery || fleetStatus || fleetGroup ? () => {
+              setFleetQuery('');
+              setFleetStatus('');
+              setFleetGroup('');
+            } : undefined} />
           {approvedActiveIds.length > 0 && (
             <button
               type="button"
               onClick={() => {
-                if (selectedDeviceIds.length === approvedActiveIds.length) {
+                if (selectedVisible.length === approvedActiveIds.length) {
                   setSelectedDeviceIds([]);
                 } else {
                   setSelectedDeviceIds(approvedActiveIds);
@@ -1124,17 +1189,17 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
               }}
               className="rounded-lg border border-slate-700 bg-[var(--ws-recessed)] hover:border-sky-500 px-2.5 py-1 text-xs font-semibold text-slate-200"
             >
-              {selectedDeviceIds.length === approvedActiveIds.length
+              {selectedVisible.length === approvedActiveIds.length
                 ? 'Deseleziona tutti'
                 : 'Seleziona tutti'}
             </button>
           )}
         </div>
 
-        {selectedDeviceIds.length > 0 && (
+        {selectedVisible.length > 0 && (
           <div className="mb-4 rounded-xl border border-sky-500/40 bg-sky-500/10 p-3 flex flex-wrap items-center gap-2 text-xs">
             <span className="font-semibold text-sky-300">
-              {selectedDeviceIds.length} selezionati:
+              {selectedVisible.length} selezionati:
             </span>
             <select
               aria-label="Template Azione Massiva"
@@ -1215,22 +1280,24 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
               <RotateCw className="w-3 h-3" />
               Bulk Reload
             </button>
-            <button
-              type="button"
+            <ConfirmAction
               disabled={bulkBusy}
-              onClick={() => void runBulkAction('reboot')}
+              action={t('console.reboot')}
+              targetName={filteredDevices.filter(d => d.pairing_status === 'approved' && selected.has(d.id))
+                .map(d => d.name || d.id).join(', ')}
+              onConfirm={() => runBulkAction('reboot')}
               className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 font-semibold text-rose-300"
             >
               <RotateCw className="w-3 h-3" />
               Bulk Riavvia
-            </button>
+            </ConfirmAction>
           </div>
         )}
 
         {activeDevices.length > 0 && (
-          <div className="mb-4 rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2 text-xs">
+          <details className="mb-3 space-y-2 text-xs">
+            <summary className="w-fit cursor-pointer font-semibold text-blue-300">Pubblica per Tag</summary>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-semibold text-slate-200 shrink-0">Pubblica per Tag:</span>
               <input
                 aria-label="Espressione Tag Pubblicazione"
                 type="text"
@@ -1300,14 +1367,14 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                 {tagPublishPreview.count} display corrispondenti all&apos;espressione
               </div>
             )}
-          </div>
+          </details>
         )}
 
         {activeDevices.length === 0 ? (
           <p className="text-xs text-slate-400">Nessun dispositivo abbinato.</p>
         ) : (
           <div className="space-y-3">
-            {activeDevices.map((d) => {
+            {filteredDevices.map((d) => {
               const badgeColor =
                 d.pairing_status === 'revoked'
                   ? 'bg-slate-800 text-slate-300 border border-slate-700'
@@ -1318,11 +1385,11 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                   : 'bg-amber-500/15 text-amber-300 border border-amber-500/35';
               const telemetry = parseTelemetryMetrics(d.telemetry_json);
               const audioTelemetry = extractDeviceAudioTelemetry(d.telemetry_json);
-              const isSelected = selectedDeviceIds.includes(d.id);
+              const isSelected = selected.has(d.id);
               return (
                 <div key={d.id} data-testid={`device-row-block-${d.id}`} className="space-y-2">
                   <div
-                    className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 rounded-xl border border-slate-800 bg-[var(--ws-recessed)] p-4"
+                    className="flex flex-col gap-3 rounded-xl border border-slate-800 bg-[var(--ws-recessed)] p-3 [overflow-wrap:anywhere] has-[input:checked]:border-blue-500/70"
                   >
                     <div className="flex items-start gap-2.5">
                       {d.pairing_status === 'approved' && (
@@ -1339,12 +1406,12 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                               setSelectedDeviceIds((prev) => prev.filter((x) => x !== d.id));
                             }
                           }}
-                          className="mt-1 accent-sky-500"
+                          className="mt-0.5 size-4 shrink-0 accent-blue-600"
                         />
                       )}
                       <div>
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-semibold text-white text-sm">{d.name || d.hostname}</span>
+                          <span className="font-semibold text-white text-sm">{d.name || d.hostname || d.id}</span>
                           <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${badgeColor}`}>
                             {d.pairing_status === 'revoked' ? 'REVOCATO' : d.status.toUpperCase()}
                           </span>
@@ -1462,7 +1529,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2 [&_select]:max-w-full">
                       <select
                         aria-label={`Modalità ${d.name || d.id}`}
                         value={d.device_mode || 'signage'}
@@ -1593,183 +1660,191 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                             Streaming Live
                           </button>
                         )}
-                        <button
-                          onClick={async () => {
-                            if (editingCfgDeviceId === d.id) {
-                              setEditingCfgDeviceId(null);
-                              return;
-                            }
-                            const [loaded, pwr, loadedOutputs] = await Promise.all([
-                              api.getDeviceConfig(d.id).catch(() => ({
-                                device_id: d.id,
-                                rotation_degrees: 0 as const,
-                                master_volume: 100,
-                                bandwidth_kbps: 0,
-                                screenshot_interval_sec: 300,
-                                fullscreen: false,
-                                always_on_top: false,
-                                kiosk_mode: false,
-                                force_template_resolution: false,
-                                display_fit: 'contain' as const,
-                                letterbox_color: '#000000',
-                              })),
-                              api.getDevicePowerSchedule(d.id).catch(() => ({
-                                on_hhmm: '08:00',
-                                off_hhmm: '20:00',
-                                days: [1, 2, 3, 4, 5],
-                                time_mode: 'local' as ScheduleTimeMode,
-                                default_input: 'HDMI1',
-                                enabled: false,
-                              })),
-                              api.listDeviceOutputs
-                                ? api.listDeviceOutputs(d.id).catch(() => [] as DisplayOutput[])
-                                : Promise.resolve([] as DisplayOutput[]),
-                            ]);
-                            setOutputsByDevice((prev) => ({ ...prev, [d.id]: loadedOutputs }));
-                            setTagsDraft((d.tags || []).join(', '));
-                            setOutPortDraft('HDMI-2');
-                            setOutNameDraft('');
-                            setOutTplDraft(d.template_id || '');
-                            setOutResDraft('1920x1080');
-                            setOutOrientDraft('landscape');
-                            setOutXDraft(1920);
-                            setOutYDraft(0);
-                            setCfgDraft(loaded);
-                            setPowerDraft({
-                              on_hhmm: pwr.on_hhmm || '08:00',
-                              off_hhmm: pwr.off_hhmm || '20:00',
-                              days: Array.isArray(pwr.days) && pwr.days.length > 0 ? pwr.days : [1, 2, 3, 4, 5],
-                              time_mode: pwr.time_mode === 'utc' ? 'utc' : 'local',
-                              default_input: pwr.default_input || 'HDMI1',
-                              enabled: Boolean(pwr.enabled),
-                            });
-                            setDeviceKioskPasswordDraft('');
-                            setClearDeviceKioskPassword(false);
-                            setOtaChannelDraft(
-                              d.ota_channel === 'beta' || d.ota_channel === 'canary'
-                                ? d.ota_channel
-                                : 'stable'
-                            );
-                            setEditingCfgDeviceId(d.id);
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-sky-500/30 bg-sky-500/10 hover:bg-sky-500/20 px-2.5 py-1.5 text-xs font-semibold text-sky-300"
-                        >
-                          <SlidersHorizontal className="w-3.5 h-3.5" />
-                          Config Remota
-                        </button>
-                        <button
-                          disabled={d.device_capabilities?.capabilities.hdmi_cec === false}
-                          title={
-                            d.device_capabilities?.capabilities.hdmi_cec === false
-                              ? 'Controllo HDMI-CEC non disponibile su questo modello Smart TV / Browser'
-                              : 'Accendi display remoto (HDMI-CEC/DDC su hardware supportato + uscita da standby nero sul player)'
-                          }
-                          onClick={async () => {
-                            const res = await api.sendDeviceCommand(d.id, 'display_on');
-                            onNotify(res?.message || 'Comando HDMI-CEC Schermo ON inviato');
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-40 disabled:cursor-not-allowed px-2 py-1.5 text-xs font-semibold text-emerald-300"
-                        >
-                          Schermo ON
-                        </button>
-                        <button
-                          disabled={d.device_capabilities?.capabilities.hdmi_cec === false}
-                          title={
-                            d.device_capabilities?.capabilities.hdmi_cec === false
-                              ? 'Controllo HDMI-CEC non disponibile su questo modello Smart TV / Browser'
-                              : 'Spegni o metti in standby nero il display remoto (HDMI-CEC/DDC + schermata nera senza audio)'
-                          }
-                          onClick={async () => {
-                            const res = await api.sendDeviceCommand(d.id, 'display_off');
-                            onNotify(res?.message || 'Comando HDMI-CEC Schermo OFF inviato');
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 disabled:opacity-40 disabled:cursor-not-allowed px-2 py-1.5 text-xs font-semibold text-amber-300"
-                        >
-                          Schermo OFF
-                        </button>
-                        {canManageOTA && (
-                          <button
-                            title="Over-The-Air: verifica e scarica aggiornamenti firmati del software Player caricati nella sezione Analytics & OTA"
-                            onClick={async () => {
-                              const res = await api.sendDeviceCommand(d.id, 'check_ota');
-                              onNotify(res?.message || 'Controllo aggiornamento OTA inviato al dispositivo');
-                            }}
-                            className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20 px-2 py-1.5 text-xs font-semibold text-cyan-300"
-                          >
-                            Verifica OTA
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          aria-label={`Riavvia ${d.name || d.id}`}
-                          title="Invia comando di riavvio remoto al Supervisor/Player"
-                          onClick={async () => {
-                            const res = await api.sendDeviceCommand(d.id, 'reboot');
-                            onNotify(res?.message || `Comando riavvio inviato a ${d.name || d.id}`);
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-2 py-1.5 text-xs font-semibold text-rose-300"
-                        >
-                          <RotateCw className="w-3.5 h-3.5" />
-                          Riavvia
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Log eventi ${d.name || d.id}`}
-                          onClick={() => void toggleDeviceEvents(d.id)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 hover:border-indigo-500 px-2 py-1.5 text-xs font-semibold text-slate-200"
-                        >
-                          <History className="w-3.5 h-3.5 text-indigo-300" />
-                          Log Eventi
-                        </button>
-                        {canShell && (
-                          <button
-                            type="button"
-                            aria-label={`Terminale e Log ${d.name || d.id}`}
-                            onClick={() => {
-                              const prevId = diagOpenDeviceId;
-                              const opening = prevId !== d.id;
-                              if (prevId && prevId !== d.id) {
-                                const prevSid = ptySessionByDevice[prevId];
-                                if (prevSid && api.closeDevicePTY) {
-                                  void api.closeDevicePTY(prevId, prevSid).catch(() => {});
-                                  setPtyModeByDevice((prev) => ({ ...prev, [prevId]: false }));
+                        <details className="group/actions open:w-full">
+                          <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-blue-500">
+                            {t('console.actions')}<ChevronDown className="size-3.5 group-open/actions:rotate-180" />
+                          </summary>
+                          <div className="mt-2 flex flex-wrap items-center gap-2">
+                            <button
+                              onClick={async () => {
+                                if (editingCfgDeviceId === d.id) {
+                                  setEditingCfgDeviceId(null);
+                                  return;
                                 }
-                                if (api.getDeviceLogs) {
-                                  void api.getDeviceLogs(prevId, { subscribe: false }).catch(() => {});
-                                }
+                                const [loaded, pwr, loadedOutputs] = await Promise.all([
+                                  api.getDeviceConfig(d.id).catch(() => ({
+                                    device_id: d.id,
+                                    rotation_degrees: 0 as const,
+                                    master_volume: 100,
+                                    bandwidth_kbps: 0,
+                                    screenshot_interval_sec: 300,
+                                    fullscreen: false,
+                                    always_on_top: false,
+                                    kiosk_mode: false,
+                                    force_template_resolution: false,
+                                    display_fit: 'contain' as const,
+                                    letterbox_color: '#000000',
+                                  })),
+                                  api.getDevicePowerSchedule(d.id).catch(() => ({
+                                    on_hhmm: '08:00',
+                                    off_hhmm: '20:00',
+                                    days: [1, 2, 3, 4, 5],
+                                    time_mode: 'local' as ScheduleTimeMode,
+                                    default_input: 'HDMI1',
+                                    enabled: false,
+                                  })),
+                                  api.listDeviceOutputs
+                                    ? api.listDeviceOutputs(d.id).catch(() => [] as DisplayOutput[])
+                                    : Promise.resolve([] as DisplayOutput[]),
+                                ]);
+                                setOutputsByDevice((prev) => ({ ...prev, [d.id]: loadedOutputs }));
+                                setTagsDraft((d.tags || []).join(', '));
+                                setOutPortDraft('HDMI-2');
+                                setOutNameDraft('');
+                                setOutTplDraft(d.template_id || '');
+                                setOutResDraft('1920x1080');
+                                setOutOrientDraft('landscape');
+                                setOutXDraft(1920);
+                                setOutYDraft(0);
+                                setCfgDraft(loaded);
+                                setPowerDraft({
+                                  on_hhmm: pwr.on_hhmm || '08:00',
+                                  off_hhmm: pwr.off_hhmm || '20:00',
+                                  days: Array.isArray(pwr.days) && pwr.days.length > 0 ? pwr.days : [1, 2, 3, 4, 5],
+                                  time_mode: pwr.time_mode === 'utc' ? 'utc' : 'local',
+                                  default_input: pwr.default_input || 'HDMI1',
+                                  enabled: Boolean(pwr.enabled),
+                                });
+                                setDeviceKioskPasswordDraft('');
+                                setClearDeviceKioskPassword(false);
+                                setOtaChannelDraft(
+                                  d.ota_channel === 'beta' || d.ota_channel === 'canary'
+                                    ? d.ota_channel
+                                    : 'stable'
+                                );
+                                setEditingCfgDeviceId(d.id);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-sky-500/30 bg-sky-500/10 hover:bg-sky-500/20 px-2.5 py-1.5 text-xs font-semibold text-sky-300"
+                            >
+                              <SlidersHorizontal className="w-3.5 h-3.5" />
+                              Config Remota
+                            </button>
+                            <button
+                              disabled={d.device_capabilities?.capabilities.hdmi_cec === false}
+                              title={
+                                d.device_capabilities?.capabilities.hdmi_cec === false
+                                  ? 'Controllo HDMI-CEC non disponibile su questo modello Smart TV / Browser'
+                                  : 'Accendi display remoto (HDMI-CEC/DDC su hardware supportato + uscita da standby nero sul player)'
                               }
-                              setDiagOpenDeviceId(opening ? d.id : null);
-                              if (api.getDeviceLogs) {
-                                void api
-                                  .getDeviceLogs(d.id, { subscribe: opening, tail: 100 })
-                                  .then((res) => {
-                                    if (opening) {
-                                      setLogsByDevice((prev) => ({
-                                        ...prev,
-                                        [d.id]: res.entries || [],
-                                      }));
+                              onClick={async () => {
+                                const res = await api.sendDeviceCommand(d.id, 'display_on');
+                                onNotify(res?.message || 'Comando HDMI-CEC Schermo ON inviato');
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-40 disabled:cursor-not-allowed px-2 py-1.5 text-xs font-semibold text-emerald-300"
+                            >
+                              Schermo ON
+                            </button>
+                            <button
+                              disabled={d.device_capabilities?.capabilities.hdmi_cec === false}
+                              title={
+                                d.device_capabilities?.capabilities.hdmi_cec === false
+                                  ? 'Controllo HDMI-CEC non disponibile su questo modello Smart TV / Browser'
+                                  : 'Spegni o metti in standby nero il display remoto (HDMI-CEC/DDC + schermata nera senza audio)'
+                              }
+                              onClick={async () => {
+                                const res = await api.sendDeviceCommand(d.id, 'display_off');
+                                onNotify(res?.message || 'Comando HDMI-CEC Schermo OFF inviato');
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 disabled:opacity-40 disabled:cursor-not-allowed px-2 py-1.5 text-xs font-semibold text-amber-300"
+                            >
+                              Schermo OFF
+                            </button>
+                            {canManageOTA && (
+                              <button
+                                title="Over-The-Air: verifica e scarica aggiornamenti firmati del software Player caricati nella sezione Analytics & OTA"
+                                onClick={async () => {
+                                  const res = await api.sendDeviceCommand(d.id, 'check_ota');
+                                  onNotify(res?.message || 'Controllo aggiornamento OTA inviato al dispositivo');
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20 px-2 py-1.5 text-xs font-semibold text-cyan-300"
+                              >
+                                Verifica OTA
+                              </button>
+                            )}
+                            <ConfirmAction
+                              aria-label={`Riavvia ${d.name || d.id}`}
+                              title="Invia comando di riavvio remoto al Supervisor/Player"
+                              action={t('console.reboot')} targetName={d.name || d.hostname || d.id}
+                              onConfirm={async () => {
+                                const res = await api.sendDeviceCommand(d.id, 'reboot');
+                                onNotify(res?.message || `Comando riavvio inviato a ${d.name || d.id}`);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-2 py-1.5 text-xs font-semibold text-rose-300"
+                            >
+                              <RotateCw className="w-3.5 h-3.5" />
+                              Riavvia
+                            </ConfirmAction>
+                            <button
+                              type="button"
+                              aria-label={`Log eventi ${d.name || d.id}`}
+                              onClick={() => void toggleDeviceEvents(d.id)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 hover:border-indigo-500 px-2 py-1.5 text-xs font-semibold text-slate-200"
+                            >
+                              <History className="w-3.5 h-3.5 text-indigo-300" />
+                              Log Eventi
+                            </button>
+                            {canShell && (
+                              <button
+                                type="button"
+                                aria-label={`Terminale e Log ${d.name || d.id}`}
+                                onClick={() => {
+                                  const prevId = diagOpenDeviceId;
+                                  const opening = prevId !== d.id;
+                                  if (prevId && prevId !== d.id) {
+                                    const prevSid = ptySessionByDevice[prevId];
+                                    if (prevSid && api.closeDevicePTY) {
+                                      void api.closeDevicePTY(prevId, prevSid).catch(() => {});
+                                      setPtyModeByDevice((prev) => ({ ...prev, [prevId]: false }));
                                     }
-                                  })
-                                  .catch(() => {});
-                              }
-                            }}
-                            className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/35 bg-cyan-500/10 hover:bg-cyan-500/20 px-2 py-1.5 text-xs font-semibold text-cyan-200"
-                          >
-                            <Terminal className="w-3.5 h-3.5 text-cyan-300" />
-                            Terminale &amp; Log
-                          </button>
-                        )}
-                        <button
-                          onClick={async () => {
-                            await api.revokeDevice(d.id);
-                            await onRefresh();
-                            onNotify('Dispositivo revocato istantaneamente');
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-1.5 text-xs font-semibold text-rose-300"
-                        >
-                          <UserX className="w-3.5 h-3.5" />
-                          Revoca
-                        </button>
+                                    if (api.getDeviceLogs) {
+                                      void api.getDeviceLogs(prevId, { subscribe: false }).catch(() => {});
+                                    }
+                                  }
+                                  setDiagOpenDeviceId(opening ? d.id : null);
+                                  if (api.getDeviceLogs) {
+                                    void api
+                                      .getDeviceLogs(d.id, { subscribe: opening, tail: 100 })
+                                      .then((res) => {
+                                        if (opening) {
+                                          setLogsByDevice((prev) => ({
+                                            ...prev,
+                                            [d.id]: res.entries || [],
+                                          }));
+                                        }
+                                      })
+                                      .catch(() => {});
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/35 bg-cyan-500/10 hover:bg-cyan-500/20 px-2 py-1.5 text-xs font-semibold text-cyan-200"
+                              >
+                                <Terminal className="w-3.5 h-3.5 text-cyan-300" />
+                                Terminale &amp; Log
+                              </button>
+                            )}
+                            <ConfirmAction
+                              action={t('console.revoke')} targetName={d.name || d.hostname || d.id}
+                              onConfirm={async () => {
+                                await api.revokeDevice(d.id);
+                                await onRefresh();
+                                onNotify('Dispositivo revocato istantaneamente');
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-1.5 text-xs font-semibold text-rose-300"
+                            >
+                              <UserX className="w-3.5 h-3.5" />
+                              Revoca
+                            </ConfirmAction>
+                          </div>
+                        </details>
                       </>
                     )}
                   </div>
@@ -3102,9 +3177,9 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
               );
             })}
             {canPreview &&
-              activeDevices.some((d) => liveScreenshots[d.id]?.image_b64 || previewsByDevice[d.id]?.image_b64) && (
+              filteredDevices.some((d) => liveScreenshots[d.id]?.image_b64 || previewsByDevice[d.id]?.image_b64) && (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
-                  {activeDevices.map((d) => {
+                  {filteredDevices.map((d) => {
                     const shot = liveScreenshots[d.id] || previewsByDevice[d.id];
                     if (!shot?.image_b64) return null;
                     return (

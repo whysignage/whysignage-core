@@ -1,3 +1,4 @@
+import { ConfirmAction, FilterSummary, SearchField } from './ManagementControls';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   BadgeCheck,
@@ -5,10 +6,8 @@ import {
   Database,
   Download,
   Layers,
-  Package,
   Play,
   RefreshCw,
-  Search,
   Settings,
   ShieldCheck,
   Trash2,
@@ -104,6 +103,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
 }) => {
   const { t } = useI18n();
   const canManagePlugins = permissions.includes('*') || permissions.includes('plugins.manage');
+  const [scope, setScope] = useState<'all' | 'installed' | 'updates'>('all');
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('all');
   const [verifiedRegistryPlugins, setVerifiedRegistryPlugins] = useState<CatalogPlugin[]>([]);
@@ -254,12 +254,26 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
   }
   const mergedCatalog = Array.from(mergedCatalogMap.values());
 
-  const filtered = mergedCatalog.filter((entry) => {
-    const matchesCat = category === 'all' || (entry.categories || []).includes(category);
-    const hay = `${entry.id} ${entry.name} ${entry.description}`.toLowerCase();
-    const matchesQ = !query.trim() || hay.includes(query.trim().toLowerCase());
-    return matchesCat && matchesQ;
-  });
+  const categories = [...new Set([
+    'audio', 'widgets', 'wayfinder', 'integrations', 'ai-edge', 'utilities',
+    ...mergedCatalog.flatMap(plugin => plugin.categories || []),
+  ])].sort();
+  const hasUpdateFor = (plugin: CatalogPlugin) => {
+    const current = installedById.get(plugin.id);
+    return Boolean(current?.version && plugin.version && isNewerVersion(plugin.version, current.version));
+  };
+  const updates = mergedCatalog.filter(hasUpdateFor);
+  const search = query.trim().toLowerCase();
+  function matches(id: string, name: string) {
+    const plugin = mergedCatalogMap.get(id);
+    return (category === 'all' || plugin?.categories?.includes(category)) &&
+      (!search || `${id} ${name} ${plugin?.name || ''} ${plugin?.description || ''}`.toLowerCase().includes(search));
+  }
+  const visibleInstalled = installed.filter(plugin => matches(plugin.id, plugin.name));
+  const results = scope === 'updates' ? updates : mergedCatalog;
+  const filtered = results.filter(entry => matches(entry.id, entry.name) &&
+    (scope !== 'installed' || installedById.has(entry.id)));
+  const showInstalled = scope !== 'updates' && visibleInstalled.length > 0;
 
   const loadStagedPluginUpdates = async () => {
     if (typeof api.listStagedPluginUpdates !== 'function') return;
@@ -334,43 +348,186 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
     }
   };
 
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <h2 className="text-lg font-bold text-white flex items-center gap-2">
-          <Package className="w-5 h-5 text-indigo-400" />
-          {t('store.title')}
-        </h2>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
-            <input
-              placeholder={t('store.search')}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              className="rounded-lg border border-slate-700 bg-slate-900 pl-8 pr-3 py-1.5 text-xs text-white"
-            />
+  const installedPanel = showInstalled && (
+    <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-2">
+      <h3 className="text-sm font-semibold text-white">{t('console.installed')} ({visibleInstalled.length})</h3>
+      {visibleInstalled.map((p) => {
+        const dashLayer = getDashboardLayer(p);
+        const meta = parsePluginManifestMeta(
+          p.manifest_json,
+          mergedCatalogMap.get(p.id)?.manifest
+        );
+        return (
+          <div
+            key={p.id}
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-950/70 px-3 py-2 text-xs"
+          >
+            <div className="space-y-1">
+              <div>
+                <span className="font-semibold text-white">{p.name}</span>
+                <span className="ml-2 font-mono text-slate-400">v{p.version}</span>
+              </div>
+              {(meta.layers.length > 0 || meta.permissions.length > 0) && (
+                <div className="flex flex-wrap gap-1">
+                  {meta.layers.map((layerName) => (
+                    <span
+                      key={layerName}
+                      className="rounded-full bg-sky-500/15 border border-sky-500/30 px-2 py-0.5 text-[10px] font-semibold text-sky-300"
+                    >
+                      {layerName}
+                    </span>
+                  ))}
+                  {meta.permissions.map((perm) => (
+                    <span
+                      key={perm}
+                      className="rounded-full bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[10px] font-mono text-amber-300"
+                    >
+                      perm:{perm}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {(meta.layers.includes('WASM') || Boolean(p.wasm_sha256)) && (
+                <button
+                  type="button"
+                  aria-label={`Testa WASM ${p.id}`}
+                  onClick={async () => {
+                    try {
+                      const res = await api.invokePluginWasm(p.id);
+                      setWasmResultByPlugin((prev) => ({
+                        ...prev,
+                        [p.id]: {
+                          exit_code: res.exit_code,
+                          logs_count: res.logs?.length ?? 0,
+                          events_count: res.events?.length ?? 0,
+                          kv: res.kv || {},
+                        },
+                      }));
+                      onNotify(`WASM ${p.name} eseguito (exit ${res.exit_code})`);
+                    } catch (err) {
+                      const msg = (err as Error).message;
+                      setWasmResultByPlugin((prev) => ({
+                        ...prev,
+                        [p.id]: { error: msg },
+                      }));
+                      onNotify(msg);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-sky-300"
+                >
+                  <Play className="w-3 h-3" />
+                  Testa WASM
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label={`Storage KV ${p.id}`}
+                onClick={() => openKvModal(p)}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-0.5 text-[11px] font-semibold text-slate-200 hover:border-indigo-500"
+              >
+                <Database className="w-3 h-3 text-indigo-400" />
+                Storage KV
+              </button>
+              {dashLayer && (
+                <button
+                  onClick={async () => {
+                    const nonce =
+                      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+                        ? crypto.randomUUID()
+                        : `n-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+                    try {
+                      const base = await api.getPluginAssetUrl(p.id, dashLayer.entrypoint);
+                      const sep = base.includes('?') ? '&' : '?';
+                      setConfigPlugin({
+                        plugin: p,
+                        entrypoint: dashLayer.entrypoint,
+                        url: `${base}${sep}nonce=${encodeURIComponent(nonce)}`,
+                        heightPx: dashLayer.heightPx,
+                        nonce,
+                      });
+                    } catch (err) {
+                      onNotify(err instanceof Error ? err.message : 'Impossibile aprire il plugin');
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-300"
+                >
+                  <Settings className="w-3 h-3" />
+                  Configura UI
+                </button>
+              )}
+              <button
+                aria-pressed={p.enabled}
+                disabled={!canManagePlugins}
+                onClick={async () => {
+                  await api.togglePlugin(p.id, !p.enabled);
+                  await onRefresh();
+                }}
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                  p.enabled ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'
+                }`}
+              >
+                {p.enabled ? 'Attivo' : 'Disabilitato'}
+              </button>
+            </div>
+            {wasmResultByPlugin[p.id] && (
+              <div className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-[11px] font-mono">
+                {wasmResultByPlugin[p.id].error ? (
+                  <span className="text-rose-300">WASM errore: {wasmResultByPlugin[p.id].error}</span>
+                ) : (
+                  <span className="text-emerald-300">
+                    WASM OK (exit_code={wasmResultByPlugin[p.id].exit_code} · logs={wasmResultByPlugin[p.id].logs_count} · events={wasmResultByPlugin[p.id].events_count} · kv={Object.keys(wasmResultByPlugin[p.id].kv || {}).length})
+                  </span>
+                )}
+              </div>
+            )}
           </div>
-          {['all', 'audio', 'widgets', 'wayfinder', 'integrations', 'ai-edge', 'utilities'].map((c) => (
-            <button
-              key={c}
-              onClick={() => setCategory(c)}
-              className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
-                category === c
-                  ? 'bg-indigo-600 text-white'
-                  : 'bg-slate-900 text-slate-400 border border-slate-800'
-              }`}
-            >
-              {c}
+        );
+      })}
+    </div>
+  );
+
+  return (
+    <div className="space-y-4 [overflow-wrap:anywhere]">
+      <div className="ws-panel space-y-3 rounded-xl border p-4">
+        <div className="flex flex-wrap items-center gap-1">
+          {([
+            ['all', t('menu.all'), mergedCatalog.length],
+            ['installed', t('console.installed'), installed.length],
+            ['updates', t('console.updates'), updates.length],
+          ] as const).map(([id, label, count]) => (
+            <button type="button" key={id} aria-pressed={scope === id} onClick={() => setScope(id)}
+              className={`rounded-lg px-2 py-2 text-xs font-semibold sm:px-3 sm:text-sm ${
+                scope === id ? 'bg-blue-600 text-white' : 'text-slate-300 hover:bg-slate-800'
+              }`}>
+              {label} ({count})
             </button>
           ))}
-          <label className="cursor-pointer rounded-lg bg-emerald-600 hover:bg-emerald-500 px-2.5 py-1.5 text-xs font-semibold text-white">
+        </div>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <SearchField label={t('store.search')} value={query} onChange={setQuery} />
+          <select aria-label={t('console.categories')} value={category} onChange={event => setCategory(event.target.value)}
+            className="min-w-0 rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-3 py-2 text-sm sm:max-w-56">
+            <option value="all">{t('console.categories')}</option>
+            {categories.map(value => <option key={value} value={value}>{value}</option>)}
+          </select>
+          <FilterSummary count={scope === 'installed' ? visibleInstalled.length : filtered.length}
+            total={scope === 'installed' ? installed.length : results.length}
+            onReset={query || category !== 'all' || scope !== 'all' ? () => {
+              setQuery('');
+              setCategory('all');
+              setScope('all');
+            } : undefined} />
+        </div>
+        <div className="flex flex-wrap items-center gap-2 border-t border-slate-800 pt-3">
+          <label className="cursor-pointer rounded-lg has-disabled:opacity-50 focus-within:ring-2 focus-within:ring-blue-500 bg-emerald-600 hover:bg-emerald-500 px-2.5 py-1.5 text-xs font-semibold text-white">
             Carica Plugin .ZIP
             <input
               type="file"
               accept=".zip"
-              className="hidden"
+              disabled={!canManagePlugins}
+              className="sr-only"
               onChange={async (e) => {
                 const file = e.target.files?.[0];
                 if (!file) return;
@@ -461,16 +618,12 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
         </div>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+      {scope === 'installed' && installedPanel}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
         {filtered.map((entry) => {
           const existing = installedById.get(entry.id);
           const isInstalled = Boolean(existing);
-          const hasUpdate = Boolean(
-            existing &&
-              entry.version &&
-              existing.version &&
-              isNewerVersion(entry.version, existing.version)
-          );
+          const hasUpdate = hasUpdateFor(entry);
           const minCoreVer =
             entry.min_core_version ||
             (entry.manifest && typeof (entry.manifest as Record<string, unknown>).min_core_version === 'string'
@@ -484,8 +637,8 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
               className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 flex flex-col justify-between space-y-3"
             >
               <div>
-                <div className="flex items-start justify-between gap-2">
-                  <div>
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
                     <div className="font-bold text-white text-sm">{entry.name}</div>
                     <div className="text-[11px] font-mono text-slate-400">
                       {entry.id} • v{entry.version}
@@ -531,7 +684,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                 <p className="text-[11px] text-slate-500 mt-1">{entry.changelog}</p>
               </div>
 
-              <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800">
                 <span className="text-[11px] text-slate-400">{entry.license}</span>
                 {isInstalled ? (
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -577,8 +730,9 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                       </>
                     )}
                     {canManagePlugins && (
-                      <button
-                        onClick={async () => {
+                      <ConfirmAction
+                        action={t('console.uninstall')} targetName={entry.name}
+                        onConfirm={async () => {
                           await api.uninstallPlugin(entry.id);
                           await onRefresh();
                           onNotify(`Plugin ${entry.name} disinstallato`);
@@ -586,7 +740,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                         className="inline-flex items-center gap-1 rounded-lg bg-rose-600/20 border border-rose-500/40 px-3 py-1.5 text-xs font-semibold text-rose-300"
                       >
                         <Trash2 className="w-3.5 h-3.5" /> Rimuovi
-                      </button>
+                      </ConfirmAction>
                     )}
                   </div>
                 ) : (
@@ -610,143 +764,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
         })}
       </div>
 
-      {installed.length > 0 && (
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-2">
-          <h3 className="text-sm font-semibold text-white">Plugin Installati ({installed.length})</h3>
-          {installed.map((p) => {
-            const dashLayer = getDashboardLayer(p);
-            const meta = parsePluginManifestMeta(
-              p.manifest_json,
-              mergedCatalogMap.get(p.id)?.manifest
-            );
-            return (
-              <div
-                key={p.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-950/70 px-3 py-2 text-xs"
-              >
-                <div className="space-y-1">
-                  <div>
-                    <span className="font-semibold text-white">{p.name}</span>
-                    <span className="ml-2 font-mono text-slate-400">v{p.version}</span>
-                  </div>
-                  {(meta.layers.length > 0 || meta.permissions.length > 0) && (
-                    <div className="flex flex-wrap gap-1">
-                      {meta.layers.map((layerName) => (
-                        <span
-                          key={layerName}
-                          className="rounded-full bg-sky-500/15 border border-sky-500/30 px-2 py-0.5 text-[10px] font-semibold text-sky-300"
-                        >
-                          {layerName}
-                        </span>
-                      ))}
-                      {meta.permissions.map((perm) => (
-                        <span
-                          key={perm}
-                          className="rounded-full bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[10px] font-mono text-amber-300"
-                        >
-                          perm:{perm}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-                <div className="flex items-center gap-2">
-                  {(meta.layers.includes('WASM') || Boolean(p.wasm_sha256)) && (
-                    <button
-                      type="button"
-                      aria-label={`Testa WASM ${p.id}`}
-                      onClick={async () => {
-                        try {
-                          const res = await api.invokePluginWasm(p.id);
-                          setWasmResultByPlugin((prev) => ({
-                            ...prev,
-                            [p.id]: {
-                              exit_code: res.exit_code,
-                              logs_count: res.logs?.length ?? 0,
-                              events_count: res.events?.length ?? 0,
-                              kv: res.kv || {},
-                            },
-                          }));
-                          onNotify(`WASM ${p.name} eseguito (exit ${res.exit_code})`);
-                        } catch (err) {
-                          const msg = (err as Error).message;
-                          setWasmResultByPlugin((prev) => ({
-                            ...prev,
-                            [p.id]: { error: msg },
-                          }));
-                          onNotify(msg);
-                        }
-                      }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-sky-300"
-                    >
-                      <Play className="w-3 h-3" />
-                      Testa WASM
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    aria-label={`Storage KV ${p.id}`}
-                    onClick={() => openKvModal(p)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-0.5 text-[11px] font-semibold text-slate-200 hover:border-indigo-500"
-                  >
-                    <Database className="w-3 h-3 text-indigo-400" />
-                    Storage KV
-                  </button>
-                  {dashLayer && (
-                    <button
-                      onClick={async () => {
-                        const nonce =
-                          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-                            ? crypto.randomUUID()
-                            : `n-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-                        try {
-                          const base = await api.getPluginAssetUrl(p.id, dashLayer.entrypoint);
-                          const sep = base.includes('?') ? '&' : '?';
-                          setConfigPlugin({
-                            plugin: p,
-                            entrypoint: dashLayer.entrypoint,
-                            url: `${base}${sep}nonce=${encodeURIComponent(nonce)}`,
-                            heightPx: dashLayer.heightPx,
-                            nonce,
-                          });
-                        } catch (err) {
-                          onNotify(err instanceof Error ? err.message : 'Impossibile aprire il plugin');
-                        }
-                      }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-300"
-                    >
-                      <Settings className="w-3 h-3" />
-                      Configura UI
-                    </button>
-                  )}
-                  <button
-                    onClick={async () => {
-                      await api.togglePlugin(p.id, !p.enabled);
-                      await onRefresh();
-                    }}
-                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                      p.enabled ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'
-                    }`}
-                  >
-                    {p.enabled ? 'Attivo' : 'Disabilitato'}
-                  </button>
-                </div>
-                {wasmResultByPlugin[p.id] && (
-                  <div className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-[11px] font-mono">
-                    {wasmResultByPlugin[p.id].error ? (
-                      <span className="text-rose-300">WASM errore: {wasmResultByPlugin[p.id].error}</span>
-                    ) : (
-                      <span className="text-emerald-300">
-                        WASM OK (exit_code={wasmResultByPlugin[p.id].exit_code} · logs={wasmResultByPlugin[p.id].logs_count} · events={wasmResultByPlugin[p.id].events_count} · kv={Object.keys(wasmResultByPlugin[p.id].kv || {}).length})
-                      </span>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
+      {scope !== 'installed' && installedPanel}
 
       {registryModalOpen && (
         <ModalDialog

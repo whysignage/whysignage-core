@@ -1,3 +1,4 @@
+import { ConfirmAction, FilterSummary, SearchField } from './ManagementControls';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
@@ -8,7 +9,6 @@ import {
   Globe,
   Image as ImageIcon,
   Music,
-  Search,
   Sparkles,
   Tag,
   Trash2,
@@ -117,9 +117,11 @@ export const MediaView: React.FC<MediaViewProps> = ({
   const [savingChroma, setSavingChroma] = useState(false);
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
+  const sourceList = showArchived && archivedMediaList ? archivedMediaList : media;
+  const hasFilters = Boolean(searchQuery || typeFilter !== 'all' || selectedTagFilter);
   const allTags = useMemo(() => {
     const map = new Map<string, string>();
-    for (const m of media) {
+    for (const m of sourceList) {
       for (const t of m.tags || []) {
         const clean = t.trim();
         if (clean && !map.has(clean.toLowerCase())) {
@@ -128,10 +130,9 @@ export const MediaView: React.FC<MediaViewProps> = ({
       }
     }
     return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
-  }, [media]);
+  }, [sourceList]);
 
   const filteredMedia = useMemo(() => {
-    const sourceList = showArchived && archivedMediaList ? archivedMediaList : media;
     const q = searchQuery.trim().toLowerCase();
     return sourceList.filter((m) => {
       if (typeFilter !== 'all') {
@@ -158,7 +159,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
       }
       return true;
     });
-  }, [media, showArchived, archivedMediaList, searchQuery, typeFilter, selectedTagFilter]);
+  }, [sourceList, searchQuery, typeFilter, selectedTagFilter]);
 
   const toUtcIso = (localVal: string) => {
     const trimmed = localVal.trim();
@@ -344,7 +345,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
   }, [chromaTarget, chromaDraft]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Upload & Drag-Drop Box */}
       <div
         onDragOver={(e) => {
@@ -357,32 +358,32 @@ export const MediaView: React.FC<MediaViewProps> = ({
           setDragOver(false);
           void handleUpload(e.dataTransfer.files);
         }}
-        className={`rounded-xl border border-dashed p-6 transition ${
+        className={`rounded-xl border border-dashed p-4 transition ${
           dragOver
             ? 'border-indigo-400 bg-indigo-500/15'
             : 'border-slate-700 bg-slate-900/50'
         }`}
       >
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <label className="cursor-pointer flex flex-col sm:flex-row items-center gap-4 flex-1">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <label className="cursor-pointer flex items-center gap-3 flex-1 rounded-lg focus-within:ring-2 focus-within:ring-blue-500">
             <div className="w-12 h-12 rounded-xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center shrink-0">
               <Upload className="w-6 h-6 text-indigo-400" />
             </div>
-            <div className="text-center sm:text-left">
+            <div className="text-start">
               <div className="text-sm font-semibold text-white">
                 {uploading
                   ? 'Analisi durata, calcolo SHA-256 e caricamento...'
-                  : 'Trascina qui o clicca per caricare Video, Immagini (anche PNG trasparenti), PDF o Audio'}
+                  : 'Trascina qui i file o selezionali dal dispositivo'}
               </div>
               <div className="text-xs text-slate-400 mt-0.5">
-                Rilevamento automatico durata reale video/audio, tracce audio, tag e deduplicazione CAS SHA-256
+                Video, immagini, documenti e audio
               </div>
             </div>
             <input
               type="file"
               multiple
               accept={SUPPORTED_MEDIA_ACCEPT}
-              className="hidden"
+              className="sr-only"
               onChange={(e) => {
                 void handleUpload(e.target.files);
                 e.currentTarget.value = '';
@@ -390,86 +391,87 @@ export const MediaView: React.FC<MediaViewProps> = ({
             />
           </label>
 
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
-            <div className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5">
-              <Tag className="w-3.5 h-3.5 text-slate-400" />
-              <input
-                type="text"
-                aria-label="Tag iniziali upload"
-                value={uploadTagsText}
-                onChange={(e) => setUploadTagsText(e.target.value)}
-                placeholder="Tag opzionali (es. promo, estate)"
-                className="bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none w-48"
-              />
+          <details className="group/upload min-w-0 md:max-w-[50%]">
+            <summary className="w-fit cursor-pointer rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-200">
+              {t('console.uploadOptions')}
+            </summary>
+            <div className="mt-2 flex flex-wrap items-stretch gap-2">
+              <div className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5">
+                <Tag className="w-3.5 h-3.5 text-slate-400" />
+                <input
+                  type="text"
+                  aria-label="Tag iniziali upload"
+                  value={uploadTagsText}
+                  onChange={(e) => setUploadTagsText(e.target.value)}
+                  placeholder="Tag opzionali (es. promo, estate)"
+                  className="min-w-0 bg-transparent text-xs text-white placeholder-slate-500"
+                />
+              </div>
+
+              <label className="inline-flex items-center justify-center gap-2 rounded-lg border focus-within:ring-2 focus-within:ring-blue-500 border-indigo-500/40 bg-indigo-500/10 hover:bg-indigo-500/20 px-4 py-2 text-xs font-semibold text-indigo-300 cursor-pointer">
+                <Upload className="w-3.5 h-3.5" />
+                Carica Pacchetto HTML5 Offline (.ZIP con index.html)
+                <input
+                  aria-label="Upload HTML5 ZIP"
+                  type="file"
+                  accept=".zip,application/zip"
+                  className="sr-only"
+                  onChange={(e) => {
+                    void handleUploadHTML5Zip(e.target.files);
+                    e.currentTarget.value = '';
+                  }}
+                />
+              </label>
             </div>
 
-            <label className="inline-flex items-center justify-center gap-2 rounded-lg border border-indigo-500/40 bg-indigo-500/10 hover:bg-indigo-500/20 px-4 py-2 text-xs font-semibold text-indigo-300 cursor-pointer">
-              <Upload className="w-3.5 h-3.5" />
-              Carica Pacchetto HTML5 Offline (.ZIP con index.html)
-              <input
-                aria-label="Upload HTML5 ZIP"
-                type="file"
-                accept=".zip,application/zip"
-                className="hidden"
-                onChange={(e) => {
-                  void handleUploadHTML5Zip(e.target.files);
-                  e.currentTarget.value = '';
-                }}
-              />
-            </label>
-          </div>
-        </div>
-
-        {/* v2.22 Lifecycle Upload Window */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-2 pt-3 mt-3 border-t border-slate-800/80 text-xs">
-          <label className="block text-slate-300">
-            Valido dal (opzionale)
-            <input
-              aria-label="Valido dal upload"
-              type="datetime-local"
-              value={uploadValidFrom}
-              onChange={(e) => setUploadValidFrom(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
-            />
-          </label>
-          <label className="block text-slate-300">
-            Scadenza (opzionale)
-            <input
-              aria-label="Scadenza upload"
-              type="datetime-local"
-              value={uploadExpiresAt}
-              onChange={(e) => setUploadExpiresAt(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
-            />
-          </label>
-          <label className="flex items-center gap-2 text-slate-300 pt-5 cursor-pointer">
-            <input
-              aria-label="Auto-archivia alla scadenza upload"
-              type="checkbox"
-              checked={uploadAutoArchive}
-              onChange={(e) => setUploadAutoArchive(e.target.checked)}
-              className="accent-indigo-500"
-            />
-            Auto-archivia alla scadenza
-          </label>
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-2 pt-3 mt-3 border-t border-slate-800/80 text-xs">
+              <label className="block text-slate-300">
+                Valido dal (opzionale)
+                <input
+                  aria-label="Valido dal upload"
+                  type="datetime-local"
+                  value={uploadValidFrom}
+                  onChange={(e) => setUploadValidFrom(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+                />
+              </label>
+              <label className="block text-slate-300">
+                Scadenza (opzionale)
+                <input
+                  aria-label="Scadenza upload"
+                  type="datetime-local"
+                  value={uploadExpiresAt}
+                  onChange={(e) => setUploadExpiresAt(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+                />
+              </label>
+              <label className="flex items-center gap-2 text-slate-300 pt-5 cursor-pointer">
+                <input
+                  aria-label="Auto-archivia alla scadenza upload"
+                  type="checkbox"
+                  checked={uploadAutoArchive}
+                  onChange={(e) => setUploadAutoArchive(e.target.checked)}
+                  className="accent-indigo-500"
+                />
+                Auto-archivia alla scadenza
+              </label>
+            </div>
+          </details>
         </div>
       </div>
 
       {/* Search & Filter Toolbar */}
       <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              aria-label="Cerca media per nome o tag"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cerca per nome file o tag (es. promo, logo, estate)..."
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 pl-9 pr-3 py-2 text-xs text-white placeholder-slate-500"
-            />
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
+            <SearchField label="Cerca media per nome o tag" value={searchQuery} onChange={setSearchQuery} />
+            <FilterSummary count={filteredMedia.length} total={sourceList.length}
+              onReset={hasFilters ? () => {
+                setSearchQuery('');
+                setTypeFilter('all');
+                setSelectedTagFilter('');
+              } : undefined} />
           </div>
-
           <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
@@ -485,6 +487,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
               <button
                 key={opt.id}
                 type="button"
+                aria-pressed={typeFilter === opt.id}
                 onClick={() => setTypeFilter(opt.id)}
                 className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
                   typeFilter === opt.id
@@ -503,11 +506,13 @@ export const MediaView: React.FC<MediaViewProps> = ({
                 onChange={async (e) => {
                   const next = e.target.checked;
                   setShowArchived(next);
+                  setSelectedTagFilter('');
                   if (next) {
                     try {
                       const list = await api.listMedia(true);
                       setArchivedMediaList(list);
                     } catch (err) {
+                      setShowArchived(false);
                       onNotify(err instanceof Error ? err.message : 'Errore caricamento archivio');
                     }
                   }
@@ -526,6 +531,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
             </span>
             <button
               type="button"
+              aria-pressed={!selectedTagFilter}
               onClick={() => setSelectedTagFilter('')}
               className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
                 selectedTagFilter === ''
@@ -533,11 +539,12 @@ export const MediaView: React.FC<MediaViewProps> = ({
                   : 'bg-slate-800 text-slate-400 hover:text-white'
               }`}
             >
-              Tutti ({media.length})
+              Tutti ({sourceList.length})
             </button>
             {allTags.map((tag) => (
               <button
                 key={tag}
+                aria-pressed={selectedTagFilter.toLowerCase() === tag.toLowerCase()}
                 type="button"
                 onClick={() =>
                   setSelectedTagFilter((cur) => (cur.toLowerCase() === tag.toLowerCase() ? '' : tag))
@@ -558,7 +565,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
       {/* Media Cards Grid */}
       {filteredMedia.length === 0 ? (
         <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-8 text-center text-xs text-slate-400">
-          Nessun contenuto trovato nella libreria con i filtri attuali.
+          {hasFilters ? 'Nessun contenuto trovato nella libreria con i filtri attuali.' : t('console.emptyMedia')}
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
@@ -726,17 +733,17 @@ export const MediaView: React.FC<MediaViewProps> = ({
                           {m.filename}
                         </span>
                       </div>
-                      <button
-                        type="button"
+                      <ConfirmAction
                         aria-label={`Elimina media ${m.filename}`}
-                        onClick={async () => {
+                        action={t('ops.delete')} targetName={m.filename}
+                        onConfirm={async () => {
                           await api.deleteMedia(m.id);
                           await refreshMediaLists();
                         }}
-                        className="text-slate-500 hover:text-rose-400 shrink-0"
+                        className="shrink-0 rounded-lg p-2 text-slate-400 hover:bg-rose-500/10 hover:text-rose-400"
                       >
                         <Trash2 className="w-4 h-4" />
-                      </button>
+                      </ConfirmAction>
                     </div>
 
                     <div className="text-[11px] text-slate-400 flex items-center justify-between gap-2">
