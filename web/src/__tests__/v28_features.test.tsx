@@ -231,7 +231,7 @@ describe('v2.8 Planned Features Completion', () => {
     fireEvent.change(screen.getByLabelText('Template Azione Massiva'), {
       target: { value: 'tpl-1' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Assegna Template Bulk' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Assegna template' }));
     await waitFor(() =>
       expect(api.bulkDevices).toHaveBeenCalledWith({
         device_ids: ['dev-1', 'dev-2'],

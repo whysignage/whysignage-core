@@ -109,10 +109,10 @@ describe('Fleet', () => {
     fireEvent.click(button('Azzera filtri'));
     expect(screen.getByLabelText('Seleziona Atrio')).not.toBeChecked();
     expect(screen.getByLabelText('Seleziona Hall')).toBeChecked();
-    await act(async () => { fireEvent.click(button('Bulk Schermo ON')); });
+    await act(async () => { fireEvent.click(button('Accendi schermi')); });
     expect(bulk).toHaveBeenCalledWith({ action: 'display_on', device_ids: ['1'] });
     rerender(<DevicesView {...props} devices={devices.map(d => ({ ...d, pairing_status: 'revoked' }))} />);
-    expect(screen.queryByText('Bulk Schermo ON')).toBeNull();
+    expect(screen.queryByText('Accendi schermi')).toBeNull();
   });
 
   it('confirms the exact reboot targets and cancels without sending a command', () => {
@@ -120,7 +120,7 @@ describe('Fleet', () => {
     render(<DevicesView {...props} />);
     change('Tutti gli stati', 'online');
     fireEvent.click(button('Seleziona tutti'));
-    fireEvent.click(button('Bulk Riavvia'));
+    fireEvent.click(button('Riavvia player'));
     const dialog = screen.getByRole('dialog');
     expect(dialog).toHaveTextContent('Atrio');
     expect(dialog).not.toHaveTextContent(/Bar|Hall|Terrazza/);
@@ -233,5 +233,27 @@ describe('Layout editor', () => {
     fireEvent.click(screen.getByText(/Template Salvati/));
     fireEvent.click(screen.getByText('Giardino (1 zone)'));
     expect(screen.getByLabelText('Assegna playlist Piscina alla zona selezionata')).toBeDisabled();
+  });
+});
+
+describe('Management translations', () => {
+  const keys = Object.keys(DICTS.en).filter(key => key.startsWith('console.'));
+  it.each(Object.keys(DICTS))('provides complete management labels in %s', code => {
+    const dictionary = DICTS[code as keyof typeof DICTS];
+    expect(keys.length).toBeGreaterThan(700);
+    expect(keys.filter(key => !dictionary[key]?.trim() || /<unk>|console\./.test(dictionary[key]))).toEqual([]);
+  });
+
+  it('renders localized media filters and transition names without changing content names', async () => {
+    const { I18nProvider } = await import('../i18n');
+    localStorage.removeItem('whysignage_locale');
+    render(<I18nProvider initialLocale="en">
+      <MediaView {...handlers} media={media} />
+      <PlaylistsView {...handlers} playlists={playlists} media={media} />
+    </I18nProvider>);
+    expect(screen.getAllByText('Images').length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Transition Fade/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Piscina').length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Dissolvenza|Immagini/)).toBeNull();
   });
 });

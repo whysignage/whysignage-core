@@ -1026,27 +1026,27 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
                     }}
                     className="inline-flex items-center justify-center gap-1 rounded-lg bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 py-1.5 text-xs text-rose-200"
                   >
-                    <RotateCcw className="w-3.5 h-3.5" /> Riavvia
+                    <RotateCcw className="w-3.5 h-3.5" /> {t('console.reboot')}
                   </button>
                   <button
                     type="button"
                     onClick={async () => {
                       const res = await api.sendDeviceCommand(selected.properties.device_id, 'display_on');
-                      onNotify(res?.message || 'Comando HDMI-CEC Schermo ON inviato');
+                      onNotify(res?.message || t('adv.eco.applied'));
                     }}
                     className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 py-1.5 text-xs font-semibold text-emerald-300"
                   >
-                    Schermo ON
+                    {t('console.devices.screenOn')}
                   </button>
                   <button
                     type="button"
                     onClick={async () => {
                       const res = await api.sendDeviceCommand(selected.properties.device_id, 'display_off');
-                      onNotify(res?.message || 'Comando HDMI-CEC Schermo OFF inviato');
+                      onNotify(res?.message || t('adv.eco.applied'));
                     }}
                     className="rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 py-1.5 text-xs font-semibold text-rose-300"
                   >
-                    Schermo OFF
+                    {t('console.devices.screenOff')}
                   </button>
                 </div>
               </div>

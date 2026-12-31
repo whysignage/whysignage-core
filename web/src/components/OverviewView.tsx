@@ -116,7 +116,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         enabled: true,
       });
       if (onRefresh) await onRefresh();
-      onNotify?.('Allerta Emergenza Priority 1 inviata a tutti gli schermi target!');
+      onNotify?.(t('console.overview.emergencyAlertSentToTheSelectedScreens'));
     } finally {
       setEmergencyBusy(false);
     }
@@ -129,7 +129,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         await api.deleteOverride(ov.id);
       }
       if (onRefresh) await onRefresh();
-      onNotify?.('Allerta Emergenza disattivata: ripresa riproduzione normale.');
+      onNotify?.(t('console.overview.alertClearedNormalPlaybackResumed'));
     } finally {
       setEmergencyBusy(false);
     }
@@ -164,19 +164,19 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-    onNotify?.('Audit Log esportato in CSV');
+    onNotify?.(t('console.overview.auditLogExportedAsCsv'));
   };
 
   return (
     <div className="space-y-6">
       {/* Unified Operational Telemetry Strip */}
       <section
-        aria-label="Stato flotta"
+        aria-label={t('console.overview.fleetStatus')}
         className="rounded-2xl border border-slate-800 bg-[var(--ws-panel)] overflow-hidden grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-800/80"
       >
         <div className="p-5 flex flex-col justify-between gap-3">
           <div className="flex items-center justify-between text-xs font-medium text-slate-400">
-            <span>Schermi Online</span>
+            <span>{t('console.overview.onlineScreens')}</span>
             <CheckCircle2 className="w-4 h-4 text-emerald-400" />
           </div>
           <div>
@@ -184,14 +184,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               {online}
             </div>
             <div className="text-[11px] text-slate-500 mt-1 ws-kpi-num">
-              su {approvedCount} abbinati
+              {t('console.overview.of')} {approvedCount} {t('console.overview.paired')}
             </div>
           </div>
         </div>
 
         <div className="p-5 flex flex-col justify-between gap-3">
           <div className="flex items-center justify-between text-xs font-medium text-slate-400">
-            <span>Schermi Offline</span>
+            <span>{t('console.overview.offlineScreens')}</span>
             <MonitorOff className={`w-4 h-4 ${offline > 0 ? 'text-amber-400' : 'text-slate-500'}`} />
           </div>
           <div>
@@ -199,7 +199,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               {offline}
             </div>
             <div className="text-[11px] text-slate-500 mt-1">
-              {offline === 0 ? 'Tutti raggiungibili' : 'Verifica connessione player'}
+              {offline === 0 ? t('console.overview.allScreensConnected') : t('console.overview.checkPlayerConnections')}
             </div>
           </div>
         </div>
@@ -210,7 +210,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           className="text-left p-5 flex flex-col justify-between gap-3 hover:bg-slate-800/35 transition-colors"
         >
           <div className="flex items-center justify-between text-xs font-medium text-slate-400">
-            <span>In Attesa Approvazione</span>
+            <span>{t('console.overview.pendingApproval')}</span>
             <Clock className={`w-4 h-4 ${pending > 0 ? 'text-amber-400' : 'text-slate-500'}`} />
           </div>
           <div>
@@ -222,7 +222,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               {pending}
             </div>
             <div className="text-[11px] text-blue-400 mt-1 inline-flex items-center gap-1">
-              <span>{pending > 0 ? 'Apri coda abbinamento' : 'Nessuna richiesta'}</span>
+              <span>{pending > 0 ? t('console.overview.reviewPairingRequests') : t('console.overview.noPendingRequests')}</span>
               {pending > 0 && <ArrowRight className="w-3 h-3" />}
             </div>
           </div>
@@ -234,7 +234,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           }`}
         >
           <div className="flex items-center justify-between text-xs font-medium text-slate-400">
-            <span>Allarmi Integrità</span>
+            <span>{t('console.overview.integrityAlerts')}</span>
             <ShieldAlert
               className={`w-4 h-4 ${tamper > 0 ? 'text-rose-400' : 'text-slate-500'}`}
             />
@@ -248,7 +248,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               {tamper}
             </div>
             <div className="text-[11px] text-slate-500 mt-1">
-              {tamper > 0 ? 'Auto-ripristino attivo' : 'Firma e cache integre'}
+              {tamper > 0 ? t('console.overview.automaticRecoveryEnabled') : t('console.overview.signaturesAndCacheIntact')}
             </div>
           </div>
         </div>
@@ -260,7 +260,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           <div className="flex items-center gap-2">
             <Megaphone className="w-4 h-4 text-rose-400" />
             <h3 className="text-sm font-semibold text-white">
-              Avviso di Emergenza 1-Click (Priority 1)
+              {t('console.overview.emergencyBroadcast')}
             </h3>
           </div>
           {activeEmergencies.length > 0 && (
@@ -271,7 +271,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 px-3 py-1.5 text-xs font-semibold text-white"
             >
               <ShieldOff className="w-3.5 h-3.5" />
-              Disattiva Emergenza ({activeEmergencies.length})
+              {t('console.overview.stopBroadcast')}{activeEmergencies.length})
             </button>
           )}
         </div>
@@ -279,52 +279,52 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         {activeEmergencies.length > 0 && (
           <div className="rounded-xl border border-rose-500/50 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200 flex flex-wrap items-center justify-between gap-2">
             <span className="font-semibold">
-              Emergenza in onda: {activeEmergencies.map((a) => a.name).join(', ')}
+              {t('console.overview.activeAlert')} {activeEmergencies.map((a) => a.name).join(', ')}
             </span>
-            <span className="font-mono text-[11px]">Priority 1 • Schermo Intero</span>
+            <span className="font-mono text-[11px]">{t('console.overview.priority1InterruptsPlayback')}</span>
           </div>
         )}
 
         <form onSubmit={handleTriggerEmergency} className="grid grid-cols-1 md:grid-cols-12 gap-2.5 text-xs items-end">
           <label className="md:col-span-3 block text-slate-400">
-            Titolo Emergenza
+            {t('console.overview.alertTitle')}
             <input
-              aria-label="Titolo Emergenza"
+              aria-label={t('console.overview.alertTitle')}
               value={emergencyTitle}
               onChange={(e) => setEmergencyTitle(e.target.value)}
               className="mt-1 w-full rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-2.5 py-1.5 text-white"
             />
           </label>
           <label className="md:col-span-4 block text-slate-400">
-            Istruzioni / Messaggio
+            {t('console.overview.instructions')}
             <input
-              aria-label="Messaggio Emergenza"
+              aria-label={t('console.overview.emergencyMessage')}
               value={emergencyBody}
               onChange={(e) => setEmergencyBody(e.target.value)}
               className="mt-1 w-full rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-2.5 py-1.5 text-white"
             />
           </label>
           <label className="md:col-span-2 block text-slate-400">
-            Gravità
+            {t('console.overview.severity')}
             <select
-              aria-label="Gravità Emergenza"
+              aria-label={t('console.overview.alertSeverity')}
               value={emergencySeverity}
               onChange={(e) => setEmergencySeverity(e.target.value as 'critical' | 'warning')}
               className="mt-1 w-full rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-2 py-1.5 text-white"
             >
-              <option value="critical">Critica (Rosso)</option>
-              <option value="warning">Avviso (Ambra)</option>
+              <option value="critical">{t('console.overview.criticalRed')}</option>
+              <option value="warning">{t('console.overview.warningAmber')}</option>
             </select>
           </label>
           <label className="md:col-span-2 block text-slate-400">
-            Destinatari
+            {t('console.overview.recipients')}
             <select
-              aria-label="Destinatari Emergenza"
+              aria-label={t('console.overview.alertRecipients')}
               value={emergencyTargetId}
               onChange={(e) => setEmergencyTargetId(e.target.value)}
               className="mt-1 w-full rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-2 py-1.5 text-white"
             >
-              <option value="">Tutti gli schermi</option>
+              <option value="">{t('console.overview.allScreens')}</option>
               {approvedDevices.map((d) => (
                 <option key={d.id} value={d.id}>
                   {d.name}
@@ -337,7 +337,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             disabled={emergencyBusy}
             className="md:col-span-1 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-50 px-3 py-2 font-semibold text-white whitespace-nowrap"
           >
-            Invia
+            {t('console.overview.send')}
           </button>
         </form>
       </section>
@@ -346,7 +346,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         <section className="rounded-2xl border border-slate-800 bg-[var(--ws-panel)] px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="space-y-1">
             <div className="text-xs font-medium text-slate-400">
-              Server ID Univoco (Zero-Config Tunnel)
+              {t('console.overview.serverId')}
             </div>
             <div className="flex items-center gap-2.5">
               <span className="font-mono text-base font-semibold text-white tracking-tight">
@@ -356,17 +356,17 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 type="button"
                 onClick={copyServerId}
                 className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-[var(--ws-recessed)] hover:border-slate-600 px-2 py-1 text-[11px] font-medium text-slate-300 transition-colors"
-                title="Copia Server ID"
+                title={t('console.overview.copyServerId')}
               >
                 {copiedId ? (
                   <>
                     <Check className="w-3 h-3 text-emerald-400" />
-                    <span>Copiato</span>
+                    <span>{t('console.overview.copied')}</span>
                   </>
                 ) : (
                   <>
                     <Copy className="w-3 h-3" />
-                    <span>Copia</span>
+                    <span>{t('console.overview.copy')}</span>
                   </>
                 )}
               </button>
@@ -377,7 +377,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             onClick={onGoDevices}
             className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#2563eb] hover:bg-[#1d4ed8] px-4 py-2 text-xs font-semibold text-white transition-colors"
           >
-            <span>Gestisci Abbinamento Zero-Trust</span>
+            <span>{t('console.overview.managePairing')}</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </section>
@@ -388,7 +388,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           <div className="flex items-center gap-2">
             <h3 className="text-sm font-semibold text-white">{t('overview.auditTitle')}</h3>
             <span className="text-[11px] font-mono text-slate-500 ws-kpi-num">
-              {filteredLogs.length}/{activeLogs.length} eventi
+              {filteredLogs.length}/{activeLogs.length} {t('console.overview.events')}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -396,26 +396,26 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
-                aria-label="Cerca audit log"
+                aria-label={t('console.overview.searchAuditLog')}
                 value={auditQuery}
                 onChange={(e) => setAuditQuery(e.target.value)}
-                placeholder="Filtra evento, attore, ID..."
+                placeholder={t('console.overview.searchByEventUserOrIpAddress')}
                 className="rounded-lg border border-slate-700 bg-[var(--ws-recessed)] pl-8 pr-2.5 py-1 text-xs text-white"
               />
             </div>
             <select
-              aria-label="Filtra gravità audit"
+              aria-label={t('console.overview.filterBySeverity')}
               value={auditSeverity}
               onChange={(e) => setAuditSeverity(e.target.value as typeof auditSeverity)}
               className="rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-2 py-1 text-xs text-white"
             >
-              <option value="all">Tutte</option>
-              <option value="info">Info</option>
-              <option value="warning">Warning</option>
-              <option value="critical">Critical</option>
+              <option value="all">{t('console.overview.all')}</option>
+              <option value="info">{t('console.overview.information')}</option>
+              <option value="warning">{t('console.overview.warning')}</option>
+              <option value="critical">{t('console.overview.critical')}</option>
             </select>
             <input
-              aria-label="Data inizio audit"
+              aria-label={t('console.overview.startDate')}
               type="date"
               value={auditFrom}
               onChange={(e) => {
@@ -427,7 +427,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               className="rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-2 py-1 text-xs text-white font-mono"
             />
             <input
-              aria-label="Data fine audit"
+              aria-label={t('console.overview.endDate')}
               type="date"
               value={auditTo}
               onChange={(e) => {
@@ -448,7 +448,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               }}
               className="rounded-lg border border-slate-700 bg-[var(--ws-recessed)] disabled:opacity-40 px-2 py-1 text-xs text-slate-200"
             >
-              Precedente
+              {t('console.overview.previous')}
             </button>
             <button
               type="button"
@@ -460,7 +460,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               }}
               className="rounded-lg border border-slate-700 bg-[var(--ws-recessed)] disabled:opacity-40 px-2 py-1 text-xs text-slate-200"
             >
-              Successiva
+              {t('console.overview.next')}
             </button>
             <button
               type="button"
@@ -473,7 +473,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
         </div>
         {filteredLogs.length === 0 ? (
-          <p className="px-5 py-6 text-xs text-slate-400">Nessun evento registrato.</p>
+          <p className="px-5 py-6 text-xs text-slate-400">{t('console.overview.noEventsRecorded')}</p>
         ) : (
           <div className="divide-y divide-slate-800/70 max-h-80 overflow-y-auto">
             {filteredLogs.map((log) => (
