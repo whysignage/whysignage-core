@@ -51,7 +51,8 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
     };
 
     const handleClose = () => {
-      if (!unmounting) {
+      // A deferred close event from a previous mount can arrive after showModal() reopens it.
+      if (!unmounting && !el.open) {
         onCloseRef.current?.();
       }
     };

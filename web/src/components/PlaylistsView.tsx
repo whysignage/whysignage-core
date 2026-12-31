@@ -1,3 +1,5 @@
+import { ConfirmAction, FilterSummary, SearchField } from './ManagementControls';
+import { useI18n } from '../i18n';
 import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
@@ -105,6 +107,8 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   onRefresh,
   onNotify,
 }) => {
+  const { t } = useI18n();
+  const [listQuery, setListQuery] = useState('');
   const [editorOpen, setEditorOpen] = useState<boolean>(playlists.length === 0);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
@@ -759,6 +763,13 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
 
   const totalPlaylistMs = items.reduce((acc, it) => acc + (it.duration_ms || 0), 0);
 
+  const search = listQuery.trim().toLowerCase();
+  const visiblePlaylists = !search || editorOpen ? playlists : playlists.filter(playlist =>
+    playlist.name.toLowerCase().includes(search) ||
+    playlist.smart_rule?.toLowerCase().includes(search) ||
+    playlist.items.some(item => resolveItemLabel(item).toLowerCase().includes(search))
+  );
+
   const existingPlaylistsCard = (
     <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 sm:p-5 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -778,13 +789,20 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
         )}
       </div>
 
+      {playlists.length > 0 && (
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
+          <SearchField label={t('console.playlistSearch')} value={listQuery} onChange={setListQuery} />
+          <FilterSummary count={visiblePlaylists.length} total={playlists.length}
+            onReset={listQuery ? () => setListQuery('') : undefined} />
+        </div>
+      )}
       {playlists.length === 0 ? (
         <div className="text-xs text-slate-400 py-3">
-          Nessuna playlist salvata. Compila il modulo per creare la prima playlist.
+          Nessuna playlist salvata. Seleziona “Nuova Playlist” per creare la prima.
         </div>
       ) : (
         <div className="space-y-2.5">
-          {playlists.map((pl) => {
+          {visiblePlaylists.map((pl) => {
             const previewLabels = pl.items
               .toSorted((a, b) => a.order - b.order)
               .slice(0, 3)
@@ -800,23 +818,23 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
             return (
               <div
                 key={pl.id}
-                className={`flex items-center justify-between gap-3 rounded-xl border p-3 ${
+                className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border p-3 ${
                   editingId === pl.id
                     ? 'border-amber-500/50 bg-amber-500/10'
                     : 'border-slate-800 bg-slate-950/60'
                 }`}
               >
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="font-semibold text-sm text-white truncate">{pl.name}</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold text-sm text-white [overflow-wrap:anywhere]">{pl.name}</span>
                     {pl.smart_rule && (
-                      <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 shrink-0">
+                      <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 break-all">
                         Smart: {pl.smart_rule}
                       </span>
                     )}
                   </div>
                   <div className="text-xs text-slate-400">
-                    {pl.items.length} elementi (
+                    {pl.items.length} {pl.items.length === 1 ? 'elemento' : 'elementi'} (
                     {pl.items.some((it) => it.infinite)
                       ? 'Illimitata (∞)'
                       : formatDuration(cycleMs)}
@@ -831,7 +849,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                     </div>
                   )}
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <button
                     type="button"
                     aria-label={`Duplica playlist ${pl.name}`}
@@ -850,18 +868,17 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                     <Pencil className="w-3.5 h-3.5 text-indigo-400" />
                     Modifica
                   </button>
-                  <button
-                    type="button"
+                  <ConfirmAction
                     aria-label={`Elimina playlist ${pl.name}`}
-                    onClick={async () => {
-                      if (editingId === pl.id) cancelEdit();
+                    action={t('ops.delete')} targetName={pl.name}
+                    onConfirm={async () => {
                       await api.deletePlaylist(pl.id);
                       await onRefresh();
                     }}
-                    className="rounded p-1.5 text-slate-500 hover:text-rose-400"
+                    className="ms-auto rounded-lg p-2 text-slate-400 hover:bg-rose-500/10 hover:text-rose-400"
                   >
                     <Trash2 className="w-4 h-4" />
-                  </button>
+                  </ConfirmAction>
                 </div>
               </div>
             );

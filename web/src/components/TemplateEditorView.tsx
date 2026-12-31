@@ -1,3 +1,5 @@
+import { ConfirmAction, FilterSummary, SearchField } from './ManagementControls';
+import { useI18n } from '../i18n';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
@@ -134,6 +136,8 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
   onRefresh,
   onNotify,
 }) => {
+  const { t: translate } = useI18n();
+  const [templateQuery, setTemplateQuery] = useState('');
   const [editingId, setEditingId] = useState<string>('');
   const [name, setName] = useState('Nuovo Layout Multizona');
   const [canvasDim, setCanvasDim] = useState({ width: 1920, height: 1080 });
@@ -193,6 +197,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
     setFuture((f) => [zones, ...f]);
     setHistory((h) => h.slice(0, -1));
     setZones(prev);
+    if (!prev.some(zone => zone.id === selectedZoneId)) setSelectedZoneId(prev[0]?.id || '');
   };
 
   const redo = () => {
@@ -201,6 +206,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
     setHistory((h) => [...h, zones]);
     setFuture((f) => f.slice(1));
     setZones(next);
+    if (!next.some(zone => zone.id === selectedZoneId)) setSelectedZoneId(next[0]?.id || '');
   };
 
   const selectedZone = zones.find((z) => z.id === selectedZoneId) || null;
@@ -227,7 +233,8 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
   const onKeyDownRef = React.useRef<(e: KeyboardEvent) => void>(() => {});
   onKeyDownRef.current = (e: KeyboardEvent) => {
     const target = e.target as HTMLElement | null;
-    if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+    if (e.defaultPrevented || e.isComposing || document.querySelector('dialog[open]') ||
+        target?.isContentEditable || target?.closest?.('input,textarea,select,header,aside,nav')) return;
 
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
       e.preventDefault();
@@ -271,12 +278,14 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
 
   const assignPlaylistToZone = (zoneId: string, playlistId: string) => {
     const targetZone = zones.find((z) => z.id === zoneId);
-    if (targetZone && isZoneLockedByOwner(targetZone)) return;
+    if (!targetZone || isZoneLockedByOwner(targetZone)) return;
     const pl = playlists.find((p) => p.id === playlistId);
-    commitZones(zones.map((z) => (z.id === zoneId ? { ...z, playlist_id: playlistId } : z)));
-    if (pl) {
-      onNotify(`Playlist "${pl.name}" assegnata a "${targetZone?.name || zoneId}"`);
-    }
+    if (!pl) return;
+    setSelectedZoneId(zoneId);
+    commitZones(zones.map(z => z.id === zoneId
+      ? { ...z, playlist_id: playlistId, fixed_item: undefined }
+      : z));
+    onNotify(`Playlist "${pl.name}" assegnata a "${targetZone.name}"`);
   };
 
   const addZone = () => {
@@ -305,8 +314,8 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
       ...selectedZone,
       id,
       name: `${selectedZone.name} (Copia)`,
-      x: Math.min(0.85, selectedZone.x + 0.05),
-      y: Math.min(0.85, selectedZone.y + 0.05),
+      x: Math.max(0, Math.min(1 - selectedZone.w, selectedZone.x + 0.05)),
+      y: Math.max(0, Math.min(1 - selectedZone.h, selectedZone.y + 0.05)),
       z_index: zones.length + 1,
     };
     commitZones([...zones, clone]);
@@ -461,6 +470,11 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
     onNotify(`Template "${t.name}" eliminato`);
   };
 
+  const templateSearch = templateQuery.trim().toLowerCase();
+  const visibleTemplates = templates.filter(template =>
+    !templateSearch || template.name.toLowerCase().includes(templateSearch) ||
+    template.zones.some(zone => zone.name.toLowerCase().includes(templateSearch))
+  );
   const sortedZones = zones.toSorted((a, b) => a.z_index - b.z_index);
   const layersTopDown = sortedZones.toReversed();
   const hasApprovalPolicy = zones.some((z) => z.approval_policy && z.approval_policy !== 'none');
@@ -475,6 +489,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
     const idx = layersTopDown.findIndex((z) => z.id === zoneId);
     const targetIdx = idx + deltaVisual;
     if (idx < 0 || targetIdx < 0 || targetIdx >= layersTopDown.length) return;
+    if (isZoneLockedByOwner(layersTopDown[idx]) || isZoneLockedByOwner(layersTopDown[targetIdx])) return;
     const reorderedTopDown = [...layersTopDown];
     const [picked] = reorderedTopDown.splice(idx, 1);
     reorderedTopDown.splice(targetIdx, 0, picked);
@@ -490,6 +505,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
     const fromIdx = layersTopDown.findIndex((z) => z.id === fromZoneId);
     const toIdx = layersTopDown.findIndex((z) => z.id === toZoneId);
     if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+    if (layersTopDown.slice(Math.min(fromIdx, toIdx), Math.max(fromIdx, toIdx) + 1).some(isZoneLockedByOwner)) return;
     const reorderedTopDown = [...layersTopDown];
     const [picked] = reorderedTopDown.splice(fromIdx, 1);
     reorderedTopDown.splice(toIdx, 0, picked);
@@ -501,10 +517,61 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 [&_select]:max-w-full">
+      {templates.length > 0 && (
+        <details className="ws-panel rounded-xl border p-3 sm:px-4">
+          <summary className="cursor-pointer text-sm font-semibold text-slate-100">
+            Template Salvati ({templates.length})
+          </summary>
+          <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center">
+            <SearchField label={translate('console.layoutSearch')} value={templateQuery} onChange={setTemplateQuery} />
+            <FilterSummary count={visibleTemplates.length} total={templates.length}
+              onReset={templateQuery ? () => setTemplateQuery('') : undefined} />
+          </div>
+          <div className="mt-3 grid max-h-56 gap-2 overflow-auto sm:grid-cols-2 xl:grid-cols-3">
+            {visibleTemplates.map((t) => (
+              <div
+                key={t.id}
+                className={`flex min-w-0 items-center justify-between gap-1.5 rounded-lg px-2.5 py-2 text-sm ${
+                  editingId === t.id
+                    ? 'bg-indigo-600/30 text-indigo-200 border border-indigo-500/40'
+                    : 'bg-slate-950 text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => loadTemplate(t)}
+                  className="flex-1 text-start truncate"
+                >
+                  {t.name} ({t.zones.length} zone)
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Duplica template ${t.name}`}
+                  title="Duplica template"
+                  onClick={() => void handleDuplicateTemplate(t)}
+                  className="rounded p-1 text-slate-400 hover:text-white shrink-0"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                </button>
+                <ConfirmAction
+                  aria-label={`Elimina template ${t.name}`}
+                  title="Elimina template"
+                  action={translate('ops.delete')} targetName={t.name}
+                  onConfirm={() => handleDeleteTemplate(t)}
+                  className="rounded p-1 text-slate-400 hover:text-rose-400 shrink-0"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </ConfirmAction>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+
       {/* Toolbar */}
       <div className="rounded-xl border border-slate-800 bg-[var(--ws-panel)] p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <input
             type="text"
             aria-label="Nome Template"
@@ -711,7 +778,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                 {filteredPlaylists.map((pl) => {
-                  const assignedHere = selectedZone?.playlist_id === pl.id;
+                  const assignedHere = !selectedZone?.fixed_item && selectedZone?.playlist_id === pl.id;
                   const totalSec = Math.round(
                     pl.items.reduce((acc, it) => acc + (it.duration_ms || 0), 0) / 1000
                   );
@@ -744,7 +811,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                       </div>
                       <button
                         type="button"
-                        disabled={!selectedZone}
+                        disabled={!selectedZone || selectedZoneLocked}
                         aria-label={`Assegna playlist ${pl.name} alla zona selezionata`}
                         onClick={() =>
                           selectedZone && assignPlaylistToZone(selectedZone.id, pl.id)
@@ -781,7 +848,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                 <div
                   key={z.id}
                   data-testid={`layer-row-${z.id}`}
-                  draggable
+                  draggable={!isZoneLockedByOwner(z)}
                   onDragStart={(e) => {
                     setDraggingLayerId(z.id);
                     e.dataTransfer.effectAllowed = 'move';
@@ -821,22 +888,30 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                       : 'bg-slate-900/70 text-slate-300 hover:bg-slate-800'
                   } ${draggingLayerId === z.id ? 'opacity-45' : ''}`}
                 >
-                  <span className="flex items-center gap-1.5 min-w-0 truncate">
-                    <GripVertical className="w-3 h-3 text-slate-500 shrink-0" />
-                    <span className="truncate">
-                      Z:{z.z_index} — {z.name}
+                  <button type="button" aria-pressed={selectedZoneId === z.id}
+                    aria-label={z.name} onClick={() => setSelectedZoneId(z.id)}
+                    className="flex min-w-0 flex-1 items-center gap-2 rounded py-1 text-start">
+                    <GripVertical className="size-3.5 shrink-0 text-slate-500" />
+                    <span className="min-w-0">
+                      <span className="block truncate text-xs font-medium">Z:{z.z_index} — {z.name}</span>
+                      <span className="block truncate text-slate-400">
+                        {z.fixed_item ? z.fixed_item.type :
+                          playlists.find(playlist => playlist.id === z.playlist_id)?.name ||
+                          z.playlist_id || translate('console.unassigned')}
+                      </span>
                     </span>
-                  </span>
+                    {isZoneLockedByOwner(z) && <Lock className="size-3.5 shrink-0" />}
+                  </button>
                   <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
                       aria-label={`Porta sopra ${z.name}`}
-                      disabled={idx === 0}
+                      disabled={idx === 0 || isZoneLockedByOwner(z) || isZoneLockedByOwner(layersTopDown[idx - 1])}
                       onClick={(e) => {
                         e.stopPropagation();
                         moveZoneLayer(z.id, -1);
                       }}
-                      className="rounded p-0.5 text-slate-400 hover:text-white disabled:opacity-30"
+                      className="rounded p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-30"
                       title="Porta in primo piano"
                     >
                       <ArrowUp className="w-3 h-3" />
@@ -844,12 +919,12 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                     <button
                       type="button"
                       aria-label={`Porta sotto ${z.name}`}
-                      disabled={idx === layersTopDown.length - 1}
+                      disabled={idx === layersTopDown.length - 1 || isZoneLockedByOwner(z) || isZoneLockedByOwner(layersTopDown[idx + 1])}
                       onClick={(e) => {
                         e.stopPropagation();
                         moveZoneLayer(z.id, 1);
                       }}
-                      className="rounded p-0.5 text-slate-400 hover:text-white disabled:opacity-30"
+                      className="rounded p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-30"
                       title="Porta sullo sfondo"
                     >
                       <ArrowDown className="w-3 h-3" />
@@ -893,6 +968,8 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
                 <label className="block text-slate-400 mb-1">Nome Zona</label>
                 <input
                   type="text"
+                  aria-label="Nome Zona"
+                  readOnly={selectedZoneLocked}
                   value={selectedZone.name}
                   onChange={(e) => updateSelected({ name: e.target.value })}
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
@@ -1125,7 +1202,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
               </label>
 
               <div className="space-y-2.5 rounded-lg border border-slate-800 bg-slate-950/70 p-3">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-semibold text-slate-200">Contenuto Zona</span>
                   <div
                     role="group"
@@ -1513,47 +1590,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
             <p className="text-xs text-slate-400">Seleziona una zona sul canvas.</p>
           )}
 
-          {templates.length > 0 && (
-            <div className="pt-3 border-t border-slate-800 space-y-1.5">
-              <div className="text-xs font-semibold text-slate-300">Template Salvati</div>
-              {templates.map((t) => (
-                <div
-                  key={t.id}
-                  className={`flex items-center justify-between gap-1.5 rounded-lg px-2.5 py-1.5 text-xs ${
-                    editingId === t.id
-                      ? 'bg-indigo-600/30 text-indigo-200 border border-indigo-500/40'
-                      : 'bg-slate-950 text-slate-300 hover:bg-slate-800'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => loadTemplate(t)}
-                    className="flex-1 text-left truncate"
-                  >
-                    {t.name} ({t.zones.length} zone)
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Duplica template ${t.name}`}
-                    title="Duplica template"
-                    onClick={() => void handleDuplicateTemplate(t)}
-                    className="rounded p-1 text-slate-400 hover:text-white shrink-0"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Elimina template ${t.name}`}
-                    title="Elimina template"
-                    onClick={() => void handleDeleteTemplate(t)}
-                    className="rounded p-1 text-slate-400 hover:text-rose-400 shrink-0"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
+
         </div>
       </div>
 

@@ -19,6 +19,7 @@ import {
   Radio,
   Shield,
   SlidersHorizontal,
+  Settings2,
   Sparkles,
   CloudSun,
   Ticket,
@@ -31,6 +32,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { api, getStoredToken, setStoredToken } from './api';
+import { SectionFinder } from './components/SectionFinder';
 import { AgentsView } from './components/AgentsView';
 import { AdvancedSuiteView } from './components/AdvancedSuiteView';
 import { AIStudioView } from './components/AIStudioView';
@@ -175,6 +177,31 @@ const AppInner: React.FC = () => {
     });
     return () => { active = false; };
   }, [authenticated]);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsRef = useRef<HTMLDivElement>(null);
+  const mainTitle = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    function closeOutside(event: Event) {
+      if (!settingsRef.current?.contains(event.target as Node)) setSettingsOpen(false);
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setSettingsOpen(false);
+        settingsRef.current?.querySelector('button')?.focus();
+      }
+    }
+    document.addEventListener('pointerdown', closeOutside);
+    document.addEventListener('focusin', closeOutside);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside);
+      document.removeEventListener('focusin', closeOutside);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [settingsOpen]);
+
   const [profileOpen, setProfileOpen] = useState(false);
   const [currentPermissions, setCurrentPermissions] = useState<string[]>(['*']);
   const [allPermissions, setAllPermissions] = useState<string[]>([]);
@@ -931,6 +958,16 @@ const AppInner: React.FC = () => {
   ).length;
   const pendingDevicesCount = devices.filter((d) => d.pairing_status === 'pending').length;
 
+  const mobileItems = navItems.filter(item =>
+    ['easy', 'overview', 'devices', 'media', 'playlists'].includes(item.id)
+  );
+  function navigate(id: Tab) {
+    setSettingsOpen(false);
+    setTab(id);
+    window.scrollTo({ top: 0 });
+    mainTitle.current?.focus({ preventScroll: true });
+  }
+
   const customPrimaryColor =
     branding?.primary_color && branding.primary_color.toLowerCase() !== '#6366f1'
       ? branding.primary_color
@@ -950,7 +987,7 @@ const AppInner: React.FC = () => {
     >
       <header className="sticky top-0 z-30 border-b ws-chrome backdrop-blur-md px-4 lg:px-6 py-2.5">
         <div className="w-full flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex flex-1 items-center gap-2 min-w-0">
             <WhySignageLogo
               variant="icon"
               customLogoUrl={branding?.logo_url}
@@ -962,7 +999,7 @@ const AppInner: React.FC = () => {
               <div className="font-semibold text-sm sm:text-base text-white leading-tight truncate">
                 {branding?.brand_name && branding.brand_name !== 'WhySignage' ? branding.brand_name : workspace?.name || 'WhySignage'}
               </div>
-              <div className="flex items-center gap-2 text-[11px] text-slate-400 mt-0.5">
+              <div className="flex items-center gap-2 text-[11px] text-slate-400 mt-0.5 overflow-hidden">
                 <span className="inline-flex items-center gap-1.5 font-medium">
                   <span className={`h-2 w-2 rounded-full ${wsLive ? 'bg-emerald-400' : 'bg-amber-400'}`} />
                   <span className={wsLive ? 'text-emerald-300' : 'text-amber-300'}>
@@ -979,46 +1016,57 @@ const AppInner: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <ThemeSwitcher />
+          <div className="flex shrink-0 items-center gap-2">
+            <SectionFinder<Tab> groups={navGroups} current={effectiveTab} onChoose={navigate} />
+            <div ref={settingsRef}>
+              <button type="button" className="rounded-lg border border-slate-700 p-2 text-slate-200 lg:hidden"
+                aria-label={t('console.settings')} aria-expanded={settingsOpen} aria-controls="console-settings"
+                onClick={() => setSettingsOpen(value => !value)}>
+                <Settings2 className="size-4" />
+              </button>
+              <div id="console-settings"
+                className={`${settingsOpen ? 'flex' : 'hidden'} absolute end-3 top-full max-h-[75dvh] w-64 max-w-[90vw] flex-col gap-3 overflow-y-auto rounded-xl border border-slate-700 bg-[var(--ws-panel)] p-4 shadow-xl lg:static lg:flex lg:w-auto lg:flex-row lg:flex-wrap lg:items-center lg:gap-2 lg:overflow-visible lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none`}>
+                <ThemeSwitcher compact />
 
-            {managedBilling &&
-              !(branding?.domain && typeof window !== 'undefined' && window.location.hostname.toLowerCase() === branding.domain.toLowerCase()) &&
-              (currentUser?.role === 'admin' || currentUser?.role === 'super_admin') && (
-                <a href="/cloud/billing" className="rounded-lg border border-slate-700 bg-[var(--ws-panel)] px-3 py-1.5 text-xs font-semibold text-slate-100 hover:border-blue-500/60">
-                  {t('app.cloudBilling')}
-                </a>
-              )}
+                {managedBilling &&
+                  !(branding?.domain && typeof window !== 'undefined' && window.location.hostname.toLowerCase() === branding.domain.toLowerCase()) &&
+                  (currentUser?.role === 'admin' || currentUser?.role === 'super_admin') && (
+                    <a href="/cloud/billing" className="rounded-lg border border-slate-700 bg-[var(--ws-panel)] px-3 py-1.5 text-xs font-semibold text-slate-100 hover:border-blue-500/60">
+                      {t('app.cloudBilling')}
+                    </a>
+                  )}
 
-            {managedBranding &&
-              !(branding?.domain && typeof window !== 'undefined' && window.location.hostname.toLowerCase() === branding.domain.toLowerCase()) &&
-              (currentUser?.role === 'admin' || currentUser?.role === 'super_admin') && (
-                <a href="/cloud/branding" className="rounded-lg border border-slate-700 bg-[var(--ws-panel)] px-3 py-1.5 text-xs font-semibold text-slate-100 hover:border-blue-500/60">
-                  {t('app.cloudWhiteLabel')}
-                </a>
-              )}
+                {managedBranding &&
+                  !(branding?.domain && typeof window !== 'undefined' && window.location.hostname.toLowerCase() === branding.domain.toLowerCase()) &&
+                  (currentUser?.role === 'admin' || currentUser?.role === 'super_admin') && (
+                    <a href="/cloud/branding" className="rounded-lg border border-slate-700 bg-[var(--ws-panel)] px-3 py-1.5 text-xs font-semibold text-slate-100 hover:border-blue-500/60">
+                      {t('app.cloudWhiteLabel')}
+                    </a>
+                  )}
 
-            <select
-              aria-label={t('app.language')}
-              value={locale}
-              onChange={(e) => setLocale(e.target.value as LocaleCode)}
-              className="rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-600 transition-colors"
-            >
-              {SUPPORTED_LOCALES.map((loc) => (
-                <option key={loc.code} value={loc.code}>
-                  {loc.shortLabel}
-                </option>
-              ))}
-            </select>
+                <select
+                  aria-label={t('app.language')}
+                  value={locale}
+                  onChange={(e) => setLocale(e.target.value as LocaleCode)}
+                  className="rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-600 transition-colors"
+                >
+                  {SUPPORTED_LOCALES.map((loc) => (
+                    <option key={loc.code} value={loc.code}>
+                      {loc.shortLabel}
+                    </option>
+                  ))}
+                </select>
 
-            <button
-              onClick={toggleUIMode}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[var(--ws-panel)] hover:border-blue-500/60 hover:bg-[var(--ws-elevated)] px-3 py-1.5 text-xs font-semibold text-slate-100 transition-colors"
-            >
-              {isEasy ? <Wrench className="w-3.5 h-3.5 text-blue-400" /> : <Sparkles className="w-3.5 h-3.5 text-emerald-400" />}
-              {isEasy ? t('mode.toPro') : t('mode.toEasy')}
-            </button>
+                <button
+                  onClick={() => { setSettingsOpen(false); void toggleUIMode(); }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[var(--ws-panel)] hover:border-blue-500/60 hover:bg-[var(--ws-elevated)] px-3 py-1.5 text-xs font-semibold text-slate-100 transition-colors"
+                >
+                  {isEasy ? <Wrench className="w-3.5 h-3.5 text-blue-400" /> : <Sparkles className="w-3.5 h-3.5 text-emerald-400" />}
+                  {isEasy ? t('mode.toPro') : t('mode.toEasy')}
+                </button>
 
+              </div>
+            </div>
             {currentUser && (
               <button
                 type="button"
@@ -1028,7 +1076,7 @@ const AppInner: React.FC = () => {
                 title={currentUser.email}
               >
                 <UserIcon className="w-3.5 h-3.5 text-blue-400" />
-                <span className="hidden sm:inline max-w-[9rem] truncate">
+                <span className="hidden xl:inline max-w-[8rem] truncate">
                   {currentUser.name || currentUser.email}
                 </span>
               </button>
@@ -1052,12 +1100,12 @@ const AppInner: React.FC = () => {
         </div>
       </header>
 
-      <div className="flex-1 w-full flex flex-col md:flex-row gap-6 px-4 lg:px-6 py-5 pb-24 md:pb-8">
-        <aside className="hidden md:flex flex-col w-56 shrink-0 gap-4">
+      <div className="flex-1 w-full flex flex-col lg:flex-row gap-6 px-3 sm:px-5 lg:px-6 py-4 pb-24 lg:pb-8">
+        <aside className="sticky top-20 hidden max-h-[calc(100dvh-6rem)] w-56 shrink-0 flex-col gap-5 overflow-y-auto overscroll-contain px-1 pb-4 lg:flex">
           {navGroups.map((grp) => (
             <div key={grp.group} className="space-y-1">
               {!isEasy && (
-                <div className="px-3 pb-1 text-[11px] font-semibold text-slate-500">
+                <div className="px-3 pb-1 text-xs font-semibold text-slate-400">
                   {grp.group}
                 </div>
               )}
@@ -1066,7 +1114,7 @@ const AppInner: React.FC = () => {
                 return (
                   <button
                     key={item.id}
-                    onClick={() => setTab(item.id)}
+                    onClick={() => navigate(item.id)}
                     aria-current={active ? 'page' : undefined}
                     className={`w-full flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                       active
@@ -1074,11 +1122,11 @@ const AppInner: React.FC = () => {
                         : 'text-slate-400 border border-transparent hover:bg-[var(--ws-panel)] hover:text-slate-100'
                     }`}
                   >
-                    <span className="flex items-center gap-2.5 min-w-0 truncate">
+                    <span className="flex items-center gap-2.5 min-w-0 text-start">
                       <span className={active ? 'text-blue-400' : 'text-slate-400'}>
                         {item.icon}
                       </span>
-                      <span className="truncate">{item.label}</span>
+                      <span>{item.label}</span>
                     </span>
                     {item.id === 'devices' && pendingDevicesCount > 0 && (
                       <span className="rounded-full bg-amber-500/20 border border-amber-500/40 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 ws-kpi-num">
@@ -1094,10 +1142,10 @@ const AppInner: React.FC = () => {
 
         <main className="flex-1 min-w-0 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-3 border-b border-slate-800/80">
-            <h1 className="text-lg sm:text-xl font-semibold text-white tracking-tight">
+            <h1 ref={mainTitle} tabIndex={-1} className="text-xl sm:text-2xl font-semibold text-white tracking-tight outline-none">
               {activeNavItem?.label || 'WhySignage'}
             </h1>
-            <div className="flex items-center gap-2 text-xs text-slate-400 ws-kpi-num">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400 ws-kpi-num">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-800 bg-[var(--ws-panel)] px-2.5 py-1">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
                 <span>
@@ -1120,7 +1168,7 @@ const AppInner: React.FC = () => {
               devices={devices}
               auditLogs={auditLogs}
               overrides={overrides}
-              onGoDevices={() => setTab('devices')}
+              onGoDevices={() => navigate('devices')}
               onRefresh={refreshAll}
               onNotify={notify}
             />
@@ -1363,20 +1411,18 @@ const AppInner: React.FC = () => {
         </main>
       </div>
 
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-slate-800 bg-slate-950/95 backdrop-blur flex overflow-x-auto gap-2 px-2 py-2">
-        {navItems.map((item) => (
-          <button
-            key={item.id}
-            onClick={() => setTab(item.id)}
-            className={`flex flex-col items-center shrink-0 gap-1 px-2.5 py-1 text-[11px] ${
-              effectiveTab === item.id ? 'text-indigo-400 font-semibold' : 'text-slate-400'
-            }`}
-          >
-            {item.icon}
-            <span>{item.label}</span>
-          </button>
-        ))}
-      </nav>
+      {mobileItems.length > 0 && (
+        <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 border-t ws-chrome backdrop-blur-md flex gap-1 px-2 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))]">
+          {mobileItems.map(item => (
+            <button type="button" key={item.id} onClick={() => navigate(item.id)}
+              aria-current={effectiveTab === item.id ? 'page' : undefined}
+              className="flex min-w-0 flex-1 flex-col items-center gap-1 rounded-lg px-1 py-2 text-xs text-slate-400 aria-[current=page]:bg-blue-600/10 aria-[current=page]:font-semibold aria-[current=page]:text-blue-400">
+              {item.icon}
+              <span className="w-full truncate">{item.label}</span>
+            </button>
+          ))}
+        </nav>
+      )}
 
       <div role="region" aria-label="Notifiche">
         <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
@@ -1408,7 +1454,7 @@ const AppInner: React.FC = () => {
                 scheduleToastDismiss(toast);
               }
             }}
-            className="fixed bottom-16 md:bottom-6 right-4 z-50 flex items-center gap-2.5 rounded-xl border border-blue-500/40 bg-[var(--ws-panel)] px-4 py-2.5 text-xs font-semibold text-white shadow-2xl"
+            className="fixed bottom-20 lg:bottom-6 end-4 max-w-[calc(100vw-2rem)] z-50 flex items-center gap-2.5 rounded-xl border border-blue-500/40 bg-[var(--ws-panel)] px-4 py-2.5 text-xs font-semibold text-white shadow-2xl"
           >
             <span>{toast}</span>
             <button
