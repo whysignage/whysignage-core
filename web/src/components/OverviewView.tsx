@@ -184,7 +184,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               {online}
             </div>
             <div className="text-[11px] text-slate-500 mt-1 ws-kpi-num">
-              {t('console.overview.of')} {approvedCount} {t('console.overview.paired')}
+              {t('console.overview.paired')} · {approvedCount}
             </div>
           </div>
         </div>

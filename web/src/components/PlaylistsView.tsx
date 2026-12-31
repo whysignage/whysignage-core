@@ -911,7 +911,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
             <div className="flex items-center gap-2">
               {items.length > 0 && (
                 <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] text-slate-300">
-                  {items.length} {t('console.playlists.slotsCycle')}{' '}
+                  {items.length} {t(items.length === 1 ? 'console.playlists.item' : 'console.playlists.items')} • {t('console.playlists.cycleDuration')}{' '}
                   {items.some((it) => it.infinite)
                     ? t('console.playlists.unlimited917')
                     : formatDuration(totalPlaylistMs)}
@@ -1006,7 +1006,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                 {t('console.playlists.smartPlaylistOptionalTagRule')}
               </label>
               <span className="text-[11px] text-slate-400">
-                Supporta AND, OR, NOT, &amp;&amp;, ||, !, parentesi
+                {t('console.playlists.operators')} <bdi dir="ltr">AND, OR, NOT, &amp;&amp;, ||, !, ( )</bdi>
               </span>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
@@ -1019,7 +1019,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                   setSmartRule(e.target.value);
                   setSmartPreview(null);
                 }}
-                placeholder="es. promo && !archived"
+                placeholder="promo && !archived"
                 className="md:col-span-2 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white font-mono"
               />
               <select
@@ -1113,8 +1113,8 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                 idx < items.length - 1
                   ? `#${idx + 2}`
                   : items.length > 1
-                  ? '#1 (ricomincia)'
-                  : 'loop';
+                  ? '#1 ↻'
+                  : t('console.playlists.repeat');
               const draftVal = durationDrafts[it.id] ?? formatSecondsDraft(it.duration_ms);
               const draftInvalid = !it.infinite && parseDurationDraftMs(draftVal) === null;
               const isDraggedRow = draggingId === it.id;
@@ -1365,7 +1365,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                     ) : (
                       <>
                         <span className="text-slate-500">
-                          {t('console.playlists.transition1369')}{idx + 1} → {nextLabel}:
+                          {t('console.playlists.transition1369')} {idx + 1} → {nextLabel}:
                         </span>
                         <select
                           aria-label={`${t('console.playlists.itemTransition1372')} ${idx + 1}`}
@@ -1459,9 +1459,9 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                     >
                       <CalendarClock className="w-3 h-3" />
                       {it.schedule_rule?.start_hhmm && it.schedule_rule?.end_hhmm
-                        ? `${it.schedule_rule.start_hhmm}–${it.schedule_rule.end_hhmm} (${it.schedule_rule.time_mode === 'local' ? 'Locale' : 'UTC'})`
+                        ? `${it.schedule_rule.start_hhmm}–${it.schedule_rule.end_hhmm} (${it.schedule_rule.time_mode === 'local' ? t('console.playlists.screenTime') : 'UTC'})`
                         : it.schedule_rule
-                        ? `Programmato (${it.schedule_rule.time_mode === 'local' ? 'Locale' : 'UTC'})`
+                        ? `Programmato (${it.schedule_rule.time_mode === 'local' ? t('console.playlists.screenTime') : 'UTC'})`
                         : t('console.playlists.schedule')}
                     </button>
 
