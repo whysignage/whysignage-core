@@ -1,3 +1,5 @@
+import { useI18n } from '../i18n';
+import { matchCopy } from '../matchday/copy';
 import { useEffect, useRef, useState } from 'react';
 import { api, matchdayApi } from '../api';
 import { mountPanel } from '../matchday/panel';
@@ -27,6 +29,8 @@ function toStaticTemplateHTML(markup: string): unknown {
 }
 
 export function MatchdayControl() {
+  const { locale } = useI18n();
+  const { tr } = matchCopy(locale);
   const panel = useRef<HTMLDivElement>(null);
   const [games,setGames] = useState<Summary[]>([]);
   const [devices,setDevices] = useState<Device[]>([]);
@@ -50,6 +54,7 @@ export function MatchdayControl() {
     const style=document.createElement('style');style.textContent=styles;
     const template=document.createElement('template');template.innerHTML=toStaticTemplateHTML(scriptMarkup) as string;
     const operator=document.createElement('div');operator.className='operator';operator.append(template.content.cloneNode(true));
+    matchCopy(locale).localize(operator);
     shadow.replaceChildren(style,operator);
     const images = new Map<string,string>();
     let closed = false;
@@ -67,6 +72,7 @@ export function MatchdayControl() {
       return result;
     }
     const mounted=mountPanel(shadow,{
+      tr,
       read:()=>matchdayApi.read(game).then(withLogos),
       command:(revision,cmd)=>(cmd.type==='graphics' ? matchdayApi.graphics(game,revision,cmd.theme,cmd.uploads)
         :matchdayApi.command(game,revision,cmd)).then(withLogos),
@@ -74,7 +80,7 @@ export function MatchdayControl() {
     });
     return ()=>{closed=true;mounted.stop();shadow.replaceChildren();for(const url of images.values())URL.revokeObjectURL(url);};
 
-  },[game]);
+  },[game,locale]);
   async function create() {
     setBusy(true);setError('');setMessage('');
     try{
@@ -88,7 +94,7 @@ export function MatchdayControl() {
     setBusy(true);setError('');setMessage('');
     try{
       await matchdayApi.assignment(game,device,enable);
-      setMessage(enable?'Schermo assegnato alla partita.':'Assegnazione revocata.');
+      setMessage(tr(enable?'Schermo assegnato alla partita.':'Assegnazione revocata.'));
     }catch(e){setError((e as Error).message);}
     finally{setBusy(false);}
   }
@@ -103,37 +109,37 @@ export function MatchdayControl() {
       const playlist=existing??await api.createPlaylist({name,sync_enabled:false,items:[{
         id:'matchday-board',type:'web',url:marker,infinite:true,duration_ms:10000,order:0,
       }]});
-      setMessage('Playlist «'+playlist.name+'» pronta. Aggiungila a una zona dello schermo e pubblica il layout.');
+      setMessage(playlist.name+' · '+tr('Playlist pronta. Aggiungila a una zona dello schermo e pubblica il layout.'));
     }catch(e){ setError((e as Error).message); }
     finally{setBusy(false);}
   }
   return <section aria-label="Matchday" className="space-y-3 rounded-xl border border-slate-700 p-4">
     <h2 className="text-xl font-semibold">Matchday</h2>
-    <p className="text-sm">Il tabellone è supportato da WhySignage Web Player. La regia e i dati della partita rimangono nel tuo Core.</p>
+    <p className="text-sm">{tr("Il tabellone è supportato da WhySignage Web Player. La regia e i dati della partita rimangono nel tuo Core.")}</p>
     <div className="flex flex-wrap items-end gap-3">
-      <label className="grid gap-1">Partita
+      <label className="grid gap-1">{tr("Partita")}
         <select value={game} onChange={e=>{setGame(e.target.value);setMessage('');}} className="rounded border border-slate-600 bg-slate-900 p-2">
-          <option value="">Seleziona</option>
+          <option value="">{tr("Seleziona")}</option>
           {games.map(g=><option key={g.id} value={g.id}>{g.event||g.sport} · {g.id.slice(-5)}</option>)}
         </select>
       </label>
-      <button disabled={busy} onClick={()=>void create()} className="rounded bg-sky-700 px-3 py-2">Crea partita</button>
+      <button disabled={busy} onClick={()=>void create()} className="rounded bg-sky-700 px-3 py-2">{tr("Crea partita")}</button>
       {game && <>
-        <label className="grid gap-1">Schermo
+        <label className="grid gap-1">{tr("Schermo")}
           <select value={device} onChange={e=>{setDevice(e.target.value);setMessage('');}} className="rounded border border-slate-600 bg-slate-900 p-2">
-            <option value="">Seleziona</option>
+            <option value="">{tr("Seleziona")}</option>
             {devices.map(d=><option key={d.id} value={d.id}>{d.name||d.hostname||d.id}</option>)}
           </select>
         </label>
-        <button disabled={busy||!device} onClick={()=>void assign(true)} className="rounded bg-sky-700 px-3 py-2">Assegna</button>
-        <button disabled={busy||!device} onClick={()=>void assign(false)} className="rounded border border-slate-600 px-3 py-2">Revoca</button>
+        <button disabled={busy||!device} onClick={()=>void assign(true)} className="rounded bg-sky-700 px-3 py-2">{tr("Assegna")}</button>
+        <button disabled={busy||!device} onClick={()=>void assign(false)} className="rounded border border-slate-600 px-3 py-2">{tr("Revoca")}</button>
       </>}
     </div>
     {game && <div className="space-y-2">
-      <button disabled={busy} onClick={()=>void createPlaylist()} className="rounded border border-slate-600 px-3 py-2">Crea playlist del tabellone</button>
+      <button disabled={busy} onClick={()=>void createPlaylist()} className="rounded border border-slate-600 px-3 py-2">{tr("Crea playlist del tabellone")}</button>
       <details className="text-sm">
-        <summary>Aggiungi il tabellone a una playlist esistente</summary>
-        <label className="grid gap-1">Elemento Web nella playlist del player
+        <summary>{tr("Aggiungi il tabellone a una playlist esistente")}</summary>
+        <label className="grid gap-1">{tr("Elemento Web nella playlist del player")}
           <input readOnly value={matchdayPrefix+game} onFocus={e=>e.currentTarget.select()} className="w-full rounded border border-slate-600 bg-slate-900 p-2"/>
         </label>
       </details>
