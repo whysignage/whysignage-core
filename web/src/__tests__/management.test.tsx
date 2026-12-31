@@ -257,3 +257,14 @@ describe('Management translations', () => {
     expect(screen.queryByText(/Dissolvenza|Immagini/)).toBeNull();
   });
 });
+
+it('uses playback, scaling and filter terminology in the editor', () => {
+  expect(DICTS.fr['console.playlists.cycleDuration']).toBe('Durée du cycle');
+  expect(DICTS.fr['console.templateeditor.coverCrop']).toBe('Remplir et recadrer');
+  expect(DICTS.es['console.playlists.previewMatches']).toBe('Vista previa de resultados');
+  expect(DICTS.ja['console.playlists.playInOrder']).toBe('順次再生');
+  for (const labels of Object.values(DICTS)) {
+    expect(labels['console.devices.reloadPlayers']).not.toBe(labels['console.devices.restartPlayers']);
+    expect(labels['console.devices.turnScreensOff']).not.toBe(labels['console.devices.restartPlayers']);
+  }
+});
