@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DevicesView } from '../components/DevicesView';
 import { PluginStoreView } from '../components/PluginStoreView';
@@ -148,7 +148,7 @@ describe('v2.11 Web UI upgrades, reboot, reseller billing & profile HE', () => {
     );
   });
 
-  it('DevicesView dispatches single-device reboot and Bulk Riavvia', async () => {
+  it('DevicesView dispatches single-device reboot and Riavvia player', async () => {
     const onRefresh = vi.fn().mockResolvedValue(undefined);
     const onNotify = vi.fn();
 
@@ -186,10 +186,12 @@ describe('v2.11 Web UI upgrades, reboot, reseller billing & profile HE', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Riavvia Totem Ingresso' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Riavvia' }));
     await waitFor(() => expect(api.sendDeviceCommand).toHaveBeenCalledWith('dev-1', 'reboot'));
 
     fireEvent.click(screen.getByRole('button', { name: 'Seleziona tutti' }));
-    fireEvent.click(screen.getByRole('button', { name: /Bulk Riavvia/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Riavvia player/ }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Riavvia' }));
 
     await waitFor(() =>
       expect(api.bulkDevices).toHaveBeenCalledWith(

@@ -443,9 +443,9 @@ export function AirportFidsView({ refreshSignal = 0, onRefresh, onNotify }: Prop
                       className="w-full px-3 py-2 rounded-lg bg-[#0c0f15] border border-slate-700 text-xs text-slate-100"
                     >
                       <option value="splitflap">{t('airport.styleSplitFlap')}</option>
-                      <option value="modern-fids">Modern FIDS</option>
-                      <option value="hotel-concierge">Hotel Concierge</option>
-                      <option value="compact">Compact</option>
+                      <option value="modern-fids">{t('panel.modern')}</option>
+                      <option value="hotel-concierge">{t('panel.hotel')}</option>
+                      <option value="compact">{t('panel.compact')}</option>
                     </select>
                   </div>
                   <div>
@@ -457,10 +457,10 @@ export function AirportFidsView({ refreshSignal = 0, onRefresh, onNotify }: Prop
                       onChange={(e) => setDraft({ ...draft, theme: e.target.value as AirportTheme })}
                       className="w-full px-3 py-2 rounded-lg bg-[#0c0f15] border border-slate-700 text-xs text-slate-100"
                     >
-                      <option value="solari-classic">Solari Classic</option>
-                      <option value="solari-amber">Solari Amber</option>
-                      <option value="midnight-terminal">Midnight Terminal</option>
-                      <option value="daylight-concierge">Daylight Concierge</option>
+                      <option value="solari-classic">{t('panel.classic')}</option>
+                      <option value="solari-amber">{t('panel.amber')}</option>
+                      <option value="midnight-terminal">{t('panel.night')}</option>
+                      <option value="daylight-concierge">{t('panel.day')}</option>
                     </select>
                   </div>
                   <div>
@@ -643,9 +643,9 @@ export function AirportFidsView({ refreshSignal = 0, onRefresh, onNotify }: Prop
               className="w-full px-3 py-2 rounded-lg bg-[#0c0f15] border border-slate-700 text-sm text-slate-100"
             >
               <option value="splitflap">{t('airport.styleSplitFlap')}</option>
-              <option value="modern-fids">Modern FIDS</option>
-              <option value="hotel-concierge">Hotel Concierge</option>
-              <option value="compact">Compact</option>
+              <option value="modern-fids">{t('panel.modern')}</option>
+              <option value="hotel-concierge">{t('panel.hotel')}</option>
+              <option value="compact">{t('panel.compact')}</option>
             </select>
             <select
               aria-label={t('airport.providerLabel')}
