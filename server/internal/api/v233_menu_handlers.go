@@ -1545,6 +1545,10 @@ func (s *Server) handlePublicMenuOrderStatus(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	venue, _ := s.repo.GetMenuVenue(r.Context(), order.VenueID)
+	if venue != nil {
+		venue.StaticAccessToken = ""
+	}
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"order": order,
 		"venue": venue,
@@ -1557,6 +1561,8 @@ func (s *Server) handlePublicMenuOrderStream(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	token := strings.TrimSpace(r.PathValue("token"))
+	ch, unsub := s.menuSSE.Subscribe("order:" + token)
+	defer unsub()
 	order, err := s.repo.GetMenuOrderByToken(r.Context(), token)
 	if errors.Is(err, db.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "order not found")
@@ -1582,9 +1588,11 @@ func (s *Server) handlePublicMenuOrderStream(w http.ResponseWriter, r *http.Requ
 		flusher.Flush()
 	}
 
+	if order.Status == "paid" || order.Status == "cancelled" {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	writeEvent("order_state", order)
-	ch, unsub := s.menuSSE.Subscribe("order:" + token)
-	defer unsub()
 
 	keepalive := time.NewTicker(20 * time.Second)
 	defer keepalive.Stop()
@@ -1599,6 +1607,9 @@ func (s *Server) handlePublicMenuOrderStream(w http.ResponseWriter, r *http.Requ
 		case ev := <-ch:
 			if latest, err := s.repo.GetMenuOrderByToken(r.Context(), token); err == nil {
 				writeEvent(ev, latest)
+				if latest.Status == "paid" || latest.Status == "cancelled" {
+					return
+				}
 			}
 		}
 	}

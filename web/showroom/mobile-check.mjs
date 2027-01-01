@@ -45,6 +45,28 @@ await filter.tap()
 await p.tap('#lblExcludeAllergens')
 await p.locator('.add-btn').first().tap();await p.tap('#cartBar');await p.tap('#submitOrderBtn')
 await p.waitForURL('**/menu/order/**')
+await p.waitForFunction(()=>stream?.readyState===1)
+await p.evaluate(()=>{
+  Object.defineProperty(document,'hidden',{value:true,configurable:true})
+  document.dispatchEvent(new Event('visibilitychange'))
+  if(stream || request) throw Error('background tracker')
+  delete document.hidden
+  document.dispatchEvent(new Event('visibilitychange'))
+})
+await p.waitForFunction(()=>stream?.readyState===1)
+await p.route('**/public/menu-order/*',async route=>{
+  const response=await route.fetch()
+  const data=await response.json()
+  assert.ok(!data.venue.static_access_token)
+  data.order.status='paid'
+  await route.fulfill({json:data})
+})
+await p.evaluate(()=>stream.dispatchEvent(new Event('error')))
+await p.waitForFunction(()=>finished() && !stream && !request)
+await p.evaluate(()=>{
+  start()
+  if (stream || request) throw Error('paid receipt restarted')
+})
 }
 if(id==='queue'){await p.locator('.svc').first().tap();await p.tap('#takeBtn');await p.waitForURL('**/queue/ticket/**')
 await p.tap('#soundBtn')
