@@ -650,6 +650,17 @@ export function QRHubView({ uiMode = 'pro', playlists = [], refreshSignal = 0, o
                           className="px-3 py-2 rounded-lg bg-[#0c0f15] border border-slate-700 text-sm text-slate-100"
                         />
                       </div>
+                      <label className="block text-xs text-slate-300">
+                        {t('qrhub.dailyCount')}
+                        <input className="block w-full px-3 py-2 rounded-lg bg-[#0c0f15] border border-slate-700"
+                          value={draft.form_schema?.daily_count_label || ''}
+                          onChange={e => setDraft({
+                            ...draft,
+                            form_schema: { ...(draft.form_schema || DEFAULT_FORM_SCHEMA), daily_count_label: e.target.value,
+                              daily_count_timezone: draft.form_schema?.daily_count_timezone || Intl.DateTimeFormat().resolvedOptions().timeZone },
+                          })} />
+                        {draft.form_schema?.daily_count_timezone || Intl.DateTimeFormat().resolvedOptions().timeZone}
+                      </label>
                       <div className="flex flex-wrap gap-4 text-xs text-slate-300">
                         {(
                           [

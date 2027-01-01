@@ -461,6 +461,7 @@
   "qrhub.wifiPass": "Password Wi-Fi",
   "qrhub.wifiEnc": "Sicurezza",
   "qrhub.formHeading": "Titolo Modulo",
+  "qrhub.dailyCount": "Etichetta pubblica del conteggio invii di oggi (lascia vuoto per nasconderlo)",
   "qrhub.formSubheading": "Sottotitolo",
   "qrhub.fieldName": "Nome",
   "qrhub.fieldEmail": "Email",

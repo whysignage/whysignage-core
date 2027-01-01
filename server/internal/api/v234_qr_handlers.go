@@ -870,7 +870,9 @@ func (s *Server) handlePublicQRState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	loc := detectPublicLocale(r, c.DefaultLocale)
-	writeJSON(w, http.StatusOK, map[string]any{
+	now := time.Now().UTC()
+	active := db.IsQRCampaignUsable(c, now)
+	state := map[string]any{
 		"id":               c.ID,
 		"short_code":       c.ShortCode,
 		"name":             c.Name,
@@ -879,7 +881,7 @@ func (s *Server) handlePublicQRState(w http.ResponseWriter, r *http.Request) {
 		"display_subtitle": c.DisplaySubtitle,
 		"foreground_color": c.ForegroundColor,
 		"background_color": c.BackgroundColor,
-		"active":           db.IsQRCampaignUsable(c, time.Now().UTC()),
+		"active":           active,
 		"total_scans":      c.TotalScans,
 		"qr_mode":          c.QRMode,
 		"one_time_ttl_sec": c.OneTimeTTLSec,
@@ -887,7 +889,15 @@ func (s *Server) handlePublicQRState(w http.ResponseWriter, r *http.Request) {
 		"short_url":        s.resolveQRShortURL(r, c),
 		"qr_svg_url":       "/api/v1/public/qr/" + url.PathEscape(c.ShortCode) + "/qr.svg",
 		"locale":           loc,
-	})
+	}
+	if label := strings.TrimSpace(c.FormSchema.DailyCountLabel); active && c.TargetType == "form" && label != "" {
+		if count, err := s.repo.QRDailySubmissions(r.Context(), c, now); err == nil {
+			state["daily_count_label"] = label
+			state["submissions_today"] = count
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, state)
 }
 
 func (s *Server) handleQRDisplayPage(w http.ResponseWriter, r *http.Request) {

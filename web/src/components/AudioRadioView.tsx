@@ -132,6 +132,9 @@ export const AudioRadioView: React.FC<AudioRadioViewProps> = ({
     [devices]
   );
 
+  const [spotDeviceId, setSpotDeviceId] = useState('');
+  const spotDevice = spotDeviceId ? approvedDevices.find(d => d.id === spotDeviceId) : approvedDevices[0];
+
   const loadAudioData = useCallback(async () => {
     const [profList, srcResp, popList] = await Promise.all([
       api.listAudioProfiles().catch(() => [] as AudioProfile[]),
@@ -703,6 +706,19 @@ export const AudioRadioView: React.FC<AudioRadioViewProps> = ({
             <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
               {t('radio.jinglesTitle')} ({config.jingle_rules?.length || 0})
             </h4>
+            {(approvedDevices.length > 1 || (approvedDevices.length === 1 && !spotDevice)) && (
+              <label className="text-xs text-slate-300">
+                {t('nav.devices')}
+                <select aria-label={t('radio.jinglesTitle') + ' · ' + t('nav.devices')}
+                  className="ml-2 rounded bg-slate-900 p-2" value={spotDevice?.id || ''}
+                  onChange={event => setSpotDeviceId(event.target.value)}>
+                  {!spotDevice && <option value="" disabled>—</option>}
+                  {approvedDevices.map(device => (
+                    <option key={device.id} value={device.id}>{device.name || device.id}</option>
+                  ))}
+                </select>
+              </label>
+            )}
             <button
               type="button"
               onClick={addJingleRule}
@@ -785,15 +801,15 @@ export const AudioRadioView: React.FC<AudioRadioViewProps> = ({
               </label>
 
               <div className="flex items-center justify-end gap-2">
-                {approvedDevices[0] && (
+                {spotDevice && (
                   <button
                     type="button"
-                    title={t('panel.testPlay')}
+                    title={spotDevice.name || spotDevice.id}
                     onClick={async () => {
-                      await api.sendDeviceCommand(approvedDevices[0].id, 'audio_trigger_jingle', {
+                      const result = await api.sendDeviceCommand(spotDevice.id, 'audio_trigger_jingle', {
                         jingle_id: rule.id,
                       });
-                      onNotify(`Jingle ${rule.id} attivato su ${approvedDevices[0].name || approvedDevices[0].id}`);
+                      onNotify(`Jingle ${rule.id} ${result.dispatched_ws ? "→" : "⚠"} ${spotDevice.name || spotDevice.id}`);
                     }}
                     className="rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1.5 text-xs font-semibold text-sky-300 flex items-center gap-1"
                   >

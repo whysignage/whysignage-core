@@ -141,6 +141,21 @@ describe('v2.29 In-Store Radio & AudioRadioView', () => {
     vi.clearAllMocks();
   });
 
+  it('dispatches the spot only to the selected audio point', async () => {
+    const second = { ...devices[0], id: 'dev-aud-2', name: 'Camerini' };
+    render(<I18nProvider initialLocale="it">
+      <AudioRadioView devices={[...devices, second]} media={media} onRefresh={vi.fn()} onNotify={vi.fn()} />
+    </I18nProvider>);
+    const select = await screen.findByRole('combobox', { name: /Jingle e spot/i });
+    fireEvent.change(select, { target: { value: second.id } });
+    fireEvent.click(screen.getByText('Aggiungi Jingle'));
+    fireEvent.click(await screen.findByTitle('Camerini'));
+    expect(apiModule.api.sendDeviceCommand).toHaveBeenCalledTimes(1);
+    expect(apiModule.api.sendDeviceCommand).toHaveBeenCalledWith(second.id, 'audio_trigger_jingle', {
+      jingle_id: expect.stringMatching(/^jingle_/),
+    });
+  });
+
   it('renders Audio Point live strip, sends emergency mute & volume, and switches Easy/Pro Mode', async () => {
     const onNotify = vi.fn();
     render(

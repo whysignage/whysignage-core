@@ -461,6 +461,7 @@
   "qrhub.wifiPass": "Wi-Fi पासवर्ड",
   "qrhub.wifiEnc": "एन्क्रिप्शन",
   "qrhub.formHeading": "फ़ॉर्म का शीर्षक",
+  "qrhub.dailyCount": "आज के सबमिशन की सार्वजनिक गिनती का लेबल (छिपाने के लिए खाली छोड़ें)",
   "qrhub.formSubheading": "उपशीर्षक",
   "qrhub.fieldName": "नाम",
   "qrhub.fieldEmail": "ईमेल",

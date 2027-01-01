@@ -1677,6 +1677,8 @@ export interface QRFormSchema {
   ask_phone: boolean;
   ask_company: boolean;
   ask_notes: boolean;
+  daily_count_label?: string;
+  daily_count_timezone?: string;
   consent_label: string;
   submit_label: string;
   success_copy: string;

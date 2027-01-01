@@ -68,6 +68,8 @@ type Server struct {
 	airportSSE              *menuSSEBroker
 	trainSSE                *menuSSEBroker
 	weatherHTTP             *http.Client
+	exchangeRates           ratesCache
+	openData                boardCache
 	airportHTTP             *http.Client
 	trainHTTP               *http.Client
 	bookingLimiter          *ipRateLimiter

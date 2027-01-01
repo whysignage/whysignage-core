@@ -696,6 +696,12 @@ const AppInner: React.FC = () => {
               visible: can('devices.read'),
             },
             {
+              id: 'templates',
+              label: 'Modelli pronti',
+              icon: <LayoutTemplate className="w-4 h-4" />,
+              visible: can('templates.read') && can('playlists.read'),
+            },
+            {
               id: 'playlists',
               label: t('nav.playlists'),
               icon: <ListVideo className="w-4 h-4" />,
@@ -1206,6 +1212,7 @@ const AppInner: React.FC = () => {
           )}
           {effectiveTab === 'templates' && (
             <TemplateEditorView
+              startWithScenes={isEasy}
               templates={templates}
               playlists={playlists}
               devices={devices}

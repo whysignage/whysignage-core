@@ -461,6 +461,7 @@
   "qrhub.wifiPass": "Hasło Wi-Fi",
   "qrhub.wifiEnc": "Szyfrowanie",
   "qrhub.formHeading": "Nagłówek formularza",
+  "qrhub.dailyCount": "Publiczna etykieta liczby dzisiejszych zgłoszeń (pusta ukrywa licznik)",
   "qrhub.formSubheading": "Podtytuł",
   "qrhub.fieldName": "Imię",
   "qrhub.fieldEmail": "Adres e-mail",

@@ -508,6 +508,11 @@ func (s *Server) handlePublicAdvEcoPowerStatus(w http.ResponseWriter, r *http.Re
 	} else if action == "dim" {
 		mode = "dimmed"
 	}
+	local := now.In(loadEcoTimezone(cfg.Timezone))
+	var month map[string]float64
+	if m, err := s.repo.EcoMonth(r.Context(), cfg, local); err == nil {
+		month = map[string]float64{"total_kwh_saved": m.TotalKwhSaved, "total_eur_saved": m.TotalEurSaved, "total_co2_kg_saved": m.TotalCO2Kg}
+	}
 	sum, _ := s.repo.GetAdvEcoESGSummary(r.Context(), cfg.WorkspaceID)
 	var kwh, eur, co2 float64
 	if sum != nil {
@@ -534,6 +539,8 @@ func (s *Server) handlePublicAdvEcoPowerStatus(w http.ResponseWriter, r *http.Re
 		"sunset_utc":            sunset,
 		"sunrise_local":         srLocal,
 		"sunset_local":          ssLocal,
+		"month":                 local.Format("2006-01"),
+		"monthly":               month,
 		"total_kwh_saved":       kwh,
 		"total_eur_saved":       eur,
 		"total_co2_kg_saved":    co2,

@@ -461,6 +461,7 @@
   "qrhub.wifiPass": "Пароль Wi-Fi",
   "qrhub.wifiEnc": "Шифрование",
   "qrhub.formHeading": "Заголовок формы",
+  "qrhub.dailyCount": "Подпись публичного счётчика заявок за сегодня (оставьте пустой, чтобы скрыть)",
   "qrhub.formSubheading": "Подзаголовок",
   "qrhub.fieldName": "Имя",
   "qrhub.fieldEmail": "Электронная почта",

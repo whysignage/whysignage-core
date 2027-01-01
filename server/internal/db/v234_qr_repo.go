@@ -30,17 +30,19 @@ type QRVCard struct {
 }
 
 type QRFormSchema struct {
-	Heading       string `json:"heading"`
-	Subheading    string `json:"subheading"`
-	AskName       bool   `json:"ask_name"`
-	AskEmail      bool   `json:"ask_email"`
-	AskPhone      bool   `json:"ask_phone"`
-	AskCompany    bool   `json:"ask_company"`
-	AskNotes      bool   `json:"ask_notes"`
-	ConsentLabel  string `json:"consent_label"`
-	SubmitLabel   string `json:"submit_label"`
-	SuccessCopy   string `json:"success_copy"`
-	RedirectAfter string `json:"redirect_after"`
+	DailyCountLabel    string `json:"daily_count_label,omitempty"`
+	DailyCountTimezone string `json:"daily_count_timezone,omitempty"`
+	Heading            string `json:"heading"`
+	Subheading         string `json:"subheading"`
+	AskName            bool   `json:"ask_name"`
+	AskEmail           bool   `json:"ask_email"`
+	AskPhone           bool   `json:"ask_phone"`
+	AskCompany         bool   `json:"ask_company"`
+	AskNotes           bool   `json:"ask_notes"`
+	ConsentLabel       string `json:"consent_label"`
+	SubmitLabel        string `json:"submit_label"`
+	SuccessCopy        string `json:"success_copy"`
+	RedirectAfter      string `json:"redirect_after"`
 }
 
 type QRCampaign struct {
@@ -80,33 +82,33 @@ type QRCampaign struct {
 }
 
 type QRFormSubmission struct {
-	ID         string            `json:"id"`
-	CampaignID string            `json:"campaign_id"`
-	WorkspaceID string           `json:"workspace_id"`
-	Name       string            `json:"name"`
-	Email      string            `json:"email"`
-	Phone      string            `json:"phone"`
-	Company    string            `json:"company"`
-	Notes      string            `json:"notes"`
-	Consent    bool              `json:"consent"`
-	Extra      map[string]string `json:"extra"`
-	Locale     string            `json:"locale"`
-	IPHash     string            `json:"-"`
-	CreatedAt  string            `json:"created_at"`
+	ID          string            `json:"id"`
+	CampaignID  string            `json:"campaign_id"`
+	WorkspaceID string            `json:"workspace_id"`
+	Name        string            `json:"name"`
+	Email       string            `json:"email"`
+	Phone       string            `json:"phone"`
+	Company     string            `json:"company"`
+	Notes       string            `json:"notes"`
+	Consent     bool              `json:"consent"`
+	Extra       map[string]string `json:"extra"`
+	Locale      string            `json:"locale"`
+	IPHash      string            `json:"-"`
+	CreatedAt   string            `json:"created_at"`
 }
 
 type QRAnalytics struct {
-	CampaignID      string           `json:"campaign_id"`
-	ShortCode       string           `json:"short_code"`
-	DateFrom        string           `json:"date_from"`
-	DateTo          string           `json:"date_to"`
-	TotalScans      int              `json:"total_scans"`
-	UniqueScans     int              `json:"unique_scans"`
-	SubmissionsCount int             `json:"submissions_count"`
-	ConversionRate  float64          `json:"conversion_rate_pct"`
-	ByOS            map[string]int   `json:"by_os"`
-	ByDay           []map[string]any `json:"by_day"`
-	ByHour          []map[string]any `json:"by_hour"`
+	CampaignID       string           `json:"campaign_id"`
+	ShortCode        string           `json:"short_code"`
+	DateFrom         string           `json:"date_from"`
+	DateTo           string           `json:"date_to"`
+	TotalScans       int              `json:"total_scans"`
+	UniqueScans      int              `json:"unique_scans"`
+	SubmissionsCount int              `json:"submissions_count"`
+	ConversionRate   float64          `json:"conversion_rate_pct"`
+	ByOS             map[string]int   `json:"by_os"`
+	ByDay            []map[string]any `json:"by_day"`
+	ByHour           []map[string]any `json:"by_hour"`
 }
 
 func NormalizeQRShortCode(raw string) string {
@@ -391,6 +393,18 @@ func (r *Repository) RecordQRScan(ctx context.Context, c *QRCampaign, ipHash, os
 		return err
 	}
 	return tx.Commit()
+}
+
+func (r *Repository) QRDailySubmissions(ctx context.Context, c *QRCampaign, now time.Time) (int, error) {
+	loc, err := time.LoadLocation(c.FormSchema.DailyCountTimezone)
+	if err != nil {
+		return 0, err
+	}
+	y, m, d := now.In(loc).Date()
+	start := time.Date(y, m, d, 0, 0, 0, 0, loc)
+	var n int
+	err = r.db.QueryRow(ctx, `SELECT COUNT(*) FROM qr_form_submissions WHERE workspace_id=? AND campaign_id=? AND created_at>=? AND created_at<?`, c.WorkspaceID, c.ID, start.UTC().Format(time.RFC3339), start.AddDate(0, 0, 1).UTC().Format(time.RFC3339)).Scan(&n)
+	return n, err
 }
 
 func (r *Repository) CreateQRFormSubmission(ctx context.Context, s *QRFormSubmission) error {

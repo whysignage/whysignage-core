@@ -1,0 +1,1106 @@
+{
+  "retail": {
+    "title": "Negozio",
+    "fields": {
+      "product": {
+        "indexes": [
+          0
+        ],
+        "value": "Vaso Onda"
+      },
+      "price": {
+        "indexes": [
+          1
+        ],
+        "value": "€ 89"
+      },
+      "headline": {
+        "indexes": [
+          2
+        ],
+        "value": "Nuova stagione"
+      },
+      "subtitle": {
+        "indexes": [
+          3
+        ],
+        "value": "Oggetti scolpiti dalla luce"
+      },
+      "location": {
+        "indexes": [
+          4
+        ],
+        "value": "Piano terra, vicino all’ingresso"
+      },
+      "label": {
+        "indexes": [
+          5
+        ],
+        "value": "Oggi aperti"
+      },
+      "hours": {
+        "indexes": [
+          6
+        ],
+        "value": "9–20"
+      },
+      "event": {
+        "indexes": [
+          7
+        ],
+        "value": "Laboratorio alle 18:30"
+      }
+    },
+    "sample": {
+      "product": "Vaso Alba",
+      "price": "€ 64",
+      "headline": "Primavera"
+    },
+    "api": "",
+    "qr": ""
+  },
+  "radio": {
+    "title": "Radio in-store",
+    "fields": {
+      "station": {
+        "indexes": [
+          2,
+          12
+        ],
+        "value": "Radio Granellìk"
+      },
+      "track": {
+        "indexes": [
+          10
+        ],
+        "value": "Golden Hour"
+      },
+      "artist": {
+        "indexes": [
+          11
+        ],
+        "value": "Lumen Trio"
+      },
+      "offer": {
+        "indexes": [
+          13
+        ],
+        "value": "−20%"
+      },
+      "message": {
+        "indexes": [
+          14
+        ],
+        "value": "sulla ceramica"
+      },
+      "until": {
+        "indexes": [
+          15
+        ],
+        "value": "Solo oggi, fino alle 20"
+      },
+      "zone": {
+        "indexes": [
+          18
+        ],
+        "value": "Camerini"
+      }
+    },
+    "sample": {
+      "track": "Aurora",
+      "artist": "Duo Blu",
+      "spot": true
+    },
+    "api": "",
+    "qr": ""
+  },
+  "menu": {
+    "title": "Menu",
+    "fields": {
+      "feature": {
+        "indexes": [
+          1
+        ],
+        "value": "Burger dello chef"
+      },
+      "price": {
+        "indexes": [
+          2
+        ],
+        "value": "€ 12"
+      },
+      "badge": {
+        "indexes": [
+          3
+        ],
+        "value": "Solo oggi"
+      },
+      "category": {
+        "indexes": [
+          4
+        ],
+        "value": "Pizze"
+      },
+      "drinks": {
+        "indexes": [
+          5
+        ],
+        "value": "Bevande"
+      },
+      "item1": {
+        "indexes": [
+          6
+        ],
+        "value": "Margherita"
+      },
+      "price1": {
+        "indexes": [
+          7
+        ],
+        "value": "€ 7"
+      },
+      "item2": {
+        "indexes": [
+          8
+        ],
+        "value": "Diavola"
+      },
+      "price2": {
+        "indexes": [
+          9
+        ],
+        "value": "€ 8"
+      },
+      "item3": {
+        "indexes": [
+          10
+        ],
+        "value": "Bufala"
+      },
+      "price3": {
+        "indexes": [
+          11
+        ],
+        "value": "€ 9"
+      },
+      "item4": {
+        "indexes": [
+          12
+        ],
+        "value": "Capricciosa"
+      },
+      "price4": {
+        "indexes": [
+          13
+        ],
+        "value": "€ 9"
+      },
+      "item5": {
+        "indexes": [
+          14
+        ],
+        "value": "Quattro formaggi"
+      },
+      "price5": {
+        "indexes": [
+          15
+        ],
+        "value": "€ 10"
+      },
+      "item6": {
+        "indexes": [
+          16
+        ],
+        "value": "Limonata"
+      },
+      "price6": {
+        "indexes": [
+          17
+        ],
+        "value": "€ 4"
+      },
+      "item7": {
+        "indexes": [
+          18
+        ],
+        "value": "Birra artigianale"
+      },
+      "price7": {
+        "indexes": [
+          19
+        ],
+        "value": "€ 6"
+      },
+      "item8": {
+        "indexes": [
+          20
+        ],
+        "value": "Caffè"
+      },
+      "price8": {
+        "indexes": [
+          21
+        ],
+        "value": "€ 2"
+      },
+      "order": {
+        "indexes": [
+          23,
+          24
+        ],
+        "value": "Ordina dal tavolo"
+      }
+    },
+    "sample": {
+      "items": [
+        {
+          "name": "Napoli",
+          "price_cents": 850,
+          "available": true
+        },
+        {
+          "name": "Funghi",
+          "price_cents": 950,
+          "available": false
+        }
+      ]
+    },
+    "api": "menu/{}/state",
+    "qr": "Ordini"
+  },
+  "queue": {
+    "title": "Code",
+    "fields": {
+      "number": {
+        "indexes": [
+          5,
+          6
+        ],
+        "value": "A 041"
+      },
+      "desk": {
+        "indexes": [
+          7,
+          8
+        ],
+        "value": "Sportello 1"
+      },
+      "ticket": {
+        "indexes": [
+          3,
+          21
+        ],
+        "value": "A 047"
+      },
+      "ahead": {
+        "indexes": [
+          23,
+          24
+        ],
+        "value": "5"
+      },
+      "wait": {
+        "indexes": [
+          26,
+          27
+        ],
+        "value": "~ 8 min"
+      }
+    },
+    "sample": {
+      "current_call": {
+        "ticket_code": "B 085",
+        "counter_name": "Cassa 5"
+      },
+      "recent_calls": []
+    },
+    "api": "queue/{}/state",
+    "qr": "Ritiro ticket"
+  },
+  "transit": {
+    "title": "Stazione",
+    "fields": {
+      "heading": {
+        "indexes": [
+          2
+        ],
+        "value": "Partenze"
+      },
+      "clock": {
+        "indexes": [
+          3
+        ],
+        "value": "10:38"
+      },
+      "time": {
+        "indexes": [
+          7,
+          21
+        ],
+        "value": "10:42"
+      },
+      "destination": {
+        "indexes": [
+          8
+        ],
+        "value": "Milano Centrale"
+      },
+      "platform": {
+        "indexes": [
+          9,
+          1
+        ],
+        "value": "4"
+      },
+      "time2": {
+        "indexes": [
+          10
+        ],
+        "value": "10:55"
+      },
+      "destination2": {
+        "indexes": [
+          11
+        ],
+        "value": "Zürich HB"
+      },
+      "platform2": {
+        "indexes": [
+          12
+        ],
+        "value": "11"
+      },
+      "status": {
+        "indexes": [
+          13
+        ],
+        "value": "In partenza"
+      },
+      "time3": {
+        "indexes": [
+          14
+        ],
+        "value": "11:08"
+      },
+      "destination3": {
+        "indexes": [
+          15
+        ],
+        "value": "Torino Porta Nuova"
+      },
+      "platform3": {
+        "indexes": [
+          16
+        ],
+        "value": "2"
+      },
+      "time4": {
+        "indexes": [
+          17
+        ],
+        "value": "11:20"
+      },
+      "destination4": {
+        "indexes": [
+          18
+        ],
+        "value": "Venezia S. Lucia"
+      },
+      "platform4": {
+        "indexes": [
+          19
+        ],
+        "value": "7"
+      }
+    },
+    "sample": {
+      "snapshot": {
+        "departures": [
+          {
+            "headsign": "Roma Termini",
+            "departure": "14:20",
+            "platform": "8"
+          }
+        ]
+      }
+    },
+    "api": "adv/transit/{}/board",
+    "qr": ""
+  },
+  "airport": {
+    "title": "Voli",
+    "fields": {
+      "shuttle": {
+        "indexes": [
+          0
+        ],
+        "value": "Navetta aeroporto"
+      },
+      "departure": {
+        "indexes": [
+          2
+        ],
+        "value": "10:50"
+      },
+      "countdown": {
+        "indexes": [
+          3
+        ],
+        "value": "tra 12 min"
+      },
+      "heading": {
+        "indexes": [
+          4
+        ],
+        "value": "Partenze"
+      },
+      "flight": {
+        "indexes": [
+          144
+        ],
+        "value": "WS 120"
+      },
+      "city": {
+        "indexes": [
+          145
+        ],
+        "value": "MADRID"
+      },
+      "gate": {
+        "indexes": [
+          147
+        ],
+        "value": "A12"
+      },
+      "status": {
+        "indexes": [
+          148
+        ],
+        "value": "Imbarco"
+      }
+    },
+    "sample": {
+      "flights": [
+        {
+          "city": "PARIS",
+          "flight_number": "WS 802",
+          "scheduled_time": "15:42",
+          "gate": "C12",
+          "status": "BOARDING"
+        }
+      ]
+    },
+    "api": "airport/{}/flights",
+    "qr": ""
+  },
+  "shape": {
+    "title": "Videowall sagomato",
+    "fields": {},
+    "sample": {
+      "color": "#147bdb",
+      "speed": 1.5
+    },
+    "api": "",
+    "qr": ""
+  },
+  "wayfinder": {
+    "title": "Percorsi",
+    "fields": {
+      "destination": {
+        "indexes": [
+          1,
+          12,
+          13,
+          18
+        ],
+        "value": "Auditorium"
+      },
+      "gallery": {
+        "indexes": [
+          2,
+          10,
+          14,
+          19
+        ],
+        "value": "Galleria"
+      },
+      "library": {
+        "indexes": [
+          3,
+          9,
+          15,
+          20
+        ],
+        "value": "Biblioteca"
+      },
+      "cafe": {
+        "indexes": [
+          4,
+          7,
+          16,
+          21
+        ],
+        "value": "Caffè"
+      },
+      "accessible": {
+        "indexes": [
+          23
+        ],
+        "value": "Senza gradini"
+      }
+    },
+    "sample": {
+      "destination": "Sala Est",
+      "route": 0,
+      "distance": 83
+    },
+    "api": "",
+    "qr": "Percorso mobile"
+  },
+  "door": {
+    "title": "Fuori porta",
+    "fields": {
+      "room": {
+        "indexes": [
+          17
+        ],
+        "value": "Sala Alpha"
+      },
+      "title": {
+        "indexes": [
+          16,
+          22
+        ],
+        "value": "Riunione veloce"
+      },
+      "time": {
+        "indexes": [
+          23
+        ],
+        "value": "10:40–11:10"
+      },
+      "next": {
+        "indexes": [
+          14
+        ],
+        "value": "Revisione budget"
+      },
+      "nextTime": {
+        "indexes": [
+          15
+        ],
+        "value": "11:30–12:30"
+      },
+      "available": {
+        "indexes": [
+          19
+        ],
+        "value": "fino alle 11:30"
+      },
+      "action": {
+        "indexes": [
+          20
+        ],
+        "value": "Prenota 30 min"
+      }
+    },
+    "sample": {
+      "status": "busy",
+      "room": {
+        "name": "Orione"
+      },
+      "current_event": {
+        "title": "Progetto Etna"
+      }
+    },
+    "api": "ops/rooms/{}/state",
+    "qr": ""
+  },
+  "lead": {
+    "title": "QR e contatti",
+    "fields": {
+      "headline": {
+        "indexes": [
+          2,
+          7
+        ],
+        "value": "Vinci un weekend per due"
+      },
+      "subtitle": {
+        "indexes": [
+          3
+        ],
+        "value": "Inquadra e partecipa in 20 secondi"
+      },
+      "label": {
+        "indexes": [
+          4
+        ],
+        "value": "Iscritti oggi"
+      },
+      "submissions_today": {
+        "indexes": [
+          5,
+          6
+        ],
+        "value": "127"
+      }
+    },
+    "sample": {
+      "submissions_today": 284,
+      "display_title": "Vinci un viaggio"
+    },
+    "api": "qr/{}/state",
+    "qr": "Modulo"
+  },
+  "weather": {
+    "title": "Meteo",
+    "fields": {
+      "condition": {
+        "indexes": [
+          2
+        ],
+        "value": "Sereno"
+      },
+      "forecast": {
+        "indexes": [
+          4
+        ],
+        "value": "30°"
+      },
+      "cold": {
+        "indexes": [
+          5
+        ],
+        "value": "Cappuccino e cornetto"
+      },
+      "warm": {
+        "indexes": [
+          7,
+          16
+        ],
+        "value": "Limonata ghiacciata"
+      },
+      "offer": {
+        "indexes": [
+          9
+        ],
+        "value": "−20%"
+      }
+    },
+    "sample": {
+      "snapshot": {
+        "temp_c": 34,
+        "condition": "Sole"
+      }
+    },
+    "api": "weather/{}/data",
+    "qr": ""
+  },
+  "hours": {
+    "title": "Orari e turni",
+    "fields": {
+      "closing": {
+        "indexes": [
+          1
+        ],
+        "value": "Chiude alle 19:30"
+      },
+      "reopening": {
+        "indexes": [
+          3
+        ],
+        "value": "Riapriamo domani alle 8:30"
+      },
+      "venue": {
+        "indexes": [
+          5,
+          12
+        ],
+        "value": "Farmacia San Marco"
+      },
+      "walk": {
+        "indexes": [
+          6,
+          14
+        ],
+        "value": "6 min a piedi"
+      },
+      "address": {
+        "indexes": [
+          13
+        ],
+        "value": "Via Roma 12 · aperta tutta la notte"
+      },
+      "weekdays": {
+        "indexes": [
+          19
+        ],
+        "value": "8:30–19:30"
+      },
+      "saturday": {
+        "indexes": [
+          21
+        ],
+        "value": "9:00–13:00"
+      },
+      "sunday": {
+        "indexes": [
+          23
+        ],
+        "value": "Chiuso"
+      }
+    },
+    "sample": {
+      "is_open": false,
+      "local_time": "21:00",
+      "duty_venue": {
+        "venue_name": "Farmacia Luna",
+        "address": "Via Sole 18"
+      }
+    },
+    "api": "adv/hours-duty/{}/state",
+    "qr": "Indicazioni"
+  },
+  "eco": {
+    "title": "Energia",
+    "fields": {
+      "headline": {
+        "indexes": [
+          1
+        ],
+        "value": "Saldi invernali"
+      },
+      "discount": {
+        "indexes": [
+          2
+        ],
+        "value": "Fino al 50%"
+      },
+      "sunset_local": {
+        "indexes": [
+          8
+        ],
+        "value": "17:42"
+      },
+      "close_time": {
+        "indexes": [
+          12
+        ],
+        "value": "20:00"
+      }
+    },
+    "sample": {
+      "mode": "dimmed",
+      "target_brightness_pct": 42,
+      "monthly": {
+        "total_kwh_saved": 213,
+        "total_eur_saved": 45,
+        "total_co2_kg_saved": 62
+      }
+    },
+    "api": "adv/eco-power/{}/status",
+    "qr": ""
+  },
+  "ai": {
+    "title": "Immagini AI",
+    "fields": {
+      "product": {
+        "indexes": [
+          0
+        ],
+        "value": "Vaso Onda"
+      },
+      "headline": {
+        "indexes": [
+          1
+        ],
+        "value": "Nuova stagione"
+      },
+      "prompt": {
+        "indexes": [
+          5
+        ],
+        "value": "Vaso in ceramica al tramonto, stile poster"
+      },
+      "result": {
+        "indexes": [
+          12
+        ],
+        "value": "Aggiunto alla playlist"
+      },
+      "provider": {
+        "indexes": [
+          15
+        ],
+        "value": "OpenAI"
+      }
+    },
+    "sample": {
+      "product": "Vaso Bora",
+      "prompt": "Vaso azzurro sul mare",
+      "ready": true
+    },
+    "api": "",
+    "qr": ""
+  },
+  "cap": {
+    "title": "Emergenza",
+    "fields": {
+      "exit": {
+        "indexes": [
+          0,
+          4
+        ],
+        "value": "Uscita"
+      },
+      "headline": {
+        "indexes": [
+          1
+        ],
+        "value": "Evacuare subito"
+      },
+      "instructions": {
+        "indexes": [
+          2
+        ],
+        "value": "Usare le scale nord. Non usare gli ascensori."
+      },
+      "direction": {
+        "indexes": [
+          3
+        ],
+        "value": "Uscita da questa parte"
+      }
+    },
+    "sample": {
+      "active": true,
+      "headline": "Esercitazione",
+      "instructions": "Seguire il personale."
+    },
+    "api": "",
+    "qr": ""
+  },
+  "rates": {
+    "title": "Cambi BCE",
+    "fields": {},
+    "sample": {
+      "date": "2026-01-02",
+      "rates": {
+        "USD": "1.1500",
+        "GBP": "0.8700",
+        "CHF": "0.9300",
+        "JPY": "178.20",
+        "CAD": "1.6000",
+        "AUD": "1.7400"
+      }
+    },
+    "api": "reference-rates/ecb",
+    "qr": ""
+  },
+  "sun": {
+    "title": "Alba e tramonto",
+    "fields": {},
+    "sample": {
+      "date": "2027-01-01",
+      "rows": [
+        [
+          "sunrise",
+          "07:37"
+        ],
+        [
+          "solarnoon",
+          "12:13"
+        ],
+        [
+          "sunset",
+          "16:49"
+        ]
+      ]
+    },
+    "api": "boards/sun/",
+    "qr": "",
+    "regions": {
+      "Roma": "Roma",
+      "Milano": "Milano",
+      "Torino": "Torino",
+      "Venezia": "Venezia",
+      "Bologna": "Bologna",
+      "Firenze": "Firenze",
+      "Napoli": "Napoli",
+      "Bari": "Bari",
+      "Palermo": "Palermo",
+      "Cagliari": "Cagliari",
+      "Santa Cruz de Tenerife": "Santa Cruz de Tenerife",
+      "Madrid": "Madrid",
+      "Barcelona": "Barcelona",
+      "Paris": "Paris",
+      "Berlin": "Berlin",
+      "London": "London"
+    },
+    "credit": "MET Norway · api.met.no · CC BY 4.0 · orari locali",
+    "color": "#ffb657"
+  },
+  "holidays": {
+    "title": "Festività britanniche",
+    "fields": {},
+    "sample": {
+      "date": "2027-01-01",
+      "rows": [
+        [
+          "Good Friday",
+          "2027-03-26"
+        ],
+        [
+          "Easter Monday",
+          "2027-03-29"
+        ],
+        [
+          "Early May bank holiday",
+          "2027-05-03"
+        ]
+      ]
+    },
+    "api": "boards/holidays/",
+    "qr": "",
+    "regions": {
+      "england-and-wales": "Inghilterra e Galles",
+      "scotland": "Scozia",
+      "northern-ireland": "Irlanda del Nord"
+    },
+    "credit": "GOV.UK · Contains public sector information licensed under the Open Government Licence v3.0",
+    "color": "#c5afff"
+  },
+  "quakes": {
+    "title": "Terremoti · ultime 24 ore",
+    "fields": {},
+    "sample": {
+      "date": "2027-01-01",
+      "rows": [
+        [
+          "09:45 UTC   South Pacific Ocean",
+          "M 5.1"
+        ],
+        [
+          "06:04 UTC   Alaska",
+          "M 4.9"
+        ]
+      ]
+    },
+    "api": "boards/quakes/",
+    "qr": "",
+    "regions": {
+      "world": "Mondo"
+    },
+    "credit": "USGS · eventi USGS M ≥ 4,5 · dati preliminari, solo informativi",
+    "color": "#ff866b"
+  },
+  "jobs": {
+    "title": "Disoccupazione",
+    "fields": {},
+    "sample": {
+      "date": "2027-01-01",
+      "rows": [
+        [
+          "2026-06",
+          "6.6"
+        ],
+        [
+          "2026-05",
+          "6.5"
+        ],
+        [
+          "2026-04",
+          "6.4"
+        ],
+        [
+          "2026-03",
+          "6.3"
+        ],
+        [
+          "2026-02",
+          "6.2"
+        ],
+        [
+          "2026-01",
+          "6.1"
+        ]
+      ]
+    },
+    "api": "boards/jobs/",
+    "qr": "",
+    "regions": {
+      "IT": "Italia",
+      "ES": "Spagna",
+      "FR": "Francia",
+      "DE": "Germania",
+      "PT": "Portogallo",
+      "NL": "Olanda",
+      "BE": "Belgio",
+      "AT": "Austria",
+      "PL": "Polonia",
+      "EL": "Grecia",
+      "IE": "Irlanda",
+      "FI": "Finlandia",
+      "SE": "Svezia",
+      "DK": "Danimarca",
+      "CZ": "Cechia"
+    },
+    "credit": "Eurostat · une_rt_m · % della popolazione attiva · dati destagionalizzati",
+    "color": "#76e3d6"
+  },
+  "population": {
+    "title": "Popolazione al 1° gennaio",
+    "fields": {},
+    "sample": {
+      "date": "2027-01-01",
+      "rows": [
+        [
+          "2025",
+          "58665000"
+        ],
+        [
+          "2024",
+          "58632000"
+        ],
+        [
+          "2023",
+          "58599000"
+        ],
+        [
+          "2022",
+          "58566000"
+        ],
+        [
+          "2021",
+          "58533000"
+        ],
+        [
+          "2020",
+          "58500000"
+        ]
+      ]
+    },
+    "api": "boards/population/",
+    "qr": "",
+    "regions": {
+      "IT": "Italia",
+      "ES": "Spagna",
+      "FR": "Francia",
+      "DE": "Germania",
+      "PT": "Portogallo",
+      "NL": "Olanda",
+      "BE": "Belgio",
+      "AT": "Austria",
+      "PL": "Polonia",
+      "EL": "Grecia",
+      "IE": "Irlanda",
+      "FI": "Finlandia",
+      "SE": "Svezia",
+      "DK": "Danimarca",
+      "CZ": "Cechia"
+    },
+    "credit": "Eurostat · demo_pjan · residenti",
+    "color": "#91bdff"
+  }
+}

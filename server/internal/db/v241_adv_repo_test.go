@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 func TestV241AdvancedSuiteRepositoryLifecycle(t *testing.T) {
@@ -47,6 +48,16 @@ func TestV241AdvancedSuiteRepositoryLifecycle(t *testing.T) {
 		t.Fatalf("unexpected ESG summary: %+v err=%v", esg, err)
 	}
 
+	zone := time.FixedZone("UTC+1", 3600)
+	for i, stamp := range []string{"2019-12-31T22:59:59Z", "2019-12-31T23:00:00Z", "2020-01-31T23:00:00Z", "2020-01-10T00:00:00Z"} {
+		if err := repo.InsertAdvEcoPowerLog(ctx, &AdvEcoPowerLog{WorkspaceID: ws.ID, ConfigID: eco.ID, CreatedAt: stamp, Action: "dim", ProtocolUsed: "ddc_ci", KwhSaved: 2, FallbackApplied: i == 3}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	month, err := repo.EcoMonth(ctx, eco, time.Date(2020, 1, 15, 0, 0, 0, 0, zone))
+	if err != nil || month.TotalKwhSaved != 2 {
+		t.Fatalf("monthly savings %+v %v", month, err)
+	}
 	// 10. internal-comms-bridge
 	bridge := &AdvCommsBridge{
 		WorkspaceID:       ws.ID,
