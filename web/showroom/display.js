@@ -71,6 +71,8 @@
   if(id==='lead')widths.set(texts[7],436)
   document.fonts.ready.then(fit)
   let state={}, fixedTime, started=performance.now(), choice=null
+  const shared=id==='wayfinder' && connected && cfg.shareRoute===true
+  let sending=false
   function frame(now){
     const t=Math.max(0,now-started)*Math.max(.25,Math.min(3,Number(cfg.speed)||1))
     let ms=fixedTime ?? t
@@ -107,7 +109,7 @@
     if(fixedTime==null || id==='wayfinder') raf=requestAnimationFrame(frame)
   }
   let raf
-  function drawQR(rect,link){
+  function drawQR(rect,link,official){
     if (!rect) return
     const box=rect.getBBox()
     let overlay=rect.parentNode.querySelector('[data-code]')
@@ -124,6 +126,10 @@
       return el
     }
     svg('rect',{x:box.x,y:box.y,width:box.width,height:box.height,fill:'white'})
+    if(official){
+      svg('image',{x:box.x,y:box.y,width:box.width,height:box.width,href:official})
+      return
+    }
     if (!link) return
     const qr=qrcode(0,'M')
     qr.addData(safeURL(link))
@@ -133,12 +139,32 @@
     for(let y=0;y<n;y++) for(let x=0;x<n;x++) if(qr.isDark(y,x))path+='M'+x+' '+y+'h1v1h-1z'
     svg('path',{d:path,fill:'#071123',transform:'translate('+(box.x+unit*4)+' '+(box.y+unit*4)+') scale('+unit+')'})
   }
+  // Use the plugin QR, including table binding and rotating access codes.
+  const screenKey='scene-'+Math.random().toString(36).slice(2)
+  function pluginQR(){
+    if(!connected || !['menu','queue','lead'].includes(id))return
+    const feed=new URL(safeURL(cfg.feed))
+    if(feed.origin!==location.origin || !new RegExp('^/api/v1/public/'+(id==='lead'?'qr':id)+'/[^/]+/state$').test(feed.pathname))return
+    const slug=feed.pathname.split('/')[5]
+    if(cfg.qr && cfg.qr!==feed.origin+({menu:'/menu/',queue:'/queue/join/',lead:'/q/'})[id]+slug)return
+    const url=new URL('qr.svg',feed)
+    url.searchParams.set('screen_id',screenKey)
+    if(id==='menu'&&cfg.table)url.searchParams.set('table',cfg.table)
+    url.searchParams.set('t',Date.now())
+    return url.href
+  }
   function bindQR(data){
+    const official=pluginQR()
     const size={wayfinder:141,menu:560,queue:520,lead:400,hours:345}[id]
-    const link=cfg.qr || data.navigation_urls?.google_maps || data.short_url
-    if(size && (link || connected)) drawQR(scene.querySelector('rect[width="'+size+'"]'),link)
-    if(id==='menu' && (link || connected)) drawQR(scene.querySelector('rect[width="120"]'),link)
-    if(id==='lead' && (cfg.wifi || connected))drawQR(scene.querySelector('rect[width="500"]'),cfg.wifi)
+    const link=(id==="wayfinder" && cfg.routeLinks?.[choice??data.route??0]) || cfg.qr || data.navigation_urls?.google_maps || data.short_url
+    if(size && (link || connected || cfg.routeLinks?.some(Boolean))) drawQR(scene.querySelector('rect[width="'+size+'"]'),link,official)
+    if(id==='menu' && (link || connected)) drawQR(scene.querySelector('rect[width="120"]'),link,official)
+    if(id==='lead' && (cfg.wifi || connected)){
+      const wifi=cfg.wifi&&new URL(safeURL(cfg.wifi))
+      const code=wifi&&wifi.origin===location.origin&&wifi.pathname.match(/^\/q\/([^/]+)$/)?.[1]
+      const direct=cfg.directWifi&&code?wifi.origin+'/api/v1/public/qr/'+code+'/qr.svg?kind=wifi':null
+      drawQR(scene.querySelector('rect[width="500"]'),cfg.wifi,direct)
+    }
   }
   function flights(rows){
     const cells=all('.fl')
@@ -155,6 +181,11 @@
   }
   function apply(data){
     if(!data || typeof data!=='object' || Array.isArray(data) || data.error)throw Error('Dati non validi')
+    if(shared){
+      if(!Number.isInteger(data.route)||data.route<0||data.route>3)throw Error()
+      if(sending)return
+      if(JSON.stringify(state)===JSON.stringify(data) && !document.body.classList.contains('wait'))return
+    }
     cancelAnimationFrame(raf)
     state=data
     fixedTime=undefined
@@ -270,6 +301,22 @@
       put('label',data.daily_count_label)
       put('submissions_today',data.submissions_today??'—')
     }
+    if(id==='menu'){
+      const dish=data.items?.find(x=>x.available!==false)
+      const illustration=panels[0].querySelector('svg > g')
+      const url=cfg.image||dish?.image_url||(dish?.image_media_id&&cfg.feed&&new URL('media/'+encodeURIComponent(dish.image_media_id),cfg.feed).href)
+      let photo=panels[0].querySelector('image[data-dish]')
+      if(url){
+        if(!photo){
+          photo=document.createElementNS(illustration.namespaceURI,'image')
+          photo.dataset.dish='1'
+          for(const [k,v] of Object.entries({x:90,y:450,width:720,height:620,preserveAspectRatio:'xMidYMid meet'}))photo.setAttribute(k,v)
+          illustration.after(photo)
+        }
+        try{photo.setAttribute('href',safeURL(new URL(url,location.href).href))}catch{photo.remove()}
+      }else photo?.remove()
+      illustration.style.display=url||connected?'none':''
+    }
     if(id==='menu' && data.items){
       fixedTime=0
       put('category',data.categories?.[0]?.name||custom.category||'Menu')
@@ -323,8 +370,21 @@
     fit()
   }
   if(id==='wayfinder'){
+    if(cfg.routeLinks?.some(Boolean)&&!connected)choice=0
     for(let i=0;i<4;i++){
-      const choose=()=>{choice=i;started=performance.now()}
+      const choose=async()=>{
+        if(!shared){choice=i;started=performance.now();bindQR(state);return}
+        if(sending||cfg.panel>1||location.search.includes('preview=1'))return
+        sending=true
+        const controller=new AbortController()
+        const timeout=setTimeout(()=>controller.abort(),5000)
+        try{
+          const reply=await fetch(safeURL(cfg.feed),{method:'POST',headers:{'Content-Type':'application/json'},
+            credentials:'omit',redirect:'error',signal:controller.signal,body:JSON.stringify({route:i})})
+          if(!reply.ok)throw Error()
+        }catch{offline('Scelta non inviata')}
+        finally{clearTimeout(timeout);sending=false}
+      }
       for(const el of [texts[i+1],all('.way-pick')[i]])if(el){el.style.cursor='pointer';el.onclick=choose}
     }
   }
@@ -383,7 +443,7 @@
         !Object.keys(spec.fields).some(k=>Object.hasOwn(data,k)) && !(id==='queue' && data.location) && !(id==='lead' && data.target_type))throw Error()
       apply(data)
     }catch{offline()}
-    finally{clearTimeout(timeout);setTimeout(poll,Math.max(3,Number(cfg.interval)||(spec.regions?300:15))*1000)}
+    finally{clearTimeout(timeout);setTimeout(poll,shared?1000:Math.max(3,Number(cfg.interval)||(spec.regions?300:15))*1000)}
   }
   if(connected){offline('Connessione…');poll()}
   else apply({})

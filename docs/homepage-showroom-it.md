@@ -67,3 +67,20 @@ La prima prova browser cambia i dati JSON a scena aperta e controlla i riferimen
 Il test con il Core pubblica ogni modello su un dispositivo fittizio, verifica la firma del palinsesto e controlla che l’URL della scena sia presente.
 
 Su macOS impostare WHY_MAC_PLAYER al percorso assoluto dell’eseguibile dentro il bundle e lanciare `go test -timeout 6m -count=1 -v ./server/internal/api -run ^TestNativeMac$`. Il test apre un profilo temporaneo, associa il player al Core di prova, carica sei fonti online e quindici scene dimostrative e verifica il DOM nella WebView. Richiede rete e sessione grafica.
+
+## Tre schermi e telefoni dei visitatori
+
+Per le 14 scene a tre sezioni salva tre copie scegliendo Sinistro (9:16), Centrale (16:9) e Destro (9:16). Assegna ogni layout al relativo dispositivo. Usa la stessa sorgente per tutte le copie. I player interrogano separatamente il Core. Le transizioni non sono sincronizzate al fotogramma. Nei modelli Percorsi, Code e Contatti il telefono disegnato a destra è una rappresentazione per il pubblico. Per il servizio sul telefono personale basta il QR dei primi due pannelli.
+
+- **Menu**. Collega il locale e, se necessario, inserisci il codice di un tavolo configurato. Con il link predefinito il modello usa il QR ufficiale del plugin, inclusa la protezione degli ordini. Un URL personalizzato sostituisce questa funzione. La foto può provenire dal piatto o dal campo Foto del piatto del giorno. Modifica lingue, prezzi, allergeni e ordinazioni nel plugin.
+- **Code**. Scegli la sede. Il QR ufficiale segue la modalità di accesso del plugin. Il cliente ritira un ticket, vede posizione e attesa, può attivare il suono e riceve la chiamata nella pagina aperta. Suono e vibrazione dipendono dal dispositivo e dalle autorizzazioni.
+- **Contatti e Wi-Fi**. Imposta i campi, la privacy e il messaggio finale in QR Hub. La rete ospiti si sceglie separatamente. Il portale è predefinito. Il QR diretto contiene le credenziali della rete e richiede un lettore compatibile.
+- **Percorsi**. In Personalizza contenuti scegli Percorso sul telefono per destinazione. Seleziona un edificio e il punto di partenza, quindi genera il collegamento per ciascuna destinazione o inserisci un URL personalizzato. Il QR segue la scelta sul totem. La pagina mobile calcola il percorso sulla mappa configurata. Il visitatore avanza manualmente, può tornare indietro e cambiare piano. Le frecce sono relative al tratto precedente. Non viene rilevata la posizione del telefono. Per mostrare la vera planimetria sul chiosco resta disponibile il collegamento nativo all’edificio.
+- **Destinazione condivisa**. Per coordinare il modello illustrativo collega lo stesso servizio JSON ai tre schermi e seleziona Condividi la destinazione tra schermi. Serve un servizio che memorizzi la scelta per gruppo e supporti GET e POST di `{"route":2}` con valori da 0 a 3. Solo il pannello sinistro o la scena completa inviano la scelta. Il polling avviene ogni secondo. Il servizio deve consentire CORS per le origini previste. Usa una rete controllata, senza credenziali nei link. Il server simulato è incluso solo nel test.
+
+Verifiche aggiuntive dopo la build, con PLAYWRIGHT_PATH e CHROMIUM_PATH come sopra. Il primo test richiede Python 3 con OpenCV (cv2) per leggere i QR dai pixel. Il secondo avvia tre processi macOS distinti e usa due feed simulati.
+
+```sh
+WHY_MOBILE_QA=1 go test -count=1 -v ./server/internal/api -run '^TestMobileSceneQR$'
+WHY_MAC_PLAYER="/percorso/WhySignage Player.app/Contents/MacOS/WhySignage Player" go test -count=1 -v ./server/internal/api -run '^TestThreeMacPlayers$'
+```

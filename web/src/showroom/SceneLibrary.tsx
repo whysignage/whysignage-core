@@ -3,7 +3,7 @@ import { LayoutTemplate, X } from 'lucide-react'
 import { locations } from './locations'
 import { api } from '../api'
 import { ModalDialog } from '../components/ModalDialog'
-import type { Playlist, Template } from '../types'
+import type { Playlist, Template, WayfinderBuildingRecord } from '../types'
 import catalog from '../../showroom/catalog.json'
 
 type SceneId = keyof typeof catalog
@@ -13,9 +13,13 @@ type Scene = {
   values?: Record<string,string>
   qr?: string
   wifi?: string
+  directWifi?: boolean
   image?: string
   action?: string
   feed?: string
+  shareRoute?: boolean
+  table?: string
+  routeLinks?: string[]
   threshold?: number
   speed?: number
   color?: string
@@ -88,6 +92,8 @@ export function SceneLibrary({initialOpen,playlists,current,onReady,onNotify,onR
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
   const [sources,setSources]=useState<{name:string;slug:string}[]>([])
+  const [networks,setNetworks]=useState<{name:string;url:string}[]>([])
+  const [buildings,setBuildings]=useState<WayfinderBuildingRecord[]>([])
   const [city,setCity]=useState('Roma')
   const [slug,setSlug]=useState('')
   const [offline,setOffline]=useState(false)
@@ -100,7 +106,7 @@ export function SceneLibrary({initialOpen,playlists,current,onReady,onNotify,onR
   },[cfg])
   const [width,height]=dimensions(cfg)
   const title=name.trim()||spec.title
-  const allowed=[cfg.qr,cfg.action,cfg.feed,cfg.wifi,cfg.image].every(valid)
+  const allowed=[cfg.qr,cfg.action,cfg.feed,cfg.wifi,cfg.image,...(cfg.routeLinks||[])].every(valid)
   const patch=(change:Partial<Scene>)=>set(prev=>({...prev,...change}))
   function choose(id:SceneId,existing?:Scene){
     const item=catalog[id]
@@ -117,12 +123,20 @@ export function SceneLibrary({initialOpen,playlists,current,onReady,onNotify,onR
     async function list(){
       switch(cfg.id){
         case 'weather': return (await api.listWeatherConfigs()||[]).map(s=>({slug:s.slug,name:s.name+' · '+(s.provider==='met_norway'?'MET Norway · CC BY 4.0':s.provider)}))
-        case 'wayfinder': return (await api.listWayfinderBuildings()||[]).map(b=>({slug:b.id,name:b.name}))
+        case 'wayfinder': {
+          const list=await api.listWayfinderBuildings()||[]
+          if(!disposed)setBuildings(list)
+          return list.map(b=>({slug:b.id,name:b.name}))
+        }
         case 'queue': return api.listQueueLocations()
         case 'menu': return api.listMenuVenues()
         case 'airport': return api.listAirportBoards()
         case 'door': return api.listOpsRooms()
-        case 'lead': return (await api.listQRCampaigns()||[]).filter(s=>s.target_type==='form').map(s=>({name:s.name,slug:s.short_code}))
+        case 'lead': {
+          const list=await api.listQRCampaigns()||[]
+          if(!disposed)setNetworks(list.filter(s=>s.target_type==='wifi').map(s=>({name:s.name,url:base+'/q/'+encodeURIComponent(s.short_code)})))
+          return list.filter(s=>s.target_type==='form').map(s=>({name:s.name,slug:s.short_code}))
+        }
         case 'eco': return (await api.listAdvEcoPower()||[]).map(s=>s.config)
         case 'hours': return api.listAdvHoursDuty()
         case 'transit': return api.listAdvTransit()
@@ -132,6 +146,9 @@ export function SceneLibrary({initialOpen,playlists,current,onReady,onNotify,onR
     list().then(rows=>{if(!disposed)setSources((rows||[]).map(({name,slug})=>({name,slug}))) }).catch(()=>{})
     return ()=>{disposed=true}
   },[open,cfg.id])
+  const [mobileSite,setMobileSite]=useState('')
+  const [originNode,setOriginNode]=useState('')
+  const graph=buildings.find(b=>b.id===mobileSite)?.graph
   function connect(code:string){
     setSlug(code)
     const key=encodeURIComponent(code.trim())
@@ -248,8 +265,45 @@ export function SceneLibrary({initialOpen,playlists,current,onReady,onNotify,onR
                 {accents[cfg.id]&&<label>Colore principale<input type="color" className="block" value={cfg.accent||accents[cfg.id]} onChange={e=>patch({original:accents[cfg.id],accent:e.target.value})}/></label>}
                 {!['rates','transit','cap'].includes(cfg.id)&&<label>Velocità · {cfg.speed||1}×<input type="range" className="block w-full" min=".25" max="3" step=".25" value={cfg.speed||1} onChange={e=>patch({speed:Number(e.target.value)})}/></label>}
               </div>
+              {cfg.id==='menu'&&<>
+                <label>Tavolo per il QR del menu<input className={control} placeholder="Es. T01" maxLength={16} value={cfg.table||''} onChange={e=>patch({table:e.target.value.trim()})}/></label>
+                {linkField('image','Foto del piatto del giorno')}
+              </>}
+              {cfg.id==='wayfinder'&&<details><summary>Percorso sul telefono per destinazione</summary>
+                {buildings.length>0&&<>
+                  <label>Edificio per i QR<select className={control} value={mobileSite} onChange={e=>{
+                    setMobileSite(e.target.value)
+                    const nodes=buildings.find(b=>b.id===e.target.value)?.graph?.nodes||[]
+                    setOriginNode((nodes.find(n=>n.kind==='kiosk')||nodes[0])?.id||'')
+                  }}><option value="">Link manuali</option>{buildings.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label>
+                  {graph&&<label>Partenza<select className={control} value={originNode} onChange={e=>setOriginNode(e.target.value)}>
+                    {graph.nodes.map(n=><option key={n.id} value={n.id}>{n.label||n.id}</option>)}
+                  </select></label>}
+                  <p className="text-xs">Scegli una destinazione per generare il link senza gradini dalla partenza selezionata. Il disegno sul totem resta illustrativo.</p>
+                </>}
+                {['destination','gallery','library','cafe'].map((key,i)=><label key={key} className="block mt-2">
+                  {cfg.values?.[key]||['Auditorium','Galleria','Biblioteca','Caffè'][i]}
+                  {graph&&originNode&&<select className={control} value="" onChange={e=>{
+                    const poi=graph.pois.find(p=>p.id===e.target.value)
+                    if(!poi)return
+                    const url=base+'/wayfinder/pwa/'+encodeURIComponent(mobileSite)+'?'+new URLSearchParams({from:originNode,to:poi.node_id,accessible:'true'})
+                    patch({routeLinks:Array.from({length:4},(_,j)=>j===i?url:cfg.routeLinks?.[j]||''),values:{...cfg.values,[key]:poi.name}})
+                  }}><option value="">Genera link per…</option>{graph.pois.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>}
+                  <input type="url" className={control} placeholder="URL del percorso mobile" value={cfg.routeLinks?.[i]||''} onChange={e=>{
+                    const routeLinks=Array.from({length:4},(_,j)=>j===i?e.target.value.trim():cfg.routeLinks?.[j]||'')
+                    patch({routeLinks})
+                  }}/>
+                </label>)}
+              </details>}
               {spec.qr&&linkField('qr','QR · '+spec.qr)}
-              {cfg.id==='lead'&&linkField('wifi','QR · Portale Wi-Fi')}
+              {cfg.id==='lead'&&<>
+                {!!networks.length&&<label>Rete ospiti<select className={control} value={cfg.wifi||''} onChange={e=>patch({wifi:e.target.value,directWifi:false})}>
+                  <option value="">Portale personalizzato</option>
+                  {networks.map(n=><option key={n.url} value={n.url}>{n.name}</option>)}
+                </select></label>}
+                {linkField('wifi','QR · Portale Wi-Fi')}
+                {networks.some(n=>n.url===cfg.wifi)&&<label><input type="checkbox" checked={!!cfg.directWifi} onChange={e=>patch({directWifi:e.target.checked})}/> QR di connessione diretta (le credenziali saranno leggibili da chiunque inquadri il codice)</label>}
+              </>}
               {cfg.id==='ai'&&linkField('image','Immagine generata · URL pubblico')}
               {linkField('action','Pagina da aprire al tocco')}
             </details>
@@ -271,6 +325,10 @@ export function SceneLibrary({initialOpen,playlists,current,onReady,onNotify,onR
               </div>}
               {spec.api.includes('{}')&&<label className="block mt-3">Codice pubblico del plugin WhySignage<input className={control} value={slug} onChange={e=>connect(e.target.value)}/></label>}
               {!cfg.building&&linkField('feed','URL pubblico JSON')}
+              {cfg.id==='wayfinder'&&!cfg.building&&cfg.feed&&<label className="block my-3">
+                <input type="checkbox" checked={!!cfg.shareRoute} onChange={e=>patch({shareRoute:e.target.checked})}/> Condividi la destinazione tra schermi
+                <span className="block text-xs">Attiva sui tre pannelli con lo stesso URL. Il servizio deve ricevere la scelta via POST JSON e restituire il percorso via GET (route da 0 a 3).</span>
+              </label>}
               <p className="my-2 text-xs text-slate-300">Usa un indirizzo HTTPS raggiungibile dagli schermi, senza credenziali, con accesso CORS pubblico. I valori ricevuti prevalgono sui testi personalizzati.</p>
               <details><summary className="cursor-pointer">Esempio dei dati</summary><pre className="overflow-auto p-2 text-xs">{JSON.stringify(spec.sample,null,2)}</pre></details>
             </details>
