@@ -461,6 +461,7 @@
   "qrhub.wifiPass": "Wi-Fi 密码",
   "qrhub.wifiEnc": "加密方式",
   "qrhub.formHeading": "表单标题",
+  "qrhub.dailyCount": "今日提交次数的公开标签（留空隐藏）",
   "qrhub.formSubheading": "副标题",
   "qrhub.fieldName": "姓名",
   "qrhub.fieldEmail": "电子邮箱",

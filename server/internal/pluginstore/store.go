@@ -1081,6 +1081,7 @@ func OfficialCatalog() []CatalogEntry {
 				},
 				SettingsSchema: []plugin.SettingFieldSchema{
 					{Key: "eco_slug", Type: "text", TierUI: "easy", Default: "default"},
+					{Key: "savings_period", Type: "select", TierUI: "easy", Default: "all", Options: []string{"all", "month"}},
 					{Key: "timezone", Type: "text", TierUI: "easy", Default: "Europe/Rome"},
 					{Key: "locale", Type: "select", TierUI: "easy", Default: "auto", Options: []string{"auto", "it", "en", "es", "fr", "de", "pt-PT", "pt-BR", "pl", "ru", "zh", "hi", "ja", "ar", "he"}},
 					{Key: "open_time", Type: "text", TierUI: "easy", Default: "08:30"},

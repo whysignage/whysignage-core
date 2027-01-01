@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -26,27 +27,27 @@ func i2b(v int) bool {
 // =====================================================================
 
 type AdvEcoPowerConfig struct {
-	ID              string  `json:"id"`
-	WorkspaceID     string  `json:"workspace_id"`
-	Name            string  `json:"name"`
-	Slug            string  `json:"slug"`
-	DeviceID        string  `json:"device_id"`
-	OpenTime        string  `json:"open_time"`
-	CloseTime       string  `json:"close_time"`
-	AutoSunsetDim   bool    `json:"auto_sunset_dim"`
-	NightDimPct     int     `json:"night_dim_pct"`
-	ScreenInches    int     `json:"screen_inches"`
-	PanelWattage    float64 `json:"panel_wattage"`
-	Protocol        string  `json:"protocol"` // auto | hdmi_cec | ddc_ci | rs232 | blackout_fallback
-	Latitude        float64 `json:"latitude"`
-	Longitude       float64 `json:"longitude"`
-	Timezone        string  `json:"timezone"`
-	KwhTariffEUR    float64 `json:"kwh_tariff_eur"`
-	CO2KgPerKwh     float64 `json:"co2_kg_per_kwh"`
-	BlackoutFallback bool   `json:"blackout_fallback"`
-	Enabled         bool    `json:"enabled"`
-	CreatedAt       string  `json:"created_at"`
-	UpdatedAt       string  `json:"updated_at"`
+	ID               string  `json:"id"`
+	WorkspaceID      string  `json:"workspace_id"`
+	Name             string  `json:"name"`
+	Slug             string  `json:"slug"`
+	DeviceID         string  `json:"device_id"`
+	OpenTime         string  `json:"open_time"`
+	CloseTime        string  `json:"close_time"`
+	AutoSunsetDim    bool    `json:"auto_sunset_dim"`
+	NightDimPct      int     `json:"night_dim_pct"`
+	ScreenInches     int     `json:"screen_inches"`
+	PanelWattage     float64 `json:"panel_wattage"`
+	Protocol         string  `json:"protocol"` // auto | hdmi_cec | ddc_ci | rs232 | blackout_fallback
+	Latitude         float64 `json:"latitude"`
+	Longitude        float64 `json:"longitude"`
+	Timezone         string  `json:"timezone"`
+	KwhTariffEUR     float64 `json:"kwh_tariff_eur"`
+	CO2KgPerKwh      float64 `json:"co2_kg_per_kwh"`
+	BlackoutFallback bool    `json:"blackout_fallback"`
+	Enabled          bool    `json:"enabled"`
+	CreatedAt        string  `json:"created_at"`
+	UpdatedAt        string  `json:"updated_at"`
 }
 
 type AdvEcoPowerLog struct {
@@ -281,6 +282,18 @@ func (r *Repository) ListAdvEcoPowerLogs(ctx context.Context, workspaceID, confi
 	return out, rows.Err()
 }
 
+// EcoMonth summarizes recorded savings by posting date in the display's local month.
+func (r *Repository) EcoMonth(ctx context.Context, cfg *AdvEcoPowerConfig, local time.Time) (*AdvEcoESGSummary, error) {
+	start := time.Date(local.Year(), local.Month(), 1, 0, 0, 0, 0, local.Location())
+	sum := &AdvEcoESGSummary{WorkspaceID: cfg.WorkspaceID, ConfigCount: 1}
+	err := r.db.QueryRow(ctx, `SELECT COUNT(*), COALESCE(SUM(duration_hours),0), COALESCE(SUM(kwh_saved),0),
+ COALESCE(SUM(eur_saved),0), COALESCE(SUM(co2_kg_saved),0)
+ FROM adv_eco_power_logs WHERE workspace_id=? AND config_id=? AND created_at>=? AND created_at<?
+ AND action IN ('dim','power_off') AND fallback_applied=0 AND protocol_used<>'blackout_fallback'`, cfg.WorkspaceID, cfg.ID, start.UTC().Format(time.RFC3339), start.AddDate(0, 1, 0).UTC().Format(time.RFC3339)).
+		Scan(&sum.LogCount, &sum.TotalHours, &sum.TotalKwhSaved, &sum.TotalEurSaved, &sum.TotalCO2Kg)
+	return sum, err
+}
+
 func (r *Repository) GetAdvEcoESGSummary(ctx context.Context, workspaceID string) (*AdvEcoESGSummary, error) {
 	sum := &AdvEcoESGSummary{WorkspaceID: workspaceID}
 	_ = r.db.QueryRow(ctx, `SELECT COUNT(*) FROM adv_eco_power_configs WHERE workspace_id = ?`, workspaceID).Scan(&sum.ConfigCount)
@@ -296,13 +309,13 @@ func (r *Repository) GetAdvEcoESGSummary(ctx context.Context, workspaceID string
 // =====================================================================
 
 type AdvCommsBridge struct {
-	ID                 string            `json:"id"`
-	WorkspaceID        string            `json:"workspace_id"`
-	Name               string            `json:"name"`
-	Slug               string            `json:"slug"`
-	Provider           string            `json:"provider"` // slack | teams | sharepoint | rss
-	WebhookSecretEnc   string            `json:"-"`
-	HasWebhookSecret   bool              `json:"has_webhook_secret"`
+	ID                   string            `json:"id"`
+	WorkspaceID          string            `json:"workspace_id"`
+	Name                 string            `json:"name"`
+	Slug                 string            `json:"slug"`
+	Provider             string            `json:"provider"` // slack | teams | sharepoint | rss
+	WebhookSecretEnc     string            `json:"-"`
+	HasWebhookSecret     bool              `json:"has_webhook_secret"`
 	FeedURL              string            `json:"feed_url"`
 	AuthTokenEnc         string            `json:"-"`
 	HasAuthToken         bool              `json:"has_auth_token"`
@@ -313,15 +326,15 @@ type AdvCommsBridge struct {
 	OAuthScope           string            `json:"oauth_scope"`
 	OAuthTokenExpiresAt  string            `json:"oauth_token_expires_at"`
 	EmojiTrigger         string            `json:"emoji_trigger"`
-	RequireModeration  bool              `json:"require_moderation"`
-	HashtagRoutes      map[string]string `json:"hashtag_routes"`
-	ThemePreset        string            `json:"theme_preset"`
-	DefaultDurationSec int               `json:"default_duration_sec"`
-	AutoExpireDays     int               `json:"auto_expire_days"`
-	LastSyncedAt       string            `json:"last_synced_at"`
-	LastError          string            `json:"last_error"`
-	CreatedAt          string            `json:"created_at"`
-	UpdatedAt          string            `json:"updated_at"`
+	RequireModeration    bool              `json:"require_moderation"`
+	HashtagRoutes        map[string]string `json:"hashtag_routes"`
+	ThemePreset          string            `json:"theme_preset"`
+	DefaultDurationSec   int               `json:"default_duration_sec"`
+	AutoExpireDays       int               `json:"auto_expire_days"`
+	LastSyncedAt         string            `json:"last_synced_at"`
+	LastError            string            `json:"last_error"`
+	CreatedAt            string            `json:"created_at"`
+	UpdatedAt            string            `json:"updated_at"`
 }
 
 type AdvCommsMessage struct {
@@ -1123,15 +1136,15 @@ type AdvScanProduct struct {
 }
 
 type AdvScanEvent struct {
-	ID         string `json:"id"`
+	ID          string `json:"id"`
 	WorkspaceID string `json:"workspace_id"`
-	KioskID    string `json:"kiosk_id"`
-	Barcode    string `json:"barcode"`
-	Found      bool   `json:"found"`
-	SourceMode string `json:"source_mode"`
-	LatencyMs  int    `json:"latency_ms"`
-	DeviceID   string `json:"device_id"`
-	CreatedAt  string `json:"created_at"`
+	KioskID     string `json:"kiosk_id"`
+	Barcode     string `json:"barcode"`
+	Found       bool   `json:"found"`
+	SourceMode  string `json:"source_mode"`
+	LatencyMs   int    `json:"latency_ms"`
+	DeviceID    string `json:"device_id"`
+	CreatedAt   string `json:"created_at"`
 }
 
 func (r *Repository) CreateAdvScanKiosk(ctx context.Context, k *AdvScanKiosk) error {
@@ -1387,24 +1400,24 @@ type AdvDOOHCreativeSnapshot struct {
 }
 
 type AdvDOOHVastConfig struct {
-	ID                    string                   `json:"id"`
-	WorkspaceID           string                   `json:"workspace_id"`
-	Name                  string                   `json:"name"`
-	Slug                  string                   `json:"slug"`
-	VastTagURL            string                   `json:"vast_tag_url"`
-	LoopEveryN            int                      `json:"loop_every_n"`
-	MaxDurationSec        int                      `json:"max_duration_sec"`
-	FloorCPM              float64                  `json:"floor_cpm"`
-	BlockedIABCategories  []string                 `json:"blocked_iab_categories"`
-	BlockedCompetitors    []string                 `json:"blocked_competitors"`
-	CustomMacros          map[string]string        `json:"custom_macros"`
-	CachedCreative        *AdvDOOHCreativeSnapshot `json:"cached_creative,omitempty"`
-	PayloadSHA256         string                   `json:"payload_sha256"`
-	LastFetchedAt         string                   `json:"last_fetched_at"`
-	LastError             string                   `json:"last_error"`
-	Enabled               bool                     `json:"enabled"`
-	CreatedAt             string                   `json:"created_at"`
-	UpdatedAt             string                   `json:"updated_at"`
+	ID                   string                   `json:"id"`
+	WorkspaceID          string                   `json:"workspace_id"`
+	Name                 string                   `json:"name"`
+	Slug                 string                   `json:"slug"`
+	VastTagURL           string                   `json:"vast_tag_url"`
+	LoopEveryN           int                      `json:"loop_every_n"`
+	MaxDurationSec       int                      `json:"max_duration_sec"`
+	FloorCPM             float64                  `json:"floor_cpm"`
+	BlockedIABCategories []string                 `json:"blocked_iab_categories"`
+	BlockedCompetitors   []string                 `json:"blocked_competitors"`
+	CustomMacros         map[string]string        `json:"custom_macros"`
+	CachedCreative       *AdvDOOHCreativeSnapshot `json:"cached_creative,omitempty"`
+	PayloadSHA256        string                   `json:"payload_sha256"`
+	LastFetchedAt        string                   `json:"last_fetched_at"`
+	LastError            string                   `json:"last_error"`
+	Enabled              bool                     `json:"enabled"`
+	CreatedAt            string                   `json:"created_at"`
+	UpdatedAt            string                   `json:"updated_at"`
 }
 
 type AdvDOOHImpression struct {

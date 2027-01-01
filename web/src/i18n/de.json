@@ -461,6 +461,7 @@
   "qrhub.wifiPass": "WLAN-Passwort",
   "qrhub.wifiEnc": "Verschlüsselung",
   "qrhub.formHeading": "Formular-Überschrift",
+  "qrhub.dailyCount": "Öffentliche Beschriftung der heutigen Einsendungen (leer lassen zum Ausblenden)",
   "qrhub.formSubheading": "Untertitel",
   "qrhub.fieldName": "Name",
   "qrhub.fieldEmail": "E-Mail",

@@ -1,3 +1,4 @@
+import { SceneLibrary } from '../showroom/SceneLibrary'
 import { ConfirmAction, FilterSummary, SearchField } from './ManagementControls';
 import { useI18n } from '../i18n';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -49,6 +50,7 @@ import { LiveTemplatePreviewModal } from './LiveTemplatePreviewModal';
 import { WysiwygZoneCanvas } from './WysiwygZoneCanvas';
 
 interface TemplateEditorViewProps {
+  startWithScenes?: boolean;
   templates: Template[];
   playlists: Playlist[];
   devices: Device[];
@@ -127,6 +129,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
   templates,
   playlists,
   devices,
+  startWithScenes,
   groups = [],
   roles = [],
   currentUser = null,
@@ -573,6 +576,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
       {/* Toolbar */}
       <div className="rounded-xl border border-slate-800 bg-[var(--ws-panel)] p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <SceneLibrary initialOpen={startWithScenes} playlists={playlists} current={zones[0]?.playlist_id} onReady={loadTemplate} onRefresh={onRefresh} onNotify={onNotify} />
           <input
             type="text"
             aria-label={translate('console.templateeditor.layoutName')}

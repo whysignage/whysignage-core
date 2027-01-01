@@ -461,6 +461,7 @@
   "qrhub.wifiPass": "Wi-Fi パスワード",
   "qrhub.wifiEnc": "暗号化方式",
   "qrhub.formHeading": "フォーム見出し",
+  "qrhub.dailyCount": "本日の送信件数の公開ラベル（空欄で非表示）",
   "qrhub.formSubheading": "サブ見出し",
   "qrhub.fieldName": "お名前",
   "qrhub.fieldEmail": "メールアドレス",

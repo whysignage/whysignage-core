@@ -461,6 +461,7 @@
   "qrhub.wifiPass": "Mot de passe Wi-Fi",
   "qrhub.wifiEnc": "Sécurité",
   "qrhub.formHeading": "Titre du Formulaire",
+  "qrhub.dailyCount": "Libellé public des envois du jour (vide pour masquer)",
   "qrhub.formSubheading": "Sous-titre",
   "qrhub.fieldName": "Nom",
   "qrhub.fieldEmail": "E-mail",

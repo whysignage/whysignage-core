@@ -461,6 +461,7 @@
   "qrhub.wifiPass": "Wi-Fi Password",
   "qrhub.wifiEnc": "Encryption",
   "qrhub.formHeading": "Form Heading",
+  "qrhub.dailyCount": "Public label for today’s submission count (leave blank to hide)",
   "qrhub.formSubheading": "Subheading",
   "qrhub.fieldName": "Name",
   "qrhub.fieldEmail": "Email",

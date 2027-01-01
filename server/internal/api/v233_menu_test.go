@@ -174,6 +174,17 @@ func TestV233DigitalMenuEndToEnd(t *testing.T) {
 		t.Fatalf("mark paid failed: %d %s", paidRec.Code, paidRec.Body.String())
 	}
 
+	for _, path := range []string{"/menu/order/", "/api/v1/public/menu-order/"} {
+		rec := doJSON(t, h, http.MethodGet, path+createdOrder.PublicToken, "", nil)
+		if rec.Code != 200 || rec.Header().Get("Cache-Control") != "no-store" || strings.Contains(rec.Body.String(), "mst_") {
+			t.Fatalf("public receipt must be private and omit venue credentials: %s", path)
+		}
+	}
+	stream := doJSON(t, h, http.MethodGet, "/api/v1/public/menu-order/"+createdOrder.PublicToken+"/stream", "", nil)
+	if stream.Code != http.StatusNoContent {
+		t.Fatalf("paid stream status: %d", stream.Code)
+	}
+
 	// 6. Verify Public Pages (regular, website iframe ?embed=1 headers, board featured, order tracker, RTL)
 	embedPg := doJSON(t, h, http.MethodGet, "/menu/osteria-moderno?embed=1&table=T01&locale=it", "", nil)
 	if embedPg.Code != http.StatusOK || !strings.Contains(embedPg.Header().Get("Content-Security-Policy"), "frame-ancestors *") || embedPg.Header().Get("X-Frame-Options") != "" {

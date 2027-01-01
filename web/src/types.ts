@@ -1603,7 +1603,7 @@ export interface MenuOrder {
   discount_cents: number;
   service_charge_cents: number;
   total_cents: number;
-  payment_status: 'unpaid' | 'paid';
+  payment_status: 'unpaid' | 'paid' | 'partial' | 'refunded' | 'partial_refund';
   items: MenuOrderItem[];
   created_at: string;
   updated_at: string;
@@ -1677,6 +1677,8 @@ export interface QRFormSchema {
   ask_phone: boolean;
   ask_company: boolean;
   ask_notes: boolean;
+  daily_count_label?: string;
+  daily_count_timezone?: string;
   consent_label: string;
   submit_label: string;
   success_copy: string;

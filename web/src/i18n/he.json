@@ -461,6 +461,7 @@
   "qrhub.wifiPass": "סיסמת Wi-Fi",
   "qrhub.wifiEnc": "הצפנה",
   "qrhub.formHeading": "כותרת הטופס",
+  "qrhub.dailyCount": "תווית ציבורית למספר השליחות היום (להשאיר ריק להסתרה)",
   "qrhub.formSubheading": "כותרת משנה",
   "qrhub.fieldName": "שם",
   "qrhub.fieldEmail": "דוא״ל",

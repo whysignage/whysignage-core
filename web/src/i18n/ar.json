@@ -461,6 +461,7 @@
   "qrhub.wifiPass": "كلمة مرور Wi-Fi",
   "qrhub.wifiEnc": "التشفير",
   "qrhub.formHeading": "عنوان النموذج",
+  "qrhub.dailyCount": "تسمية عدد الإرسالات اليوم للعامة (فارغة للإخفاء)",
   "qrhub.formSubheading": "العنوان الفرعي",
   "qrhub.fieldName": "الاسم",
   "qrhub.fieldEmail": "البريد الإلكتروني",

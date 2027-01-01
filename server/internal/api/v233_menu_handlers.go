@@ -67,6 +67,7 @@ func (b *menuSSEBroker) Publish(topic, event string) {
 }
 
 func (s *Server) registerV233MenuRoutes(mux *http.ServeMux) {
+	s.registerCheckout(mux)
 	// Authenticated Backoffice & Hospitality Staff Endpoints
 	mux.HandleFunc("GET /api/v1/menu/venues", s.requireAnyPermission(s.handleListMenuVenues, rbac.PermMenuRead, rbac.PermDevicesRead))
 	mux.HandleFunc("POST /api/v1/menu/venues", s.requireAnyPermission(s.handleCreateMenuVenue, rbac.PermMenuManage, rbac.PermWorkspaceManage))
@@ -1090,9 +1091,37 @@ func (s *Server) handleUpdateMenuOrderStatus(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
+	if strings.EqualFold(strings.TrimSpace(req.Status), "paid") {
+		ctx := r.Context()
+		existing, e := s.repo.GetMenuOrder(ctx, r.PathValue("id"))
+		if e != nil || existing.WorkspaceID != claims.WorkspaceID {
+			writeError(w, 404, "order not found")
+			return
+		}
+		b, _, e := s.loadBill(ctx, existing)
+		if e != nil {
+			writeError(w, 500, "checkout unavailable")
+			return
+		}
+		if b.Config.Mode != "off" && existing.PaymentStatus != "paid" {
+			perms := s.resolveUserPermissions(ctx, claims)
+			if !rbac.HasPermission(perms, rbac.PermPaymentsOperate) && !rbac.HasPermission(perms, rbac.PermWorkspaceManage) {
+				writeError(w, 403, "cashier permission required")
+				return
+			}
+			if !b.Config.Cash || b.Config.Mode == "demo" {
+				writeError(w, 409, "use checkout controls")
+				return
+			}
+		}
+	}
 	order, err := s.repo.UpdateMenuOrderStatus(r.Context(), r.PathValue("id"), claims.WorkspaceID, req.Status)
 	if errors.Is(err, db.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "order not found")
+		return
+	}
+	if errors.Is(err, db.ErrCheckoutChanged) {
+		writeError(w, 409, err.Error())
 		return
 	}
 	if errors.Is(err, db.ErrMenuInvalidStatus) {
@@ -1545,6 +1574,10 @@ func (s *Server) handlePublicMenuOrderStatus(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	venue, _ := s.repo.GetMenuVenue(r.Context(), order.VenueID)
+	if venue != nil {
+		venue.StaticAccessToken = ""
+	}
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"order": order,
 		"venue": venue,
@@ -1557,6 +1590,8 @@ func (s *Server) handlePublicMenuOrderStream(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	token := strings.TrimSpace(r.PathValue("token"))
+	ch, unsub := s.menuSSE.Subscribe("order:" + token)
+	defer unsub()
 	order, err := s.repo.GetMenuOrderByToken(r.Context(), token)
 	if errors.Is(err, db.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "order not found")
@@ -1582,9 +1617,11 @@ func (s *Server) handlePublicMenuOrderStream(w http.ResponseWriter, r *http.Requ
 		flusher.Flush()
 	}
 
+	if order.Status == "paid" || order.Status == "cancelled" {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	writeEvent("order_state", order)
-	ch, unsub := s.menuSSE.Subscribe("order:" + token)
-	defer unsub()
 
 	keepalive := time.NewTicker(20 * time.Second)
 	defer keepalive.Stop()
@@ -1599,6 +1636,9 @@ func (s *Server) handlePublicMenuOrderStream(w http.ResponseWriter, r *http.Requ
 		case ev := <-ch:
 			if latest, err := s.repo.GetMenuOrderByToken(r.Context(), token); err == nil {
 				writeEvent(ev, latest)
+				if latest.Status == "paid" || latest.Status == "cancelled" {
+					return
+				}
 			}
 		}
 	}

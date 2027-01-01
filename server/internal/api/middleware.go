@@ -163,7 +163,7 @@ func isDOOHPublicMediaPath(p string) bool {
 }
 
 func isSignageBoardPath(p string) bool {
-	return strings.HasPrefix(p, "/wayfinder/pwa/") ||
+	return p == "/showroom.html" || strings.HasPrefix(p, "/wayfinder/pwa/") ||
 		strings.HasPrefix(p, "/queue/board/") ||
 		strings.HasPrefix(p, "/menu/board/") ||
 		strings.HasPrefix(p, "/weather/board/") ||

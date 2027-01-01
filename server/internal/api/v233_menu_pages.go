@@ -1,6 +1,7 @@
 package api
 
 import (
+	_ "embed"
 	"errors"
 	"fmt"
 	"html"
@@ -610,6 +611,9 @@ checkSavedOrder();
 	)
 }
 
+//go:embed menu_checkout.js
+var checkoutScript string
+
 func (s *Server) handleMenuOrderPage(w http.ResponseWriter, r *http.Request) {
 	order, err := s.repo.GetMenuOrderByToken(r.Context(), r.PathValue("token"))
 	if errors.Is(err, db.ErrNotFound) {
@@ -625,6 +629,8 @@ func (s *Server) handleMenuOrderPage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	venue.StaticAccessToken = ""
+	w.Header().Set("Cache-Control", "no-store")
 	loc := detectPublicLocale(r, order.Locale)
 	dir := "ltr"
 	if isQueueLocaleRTL(loc) {
@@ -688,6 +694,8 @@ func (s *Server) handleMenuOrderPage(w http.ResponseWriter, r *http.Request) {
     <div id="linesBox" style="display:flex;flex-direction:column;gap:8px"></div>
     <div id="totalsBox" style="border-top:1px solid var(--border);padding-top:10px;display:flex;flex-direction:column;gap:4px;font-size:13px"></div>
   </section>
+  <style>#checkout:not([hidden]){display:grid;gap:12px}#checkout input:not([type=checkbox]),#checkout select,#checkout button{font:inherit;padding:12px;border-radius:12px;min-width:0}#checkout label{padding:8px 0}#checkout button:disabled{opacity:.5}</style>
+  <section id="checkout" class="card" hidden aria-live="polite"></section>
   <a id="backLink" class="btn" href="/menu/%s"></a>
 </main>
 <script>
@@ -738,22 +746,74 @@ function render(){
   document.getElementById('totalsBox').innerHTML = t;
 }
 
-async function refresh(){
-  try {
-    const r = await fetch('/api/v1/public/menu-order/' + encodeURIComponent(DATA.order.public_token));
-    if (r.ok) { DATA = await r.json(); render(); }
-  } catch {}
+const endpoint = '/api/v1/public/menu-order/' + encodeURIComponent(DATA.order.public_token);
+let stream, timer, request;
+function stop(){
+  clearTimeout(timer);
+  if (stream) stream.close();
+  if (request) request.abort();
+  stream = request = null;
 }
-
-document.getElementById('locSel').onchange = e => { activeLocale = e.target.value; render(); };
-render();
-if (window.EventSource) {
-  const es = new EventSource('/api/v1/public/menu-order/' + encodeURIComponent(DATA.order.public_token) + '/stream');
-  const onEv = e => { try { DATA = JSON.parse(e.data); render(); } catch { refresh(); } };
+function finished(){
+  return ['paid','cancelled'].includes(DATA.order.status);
+}
+function applyState(data){
+  const changed=DATA.order.updated_at!==data.order.updated_at || DATA.order.status!==data.order.status || DATA.order.payment_status!==data.order.payment_status;
+  DATA = data;
+  if(changed)window.dispatchEvent(new Event("orderchange"));
+  if (finished()) {
+    stop();
+    try {
+      const key = 'ws_menu_order_' + DATA.venue.slug;
+      if (localStorage.getItem(key) === DATA.order.public_token) localStorage.removeItem(key);
+    } catch {}
+  }
+  render();
+}
+async function poll(){
+  const current = request = new AbortController();
+  const timeout = setTimeout(() => current.abort(), 15000);
+  try {
+    const r = await fetch(endpoint, {signal:current.signal, cache:'no-store'});
+    if (request !== current) return;
+    if (r.status === 404 || r.status === 410) return stop();
+    if (r.ok) {
+      const data = await r.json();
+      if (request === current) applyState(data);
+    }
+  } catch {} finally {
+    clearTimeout(timeout);
+    if (request === current) {
+      request = null;
+      timer = setTimeout(poll, 10000);
+    }
+  }
+}
+function start(){
+  stop();
+  if (finished() || document.hidden) return;
+  if (!window.EventSource) return poll();
+  const es = stream = new EventSource(endpoint + '/stream');
+  function fallback(){
+    if (stream !== es) return;
+    stop();
+    poll();
+  }
+  es.onerror = fallback;
+  const onEv = e => {
+    if (stream !== es) return;
+    try { applyState(JSON.parse(e.data)); } catch { fallback(); }
+  };
   es.onmessage = onEv;
   ['order_state','order_updated'].forEach(ev => es.addEventListener(ev, onEv));
 }
-setInterval(refresh, 10000);
+document.getElementById('locSel').onchange = e => { activeLocale = e.target.value; render(); };
+document.addEventListener('visibilitychange', start);
+window.addEventListener('pagehide', stop);
+window.addEventListener('pageshow', e => { if (e.persisted) start(); });
+applyState(DATA);
+start();
+%s
 </script>
 </body>
 </html>`,
@@ -768,7 +828,7 @@ setInterval(refresh, 10000);
 		url.PathEscape(venue.Slug),
 		safeJSONForScript(map[string]any{"order": order, "venue": venue}),
 		safeJSONForScript(menuPublicI18n),
-		loc,
+		loc, checkoutScript,
 	)
 }
 

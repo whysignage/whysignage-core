@@ -30,6 +30,9 @@ import (
 )
 
 func (s *Server) registerPhase3Routes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/v1/screen-groups", s.requirePermission(rbac.PermTemplatesWrite, s.createScreenGroup))
+	mux.HandleFunc("GET /api/v1/public/screen-groups/{group}", s.screenSelection)
+	mux.HandleFunc("POST /api/v1/public/screen-groups/{group}", s.screenSelection)
 	// Wayfinder multi-floor buildings & A* routing
 	mux.HandleFunc("GET /api/v1/wayfinder/buildings", s.requirePermission(rbac.PermTemplatesRead, s.handleListWayfinderBuildings))
 	mux.HandleFunc("POST /api/v1/wayfinder/buildings", s.requirePermission(rbac.PermTemplatesWrite, s.handleSaveWayfinderBuilding))
@@ -452,10 +455,20 @@ func (s *Server) handleWayfinderPWA(w http.ResponseWriter, r *http.Request) {
       <input type="checkbox" id="accChk" style="width:auto" %s /> <span id="lblAcc">Percorso accessibile PMR / ascensori</span>
     </label>
     <button id="btnCompute" onclick="computeRoute()">Calcola Percorso</button>
+    <div id="guide" hidden style="margin-top:14px;text-align:center;padding:12px;background:#020617;border-radius:14px">
+      <div aria-live="polite">
+        <strong id="guideTitle"></strong>
+        <div id="guideArrow" style="font-size:38px;font-weight:bold;color:#38bdf8"></div>
+        <div id="guideLine"></div>
+        <small id="guideAccess"></small>
+      </div>
+      <progress id="guideProgress" style="width:100%%"></progress>
+      <div style="display:flex;gap:8px"><button id="guideBack"></button><button id="guideNext"></button></div>
+    </div>
     <div id="floorTabs" class="floor-tabs"></div>
     <div id="mapWrap" class="map-wrap">
       <img id="floorImg" alt="" style="display:none;opacity:0.72" />
-      <svg id="routeOverlay" viewBox="0 0 60 40" preserveAspectRatio="none"></svg>
+      <svg id="routeOverlay" viewBox="0 0 60 40" preserveAspectRatio="xMidYMid meet"></svg>
     </div>
   </div>
   <div id="result" class="card">Seleziona partenza e destinazione.</div>
@@ -518,7 +531,7 @@ func (s *Server) handleWayfinderPWA(w http.ResponseWriter, r *http.Request) {
         const u = nodesMap.get(e.from_node_id);
         const v = nodesMap.get(e.to_node_id);
         if (!u || !v || u.floor_id !== floor.id || v.floor_id !== floor.id) continue;
-        const onRoute = routeSet.has(u.id) && routeSet.has(v.id);
+        const onRoute = routeSet.has(u.id) && routeSet.has(v.id) && Math.abs(lastRouteNodes.indexOf(u.id)-lastRouteNodes.indexOf(v.id))===1;
         const ln = document.createElementNS(ns, 'line');
         ln.setAttribute('x1', u.x); ln.setAttribute('y1', u.y);
         ln.setAttribute('x2', v.x); ln.setAttribute('y2', v.y);
@@ -574,7 +587,63 @@ func (s *Server) handleWayfinderPWA(w http.ResponseWriter, r *http.Request) {
     applyLocale(activeLocale);
     if (%q) fromSel.value = %q;
     if (%q) toSel.value = %q;
+    // Progress is explicitly confirmed by the visitor. No location tracking.
+    function showGuide(data, accessible) {
+      const guide = document.getElementById('guide')
+      const nodes = new Map((building.nodes || []).map(n=>[n.id,n]))
+      const steps = data.steps || []
+      guide.hidden = !steps.length
+      if (!steps.length) return
+      let i=0
+      const title=toSel.selectedOptions[0]?.textContent || ''
+      const back = document.getElementById('guideBack')
+      const next = document.getElementById('guideNext')
+      const it = activeLocale==='it'
+      back.textContent=it?'Indietro':'Back'
+      function draw(){
+        const step=steps[i]
+        const remaining=steps.slice(i).reduce((sum,s)=>sum+Number(s.distance_m||0),0)
+        const floor=step?.floor_id||steps[steps.length-1].to_floor_id
+        if(floor){activeFloorId=floor;renderFloorMap()}
+        let arrow='✓'
+        if(step){
+          const a=nodes.get(step.from_node_id),b=nodes.get(step.to_node_id)
+          arrow='↑'
+          if(a&&b&&a.floor_id!==b.floor_id)arrow='↕'
+          else if(a&&b&&i>0){
+            const prev=nodes.get(steps[i-1].from_node_id)
+            if(prev&&prev.floor_id===a.floor_id){
+              const angle=Math.atan2(b.y-a.y,b.x-a.x)-Math.atan2(a.y-prev.y,a.x-prev.x)
+              if(Math.cos(angle)<-0.8)arrow='↶'
+              else if(Math.abs(Math.sin(angle))>0.5)arrow=Math.sin(angle)>0?'→':'←'
+            }
+          }
+        }
+        document.getElementById('guideTitle').textContent=title
+        document.getElementById('guideArrow').textContent=arrow+' '+Math.round(remaining)+' m'
+        document.getElementById('guideLine').textContent=step?step.instruction:(it?'Sei arrivato':'Arrived')
+        document.getElementById('guideAccess').textContent=accessible?I18N[activeLocale].acc:''
+        const progress=document.getElementById('guideProgress')
+        progress.max=steps.length;progress.value=i
+        back.disabled=i===0
+        next.textContent=step?(it?'Avanti':'Next'):(it?'Ricomincia':'Restart')
+      }
+      back.onclick=()=>{i=Math.max(0,i-1);draw()}
+      next.onclick=()=>{i=i<steps.length?i+1:0;draw()}
+      draw()
+    }
+    let requestNumber=0
+    function resetGuide(){
+      requestNumber++
+      document.getElementById('guide').hidden=true
+      document.getElementById('result').textContent=I18N[activeLocale].empty
+      lastRouteNodes=[]
+      renderFloorMap()
+    }
+    for(const input of [fromSel,toSel,document.getElementById('accChk')])input.addEventListener('change',resetGuide)
     async function computeRoute() {
+      resetGuide()
+      const current=requestNumber
       const dict = I18N[activeLocale] || I18N.it;
       const accessibleOnly = document.getElementById('accChk').checked;
       let data = null;
@@ -589,6 +658,7 @@ func (s *Server) handleWayfinderPWA(w http.ResponseWriter, r *http.Request) {
           data = await resp.json();
         } else {
           const errData = await resp.json().catch(() => ({}));
+          if(current!==requestNumber)return
           document.getElementById('result').textContent = errData.error || dict.err;
           return;
         }
@@ -596,6 +666,7 @@ func (s *Server) handleWayfinderPWA(w http.ResponseWriter, r *http.Request) {
         data = computeRouteOffline(fromSel.value, toSel.value, accessibleOnly);
         offlineMode = true;
       }
+      if(current!==requestNumber)return
       const box = document.getElementById('result');
       if (!data) { box.textContent = dict.err; return; }
       lastRouteNodes = data.node_ids || [];
@@ -620,6 +691,7 @@ func (s *Server) handleWayfinderPWA(w http.ResponseWriter, r *http.Request) {
         ol.appendChild(li);
       }
       box.appendChild(ol);
+      showGuide(data,accessibleOnly)
     }
     function computeRouteOffline(fromId, toId, accessibleOnly) {
       const nodes = building.nodes || [];
@@ -668,7 +740,7 @@ func (s *Server) handleWayfinderPWA(w http.ResponseWriter, r *http.Request) {
               const prev = nodeMap.get(path[i - 1]);
               const label = (nd && (nd.label || nd.id)) || path[i];
               const verb = prev && nd && prev.floor_id !== nd.floor_id ? '-> Piano ' + nd.floor_id + ': ' : '-> ';
-              steps.push({ instruction: verb + label });
+              steps.push({ instruction: verb + label, from_node_id:prev.id,to_node_id:nd.id,floor_id:prev.floor_id,to_floor_id:nd.floor_id,distance_m:gScore.get(nd.id)-gScore.get(prev.id) });
             }
           }
           const dist = Math.round((gScore.get(toId) || 0) * 10) / 10;
@@ -694,7 +766,7 @@ func (s *Server) handleWayfinderPWA(w http.ResponseWriter, r *http.Request) {
       }
       return null;
     }
-    if ('serviceWorker' in navigator) {
+    if (window.top===window && 'serviceWorker' in navigator) {
       navigator.serviceWorker.register('/wayfinder/pwa/sw.js').catch(() => {});
     }
     if (%q && %q) computeRoute();

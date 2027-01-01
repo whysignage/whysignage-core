@@ -461,6 +461,7 @@
   "qrhub.wifiPass": "Contraseña Wi-Fi",
   "qrhub.wifiEnc": "Cifrado",
   "qrhub.formHeading": "Título del Formulario",
+  "qrhub.dailyCount": "Etiqueta pública dos envios de hoje (em branco para ocultar)",
   "qrhub.formSubheading": "Subtítulo",
   "qrhub.fieldName": "Nombre",
   "qrhub.fieldEmail": "Correo",

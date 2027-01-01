@@ -24,6 +24,8 @@ func (s *Server) registerV235WeatherRoutes(mux *http.ServeMux) {
 
 	// Public Player / Browser Display Endpoints
 	mux.HandleFunc("GET /api/v1/public/weather/{slug}/data", s.handlePublicWeatherData)
+	mux.HandleFunc("GET /api/v1/public/reference-rates/ecb", s.handleReferenceRates)
+	mux.HandleFunc("GET /api/v1/public/boards/{source}/{area}", s.handlePublicBoard)
 	mux.HandleFunc("GET /weather/board/{slug}", s.handleWeatherBoardPage)
 }
 
@@ -51,6 +53,10 @@ func isWeatherCacheFresh(cfg *db.WeatherConfig, now time.Time) bool {
 		return false
 	}
 	ttl := cfg.CacheTTLSec
+	// MET Locationforecast recommends three hours between identical requests outside the Nordic region.
+	if cfg.Provider == "met_norway" && cfg.CustomEndpoint == "" && ttl < 10800 {
+		ttl = 10800
+	}
 	if ttl < 60 {
 		ttl = 60
 	}

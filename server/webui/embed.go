@@ -47,6 +47,10 @@ func Handler() http.Handler {
 			fileServer.ServeHTTP(w, r)
 			return
 		}
+		if clean == "showroom.html" {
+			http.NotFound(w, r)
+			return
+		}
 		// SPA fallback to index.html if built
 		if _, err := fs.Stat(sub, "index.html"); err == nil {
 			w.Header().Set("Cache-Control", "no-cache, must-revalidate")

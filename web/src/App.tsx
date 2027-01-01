@@ -1,3 +1,5 @@
+import {PaymentBoard} from './components/PaymentBoard';
+import {staffSession} from './api';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BarChart3,
@@ -696,6 +698,12 @@ const AppInner: React.FC = () => {
               visible: can('devices.read'),
             },
             {
+              id: 'templates',
+              label: 'Modelli pronti',
+              icon: <LayoutTemplate className="w-4 h-4" />,
+              visible: can('templates.read') && can('playlists.read'),
+            },
+            {
               id: 'playlists',
               label: t('nav.playlists'),
               icon: <ListVideo className="w-4 h-4" />,
@@ -1206,6 +1214,7 @@ const AppInner: React.FC = () => {
           )}
           {effectiveTab === 'templates' && (
             <TemplateEditorView
+              startWithScenes={isEasy}
               templates={templates}
               playlists={playlists}
               devices={devices}
@@ -1491,7 +1500,7 @@ const AppInner: React.FC = () => {
 export const App: React.FC = () => (
   <ThemeProvider>
     <I18nProvider>
-      <AppInner />
+      {staffSession?<PaymentBoard/>:<AppInner />}
     </I18nProvider>
   </ThemeProvider>
 );

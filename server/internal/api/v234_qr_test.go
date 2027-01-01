@@ -65,7 +65,7 @@ func TestV234DynamicQRHubEndToEnd(t *testing.T) {
 	updFormRec := doJSON(t, h, http.MethodPut, "/api/v1/qr/campaigns/"+camp.ID, token, map[string]any{
 		"target_type": "form",
 		"form_schema": map[string]any{
-			"heading":   "Join VIP Club",
+			"heading": "Join VIP Club", "daily_count_label": "Iscritti oggi", "daily_count_timezone": "Europe/Rome",
 			"ask_name":  true,
 			"ask_email": true,
 		},
@@ -84,6 +84,11 @@ func TestV234DynamicQRHubEndToEnd(t *testing.T) {
 		t.Fatalf("expected 201 submission, got %d: %s", subRec.Code, subRec.Body.String())
 	}
 
+	state := doJSON(t, h, http.MethodGet, "/api/v1/public/qr/lobby-234/state", "", nil)
+	var stats map[string]any
+	if json.Unmarshal(state.Body.Bytes(), &stats) != nil || stats["submissions_today"] != float64(1) || strings.Contains(state.Body.String(), "giulia") {
+		t.Fatal(state.Body.String())
+	}
 	// 4. Re-target SAME short code to external URL with UTM parameters
 	updURLRec := doJSON(t, h, http.MethodPut, "/api/v1/qr/campaigns/"+camp.ID, token, map[string]any{
 		"target_type":  "url",
