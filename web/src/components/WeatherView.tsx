@@ -387,11 +387,11 @@ export function WeatherView({ refreshSignal = 0, onRefresh, onNotify }: Props) {
                       onChange={(e) => setDraft({ ...draft, layout: e.target.value as WeatherLayout })}
                       className="w-full px-3 py-2 rounded-lg bg-[#0c0f15] border border-slate-700 text-xs text-slate-100"
                     >
-                      <option value="fullscreen">Fullscreen</option>
-                      <option value="card">Card</option>
-                      <option value="sidebar">Sidebar</option>
-                      <option value="ticker">Ticker</option>
-                      <option value="forecast-wall">Forecast Wall</option>
+                      <option value="fullscreen">{t('console.templateeditor.fullScreen')}</option>
+                      <option value="card">{t('panel.card')}</option>
+                      <option value="sidebar">{t('console.easymode.sidebar')}</option>
+                      <option value="ticker">{t('console.templateeditor.ticker')}</option>
+                      <option value="forecast-wall">{t('panel.forecast')}</option>
                     </select>
                   </div>
                   <div>
@@ -403,10 +403,10 @@ export function WeatherView({ refreshSignal = 0, onRefresh, onNotify }: Props) {
                       onChange={(e) => setDraft({ ...draft, theme: e.target.value as WeatherTheme })}
                       className="w-full px-3 py-2 rounded-lg bg-[#0c0f15] border border-slate-700 text-xs text-slate-100"
                     >
-                      <option value="glass-dark">Glass Dark</option>
-                      <option value="broadcast-navy">Broadcast Navy</option>
-                      <option value="daylight">Daylight</option>
-                      <option value="minimal-mono">Minimal Mono</option>
+                      <option value="glass-dark">{t('panel.glass')}</option>
+                      <option value="broadcast-navy">{t('panel.navy')}</option>
+                      <option value="daylight">{t('panel.light')}</option>
+                      <option value="minimal-mono">{t('panel.mono')}</option>
                     </select>
                   </div>
                   <div>

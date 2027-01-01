@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n';
 import React, { useRef, useState } from 'react';
 import {
   AlignCenterHorizontal,
@@ -87,6 +88,7 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
   onCommitZones,
   onAssignPlaylistToZone,
 }) => {
+  const { t } = useI18n();
   const stageRef = useRef<HTMLDivElement | null>(null);
   const dragSessionRef = useRef<DragSession | null>(null);
 
@@ -327,7 +329,7 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
               {item.widget_title || ds?.name || labelSuffix}
             </div>
             <div className="text-[10px] text-slate-300">
-              Widget {item.widget_layout || 'table'} • {rowCount} righe
+              {t('console.wysiwygzonecanvas.widget')} {item.widget_layout || 'table'} • {rowCount} {t('console.wysiwygzonecanvas.rows')}
             </div>
           </div>
         );
@@ -338,9 +340,9 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
           <div className="w-full h-full flex flex-col items-center justify-center p-2 bg-slate-950/85 text-white ws-keep-white text-center">
             <Compass className="w-5 h-5 text-sky-400 mb-1" />
             <div className="text-[11px] font-semibold truncate max-w-full">
-              {bldg?.name || 'Mappa Wayfinder'}
+              {bldg?.name || t('console.wysiwygzonecanvas.interactiveMap')}
             </div>
-            <div className="text-[10px] text-slate-300">Navigazione A* Multi-Piano</div>
+            <div className="text-[10px] text-slate-300">{t('console.wysiwygzonecanvas.multiLevelNavigation')}</div>
           </div>
         );
       }
@@ -378,7 +380,7 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
         >
           <span className="text-xs font-semibold text-white">{z.name}</span>
           <span className="text-[10px] text-slate-300 mt-0.5">
-            Trascina qui una playlist o scegli contenuto fisso
+            {t('console.wysiwygzonecanvas.dropAPlaylistHereOrChooseFixed')}
           </span>
         </div>
       );
@@ -391,7 +393,7 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
       return (
         <div className="w-full h-full flex flex-col items-center justify-center p-2 text-center bg-slate-950/80 text-white ws-keep-white">
           <span className="text-xs font-semibold">{pl.name}</span>
-          <span className="text-[10px] text-slate-300">Playlist vuota</span>
+          <span className="text-[10px] text-slate-300">{t('console.wysiwygzonecanvas.emptyPlaylist')}</span>
         </div>
       );
     }
@@ -415,12 +417,12 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
       {/* Canvas Controls & Quick Alignment Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[var(--ws-recessed)] px-3 py-2 text-[11px]">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-slate-400 font-medium">Snap:</span>
+          <span className="text-slate-400 font-medium">{t('console.wysiwygzonecanvas.snap')}</span>
           {(
             [
-              { id: '0.05', label: 'Griglia 5%' },
-              { id: '0.01', label: 'Fine 1%' },
-              { id: 'free', label: 'Libero' },
+              { id: '0.05', label: t('console.wysiwygzonecanvas.grid5') },
+              { id: '0.01', label: t('console.wysiwygzonecanvas.fine1') },
+              { id: 'free', label: t('console.wysiwygzonecanvas.free') },
             ] as const
           ).map((opt) => (
             <button
@@ -439,29 +441,29 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
           <button
             type="button"
             onClick={() => setShowGrid((g) => !g)}
-            aria-label="Mostra Griglia WYSIWYG"
+            aria-label={t('console.wysiwygzonecanvas.showAlignmentGrid')}
             className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium border ${
               showGrid
                 ? 'bg-blue-600/20 text-blue-300 border-blue-500/40'
                 : 'bg-[var(--ws-panel)] text-slate-400 border-slate-700'
             }`}
           >
-            <Grid className="w-3 h-3" /> Griglia
+            <Grid className="w-3 h-3" /> {t('console.wysiwygzonecanvas.grid')}
           </button>
           <button
             type="button"
             onClick={() => setShowSafeArea((s) => !s)}
-            aria-label="Mostra Safe Area Broadcast"
+            aria-label={t('console.wysiwygzonecanvas.showBroadcastSafeArea')}
             className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium border ${
               showSafeArea
                 ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
                 : 'bg-[var(--ws-panel)] text-slate-400 border-slate-700'
             }`}
           >
-            <ShieldCheck className="w-3 h-3" /> Safe Area
+            <ShieldCheck className="w-3 h-3" /> {t('console.wysiwygzonecanvas.safeArea')}
           </button>
           <select
-            aria-label="Zoom Canvas"
+            aria-label={t('console.wysiwygzonecanvas.canvasZoom')}
             value={zoomScale}
             onChange={(e) => setZoomScale(Number(e.target.value))}
             className="rounded border border-slate-700 bg-[var(--ws-panel)] px-1.5 py-0.5 text-slate-200"
@@ -474,11 +476,11 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
 
         {selectedZone && !isZoneLocked?.(selectedZone) && (
           <div className="flex flex-wrap items-center gap-1">
-            <span className="text-slate-400 mr-1">Allinea:</span>
+            <span className="text-slate-400 mr-1">{t('console.wysiwygzonecanvas.align')}</span>
             <button
               type="button"
-              title="Allinea a sinistra"
-              aria-label="Allinea zona a sinistra"
+              title={t('console.wysiwygzonecanvas.alignLeft')}
+              aria-label={t('console.wysiwygzonecanvas.alignZoneLeft')}
               onClick={() => applySelectedPatch({ x: 0 })}
               className="rounded border border-slate-700 bg-[var(--ws-panel)] p-1 text-slate-300 hover:border-blue-500"
             >
@@ -486,8 +488,8 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
             </button>
             <button
               type="button"
-              title="Centra orizzontalmente"
-              aria-label="Centra zona orizzontalmente"
+              title={t('console.wysiwygzonecanvas.centerHorizontally')}
+              aria-label={t('console.wysiwygzonecanvas.centerZoneHorizontally')}
               onClick={() => applySelectedPatch({ x: roundCoord((1 - selectedZone.w) / 2) })}
               className="rounded border border-slate-700 bg-[var(--ws-panel)] p-1 text-slate-300 hover:border-blue-500"
             >
@@ -495,8 +497,8 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
             </button>
             <button
               type="button"
-              title="Allinea a destra"
-              aria-label="Allinea zona a destra"
+              title={t('console.wysiwygzonecanvas.alignRight')}
+              aria-label={t('console.wysiwygzonecanvas.alignZoneRight')}
               onClick={() => applySelectedPatch({ x: roundCoord(1 - selectedZone.w) })}
               className="rounded border border-slate-700 bg-[var(--ws-panel)] p-1 text-slate-300 hover:border-blue-500"
             >
@@ -504,8 +506,8 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
             </button>
             <button
               type="button"
-              title="Allinea in alto"
-              aria-label="Allinea zona in alto"
+              title={t('console.wysiwygzonecanvas.alignTop')}
+              aria-label={t('console.wysiwygzonecanvas.alignZoneToTop')}
               onClick={() => applySelectedPatch({ y: 0 })}
               className="rounded border border-slate-700 bg-[var(--ws-panel)] p-1 text-slate-300 hover:border-blue-500"
             >
@@ -513,8 +515,8 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
             </button>
             <button
               type="button"
-              title="Centra verticalmente"
-              aria-label="Centra zona verticalmente"
+              title={t('console.wysiwygzonecanvas.centerVertically')}
+              aria-label={t('console.wysiwygzonecanvas.centerZoneVertically')}
               onClick={() => applySelectedPatch({ y: roundCoord((1 - selectedZone.h) / 2) })}
               className="rounded border border-slate-700 bg-[var(--ws-panel)] p-1 text-slate-300 hover:border-blue-500"
             >
@@ -522,8 +524,8 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
             </button>
             <button
               type="button"
-              title="Allinea in basso"
-              aria-label="Allinea zona in basso"
+              title={t('console.wysiwygzonecanvas.alignBottom')}
+              aria-label={t('console.wysiwygzonecanvas.alignZoneToBottom')}
               onClick={() => applySelectedPatch({ y: roundCoord(1 - selectedZone.h) })}
               className="rounded border border-slate-700 bg-[var(--ws-panel)] p-1 text-slate-300 hover:border-blue-500"
             >
@@ -531,8 +533,8 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
             </button>
             <button
               type="button"
-              title="Espandi a tutto schermo"
-              aria-label="Espandi zona fullscreen"
+              title={t('console.wysiwygzonecanvas.fullScreen')}
+              aria-label={t('console.wysiwygzonecanvas.expandZoneToFullScreen')}
               onClick={() => applySelectedPatch({ x: 0, y: 0, w: 1, h: 1 })}
               className="rounded border border-slate-700 bg-[var(--ws-panel)] p-1 text-slate-300 hover:border-blue-500"
             >
@@ -664,7 +666,7 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
                   {/* Drop Target Overlay Cue */}
                   {isDropTarget && (
                     <div className="absolute inset-0 bg-emerald-600/35 flex items-center justify-center text-xs font-bold text-white px-2 text-center">
-                      Rilascia per assegnare playlist
+                      {t('console.wysiwygzonecanvas.dropToAssignPlaylist')}
                     </div>
                   )}
 
@@ -706,7 +708,7 @@ export const WysiwygZoneCanvas: React.FC<WysiwygZoneCanvasProps> = ({
       </div>
 
       <p className="text-[11px] text-slate-400 text-center">
-        Editor WYSIWYG: trascina/ridimensiona le zone con guide magnetiche oppure trascina una playlist direttamente su una zona.
+        {t('console.wysiwygzonecanvas.dragOrResizeZonesUsingTheAlignment')}
       </p>
     </div>
   );

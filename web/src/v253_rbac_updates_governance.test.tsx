@@ -222,7 +222,7 @@ describe('v2.53 RBAC UI gating, 1-click server update, min_core_version, and use
       </I18nProvider>
     );
     expect(screen.getAllByText(/v9\.9\.9/).length).toBeGreaterThan(0);
-    const installBtn = screen.getByRole('button', { name: /Installa/i }) as HTMLButtonElement;
+    const installBtn = screen.getByRole('button', { name: /^Installa\b/i }) as HTMLButtonElement;
     expect(installBtn.disabled).toBe(true);
   });
 

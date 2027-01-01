@@ -7,7 +7,8 @@ import { ModalDialog } from './ModalDialog';
 export function extractCityFromLocation(
   locationLabel?: string,
   lat?: number,
-  lng?: number
+  lng?: number,
+  fallback = 'Località non specificata'
 ): string {
   const raw = (locationLabel || '').trim();
   if (raw) {
@@ -29,7 +30,7 @@ export function extractCityFromLocation(
   if (typeof lat === 'number' && typeof lng === 'number') {
     return `GPS ${lat.toFixed(3)}, ${lng.toFixed(3)}`;
   }
-  return 'Località non specificata';
+  return fallback;
 }
 
 export const AssignmentConfirmModal: React.FC<{
@@ -111,7 +112,7 @@ export const AssignmentConfirmModal: React.FC<{
               </div>
             ) : (
               devices.map((d) => {
-                const city = extractCityFromLocation(d.location_label, d.lat, d.lng);
+                const city = extractCityFromLocation(d.location_label, d.lat, d.lng, t('console.common.location'));
                 return (
                   <div
                     key={d.id}
@@ -144,7 +145,7 @@ export const AssignmentConfirmModal: React.FC<{
             </div>
             <div className="text-[11px] text-amber-200">
               {lockedDevices
-                .map((d) => `${d.name || d.id} (${extractCityFromLocation(d.location_label, d.lat, d.lng)})`)
+                .map((d) => `${d.name || d.id} (${extractCityFromLocation(d.location_label, d.lat, d.lng, t('console.common.location'))})`)
                 .join(', ')}
             </div>
           </div>
