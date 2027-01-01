@@ -89,6 +89,15 @@ setTimeout(() => {
 		if i == 5 {
 			cfg["feed"] = ts.URL + "/api/v1/public/reference-rates/ecb"
 		}
+		// Exercise the live preview first, as the editor does before publication.
+		// A cold provider can take up to seven seconds, longer than this accelerated playlist.
+		if feed := cfg["feed"]; feed != "" {
+			preview := httptest.NewRecorder()
+			h.ServeHTTP(preview, httptest.NewRequest(http.MethodGet, strings.TrimPrefix(feed, ts.URL), nil))
+			if preview.Code != http.StatusOK {
+				t.Fatalf("%s live preview returned HTTP %d", id, preview.Code)
+			}
+		}
 		b, _ := json.Marshal(cfg)
 		items = append(items, map[string]any{"id": "scene-" + id, "order": i, "duration_ms": 5100, "type": "web", "url": ts.URL + "/showroom.html#" + url.PathEscape(string(b))})
 	}
