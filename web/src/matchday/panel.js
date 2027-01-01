@@ -1,9 +1,10 @@
-// Generated from MIT WhySignage SDK Matchday af154ab0a7d7cad56b2c0d6d7117812d9e94ed43. See import-pilot.mjs.
+// Localized fork of MIT WhySignage SDK Matchday af154ab0a7d7cad56b2c0d6d7117812d9e94ed43. Compare panel.upstream.js after running import-pilot.mjs.
 export function mountPanel(surface,transport){
+const tr=transport.tr??(text=>text);
 const controller=new AbortController(), signal=controller.signal;
 let closed=false,pollID;
 const $=q=>surface.querySelector(q);
-const el=(tag,c,txt)=>{const a=document.createElement(tag);if(c)a.className=c;if(txt)a.textContent=txt;return a;};
+const el=(tag,c,txt)=>{const a=document.createElement(tag);if(c)a.className=c;if(txt)a.textContent=tr(txt);return a;};
 const isOperator=!!transport.command;
 const board=$('.board'), health=$('#health');
 const labels={basket:{normal:'QUARTO',periods:4,values:[1,2,3]},futsal:{normal:'TEMPO',periods:2,values:[1]},football:{normal:'TEMPO',periods:2,values:[1]},handball:{normal:'TEMPO',periods:2,values:[1]},rugby:{normal:'TEMPO',periods:2,values:[]},hockey:{normal:'PERIODO',periods:3,values:[1]},gridiron:{normal:'QUARTO',periods:4,values:[]},waterpolo:{normal:'TEMPO',periods:4,values:[1]}};
@@ -23,7 +24,7 @@ diamond.append(...bagEls);diamond.setAttribute('role','img');
 const eventLabel=el('div','event'),line=el('div','scoreline'),center=el('div','center'),sponsor=el('div','sponsor');
 const sponsorText=el('span'),sponsorImg=el('img');sponsorImg.alt='';
 const clock=el('div','clock'),period=el('div','period'),shot=el('div','shot');
-clock.setAttribute('aria-label','Cronometro di gara');shot.setAttribute('aria-label','Cronometro di tiro');
+clock.setAttribute('aria-label',tr("Cronometro di gara"));shot.setAttribute('aria-label',tr("Cronometro di tiro"));
 const teams={};
 for(const side of ['home','away']){
   const box=el('div','team '+side), head=el('div','team-name'),logo=el('img'),name=el('span'),score=el('div','score'),stat=el('div','stat');
@@ -48,7 +49,7 @@ function themeToForm(t){
   if(!isOperator)return;
   for(const field of fields)$('#theme').elements.namedItem(field).value=t[field];
 }
-function setText(node,s){s=String(s);if(node.textContent!==s)node.textContent=s;}
+function setText(node,s){s=String(s);if(node===health||node.tagName==="BUTTON"||node.id==="seconds-label")s=tr(s);if(node.textContent!==s)node.textContent=s;}
 function announce(m,good=false){
   if(!isOperator)return;
   $('#notice').classList.toggle('ok',good);setText($('#notice'),m);
@@ -57,7 +58,7 @@ function displayURL(id){return id ? transport.logo?.(id) || '' : '';}
 function render(){
   const connected=state&&performance.now()-last<timeout;
   health.classList.toggle('ready',!!connected);
-  setText(health,connected?(isOperator?'● '+(token?'Regia pronta':'Tabellone connesso'):''):(state?'Segnale perso · ultimo dato':'Connessione alla regia…'));
+  setText(health,connected?(isOperator?'● '+(token?tr("Regia pronta"):tr("Tabellone connesso")):''):(state?tr("Segnale perso · ultimo dato"):tr("Connessione alla regia…")));
   if(!state)return;
   board.hidden=false;
   const s=state;
@@ -76,9 +77,9 @@ function render(){
   const activeMs=s.running?Math.min(elapsed,s.clockMs):0;
   setText(eventLabel,t.event);
   let alertText='';
-  if(s.alert){alertText='◉ '+s.alert.text+(s.alert.side?' · '+t[s.alert.side+'Name']:'');}
-  else if(grid?.flag){alertText='⚑ FLAG · PENALITÀ IN CAMPO';}
-  else if(isHandball&&s.passive){alertText='▲ GIOCO PASSIVO · '+t[s.passive+'Name'];}
+  if(s.alert){alertText='◉ '+tr(s.alert.text)+(s.alert.side?' · '+t[s.alert.side+'Name']:'');}
+  else if(grid?.flag){alertText='⚑ FLAG';}
+  else if(isHandball&&s.passive){alertText='▲ '+tr('Passivo')+' · '+t[s.passive+'Name'];}
   alertPill.hidden=!alertText;
   if(alertText){
     alertPill.className='callout alert'+(s.alert?.side?' '+s.alert.side:isHandball&&s.passive?' '+s.passive:'');
@@ -89,7 +90,7 @@ function render(){
   if(liveFlash){
     const prefix=liveFlash.tone==='foul'?'▲ ':liveFlash.tone==='score'?'★ ':'● ';
     flashPill.className='callout '+(liveFlash.tone||'event')+(liveFlash.side?' '+liveFlash.side:'');
-    setText(flashPill,prefix+liveFlash.text+(liveFlash.side?' · '+t[liveFlash.side+'Name']:''));
+    setText(flashPill,prefix+tr(liveFlash.text)+(liveFlash.side?' · '+t[liveFlash.side+'Name']:''));
   }
   callouts.hidden=alertPill.hidden&&flashPill.hidden;
   clock.hidden=!timed;clock.classList.remove('overtime');
@@ -99,40 +100,40 @@ function render(){
   if(r){
     const sport=s.sport==='tennis'?'Tennis':'Padel';
     const calls=[r.call,r.pointCall].filter(Boolean).join(' · ');
-    const mode=r.phase==='final'?'FINALE':calls||(r.tie?`TIE-BREAK A ${r.tie}`:`SET ${r.history.length+1}`);
-    setText(period,sport+' · '+mode+(r.phase==='break'?' · Pausa':''));
-    if(r.phase!=='final'&&r.secondServe)statusText='▲ 2ª DI SERVIZIO · '+t[(r.server||'home')+'Name'];
+    const mode=r.phase==='final'?tr("FINALE"):calls||(r.tie?`TIE-BREAK · ${r.tie}`:`SET ${r.history.length+1}`);
+    setText(period,sport+' · '+mode+(r.phase==='break'?(" · "+tr("Pausa")):''));
+    if(r.phase!=='final'&&r.secondServe)statusText='▲ 2 · '+tr('Servizio')+' · '+t[(r.server||'home')+'Name'];
     setText(history,r.history.map(h=>h.matchTie?`[${h.tie.home}–${h.tie.away}]`:`${h.games.home}–${h.games.away}${h.tie?` (${h.tie.home}–${h.tie.away})`:''}`).join('  ·  '));
   } else if(vb){
-    const mode=vb.winner?'FINALE':vb.call?`${vb.call} · ${t[vb.callSide+'Name']}`:`SET ${vb.history.length+1} · A ${vb.target}`;
-    setText(period,'Pallavolo · '+mode+(vb.phase==='break'?' · Pausa':''));
+    const mode=vb.winner?tr("FINALE"):vb.call?`${vb.call} · ${t[vb.callSide+'Name']}`:`SET ${vb.history.length+1} · ${vb.target}`;
+    setText(period,(tr("Pallavolo")+" · ")+mode+(vb.phase==='break'?(" · "+tr("Pausa")):''));
     setText(history,vb.history.map(h=>h.home+'–'+h.away).join('  ·  '));
   } else if(rl){
-    const mode=rl.winner?'FINALE':rl.call?`${rl.call} · ${t[rl.callSide+'Name']}`:`GAME ${rl.history.length+1} · A ${rl.target}`;
-    setText(period,(s.sport==='badminton'?'Badminton':'Tennis tavolo')+' · '+mode+(rl.phase==='break'?' · Pausa':''));
+    const mode=rl.winner?tr("FINALE"):rl.call?`${rl.call} · ${t[rl.callSide+'Name']}`:`GAME ${rl.history.length+1} · ${rl.target}`;
+    setText(period,(s.sport==='badminton'?'Badminton':tr("Tennis tavolo"))+' · '+mode+(rl.phase==='break'?(" · "+tr("Pausa")):''));
     setText(history,rl.history.map(h=>h.home+'–'+h.away).join('  ·  '));
   } else if(bb){
-    setText(period,bb.winner?'BASEBALL · FINALE':`INNING ${bb.inning} · ${bb.half==='top'?'ALTA':'BASSA'}`);
+    setText(period,bb.winner?'BASEBALL · '+tr('FINALE'):`INNING ${bb.inning} · ${bb.half==='top'?'▲':'▼'}`);
     for(let i=0;i<3;i++)bagEls[i].classList.toggle('occupied',bb.bases[i]);
-    diamond.setAttribute('aria-label','Basi occupate: '+(bb.bases.map((occ,i)=>occ?i+1:null).filter(Boolean).join(', ')||'nessuna'));
+    diamond.setAttribute('aria-label',tr('Occupazione basi')+': '+(bb.bases.map((occ,i)=>occ?i+1:null).filter(Boolean).join(', ')||'—'));
     const lineScore=bb.inningsRuns.slice(-5).map((rIn,idx)=>`${bb.inningsRuns.length-Math.min(5,bb.inningsRuns.length)+idx+1}° ${rIn.away}-${rIn.home===null?'·':rIn.home}`).join(' · ');
-    setText(history,bb.winner?`Vincitore: ${t[bb.winner+'Name']}`:`Ball ${bb.balls} · Strike ${bb.strikes} · Out ${bb.outs}`+(lineScore?'  |  '+lineScore:''));
+    setText(history,bb.winner?`${tr('Vincitore')}: ${t[bb.winner+'Name']}`:`Ball ${bb.balls} · Strike ${bb.strikes} · Out ${bb.outs}`+(lineScore?'  |  '+lineScore:''));
   } else if(k){
-    const kTitle=isHandball?'Tiri 7m':isHockey?'Shootout':'Rigori';
-    setText(period,kTitle+' · '+(k.winner?'FINALE':`Tiro: ${t[k.next+'Name']}`));
+    const kTitle=isHandball?tr('Tiri')+' 7 m':isHockey?'Shootout':tr("Rigori");
+    setText(period,kTitle+' · '+(k.winner?tr("FINALE"):`${tr('Tiro')}: ${t[k.next+'Name']}`));
     const marks=arr=>arr.map(x=>x?'✓':'×').join(' ');
     setText(history,marks(k.home)+'  |  '+marks(k.away));
   } else {
     const liveElapsedMs=isElapsed?s.elapsedMs+activeMs:0;
     setText(clock,clockText(isElapsed?Math.floor(liveElapsedMs/1000)*1000:ms));
     const spec=labels[s.sport];
-    const phase=s.phase==='final'?' · FINALE':s.phase==='break'||(s.running&&ms<=0)?' · INTERVALLO':s.phase==='paused'?' · PAUSA':'';
-    setText(period,(s.period>spec.periods?'SUPPL. '+(s.period-spec.periods):spec.normal+' '+s.period)+phase+(isFootball&&s.added?' · +'+s.added+'′':''));
+    const phase=s.phase==='final'?(" · "+tr("FINALE")):s.phase==='break'||(s.running&&ms<=0)?(" · "+tr("INTERVALLO")):s.phase==='paused'?(" · "+tr("PAUSA")):'';
+    setText(period,(s.period>spec.periods?(tr("SUPPL.")+" ")+(s.period-spec.periods):tr(water?"QUARTO":spec.normal)+' '+s.period)+phase+(isFootball&&s.added?' · +'+s.added+'′':''));
     if(isRugby){
       const regMs=(s.period<=2?s.minutes:10)*60000;
       const inRed=s.phase==='live'&&liveElapsedMs>=regMs;
       clock.classList.toggle('overtime',inRed);
-      if(inRed)statusText='TEMPO SCADUTO · PALLA VIVA';
+      if(inRed)statusText=tr('TEMPO SCADUTO · PALLA VIVA');
       setText(history,s.rugby.conversion?`Trasformazione · ${t[s.rugby.conversion+'Name']}`:'');
     }
     if(isHockey){
@@ -144,15 +145,15 @@ function render(){
     }
     if(water){
       const hEx=s.suspensions.home.filter(v=>v>activeMs).length,aEx=s.suspensions.away.filter(v=>v>activeMs).length;
-      if(aEx>hEx)statusText=`UOMO IN PIÙ · ${t.homeName}`;
-      else if(hEx>aEx)statusText=`UOMO IN PIÙ · ${t.awayName}`;
+      if(aEx>hEx)statusText=`${tr('UOMO IN PIÙ')} · ${t.homeName}`;
+      else if(hEx>aEx)statusText=`${tr('UOMO IN PIÙ')} · ${t.awayName}`;
     }
-    if(isBasket&&s.possession)statusText=(s.possession==='home'?'◀ ':'')+'POSSESSO · '+t[s.possession+'Name']+(s.possession==='away'?' ▶':'');
+    if(isBasket&&s.possession)statusText=(s.possession==='home'?'◀ ':'')+(tr("POSSESSO")+" · ")+t[s.possession+'Name']+(s.possession==='away'?' ▶':'');
     if(grid){
       const d=grid.drive;
       setText(history,grid.tryTeam?`Try · ${t[grid.tryTeam+'Name']}`:d.team?`${d.down}° down · ${d.distance==='goal'?'Goal':d.distance+' yd'} · ${t[d.team+'Name']}`:'');
     }
-    setText(shot,(grid?'PLAY ':water?'POSSESSO ':'TIRO ')+Math.max(0,Math.ceil((s.shotMs-(s.shotRunning?(grid?elapsed:Math.min(elapsed,s.clockMs)):0))/1000))+'″');
+    setText(shot,(grid?'PLAY ':water?(tr("POSSESSO")+" "):(tr("TIRO")+" "))+Math.max(0,Math.ceil((s.shotMs-(s.shotRunning?(grid?elapsed:Math.min(elapsed,s.clockMs)):0))/1000))+'″');
   }
   statusLine.hidden=!statusText;
   if(statusText)setText(statusLine,statusText);
@@ -161,37 +162,37 @@ function render(){
     setText(b.name,t[side+'Name']);image(b.logo,pending(side+'Logo'));
     if(r){
       setText(b.score,r.phase==='final'?r.sets[side]:r.points[side]);
-      const srv=r.server===side?(r.secondServe?' · ● 2ª Servizio':' · ● Servizio'):'';
+      const srv=r.server===side?(r.secondServe?' · ● 2ª Servizio':(" · ● "+tr("Servizio"))):'';
       const warn=r.warnings?.[side]?` · Warn ${r.warnings[side]}`:'';
-      setText(b.stat,r.phase==='final'?(r.winner===side?'Vincitore':'Set vinti'):`Game ${r.games[side]} · Set ${r.sets[side]}${srv}${warn}`);
+      setText(b.stat,r.phase==='final'?(r.winner===side?tr("Vincitore"):'Set ✓'):`Game ${r.games[side]} · Set ${r.sets[side]}${srv}${warn}`);
     }else if(vb){
       setText(b.score,vb.winner?vb.sets[side]:vb.points[side]);
-      const srv=vb.server===side?' · ● Servizio':'';
-      const extra=(vb.subs?.[side]?` · Sost ${vb.subs[side]}/6`:'')+(vb.fouls?.[side]?` · Falli ${vb.fouls[side]}`:'')+(vb.yellow?.[side]?` · G ${vb.yellow[side]}`:'')+(vb.red?.[side]?` · R ${vb.red[side]}`:'');
-      setText(b.stat,vb.winner?(vb.winner===side?'Vincitore':'Set vinti'):`Set ${vb.sets[side]} · TO ${vb.timeouts[side]}${srv}${extra}`);
+      const srv=vb.server===side?(" · ● "+tr("Servizio")):'';
+      const extra=(vb.subs?.[side]?` · ${tr('Sost')} ${vb.subs[side]}/6`:'')+(vb.fouls?.[side]?` · ${tr('Falli')} ${vb.fouls[side]}`:'')+(vb.yellow?.[side]?` · ${tr('G')} ${vb.yellow[side]}`:'')+(vb.red?.[side]?` · ${tr('R')} ${vb.red[side]}`:'');
+      setText(b.stat,vb.winner?(vb.winner===side?tr("Vincitore"):'Set ✓'):`Set ${vb.sets[side]} · TO ${vb.timeouts[side]}${srv}${extra}`);
     }else if(rl){
       setText(b.score,rl.winner?rl.games[side]:rl.points[side]);
-      const extra=(rl.timeouts?.[side]?` · TO ${rl.timeouts[side]}`:'')+(rl.fouls?.[side]?` · Falli ${rl.fouls[side]}`:'')+(rl.yellow?.[side]?` · G ${rl.yellow[side]}`:'')+(rl.red?.[side]?` · R ${rl.red[side]}`:'');
-      setText(b.stat,rl.winner?(rl.winner===side?'Vincitore':'Game vinti'):`Game ${rl.games[side]}`+(rl.server===side?' · ● Servizio':'')+extra);
+      const extra=(rl.timeouts?.[side]?` · TO ${rl.timeouts[side]}`:'')+(rl.fouls?.[side]?` · ${tr('Falli')} ${rl.fouls[side]}`:'')+(rl.yellow?.[side]?` · ${tr('G')} ${rl.yellow[side]}`:'')+(rl.red?.[side]?` · ${tr('R')} ${rl.red[side]}`:'');
+      setText(b.stat,rl.winner?(rl.winner===side?tr("Vincitore"):'Game ✓'):`Game ${rl.games[side]}`+(rl.server===side?(" · ● "+tr("Servizio")):'')+extra);
     }else if(bb){
       setText(b.score,bb.runs[side]);
       const he=`H ${bb.hits?.[side]||0} · E ${bb.errors?.[side]||0}`;
-      setText(b.stat,bb.winner?(bb.winner===side?'Vincitore · '+he:he):`${he} · ${bb.batting===side?'In battuta':'In difesa'}`);
+      setText(b.stat,bb.winner?(bb.winner===side?(tr("Vincitore")+" · ")+he:he):`${he} · ${bb.batting===side?tr("In battuta"):tr("In difesa")}`);
     }else if(k){
       setText(b.score,k[side].filter(Boolean).length);
-      setText(b.stat,`Gol in partita: ${v.score}`+(k.winner===side?' · Vincitore':''));
+      setText(b.stat,`${tr('Gol in partita')}: ${v.score}`+(k.winner===side?(" · "+tr("Vincitore")):''));
     }else {
       setText(b.score,v.score);
       const penalty=s.suspensions?s.suspensions[side].map(n=>n-activeMs).filter(n=>n>0).slice(0,3).map(clockText).join(' · '):'';
       const ice=isHockey?s.penalties[side].filter(p=>p.ms>activeMs).slice(0,4).map(p=>p.minutes+'′ '+clockText(p.ms-activeMs)).join(' · '):'';
-      setText(b.stat,isFootball?`Falli ${v.fouls} · Angoli ${v.corners||0} · G ${v.yellow} · R ${v.red}`+(v.subs?` · Sost ${v.subs}`:''):
-        isFutsal?`Falli ${v.fouls}`+(v.fouls>=5?' · TIRO LIBERO':'')+` · TO ${v.timeouts} · G ${v.yellow||0} · R ${v.red||0}`+(penalty?' · 2′ '+penalty:'')+(s.flyKeeper?.[side]?' · 5° UOMO':''):
-        isHandball?`Falli ${v.fouls} · TO ${v.timeouts} · G ${v.yellow||0} · R ${v.red||0}`+(v.blue?` · Blu ${v.blue}`:'')+(penalty?' · 2′ '+penalty:''):
-        isRugby?`Mete ${s.rugby.tries[side]} · Puniz ${v.fouls} · G ${v.yellow} · R ${v.red}`+(penalty?' · 10′ '+penalty:''):
-        isHockey?`Tiri ${v.shots||0} · TO ${v.timeouts}`+(s.emptyNet?.[side]?' · PORTA VUOTA':'')+(ice?' · Pen '+ice:''):
-        water?`Falli ${v.fouls} · TO ${v.timeouts}`+(v.red?` · R ${v.red}`:'')+(penalty?' · Escl '+penalty:''):
-        grid?`TO ${v.timeouts} · Pen ${v.fouls}${v.penaltyYards?` (${v.penaltyYards} yd)`:''}`+(grid.drive.team===side?' · Possesso':''):
-        `Falli ${v.fouls}`+(v.fouls>=5?' · BONUS':'')+` · TO ${v.timeouts}`+(v.subs?` · Sost ${v.subs}`:''));
+      setText(b.stat,isFootball?`${tr('Falli')} ${v.fouls} · ${tr('Angoli')} ${v.corners||0} · ${tr('G')} ${v.yellow} · ${tr('R')} ${v.red}`+(v.subs?` · ${tr('Sost')} ${v.subs}`:''):
+        isFutsal?`${tr('Falli')} ${v.fouls}`+(v.fouls>=5?' · '+tr('TIRO LIBERO'):'')+` · TO ${v.timeouts} · ${tr('G')} ${v.yellow||0} · ${tr('R')} ${v.red||0}`+(penalty?' · 2′ '+penalty:'')+(s.flyKeeper?.[side]?' · 5° UOMO':''):
+        isHandball?`${tr('Falli')} ${v.fouls} · TO ${v.timeouts} · ${tr('G')} ${v.yellow||0} · ${tr('R')} ${v.red||0}`+(v.blue?` · Blu ${v.blue}`:'')+(penalty?' · 2′ '+penalty:''):
+        isRugby?`${tr('Mete')} ${s.rugby.tries[side]} · Puniz ${v.fouls} · ${tr('G')} ${v.yellow} · ${tr('R')} ${v.red}`+(penalty?' · 10′ '+penalty:''):
+        isHockey?`${tr('Tiri')} ${v.shots||0} · TO ${v.timeouts}`+(s.emptyNet?.[side]?(" · "+tr("PORTA VUOTA")):'')+(ice?' · Pen '+ice:''):
+        water?`${tr('Falli')} ${v.fouls} · TO ${v.timeouts}`+(v.red?` · ${tr('R')} ${v.red}`:'')+(penalty?' · '+tr('Espulsione')+' '+penalty:''):
+        grid?`TO ${v.timeouts} · Pen ${v.fouls}${v.penaltyYards?` (${v.penaltyYards} yd)`:''}`+(grid.drive.team===side?(" · "+tr("Possesso")):''):
+        `${tr('Falli')} ${v.fouls}`+(v.fouls>=5?' · BONUS':'')+` · TO ${v.timeouts}`+(v.subs?` · ${tr('Sost')} ${v.subs}`:''));
     }
   }
   const ad=t.sponsorMode==='always'||(t.sponsorMode==='breaks'&&(!kActive&&(s.phase!=='live'||(timed&&ms<=0))));
@@ -211,12 +212,12 @@ function render(){
     surface.querySelectorAll('.elapsed-only').forEach(e=>e.hidden=!isElapsed);
     if(bb){
       const team=t[bb.batting+'Name'];
-      const label=$('#batting-label');setText(label,bb.winner?'Partita terminata':'In battuta: '+team);
+      const label=$('#batting-label');setText(label,bb.winner?tr("Partita terminata"):'In battuta: '+team);
       surface.querySelectorAll('[data-action="base"]').forEach(b=>b.setAttribute('aria-pressed',String(bb.bases[Number(b.dataset.value)-1])));
     }
     if(r){
       const sf=$('[data-action="service-fault"]');
-      if(sf)setText(sf,r.secondServe?'Doppio fallo!':'Fallo servizio (2ª)');
+      if(sf)setText(sf,r.secondServe?tr('Doppio fallo')+'!':'2 · '+tr('Servizio'));
     }
     surface.querySelectorAll('[data-action="alert"]').forEach(b=>b.setAttribute('aria-pressed',String(s.alert?.code===b.dataset.value)));
     surface.querySelectorAll('[data-action="grid-flag"]').forEach(b=>b.setAttribute('aria-pressed',String(!!grid?.flag)));
@@ -266,49 +267,49 @@ function setupControls(s){
     const points=el('div','actions points'),meta=el('div','actions meta');
     if(s.shootout){
       const a=button('kick','Segnato',side,1),b=button('kick','Sbagliato',side,2);
-      a.setAttribute('aria-label','Rigore segnato '+(side==='home'?'casa':'ospiti'));
-      b.setAttribute('aria-label','Rigore sbagliato '+(side==='home'?'casa':'ospiti'));points.append(a,b);
+      a.setAttribute('aria-label',tr('Rigore segnato')+' '+(side==='home'?tr("casa"):tr("ospiti")));
+      b.setAttribute('aria-label',tr('Rigore sbagliato')+' '+(side==='home'?tr("casa"):tr("ospiti")));points.append(a,b);
       box.append(h,points);return box;
     }
     if(s.baseball){box.append(h);return box;}
     if(s.sport==='rugby'){
       for(const [kind,text] of [['try','Meta +5'],['conversion','Trasf. +2'],['penaltyTry','Meta tecnica +7'],['penaltyGoal','Piazzato +3'],['drop','Drop +3']]){
-        const b=button('rugby-score',text,side,kind);b.setAttribute('aria-label',text+' '+(side==='home'?'casa':'ospiti'));meta.append(b);
+        const b=button('rugby-score',text,side,kind);b.setAttribute('aria-label',text+' '+(side==='home'?tr("casa"):tr("ospiti")));meta.append(b);
       }
       meta.append(button('rugby-no-conversion','Non riuscita',side),button('fouls','Punizione',side,1),button('rugby-yellow','Giallo 10′',side),button('red','Rosso',side,1),button('event','Mischia',side,'scrum'),button('event','Touche',side,'lineout'));
       box.append(h,meta);return box;
     }
     if(s.grid){
       for(const [kind,text] of [['touchdown','TD +6'],['fieldGoal','Field goal +3'],['safety','Safety +2'],['extra','Extra +1'],['two','Try +2'],['defensiveTwo','Difesa +2']]){
-        const b=button('grid-score',text,side,kind);b.setAttribute('aria-label',text+' '+(side==='home'?'casa':'ospiti'));meta.append(b);
+        const b=button('grid-score',text,side,kind);b.setAttribute('aria-label',text+' '+(side==='home'?tr("casa"):tr("ospiti")));meta.append(b);
       }
       meta.append(button('grid-no-try','Try fallito',side),button('grid-penalty','Pen. 5 yd',side,5),button('grid-penalty','Pen. 10 yd',side,10),button('grid-penalty','Pen. 15 yd',side,15),button('event','Turnover',side,'turnover'),button('timeouts','Timeout',side,1));
       box.append(h,meta);return box;
     }
     if(s.racket){
-      const b=button('point','+ Punto',side);b.setAttribute('aria-label','Punto '+(side==='home'?'casa':'ospiti'));points.append(b);
-      meta.append(button('ace','Ace',side),button('double-fault','Doppio fallo',side),button('warning','Warning',side),button('server','Servizio',side));
+      const b=button('point','+ Punto',side);b.setAttribute('aria-label',tr('Punto')+' '+(side==='home'?tr("casa"):tr("ospiti")));points.append(b);
+      meta.append(button('ace','Ace',side),button('double-fault','Doppio fallo',side),button('warning','Warning',side),button('server',tr("Servizio"),side));
       box.append(h,points,meta);return box;
     }
     if(s.volley){
-      const b=button('point','+ Punto',side);b.setAttribute('aria-label','Punto '+(side==='home'?'casa':'ospiti'));points.append(b);
-      meta.append(button('ace','Ace',side),button('block','Muro',side),button('foul','Fallo',side),button('yellow','Giallo',side),button('red','Rosso',side),button('sub','Sost.',side),button('timeouts','Timeout',side,1),button('server','Servizio',side));
+      const b=button('point','+ Punto',side);b.setAttribute('aria-label',tr('Punto')+' '+(side==='home'?tr("casa"):tr("ospiti")));points.append(b);
+      meta.append(button('ace','Ace',side),button('block',tr("Muro"),side),button('foul','Fallo',side),button('yellow','Giallo',side),button('red','Rosso',side),button('sub','Sost.',side),button('timeouts','Timeout',side,1),button('server',tr("Servizio"),side));
       box.append(h,points,meta);return box;
     }
     if(s.rally){
-      const b=button('point','+ Punto',side);b.setAttribute('aria-label','Punto '+(side==='home'?'casa':'ospiti'));points.append(b);
-      meta.append(button('foul','Fallo',side),button('yellow','Giallo',side),button('red','Rosso',side),button('timeouts','Timeout',side,1),button('server','Servizio',side));
+      const b=button('point','+ Punto',side);b.setAttribute('aria-label',tr('Punto')+' '+(side==='home'?tr("casa"):tr("ospiti")));points.append(b);
+      meta.append(button('foul','Fallo',side),button('yellow','Giallo',side),button('red','Rosso',side),button('timeouts','Timeout',side,1),button('server',tr("Servizio"),side));
       box.append(h,points,meta);return box;
     }
     for(const v of labels[s.sport].values){
-      const b=button('score','+'+v,side,v);b.setAttribute('aria-label','+'+v+' '+(side==='home'?'casa':'ospiti'));points.append(b);
+      const b=button('score','+'+v,side,v);b.setAttribute('aria-label','+'+v+' '+(side==='home'?tr("casa"):tr("ospiti")));points.append(b);
     }
     if(s.sport==='football')meta.append(button('fouls','Fallo',side,1),button('yellow','Giallo',side,1),button('red','Rosso',side,1),button('corners','Angolo',side,1),button('sub','Sost.',side),button('event','Rigore',side,'penalty'),button('event','Fuorigioco',side,'offside'));
     else if(s.sport==='futsal')meta.append(button('fouls','Fallo',side,1),button('yellow','Giallo',side,1),button('red','Rosso 2′',side,1),button('suspension-release','Rientro 2′',side),button('fly-keeper','5° uomo',side),button('event','Tiro lib. 10m',side,'freekick10'),button('timeouts','Timeout',side,1));
-    else if(s.sport==='hockey')meta.append(button('ice-penalty','2 minuti',side,2),button('ice-penalty','5 minuti',side,5),button('ice-penalty','10 min.',side,10),button('ice-release','Chiudi 2′',side),button('shots','+ Tiro',side),button('empty-net','Porta vuota',side),button('timeouts','Timeout',side,1));
-    else if(s.water)meta.append(button('suspension',`Espulsione ${s.water.exclusion}″`,side,1),button('water-release','Rientro',side),button('fouls','Fallo',side,1),button('red','Rosso',side,1),button('event','Rigore 5m',side,'penalty5m'),button('timeouts','Timeout',side,1));
+    else if(s.sport==='hockey')meta.append(button('ice-penalty','2 minuti',side,2),button('ice-penalty','5 minuti',side,5),button('ice-penalty','10 min.',side,10),button('ice-release','Chiudi 2′',side),button('shots','+ Tiro',side),button('empty-net',tr("Porta vuota"),side),button('timeouts','Timeout',side,1));
+    else if(s.water)meta.append(button('suspension',`${tr('Espulsione')} ${s.water.exclusion}″`,side,1),button('water-release','Rientro',side),button('fouls','Fallo',side,1),button('red','Rosso',side,1),button('event',tr('Rigore')+' 5 m',side,'penalty5m'),button('timeouts','Timeout',side,1));
     else if(s.sport==='handball')meta.append(button('fouls','Fallo',side,1),button('yellow','Giallo',side,1),button('suspension','2 minuti',side,1),button('red','Rosso',side,1),button('blue','Blu',side,1),button('passive','Passivo',side),button('event','7 metri',side,'seven-meters'),button('timeouts','Timeout',side,1));
-    else meta.append(button('fouls','Fallo',side,1),button('foul-special','Tecnico',side,'technical'),button('foul-special','Antisp.',side,'unsportsmanlike'),button('possession','Possesso',side),button('sub','Sost.',side),button('timeouts','Timeout',side,1));
+    else meta.append(button('fouls','Fallo',side,1),button('foul-special','Tecnico',side,'technical'),button('foul-special','Antisp.',side,'unsportsmanlike'),button('possession',tr("Possesso"),side),button('sub','Sost.',side),button('timeouts','Timeout',side,1));
     box.append(h,points,meta);return box;
   }
   const timer=el('div','timer');
@@ -326,7 +327,7 @@ function setupControls(s){
   if(s.sport==='basket'||s.water||s.grid){
     const a=el('div','shot-actions');
     if(s.sport==='basket')a.append(el('span',null,'Reset tiro'),button('shot','24″',null,24),button('shot','14″',null,14));
-    if(s.water)a.append(el('span',null,'Possesso'),button('shot',s.water.full+'″',null,s.water.full),button('shot',s.water.short+'″',null,s.water.short),button('water-restart','Esclusione: mantieni o rialza'));
+    if(s.water)a.append(el('span',null,tr("Possesso")),button('shot',s.water.full+'″',null,s.water.full),button('shot',s.water.short+'″',null,s.water.short),button('water-restart','Esclusione: mantieni o rialza'));
     if(s.grid){
       a.append(el('span',null,'Play clock'),button('grid-play','40″',null,40),button('grid-play','25″',null,25),button('grid-play','Azzera'));
       const drive=el('div','sport-actions');
@@ -335,9 +336,9 @@ function setupControls(s){
         for(const [v,txt] of options){const opt=el('option',null,txt);opt.value=v;sel.append(opt);}
         label.append(sel);return label;
       };
-      const d=el('input');d.id='grid-distance';d.type='number';d.min='1';d.max='99';d.placeholder='Vuoto = goal';d.value='10';
+      const d=el('input');d.id='grid-distance';d.type='number';d.min='1';d.max='99';d.placeholder='— = goal';d.value='10';
       const dl=el('label',null,'Yard da guadagnare');dl.append(d);
-      drive.append(select('grid-team','Squadra in possesso',[['home','Casa'],['away','Ospiti']]),
+      drive.append(select('grid-team','Squadra in possesso',[['home',tr("Casa")],['away',tr("Ospiti")]]),
         select('grid-down','Down',[1,2,3,4].map(v=>[v,String(v)])),dl,button('grid-drive','Applica down'));
       grid.append(drive);
     }
@@ -346,7 +347,7 @@ function setupControls(s){
   if(!s.shootout){
     const sig=el('div','sport-actions signal-bar');
     sig.append(el('strong',null,'Segnalazioni schermo'));
-    if(s.racket)sig.append(button('service-fault','Fallo servizio (2ª)'),button('alert','Video Review',null,'review'),button('alert','Medical TO',null,'medical'));
+    if(s.racket)sig.append(button('service-fault','2 · '+tr('Servizio')),button('alert','Video Review',null,'review'),button('alert','Medical TO',null,'medical'));
     else if(s.volley)sig.append(button('alert','Video Check',null,'check'));
     else if(s.rally)sig.append(button('let','Let (Ripeti)'),button('alert','Video Check',null,'check'));
     else if(s.baseball)sig.append(button('alert','Revisione arbitrale',null,'review'));
@@ -388,7 +389,7 @@ async function command(payload){
 async function operation(task){
   if(busy)return;
   busy=true;render();
-  try{await task();announce('Salvato',true);}catch(e){announce(e.message);}
+  try{await task();announce(tr("Salvato"),true);}catch(e){announce(e.message);}
   finally{busy=false;render();}
 }
 function syncSetup(){
@@ -425,18 +426,18 @@ if(isOperator){
     if(action==='kick')payload.scored=value==='1';
     if(action==='added')payload.minutes=Number($('#added').value);
     if(action==='shootout'){
-      if(!window.confirm('Iniziare la serie dei rigori?'))return;
+      if(!window.confirm(tr("Iniziare la serie dei rigori?")))return;
       payload.side=$('#first-kick').value;
     }
     if(action==='edit-clock'){
-      if(!$('#seconds').value){announce('Indica quanti secondi restano.');return;}
+      if(!$('#seconds').value){announce(tr("Indica quanti secondi restano."));return;}
       payload.seconds=Number($('#seconds').value);
     }
     if(action==='next'&&state.period>=labels[state.sport].periods){
-      if(!window.confirm('Iniziare un supplementare?'))return;payload.extra=true;
+      if(!window.confirm(tr("Iniziare un supplementare?")))return;payload.extra=true;
     }
     if(action==='new'||action==='final'){
-      if(!window.confirm(action==='new'?'Iniziare una nuova partita e azzerare il risultato?':'Confermare la fine della partita?'))return;
+      if(!window.confirm(action==='new'?tr("Iniziare una nuova partita e azzerare il risultato?"):tr("Confermare la fine della partita?")))return;
       payload.confirm=true;
       if(action==='new'){
         payload.sport=$('#sport').value;
@@ -462,7 +463,7 @@ if(isOperator){
     const file=form.elements.namedItem(key);
     file.addEventListener('change',async()=>{
       const f=file.files[0];file.value='';if(!f||busy)return;
-      if(f.size>5000000||!['image/png','image/jpeg','image/webp'].includes(f.type)){announce('Usa PNG, JPEG o WebP fino a 5 MB.');return;}
+      if(f.size>5000000||!['image/png','image/jpeg','image/webp'].includes(f.type)){announce(tr("Usa PNG, JPEG o WebP fino a 5 MB."));return;}
       try{
         const bitmap=await createImageBitmap(f);
         const scale=Math.min(1,360/Math.max(bitmap.width,bitmap.height));
@@ -470,9 +471,9 @@ if(isOperator){
         canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();
         const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
         if(closed)return;
-        if(!blob||blob.size>250000){announce('Logo troppo ricco di dettagli. Usa un file più semplice.');return;}
+        if(!blob||blob.size>250000){announce(tr("Logo troppo ricco di dettagli. Usa un file più semplice."));return;}
         stage(key,{blob,url:URL.createObjectURL(blob)});
-      }catch{announce('Il file non è un’immagine valida.');}
+      }catch{announce(tr("Il file non è un’immagine valida."));}
     });
   }
   form.addEventListener('input',e=>{if(fields.includes(e.target.name)){dirty=true;render();}});

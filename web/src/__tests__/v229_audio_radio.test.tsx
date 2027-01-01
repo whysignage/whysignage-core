@@ -158,12 +158,12 @@ describe('v2.29 In-Store Radio & AudioRadioView', () => {
       expect(screen.getByText('Hall Audio Point')).toBeInTheDocument();
     });
 
-    expect(screen.getByText('Audio Point')).toBeInTheDocument();
+    expect(screen.getByText('Punto audio', { selector: 'span' })).toBeInTheDocument();
     expect(screen.getByText('LIVE')).toBeInTheDocument();
     expect(screen.getByText('Granellik Studio - Midnight Espresso')).toBeInTheDocument();
-    expect(screen.getByText(/\+12s buffer/)).toBeInTheDocument();
+    expect(screen.getByText(/\+12s · Buffer/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Mute Emergenza/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Silenzia in emergenza/i }));
     await waitFor(() => {
       expect(apiModule.api.sendDeviceCommand).toHaveBeenCalledWith('dev-aud-1', 'audio_mute', {
         muted: true,
@@ -182,10 +182,10 @@ describe('v2.29 In-Store Radio & AudioRadioView', () => {
     // Switch to Pro Mode and inspect Dayparting, Ducking, Fallback, Proof-of-Play, and Disclaimer
     fireEvent.click(screen.getByRole('button', { name: /Modalità Pro/i }));
     await waitFor(() => {
-      expect(screen.getByText(/Dayparting Fasce Orarie/i)).toBeInTheDocument();
+      expect(screen.getByText(/Programmazione per fasce orarie/i)).toBeInTheDocument();
     });
-    expect(screen.getByText(/Video Zone Auto-Ducking/i)).toBeInTheDocument();
-    expect(screen.getByText(/Watchdog Offline/i)).toBeInTheDocument();
+    expect(screen.getByText(/Attenuazione automatica nelle zone video/i)).toBeInTheDocument();
+    expect(screen.getByText(/Monitoraggio e playlist di riserva/i)).toBeInTheDocument();
     expect(screen.getByText('jingle_promo_1')).toBeInTheDocument();
     expect(screen.getByText('icy_boundary_timeshift')).toBeInTheDocument();
     expect(screen.getByText(/WhySignage è esclusivamente il software di riproduzione/i)).toBeInTheDocument();
@@ -194,7 +194,7 @@ describe('v2.29 In-Store Radio & AudioRadioView', () => {
     expect(screen.queryByText(/\b(SIAE|SCF|SGAE)\b/i)).not.toBeInTheDocument();
 
     // 1-click Radio Granellìk preset
-    fireEvent.click(screen.getByRole('button', { name: /Radio Granellìk \(1-Click\)/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Radio Granellìk \(un clic\)/i }));
     await waitFor(() => {
       expect(apiModule.api.installPlugin).toHaveBeenCalledWith({
         plugin_id: 'com.whysignage.radio-granellik',
