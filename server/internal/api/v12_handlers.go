@@ -564,6 +564,9 @@ func (s *Server) servePluginAsset(w http.ResponseWriter, r *http.Request, worksp
 				contextPluginID = ""
 				cfgMap = nil
 			}
+			if sandboxFrame && installedPlugin.VerifiedOfficial && (cleanPath == "dashboard/config.html" || cleanPath == "dashboard/index.html") {
+				rawHTML = pluginstore.LocalizeDashboard(rawHTML, pluginID, r.URL.Query().Get("ui_locale"))
+			}
 			out := injectPluginContextIntoHTML(rawHTML, contextPluginID, cfgMap, origin)
 			w.Header().Set("Cache-Control", "private, no-store")
 			_, _ = w.Write(out)

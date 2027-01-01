@@ -53,6 +53,20 @@ func isOfficeMime(mimeType string) bool {
 		strings.Contains(lower, "opendocument")
 }
 
+func isUHDOutput(res string) bool {
+	res = strings.ToLower(strings.TrimSpace(res))
+	if res == "4k" || res == "4k uhd" {
+		return true
+	}
+	res = strings.ReplaceAll(res, "×", "x")
+	var w, h int
+	if !isValidResolutionString(res) {
+		return false
+	}
+	_, err := fmt.Sscanf(strings.ReplaceAll(res, " ", ""), "%dx%d", &w, &h)
+	return err == nil && max(w, h) >= 3840 && min(w, h) >= 2160
+}
+
 func selectBestAssetVariant(asset db.MediaAsset, telemetryJSON, devResolution string) (mime string, sha string, size int64) {
 	mime = asset.MimeType
 	sha = asset.SHA256Hash
@@ -90,13 +104,16 @@ func selectBestAssetVariant(asset db.MediaAsset, telemetryJSON, devResolution st
 
 	if strings.HasPrefix(strings.ToLower(asset.MimeType), "video/") {
 		var tel struct {
-			SupportsHEVC bool `json:"supports_hevc"`
+			SupportsHEVC bool   `json:"supports_hevc"`
+			Screen       string `json:"screen_resolution"`
 		}
 		if telemetryJSON != "" {
 			_ = json.Unmarshal([]byte(telemetryJSON), &tel)
 		}
-		is4K := strings.Contains(devResolution, "3840") || strings.Contains(devResolution, "2160") || strings.Contains(strings.ToLower(devResolution), "4k")
-		if tel.SupportsHEVC && (is4K || byProfile["1080p_h264"].SHA256Hash == "") {
+		if isValidResolutionString(tel.Screen) {
+			devResolution = tel.Screen
+		}
+		if tel.SupportsHEVC && isUHDOutput(devResolution) {
 			if v, ok := byProfile["4k_h265"]; ok && v.SHA256Hash != "" {
 				return v.MimeType, v.SHA256Hash, v.SizeBytes
 			}

@@ -143,7 +143,7 @@ func (s *Server) deviceMatchdayWidget(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:; form-action 'none'; frame-ancestors 'none'; base-uri 'none'")
-	w.Write(raw)
+	w.Write(matchdayPresentation(raw))
 }
 func matchdayReadError(w http.ResponseWriter, err error) {
 	if errors.Is(err, sql.ErrNoRows) {

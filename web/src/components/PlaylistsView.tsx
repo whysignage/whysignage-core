@@ -1,3 +1,5 @@
+import { ConfirmAction, FilterSummary, SearchField } from './ManagementControls';
+import { useI18n } from '../i18n';
 import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
@@ -53,7 +55,6 @@ import {
   TRANSITION_OPTIONS,
   formatDuration,
   isDirectionalTransition,
-  transitionLabel,
 } from '../utils/mediaProbe';
 
 interface PlaylistsViewProps {
@@ -105,6 +106,8 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   onRefresh,
   onNotify,
 }) => {
+  const { t } = useI18n();
+  const [listQuery, setListQuery] = useState('');
   const [editorOpen, setEditorOpen] = useState<boolean>(playlists.length === 0);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
@@ -744,9 +747,9 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
       cancelEdit();
       await onRefresh();
       if (updated?.status === 'pending_approval' || updated?.approval_request) {
-        onNotify('Modifica playlist protetta inviata in Governance per approvazione');
+        onNotify(t('console.playlists.playlistChangesSentForApproval'));
       } else {
-        onNotify('Playlist aggiornata e sincronizzata sugli schermi');
+        onNotify(t('console.playlists.playlistUpdatedAndSynced'));
       }
       return;
     }
@@ -754,17 +757,24 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
     await api.createPlaylist(payload);
     cancelEdit();
     await onRefresh();
-    onNotify('Playlist creata con successo');
+    onNotify(t('console.playlists.playlistCreated'));
   };
 
   const totalPlaylistMs = items.reduce((acc, it) => acc + (it.duration_ms || 0), 0);
+
+  const search = listQuery.trim().toLowerCase();
+  const visiblePlaylists = !search || editorOpen ? playlists : playlists.filter(playlist =>
+    playlist.name.toLowerCase().includes(search) ||
+    playlist.smart_rule?.toLowerCase().includes(search) ||
+    playlist.items.some(item => resolveItemLabel(item).toLowerCase().includes(search))
+  );
 
   const existingPlaylistsCard = (
     <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 sm:p-5 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-semibold text-white flex items-center gap-2">
           <ListVideo className="w-4 h-4 text-indigo-400" />
-          Playlist Esistenti ({playlists.length})
+          {t('console.playlists.savedPlaylists')}{playlists.length})
         </h3>
         {!editorOpen && (
           <button
@@ -773,18 +783,25 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
             className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white"
           >
             <Plus className="w-3.5 h-3.5" />
-            Nuova Playlist
+            {t('console.playlists.newPlaylist')}
           </button>
         )}
       </div>
 
+      {playlists.length > 0 && (
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
+          <SearchField label={t('console.playlistSearch')} value={listQuery} onChange={setListQuery} />
+          <FilterSummary count={visiblePlaylists.length} total={playlists.length}
+            onReset={listQuery ? () => setListQuery('') : undefined} />
+        </div>
+      )}
       {playlists.length === 0 ? (
         <div className="text-xs text-slate-400 py-3">
-          Nessuna playlist salvata. Compila il modulo per creare la prima playlist.
+          {t('console.playlists.chooseNewPlaylistToCreateYourFirst')}
         </div>
       ) : (
         <div className="space-y-2.5">
-          {playlists.map((pl) => {
+          {visiblePlaylists.map((pl) => {
             const previewLabels = pl.items
               .toSorted((a, b) => a.order - b.order)
               .slice(0, 3)
@@ -800,28 +817,28 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
             return (
               <div
                 key={pl.id}
-                className={`flex items-center justify-between gap-3 rounded-xl border p-3 ${
+                className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border p-3 ${
                   editingId === pl.id
                     ? 'border-amber-500/50 bg-amber-500/10'
                     : 'border-slate-800 bg-slate-950/60'
                 }`}
               >
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="font-semibold text-sm text-white truncate">{pl.name}</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold text-sm text-white [overflow-wrap:anywhere]">{pl.name}</span>
                     {pl.smart_rule && (
-                      <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 shrink-0">
-                        Smart: {pl.smart_rule}
+                      <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 break-all">
+                        {t('console.playlists.smartPlaylist')} {pl.smart_rule}
                       </span>
                     )}
                   </div>
                   <div className="text-xs text-slate-400">
-                    {pl.items.length} elementi (
+                    {pl.items.length} {pl.items.length === 1 ? t('console.playlists.item') : t('console.playlists.items')} (
                     {pl.items.some((it) => it.infinite)
-                      ? 'Illimitata (∞)'
+                      ? t('console.playlists.unlimited')
                       : formatDuration(cycleMs)}
-                    ) • {pl.sync_enabled ? 'Sync NTP/Epoch Attivo' : 'Loop Sequenziale'} •{' '}
-                    Transizione: {transitionLabel(defTr)}
+                    ) • {pl.sync_enabled ? t('console.playlists.synchronizedPlayback') : t('console.playlists.playInOrder')} •{' '}
+                    {t('console.playlists.transition')} {t('console.common.' + defTr)}
                     {customCount > 0 ? ` (+${customCount} personalizzate)` : ''}
                   </div>
                   {previewLabels && (
@@ -831,16 +848,16 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                     </div>
                   )}
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    aria-label={`Duplica playlist ${pl.name}`}
+                    aria-label={`${t('console.playlists.duplicatePlaylist')} ${pl.name}`}
                     onClick={() => void duplicatePlaylist(pl)}
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-700 hover:border-blue-500 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-200"
-                    title="Duplica playlist"
+                    title={t('console.playlists.duplicatePlaylist')}
                   >
                     <Copy className="w-3.5 h-3.5 text-slate-300" />
-                    Duplica
+                    {t('console.playlists.duplicate')}
                   </button>
                   <button
                     type="button"
@@ -848,20 +865,19 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-700 hover:border-indigo-500 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-200"
                   >
                     <Pencil className="w-3.5 h-3.5 text-indigo-400" />
-                    Modifica
+                    {t('console.devices.edit')}
                   </button>
-                  <button
-                    type="button"
-                    aria-label={`Elimina playlist ${pl.name}`}
-                    onClick={async () => {
-                      if (editingId === pl.id) cancelEdit();
+                  <ConfirmAction
+                    aria-label={`${t('console.playlists.deletePlaylist')} ${pl.name}`}
+                    action={t('ops.delete')} targetName={pl.name}
+                    onConfirm={async () => {
                       await api.deletePlaylist(pl.id);
                       await onRefresh();
                     }}
-                    className="rounded p-1.5 text-slate-500 hover:text-rose-400"
+                    className="ms-auto rounded-lg p-2 text-slate-400 hover:bg-rose-500/10 hover:text-rose-400"
                   >
                     <Trash2 className="w-4 h-4" />
-                  </button>
+                  </ConfirmAction>
                 </div>
               </div>
             );
@@ -890,14 +906,14 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
               ) : (
                 <Plus className="w-4 h-4 text-indigo-400" />
               )}
-              {editingId ? 'Modifica Playlist' : 'Nuova Playlist'}
+              {editingId ? t('console.playlists.editPlaylist') : t('console.playlists.newPlaylist')}
             </h3>
             <div className="flex items-center gap-2">
               {items.length > 0 && (
                 <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] text-slate-300">
-                  {items.length} slot • Ciclo{' '}
+                  {items.length} {t(items.length === 1 ? 'console.playlists.item' : 'console.playlists.items')} • {t('console.playlists.cycleDuration')}{' '}
                   {items.some((it) => it.infinite)
-                    ? 'Illimitato (∞)'
+                    ? t('console.playlists.unlimited917')
                     : formatDuration(totalPlaylistMs)}
                 </span>
               )}
@@ -907,7 +923,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                   onClick={cancelEdit}
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-300 hover:bg-slate-800"
                 >
-                  <X className="w-3.5 h-3.5" /> Annulla
+                  <X className="w-3.5 h-3.5" /> {t('console.devices.cancel')}
                 </button>
               )}
             </div>
@@ -915,13 +931,13 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs text-slate-300 mb-1">Nome Playlist</label>
+              <label className="block text-xs text-slate-300 mb-1">{t('console.playlists.playlistName')}</label>
               <input
                 type="text"
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="es. Promo Ingresso Sync"
+                placeholder={t('console.playlists.eGLobbyPromotions')}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
               />
             </div>
@@ -935,7 +951,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                   className="rounded border-slate-600"
                 />
                 <Clock className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-                Sincronizzazione Deterministica Multi-Schermo (NTP / Epoch)
+                {t('console.playlists.synchronizePlaybackAcrossScreensNtp')}
               </label>
             </div>
           </div>
@@ -943,16 +959,16 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
           {/* Playlist-level Transition + Direction */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-lg border border-slate-800 bg-slate-950/60 p-3">
             <label className="block text-xs text-slate-300">
-              Transizione Predefinita Playlist
+              {t('console.playlists.defaultTransition')}
               <select
-                aria-label="Transizione Elemento"
+                aria-label={t('console.playlists.itemTransition')}
                 value={defaultTransition}
                 onChange={(e) => handleGlobalTransitionChange(e.target.value as TransitionType)}
                 className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
               >
                 {TRANSITION_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
-                    {opt.label}
+                    {t('console.common.' + opt.value)}
                   </option>
                 ))}
               </select>
@@ -960,9 +976,9 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
 
             {isDirectionalTransition(defaultTransition) ? (
               <label className="block text-xs text-slate-300">
-                Direzione Transizione
+                {t('console.playlists.transitionDirection')}
                 <select
-                  aria-label="Direzione Transizione"
+                  aria-label={t('console.playlists.transitionDirection')}
                   value={defaultDirection}
                   onChange={(e) =>
                     handleGlobalDirectionChange(e.target.value as TransitionDirection)
@@ -971,14 +987,14 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                 >
                   {DIRECTION_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
-                      {opt.label}
+                      {t('console.common.' + opt.value)}
                     </option>
                   ))}
                 </select>
               </label>
             ) : (
               <div className="flex items-center text-[11px] text-slate-400">
-                Si applica tra tutti gli elementi (video, immagini, web, PDF), salvo override specifici sotto.
+                {t('console.playlists.appliesToAllItemsUnlessOverriddenBelow')}
               </div>
             )}
           </div>
@@ -987,34 +1003,34 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
           <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 space-y-2 text-xs">
             <div className="flex items-center justify-between gap-2">
               <label htmlFor="playlist-smart-rule" className="font-semibold text-slate-200">
-                Smart Playlist — Regola Tag Media (opzionale)
+                {t('console.playlists.smartPlaylistOptionalTagRule')}
               </label>
               <span className="text-[11px] text-slate-400">
-                Supporta AND, OR, NOT, &amp;&amp;, ||, !, parentesi
+                {t('console.playlists.operators')} <bdi dir="ltr">AND, OR, NOT, &amp;&amp;, ||, !, ( )</bdi>
               </span>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
               <input
                 id="playlist-smart-rule"
-                aria-label="Regola Tag Smart Playlist"
+                aria-label={t('console.playlists.mediaTagRule')}
                 type="text"
                 value={smartRule}
                 onChange={(e) => {
                   setSmartRule(e.target.value);
                   setSmartPreview(null);
                 }}
-                placeholder="es. promo && !archived"
+                placeholder="promo && !archived"
                 className="md:col-span-2 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white font-mono"
               />
               <select
-                aria-label="Ordinamento Smart Playlist"
+                aria-label={t('console.playlists.sortMedia')}
                 value={smartSort}
                 onChange={(e) => setSmartSort(e.target.value as 'newest' | 'oldest' | 'name')}
                 className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
               >
-                <option value="newest">Più recenti</option>
-                <option value="oldest">Meno recenti</option>
-                <option value="name">Nome file (A-Z)</option>
+                <option value="newest">{t('console.playlists.newestFirst')}</option>
+                <option value="oldest">{t('console.playlists.oldestFirst')}</option>
+                <option value="name">{t('console.playlists.fileNameAZ')}</option>
               </select>
               <button
                 type="button"
@@ -1030,7 +1046,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                 }}
                 className="rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3 py-1.5 font-semibold text-white"
               >
-                Anteprima Regola
+                {t('console.playlists.previewMatches')}
               </button>
             </div>
             {smartPreview?.error && (
@@ -1038,14 +1054,14 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
             )}
             {typeof smartPreview?.count === 'number' && !smartPreview.error && (
               <div className="text-[11px] text-emerald-300">
-                {smartPreview.count} media attivi corrispondenti alla regola
+                {smartPreview.count} {t('console.playlists.matchingMedia')}
               </div>
             )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
             <label className="block text-slate-400">
-              Dayparting Dalle ({daypartTimeMode === 'local' ? 'Locale Display' : 'UTC'})
+              {t('console.playlists.startTime')}{daypartTimeMode === 'local' ? t('console.playlists.screenTime') : 'UTC'})
               <input
                 type="time"
                 value={daypartStart}
@@ -1054,7 +1070,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
               />
             </label>
             <label className="block text-slate-400">
-              Dayparting Alle ({daypartTimeMode === 'local' ? 'Locale Display' : 'UTC'})
+              {t('console.playlists.endTime')}{daypartTimeMode === 'local' ? t('console.playlists.screenTime') : 'UTC'})
               <input
                 type="time"
                 value={daypartEnd}
@@ -1063,15 +1079,15 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
               />
             </label>
             <label className="block text-slate-400">
-              Fuso Orario Dayparting
+              {t('console.playlists.scheduleTimeZone')}
               <select
-                aria-label="Fuso orario rapido dayparting"
+                aria-label={t('console.playlists.timeZone')}
                 value={daypartTimeMode}
                 onChange={(e) => setDaypartTimeMode(e.target.value as ScheduleTimeMode)}
                 className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
               >
-                <option value="utc">Orario Assoluto UTC</option>
-                <option value="local">Orario Locale Display</option>
+                <option value="utc">{t('console.devices.universalTimeUtc')}</option>
+                <option value="local">{t('console.devices.screenTime')}</option>
               </select>
             </label>
           </div>
@@ -1079,8 +1095,8 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
           {/* Draggable Ordered Playlist Sequence */}
           <div className="space-y-2">
             <div className="flex items-center justify-between text-xs text-slate-400">
-              <span>Sequenza Contenuti (trascina per riordinare)</span>
-              <span>{items.length === 0 ? 'Aggiungi contenuti dalla libreria a destra' : ''}</span>
+              <span>{t('console.playlists.playbackOrderDragToReorder')}</span>
+              <span>{items.length === 0 ? t('console.playlists.addItemsFromTheMediaLibrary') : ''}</span>
             </div>
 
               {items.map((it, idx) => {
@@ -1097,8 +1113,8 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                 idx < items.length - 1
                   ? `#${idx + 2}`
                   : items.length > 1
-                  ? '#1 (ricomincia)'
-                  : 'loop';
+                  ? '#1 ↻'
+                  : t('console.playlists.repeat');
               const draftVal = durationDrafts[it.id] ?? formatSecondsDraft(it.duration_ms);
               const draftInvalid = !it.infinite && parseDurationDraftMs(draftVal) === null;
               const isDraggedRow = draggingId === it.id;
@@ -1196,11 +1212,11 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
                           <span>
-                            {it.infinite ? 'Illimitata (∞)' : formatDuration(it.duration_ms)}
+                            {it.infinite ? t('console.playlists.unlimited') : formatDuration(it.duration_ms)}
                           </span>
                           {asset && asset.duration_ms > 0 && isVideoOrAudio && (
                             <>
-                              <span>(durata video: {formatDuration(asset.duration_ms)})</span>
+                              <span>{t('console.playlists.videoDuration')} {formatDuration(asset.duration_ms)})</span>
                               {it.duration_ms !== asset.duration_ms && (
                                 <button
                                   type="button"
@@ -1209,14 +1225,14 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                                   }
                                   className="text-indigo-400 hover:underline"
                                 >
-                                  Ripristina durata video
+                                  {t('console.playlists.restoreOriginalDuration')}
                                 </button>
                               )}
                             </>
                           )}
                           {asset?.chroma_key?.enabled && (
                             <span className="text-emerald-400 flex items-center gap-0.5">
-                              <Sparkles className="w-2.5 h-2.5" /> Greenscreen
+                              <Sparkles className="w-2.5 h-2.5" /> {t('console.media.greenScreen')}
                             </span>
                           )}
                         </div>
@@ -1227,7 +1243,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                       {isVideoOrAudio && (
                         <button
                           type="button"
-                          aria-label={`Audio elemento ${idx + 1}`}
+                          aria-label={`${t('console.playlists.itemAudio')} ${idx + 1}`}
                           onClick={() => toggleItemAudio(it.id)}
                           className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold border ${
                             audioOn
@@ -1236,8 +1252,8 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                           }`}
                           title={
                             audioOn
-                              ? 'Audio attivo in questo slot (clicca per silenziare)'
-                              : 'Audio silenziato in questo slot (clicca per attivare)'
+                              ? t('console.playlists.clickToMute')
+                              : t('console.playlists.clickToEnableSound')
                           }
                         >
                           {audioOn ? (
@@ -1245,15 +1261,15 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                           ) : (
                             <VolumeX className="w-3 h-3" />
                           )}
-                          {audioOn ? 'Audio ON' : 'Muto'}
+                          {audioOn ? t('console.easymode.soundOn') : t('console.easymode.mute')}
                         </button>
                       )}
 
                       <button
                         type="button"
-                        aria-label={`Durata illimitata elemento ${idx + 1}`}
+                        aria-label={`${t('console.playlists.unlimitedDuration')} ${idx + 1}`}
                         aria-pressed={Boolean(it.infinite)}
-                        title="Durata illimitata (resta sempre su questo contenuto)"
+                        title={t('console.playlists.keepThisItemOnScreen')}
                         onClick={() => toggleItemInfinite(it.id)}
                         className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold border ${
                           it.infinite
@@ -1274,7 +1290,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                           <input
                             type="text"
                             inputMode="decimal"
-                            aria-label={`Durata secondi elemento ${idx + 1}`}
+                            aria-label={`${t('console.playlists.durationInSeconds')} ${idx + 1}`}
                             value={draftVal}
                             onMouseDown={(e) => e.stopPropagation()}
                             onMouseEnter={() => setDisableRowDrag(true)}
@@ -1295,8 +1311,8 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
 
                       <button
                         type="button"
-                        aria-label={`Duplica elemento ${idx + 1}`}
-                        title="Duplica contenuto"
+                        aria-label={`${t('console.playlists.duplicate1315')} ${idx + 1}`}
+                        title={t('console.playlists.duplicateContent')}
                         onClick={() => duplicateItem(idx)}
                         className="rounded p-1 text-slate-400 hover:text-blue-300"
                       >
@@ -1304,7 +1320,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                       </button>
                       <button
                         type="button"
-                        aria-label={`Sposta su elemento ${idx + 1}`}
+                        aria-label={`${t('console.playlists.moveUp')} ${idx + 1}`}
                         disabled={idx === 0}
                         onClick={() => moveItem(idx, -1)}
                         className="rounded p-1 text-slate-400 hover:text-white disabled:opacity-30"
@@ -1313,7 +1329,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                       </button>
                       <button
                         type="button"
-                        aria-label={`Sposta giu elemento ${idx + 1}`}
+                        aria-label={`${t('console.playlists.moveDown')} ${idx + 1}`}
                         disabled={idx === items.length - 1}
                         onClick={() => moveItem(idx, 1)}
                         className="rounded p-1 text-slate-400 hover:text-white disabled:opacity-30"
@@ -1322,7 +1338,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                       </button>
                       <button
                         type="button"
-                        aria-label={`Rimuovi elemento ${idx + 1}`}
+                        aria-label={`${t('console.playlists.removeItem')} ${idx + 1}`}
                         onClick={() => {
                           setItems((prev) =>
                             prev.filter((x) => x.id !== it.id).map((x, i) => ({ ...x, order: i }))
@@ -1344,26 +1360,26 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                   <div className="flex flex-wrap items-center gap-2 pl-6 pt-1 border-t border-slate-900 text-[11px]">
                     {it.infinite ? (
                       <span className="text-blue-300 font-medium">
-                        Contenuto fisso (durata illimitata — non passa al successivo)
+                        {t('console.playlists.fixedContentUnlimitedDuration')}
                       </span>
                     ) : (
                       <>
                         <span className="text-slate-500">
-                          Transizione #{idx + 1} → {nextLabel}:
+                          {t('console.playlists.transition1369')} {idx + 1} → {nextLabel}:
                         </span>
                         <select
-                          aria-label={`Transizione elemento ${idx + 1}`}
+                          aria-label={`${t('console.playlists.itemTransition1372')} ${idx + 1}`}
                           value={it.transition_override ? effectiveTr : '__inherit__'}
                           onMouseDown={(e) => e.stopPropagation()}
                           onChange={(e) => updateItemTransition(it.id, e.target.value)}
                           className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-200"
                         >
                           <option value="__inherit__">
-                            Predefinita playlist ({transitionLabel(defaultTransition)})
+                            {t('console.playlists.playlistDefault')}{t('console.common.' + defaultTransition)})
                           </option>
                           {TRANSITION_OPTIONS.map((opt) => (
                             <option key={opt.value} value={opt.value}>
-                              Specifica: {opt.label}
+                              {t('console.playlists.custom')} {t('console.common.' + opt.value)}
                             </option>
                           ))}
                         </select>
@@ -1372,7 +1388,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
 
                     {it.transition_override && isDirectionalTransition(effectiveTr) && (
                       <select
-                        aria-label={`Direzione elemento ${idx + 1}`}
+                        aria-label={`${t('console.playlists.direction')} ${idx + 1}`}
                         value={effectiveDir}
                         onMouseDown={(e) => e.stopPropagation()}
                         onChange={(e) =>
@@ -1382,7 +1398,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                       >
                         {DIRECTION_OPTIONS.map((opt) => (
                           <option key={opt.value} value={opt.value}>
-                            {opt.label}
+                            {t('console.common.' + opt.value)}
                           </option>
                         ))}
                       </select>
@@ -1390,7 +1406,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
 
                     {it.type === 'databound' && (
                       <select
-                        aria-label={`Layout widget elemento ${idx + 1}`}
+                        aria-label={`${t('console.playlists.widgetLayout')} ${idx + 1}`}
                         value={it.widget_layout || 'table'}
                         onMouseDown={(e) => e.stopPropagation()}
                         onChange={(e) =>
@@ -1400,7 +1416,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                       >
                         {Object.entries(WIDGET_LAYOUT_LABELS).map(([k, lbl]) => (
                           <option key={k} value={k}>
-                            Layout: {lbl}
+                            {t('console.playlists.layout')} {lbl}
                           </option>
                         ))}
                       </select>
@@ -1409,7 +1425,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                     <span className="inline-flex items-center gap-1 text-slate-400">
                       <Hand className="w-3 h-3" />
                       <select
-                        aria-label={`Interattività elemento ${idx + 1}`}
+                        aria-label={`${t('console.playlists.touchControls')} ${idx + 1}`}
                         value={
                           it.interactive_override === undefined
                             ? 'inherit'
@@ -1423,15 +1439,15 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                         }
                         className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-200"
                       >
-                        <option value="inherit">Touch: Eredita zona</option>
-                        <option value="on">Touch: Attivo (Slot)</option>
-                        <option value="off">Touch: Disattivo</option>
+                        <option value="inherit">{t('console.playlists.useZoneSettings')}</option>
+                        <option value="on">{t('console.playlists.enableTouch')}</option>
+                        <option value="off">{t('console.playlists.disableTouch')}</option>
                       </select>
                     </span>
 
                     <button
                       type="button"
-                      aria-label={`Programmazione elemento ${idx + 1}`}
+                      aria-label={`${t('console.playlists.itemSchedule')} ${idx + 1}`}
                       onClick={() =>
                         setExpandedScheduleId((cur) => (cur === it.id ? null : it.id))
                       }
@@ -1443,23 +1459,23 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                     >
                       <CalendarClock className="w-3 h-3" />
                       {it.schedule_rule?.start_hhmm && it.schedule_rule?.end_hhmm
-                        ? `${it.schedule_rule.start_hhmm}–${it.schedule_rule.end_hhmm} (${it.schedule_rule.time_mode === 'local' ? 'Locale' : 'UTC'})`
+                        ? `${it.schedule_rule.start_hhmm}–${it.schedule_rule.end_hhmm} (${it.schedule_rule.time_mode === 'local' ? t('console.playlists.screenTime') : 'UTC'})`
                         : it.schedule_rule
-                        ? `Programmato (${it.schedule_rule.time_mode === 'local' ? 'Locale' : 'UTC'})`
-                        : 'Dayparting'}
+                        ? `Programmato (${it.schedule_rule.time_mode === 'local' ? t('console.playlists.screenTime') : 'UTC'})`
+                        : t('console.playlists.schedule')}
                     </button>
 
                     {it.type === 'clock' && (
                       <button
                         type="button"
-                        aria-label={`Personalizza Orologio elemento ${idx + 1}`}
+                        aria-label={`${t('console.playlists.customizeItemSchedule')} ${idx + 1}`}
                         onClick={() =>
                           setExpandedClockId((cur) => (cur === it.id ? null : it.id))
                         }
                         className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-200"
                       >
                         <Clock className="w-3 h-3" />
-                        Personalizza Orologio
+                        {t('console.playlists.customizeSchedule')}
                       </button>
                     )}
                   </div>
@@ -1482,9 +1498,9 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                     <div className="ml-6 rounded-lg border border-slate-800 bg-[var(--ws-recessed)] p-2.5 space-y-2 text-[11px]">
                       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                         <label className="block text-slate-400">
-                          Fuso Orario
+                          {t('console.playlists.timeZone1502')}
                           <select
-                            aria-label={`Fuso orario elemento ${idx + 1}`}
+                            aria-label={`${t('console.playlists.itemTimeZone')} ${idx + 1}`}
                             value={(it.schedule_rule?.time_mode ?? daypartTimeMode) === 'local' ? 'local' : 'utc'}
                             onChange={(e) =>
                               updateItemScheduleRule(it.id, {
@@ -1493,15 +1509,15 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                             }
                             className="mt-0.5 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white"
                           >
-                            <option value="utc">UTC Assoluto</option>
-                            <option value="local">Locale Display</option>
+                            <option value="utc">{t('console.playlists.universalTimeUtc')}</option>
+                            <option value="local">{t('console.playlists.screenTime')}</option>
                           </select>
                         </label>
                         <label className="block text-slate-400">
-                          Dalle ({it.schedule_rule?.time_mode === 'local' ? 'Locale' : 'UTC'})
+                          {t('console.playlists.from')}{it.schedule_rule?.time_mode === 'local' ? t('console.devices.local') : 'UTC'})
                           <input
                             type="time"
-                            aria-label={`Ora inizio elemento ${idx + 1}`}
+                            aria-label={`${t('console.playlists.startTime1521')} ${idx + 1}`}
                             value={it.schedule_rule?.start_hhmm || ''}
                             onChange={(e) =>
                               updateItemScheduleRule(it.id, { start_hhmm: e.target.value })
@@ -1510,10 +1526,10 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                           />
                         </label>
                         <label className="block text-slate-400">
-                          Alle ({it.schedule_rule?.time_mode === 'local' ? 'Locale' : 'UTC'})
+                          {t('console.playlists.to')}{it.schedule_rule?.time_mode === 'local' ? t('console.devices.local') : 'UTC'})
                           <input
                             type="time"
-                            aria-label={`Ora fine elemento ${idx + 1}`}
+                            aria-label={`${t('console.playlists.endTime1533')} ${idx + 1}`}
                             value={it.schedule_rule?.end_hhmm || ''}
                             onChange={(e) =>
                               updateItemScheduleRule(it.id, { end_hhmm: e.target.value })
@@ -1522,10 +1538,10 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                           />
                         </label>
                         <label className="block text-slate-400">
-                          Dal (Data)
+                          {t('console.playlists.startDate')}
                           <input
                             type="date"
-                            aria-label={`Data inizio elemento ${idx + 1}`}
+                            aria-label={`${t('console.playlists.itemStartDate')} ${idx + 1}`}
                             value={it.schedule_rule?.start_date || ''}
                             onChange={(e) =>
                               updateItemScheduleRule(it.id, { start_date: e.target.value })
@@ -1534,10 +1550,10 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                           />
                         </label>
                         <label className="block text-slate-400">
-                          Al (Data)
+                          {t('console.playlists.endDate')}
                           <input
                             type="date"
-                            aria-label={`Data fine elemento ${idx + 1}`}
+                            aria-label={`${t('console.playlists.itemEndDate')} ${idx + 1}`}
                             value={it.schedule_rule?.end_date || ''}
                             onChange={(e) =>
                               updateItemScheduleRule(it.id, { end_date: e.target.value })
@@ -1548,7 +1564,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1">
-                          <span className="text-slate-400 mr-1">Giorni:</span>
+                          <span className="text-slate-400 mr-1">{t('console.playlists.days')}</span>
                           {WEEKDAY_SHORT.map((d) => {
                             const active = (it.schedule_rule?.days_of_week || []).includes(d.val);
                             return (
@@ -1579,7 +1595,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                             onClick={() => updateItemScheduleRule(it.id, null)}
                             className="text-[10px] font-semibold text-rose-400 hover:underline"
                           >
-                            Rimuovi programmazione
+                            {t('console.playlists.removeSchedule')}
                           </button>
                         )}
                       </div>
@@ -1600,23 +1616,23 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
             type="submit"
             className="w-full rounded-lg bg-indigo-600 hover:bg-indigo-500 py-2 text-sm font-semibold text-white"
           >
-            {editingId ? 'Salva Modifiche' : 'Salva Playlist'}
+            {editingId ? t('console.playlists.saveChanges') : t('console.playlists.savePlaylist')}
           </button>
         </form>
 
         {/* Right Column: Searchable Media Picker (only during editing/creation) + Existing Playlists */}
         <div className="xl:col-span-5 space-y-6">
           <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 sm:p-5 space-y-3">
-            <h3 className="text-sm font-semibold text-white">Libreria Media (Aggiungi a Playlist)</h3>
+            <h3 className="text-sm font-semibold text-white">{t('console.playlists.mediaLibrary')}</h3>
 
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
-                aria-label="Cerca libreria media"
+                aria-label={t('console.playlists.searchMediaLibrary')}
                 value={mediaQuery}
                 onChange={(e) => setMediaQuery(e.target.value)}
-                placeholder="Cerca per nome o tag..."
+                placeholder={t('console.playlists.searchByNameOrTag')}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-500"
               />
             </div>
@@ -1624,9 +1640,9 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
             <div className="flex flex-wrap gap-1.5">
               {(
                 [
-                  { id: 'all', label: 'Tutti' },
+                  { id: 'all', label: t('console.overview.all') },
                   { id: 'video', label: 'Video' },
-                  { id: 'image', label: 'Immagini' },
+                  { id: 'image', label: t('console.common.images') },
                   { id: 'pdf', label: 'PDF' },
                   { id: 'audio', label: 'Audio' },
                   { id: 'html5', label: 'HTML5 .ZIP' },
@@ -1674,7 +1690,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
             <div className="max-h-[30rem] overflow-y-auto space-y-1.5 pr-1">
               {filteredMedia.length === 0 ? (
                 <div className="text-xs text-slate-500 py-4 text-center">
-                  Nessun media corrispondente.
+                  {t('console.playlists.noMatchingMedia')}
                 </div>
               ) : (
                 filteredMedia.map((m) => {
@@ -1707,11 +1723,11 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                             <span>{formatDuration(m.duration_ms)}</span>
                             {m.has_audio && (
                               <span className="text-emerald-400 flex items-center gap-0.5">
-                                <Volume2 className="w-2.5 h-2.5" /> Audio
+                                <Volume2 className="w-2.5 h-2.5" /> {t('console.media.audio')}
                               </span>
                             )}
                             {m.chroma_key?.enabled && (
-                              <span className="text-emerald-300">Greenscreen</span>
+                              <span className="text-emerald-300">{t('console.media.greenScreen')}</span>
                             )}
                             {(m.tags || []).map((t) => (
                               <span key={t} className="text-indigo-300">
@@ -1723,7 +1739,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                       </div>
                       <button
                         type="button"
-                        aria-label={`Aggiungi media ${m.filename}`}
+                        aria-label={`${t('console.playlists.addMedia')} ${m.filename}`}
                         onClick={() => addMediaItem(m)}
                         className="rounded-md bg-indigo-600/20 hover:bg-indigo-600 border border-indigo-500/40 px-2.5 py-1 text-[11px] font-semibold text-indigo-200 hover:text-white shrink-0"
                       >
@@ -1740,7 +1756,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                 type="url"
                 value={webUrl}
                 onChange={(e) => setWebUrl(e.target.value)}
-                placeholder="https://... (pagina web/widget)"
+                placeholder={t('console.playlists.webAddress')}
                 className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
               />
               <button
@@ -1755,7 +1771,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
             <div className="flex gap-2">
               <input
                 type="text"
-                aria-label="URL Streaming Live"
+                aria-label={t('console.playlists.liveStreamUrl')}
                 value={streamUrl}
                 onChange={(e) => setStreamUrl(e.target.value)}
                 placeholder="rtsp://... o https://.../live.m3u8 (Stream Live)"
@@ -1766,7 +1782,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                 onClick={addStreamItem}
                 className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 hover:bg-cyan-500/25 px-3 py-1.5 text-xs font-semibold text-cyan-300"
               >
-                + Stream
+                {t('console.playlists.addStream')}
               </button>
             </div>
 
@@ -1775,17 +1791,17 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                 <div className="flex items-center gap-2 min-w-0">
                   <Clock className="w-4 h-4 text-amber-300 shrink-0" />
                   <div className="min-w-0">
-                    <div className="font-semibold text-white truncate">Orologio (Plugin Ufficiale)</div>
-                    <div className="text-[10px] text-slate-400">Analogico, digitale o ibrido sincronizzato NTP</div>
+                    <div className="font-semibold text-white truncate">{t('console.playlists.clock')}</div>
+                    <div className="text-[10px] text-slate-400">{t('console.playlists.analogDigitalOrHybridClockWithNtp')}</div>
                   </div>
                 </div>
                 <button
                   type="button"
-                  aria-label="Aggiungi Orologio alla playlist"
+                  aria-label={t('console.playlists.addClockToPlaylist')}
                   onClick={addClockItem}
                   className="rounded-md bg-amber-500/20 hover:bg-amber-500/35 border border-amber-500/40 px-2.5 py-1 text-[11px] font-semibold text-amber-200 shrink-0"
                 >
-                  + Orologio
+                  {t('console.playlists.addClock')}
                 </button>
               </div>
             </div>
@@ -1794,7 +1810,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
               <div className="pt-3 border-t border-slate-800 space-y-2">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
                   <Database className="w-3.5 h-3.5 text-emerald-400" />
-                  Widget Data-Bound Dinamici
+                  {t('console.playlists.liveDataWidget')}
                 </div>
                 <div className="space-y-1.5 max-h-40 overflow-y-auto">
                   {dataSources.map((src) => (
@@ -1805,7 +1821,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                       <span className="font-medium text-slate-200 truncate">{src.name}</span>
                       <div className="flex items-center gap-1.5 shrink-0">
                         <select
-                          aria-label={`Layout widget ${src.name}`}
+                          aria-label={`${t('console.playlists.widgetLayout1825')} ${src.name}`}
                           value={widgetLayoutDraft[src.id] || 'table'}
                           onChange={(e) =>
                             setWidgetLayoutDraft((prev) => ({
@@ -1815,17 +1831,17 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                           }
                           className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-200"
                         >
-                          <option value="table">Tabella</option>
-                          <option value="menu">Menù Prezzi</option>
-                          <option value="cards">Card Griglia</option>
-                          <option value="ticker">Ticker Scorrevole</option>
+                          <option value="table">{t('console.playlists.table')}</option>
+                          <option value="menu">{t('console.playlists.priceList')}</option>
+                          <option value="cards">{t('console.playlists.cardGrid')}</option>
+                          <option value="ticker">{t('console.playlists.scrollingText')}</option>
                         </select>
                         <button
                           type="button"
                           onClick={() => addDataBoundItem(src)}
                           className="rounded-md bg-emerald-600/20 hover:bg-emerald-600 border border-emerald-500/40 px-2 py-0.5 text-[11px] font-semibold text-emerald-300 hover:text-white"
                         >
-                          + Widget
+                          {t('console.playlists.addWidget')}
                         </button>
                       </div>
                     </div>
@@ -1838,7 +1854,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
               <div className="pt-3 border-t border-slate-800 space-y-2">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
                   <Compass className="w-3.5 h-3.5 text-sky-400" />
-                  Mappe Wayfinder Interattive
+                  {t('console.playlists.interactiveMap')}
                 </div>
                 <div className="space-y-1.5 max-h-32 overflow-y-auto">
                   {wayfinderBuildings.map((b) => (
@@ -1847,14 +1863,14 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                       className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1.5 text-xs"
                     >
                       <span className="font-medium text-slate-200 truncate">
-                        {b.name} ({b.graph.floors.length} piani)
+                        {b.name} ({b.graph.floors.length} {t('console.playlists.floors')}
                       </span>
                       <button
                         type="button"
                         onClick={() => addWayfinderItem(b)}
                         className="rounded-md bg-sky-600/20 hover:bg-sky-600 border border-sky-500/40 px-2 py-0.5 text-[11px] font-semibold text-sky-300 hover:text-white shrink-0"
                       >
-                        + Mappa
+                        {t('console.playlists.addMap')}
                       </button>
                     </div>
                   ))}
@@ -1866,7 +1882,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
               <div className="pt-3 border-t border-slate-800 space-y-2">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
                   <Puzzle className="w-3.5 h-3.5 text-purple-400" />
-                  Widget Plugin Installati
+                  {t('console.playlists.installedWidgets')}
                 </div>
                 <div className="space-y-1.5 max-h-32 overflow-y-auto">
                   {clientPluginWidgets.map((pw) => (
@@ -1882,11 +1898,11 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                       </div>
                       <button
                         type="button"
-                        aria-label={`Aggiungi widget plugin ${pw.id}`}
+                        aria-label={`${t('console.playlists.addPluginWidget')} ${pw.id}`}
                         onClick={() => addClientPluginWidgetItem(pw)}
                         className="rounded-md bg-purple-600/20 hover:bg-purple-600 border border-purple-500/40 px-2 py-0.5 text-[11px] font-semibold text-purple-300 hover:text-white shrink-0"
                       >
-                        + Widget Plugin
+                        {t('console.playlists.addPluginWidget1906')}
                       </button>
                     </div>
                   ))}

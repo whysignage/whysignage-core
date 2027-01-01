@@ -1,3 +1,4 @@
+import { ConfirmAction, FilterSummary, SearchField } from './ManagementControls';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
@@ -8,7 +9,6 @@ import {
   Globe,
   Image as ImageIcon,
   Music,
-  Search,
   Sparkles,
   Tag,
   Trash2,
@@ -117,9 +117,11 @@ export const MediaView: React.FC<MediaViewProps> = ({
   const [savingChroma, setSavingChroma] = useState(false);
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
+  const sourceList = showArchived && archivedMediaList ? archivedMediaList : media;
+  const hasFilters = Boolean(searchQuery || typeFilter !== 'all' || selectedTagFilter);
   const allTags = useMemo(() => {
     const map = new Map<string, string>();
-    for (const m of media) {
+    for (const m of sourceList) {
       for (const t of m.tags || []) {
         const clean = t.trim();
         if (clean && !map.has(clean.toLowerCase())) {
@@ -128,10 +130,9 @@ export const MediaView: React.FC<MediaViewProps> = ({
       }
     }
     return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
-  }, [media]);
+  }, [sourceList]);
 
   const filteredMedia = useMemo(() => {
-    const sourceList = showArchived && archivedMediaList ? archivedMediaList : media;
     const q = searchQuery.trim().toLowerCase();
     return sourceList.filter((m) => {
       if (typeFilter !== 'all') {
@@ -158,7 +159,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
       }
       return true;
     });
-  }, [media, showArchived, archivedMediaList, searchQuery, typeFilter, selectedTagFilter]);
+  }, [sourceList, searchQuery, typeFilter, selectedTagFilter]);
 
   const toUtcIso = (localVal: string) => {
     const trimmed = localVal.trim();
@@ -344,7 +345,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
   }, [chromaTarget, chromaDraft]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Upload & Drag-Drop Box */}
       <div
         onDragOver={(e) => {
@@ -357,32 +358,32 @@ export const MediaView: React.FC<MediaViewProps> = ({
           setDragOver(false);
           void handleUpload(e.dataTransfer.files);
         }}
-        className={`rounded-xl border border-dashed p-6 transition ${
+        className={`rounded-xl border border-dashed p-4 transition ${
           dragOver
             ? 'border-indigo-400 bg-indigo-500/15'
             : 'border-slate-700 bg-slate-900/50'
         }`}
       >
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <label className="cursor-pointer flex flex-col sm:flex-row items-center gap-4 flex-1">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <label className="cursor-pointer flex items-center gap-3 flex-1 rounded-lg focus-within:ring-2 focus-within:ring-blue-500">
             <div className="w-12 h-12 rounded-xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center shrink-0">
               <Upload className="w-6 h-6 text-indigo-400" />
             </div>
-            <div className="text-center sm:text-left">
+            <div className="text-start">
               <div className="text-sm font-semibold text-white">
                 {uploading
-                  ? 'Analisi durata, calcolo SHA-256 e caricamento...'
-                  : 'Trascina qui o clicca per caricare Video, Immagini (anche PNG trasparenti), PDF o Audio'}
+                  ? t('console.media.checkingDurationAndFileIntegrityBeforeUpload')
+                  : t('console.media.dropFilesHereOrBrowseYourDevice')}
               </div>
               <div className="text-xs text-slate-400 mt-0.5">
-                Rilevamento automatico durata reale video/audio, tracce audio, tag e deduplicazione CAS SHA-256
+                {t('console.media.videosImagesDocumentsAndAudio')}
               </div>
             </div>
             <input
               type="file"
               multiple
               accept={SUPPORTED_MEDIA_ACCEPT}
-              className="hidden"
+              className="sr-only"
               onChange={(e) => {
                 void handleUpload(e.target.files);
                 e.currentTarget.value = '';
@@ -390,92 +391,93 @@ export const MediaView: React.FC<MediaViewProps> = ({
             />
           </label>
 
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
-            <div className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5">
-              <Tag className="w-3.5 h-3.5 text-slate-400" />
-              <input
-                type="text"
-                aria-label="Tag iniziali upload"
-                value={uploadTagsText}
-                onChange={(e) => setUploadTagsText(e.target.value)}
-                placeholder="Tag opzionali (es. promo, estate)"
-                className="bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none w-48"
-              />
+          <details className="group/upload min-w-0 md:max-w-[50%]">
+            <summary className="w-fit cursor-pointer rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-200">
+              {t('console.uploadOptions')}
+            </summary>
+            <div className="mt-2 flex flex-wrap items-stretch gap-2">
+              <div className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5">
+                <Tag className="w-3.5 h-3.5 text-slate-400" />
+                <input
+                  type="text"
+                  aria-label={t('console.media.uploadTags')}
+                  value={uploadTagsText}
+                  onChange={(e) => setUploadTagsText(e.target.value)}
+                  placeholder={t('console.media.optionalTags')}
+                  className="min-w-0 bg-transparent text-xs text-white placeholder-slate-500"
+                />
+              </div>
+
+              <label className="inline-flex items-center justify-center gap-2 rounded-lg border focus-within:ring-2 focus-within:ring-blue-500 border-indigo-500/40 bg-indigo-500/10 hover:bg-indigo-500/20 px-4 py-2 text-xs font-semibold text-indigo-300 cursor-pointer">
+                <Upload className="w-3.5 h-3.5" />
+                {t('console.media.uploadAnOfflineHtml5PackageZipWith')}
+                <input
+                  aria-label={t('console.media.uploadHtml5Zip')}
+                  type="file"
+                  accept=".zip,application/zip"
+                  className="sr-only"
+                  onChange={(e) => {
+                    void handleUploadHTML5Zip(e.target.files);
+                    e.currentTarget.value = '';
+                  }}
+                />
+              </label>
             </div>
 
-            <label className="inline-flex items-center justify-center gap-2 rounded-lg border border-indigo-500/40 bg-indigo-500/10 hover:bg-indigo-500/20 px-4 py-2 text-xs font-semibold text-indigo-300 cursor-pointer">
-              <Upload className="w-3.5 h-3.5" />
-              Carica Pacchetto HTML5 Offline (.ZIP con index.html)
-              <input
-                aria-label="Upload HTML5 ZIP"
-                type="file"
-                accept=".zip,application/zip"
-                className="hidden"
-                onChange={(e) => {
-                  void handleUploadHTML5Zip(e.target.files);
-                  e.currentTarget.value = '';
-                }}
-              />
-            </label>
-          </div>
-        </div>
-
-        {/* v2.22 Lifecycle Upload Window */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-2 pt-3 mt-3 border-t border-slate-800/80 text-xs">
-          <label className="block text-slate-300">
-            Valido dal (opzionale)
-            <input
-              aria-label="Valido dal upload"
-              type="datetime-local"
-              value={uploadValidFrom}
-              onChange={(e) => setUploadValidFrom(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
-            />
-          </label>
-          <label className="block text-slate-300">
-            Scadenza (opzionale)
-            <input
-              aria-label="Scadenza upload"
-              type="datetime-local"
-              value={uploadExpiresAt}
-              onChange={(e) => setUploadExpiresAt(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
-            />
-          </label>
-          <label className="flex items-center gap-2 text-slate-300 pt-5 cursor-pointer">
-            <input
-              aria-label="Auto-archivia alla scadenza upload"
-              type="checkbox"
-              checked={uploadAutoArchive}
-              onChange={(e) => setUploadAutoArchive(e.target.checked)}
-              className="accent-indigo-500"
-            />
-            Auto-archivia alla scadenza
-          </label>
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-2 pt-3 mt-3 border-t border-slate-800/80 text-xs">
+              <label className="block text-slate-300">
+                {t('console.media.validFromOptional')}
+                <input
+                  aria-label={t('console.media.uploadStartDate')}
+                  type="datetime-local"
+                  value={uploadValidFrom}
+                  onChange={(e) => setUploadValidFrom(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+                />
+              </label>
+              <label className="block text-slate-300">
+                {t('console.media.expiresOptional')}
+                <input
+                  aria-label={t('console.media.uploadExpiryDate')}
+                  type="datetime-local"
+                  value={uploadExpiresAt}
+                  onChange={(e) => setUploadExpiresAt(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
+                />
+              </label>
+              <label className="flex items-center gap-2 text-slate-300 pt-5 cursor-pointer">
+                <input
+                  aria-label={t('console.media.archiveAutomaticallyOnExpiry')}
+                  type="checkbox"
+                  checked={uploadAutoArchive}
+                  onChange={(e) => setUploadAutoArchive(e.target.checked)}
+                  className="accent-indigo-500"
+                />
+                {t('console.media.archiveOnExpiry')}
+              </label>
+            </div>
+          </details>
         </div>
       </div>
 
       {/* Search & Filter Toolbar */}
       <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              aria-label="Cerca media per nome o tag"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cerca per nome file o tag (es. promo, logo, estate)..."
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 pl-9 pr-3 py-2 text-xs text-white placeholder-slate-500"
-            />
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
+            <SearchField label={t('console.media.searchByNameOrTag')} value={searchQuery} onChange={setSearchQuery} />
+            <FilterSummary count={filteredMedia.length} total={sourceList.length}
+              onReset={hasFilters ? () => {
+                setSearchQuery('');
+                setTypeFilter('all');
+                setSelectedTagFilter('');
+              } : undefined} />
           </div>
-
           <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
-                { id: 'all', label: 'Tutti' },
+                { id: 'all', label: t('console.overview.all') },
                 { id: 'video', label: 'Video' },
-                { id: 'image', label: 'Immagini' },
+                { id: 'image', label: t('console.common.images') },
                 { id: 'pdf', label: 'PDF' },
                 { id: 'office', label: 'Office' },
                 { id: 'audio', label: 'Audio' },
@@ -485,6 +487,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
               <button
                 key={opt.id}
                 type="button"
+                aria-pressed={typeFilter === opt.id}
                 onClick={() => setTypeFilter(opt.id)}
                 className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
                   typeFilter === opt.id
@@ -497,24 +500,26 @@ export const MediaView: React.FC<MediaViewProps> = ({
             ))}
             <label className="inline-flex items-center gap-1.5 ml-2 text-xs text-slate-300 cursor-pointer">
               <input
-                aria-label="Mostra archiviati"
+                aria-label={t('console.media.showArchivedFiles')}
                 type="checkbox"
                 checked={showArchived}
                 onChange={async (e) => {
                   const next = e.target.checked;
                   setShowArchived(next);
+                  setSelectedTagFilter('');
                   if (next) {
                     try {
                       const list = await api.listMedia(true);
                       setArchivedMediaList(list);
                     } catch (err) {
+                      setShowArchived(false);
                       onNotify(err instanceof Error ? err.message : 'Errore caricamento archivio');
                     }
                   }
                 }}
                 className="accent-indigo-500"
               />
-              Mostra archiviati
+              {t('console.media.showArchivedFiles')}
             </label>
           </div>
         </div>
@@ -522,10 +527,11 @@ export const MediaView: React.FC<MediaViewProps> = ({
         {allTags.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-800/70">
             <span className="text-[11px] text-slate-400 mr-1 flex items-center gap-1">
-              <Tag className="w-3 h-3" /> Tag:
+              <Tag className="w-3 h-3" /> {t('console.media.tags')}
             </span>
             <button
               type="button"
+              aria-pressed={!selectedTagFilter}
               onClick={() => setSelectedTagFilter('')}
               className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
                 selectedTagFilter === ''
@@ -533,11 +539,12 @@ export const MediaView: React.FC<MediaViewProps> = ({
                   : 'bg-slate-800 text-slate-400 hover:text-white'
               }`}
             >
-              Tutti ({media.length})
+              {t('console.media.all')}{sourceList.length})
             </button>
             {allTags.map((tag) => (
               <button
                 key={tag}
+                aria-pressed={selectedTagFilter.toLowerCase() === tag.toLowerCase()}
                 type="button"
                 onClick={() =>
                   setSelectedTagFilter((cur) => (cur.toLowerCase() === tag.toLowerCase() ? '' : tag))
@@ -558,7 +565,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
       {/* Media Cards Grid */}
       {filteredMedia.length === 0 ? (
         <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-8 text-center text-xs text-slate-400">
-          Nessun contenuto trovato nella libreria con i filtri attuali.
+          {hasFilters ? t('console.media.noContentMatchesTheseFilters') : t('console.emptyMedia')}
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
@@ -594,7 +601,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
                   ) : (isVideo || isPdfOrOffice) && hasThumbEndpoint && !thumbErrors[m.id] ? (
                     <img
                       src={thumbUrl}
-                      alt={`Anteprima ${m.filename}`}
+                      alt={`${t('console.devices.preview')} ${m.filename}`}
                       loading="lazy"
                       onError={() => setThumbErrors((prev) => ({ ...prev, [m.id]: true }))}
                       className="max-h-full max-w-full object-contain"
@@ -621,7 +628,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
                     </span>
                     {isHtml5 && (
                       <span className="rounded bg-sky-700 border border-sky-500/50 px-1.5 py-0.5 text-[10px] font-semibold text-white flex items-center gap-0.5">
-                        <Globe className="w-3 h-3" /> HTML5 Offline
+                        <Globe className="w-3 h-3" /> {t('console.media.offlineHtml5')}
                       </span>
                     )}
                     {isOfficeMime(m.mime_type) && (
@@ -653,15 +660,15 @@ export const MediaView: React.FC<MediaViewProps> = ({
                     )}
                     {m.has_audio && (
                       <span
-                        title="Contiene traccia audio"
+                        title={t('console.media.includesAudio')}
                         className="rounded bg-emerald-700 border border-emerald-500/50 px-1.5 py-0.5 text-[10px] font-semibold text-white flex items-center gap-0.5"
                       >
-                        <Volume2 className="w-3 h-3" /> Audio
+                        <Volume2 className="w-3 h-3" /> {t('console.media.audio')}
                       </span>
                     )}
                     {isAudio && typeof m.loudness_lufs === 'number' && (
                       <span
-                        title="Loudness integrato EBU R128"
+                        title={t('console.media.integratedLoudness')}
                         className="rounded bg-indigo-700 border border-indigo-500/50 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-white"
                       >
                         {m.loudness_lufs.toFixed(1)} LUFS
@@ -669,14 +676,14 @@ export const MediaView: React.FC<MediaViewProps> = ({
                     )}
                     {m.chroma_key?.enabled && (
                       <span className="rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-semibold text-white flex items-center gap-1">
-                        <Sparkles className="w-3 h-3" /> Greenscreen
+                        <Sparkles className="w-3 h-3" /> {t('console.media.greenScreen')}
                       </span>
                     )}
                     {(() => {
                       if (m.archived_at) {
                         return (
                           <span className="rounded bg-slate-700 border border-slate-500 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200">
-                            Archiviato
+                            {t('console.media.archived')}
                           </span>
                         );
                       }
@@ -686,21 +693,21 @@ export const MediaView: React.FC<MediaViewProps> = ({
                       if (!Number.isNaN(expMs) && expMs <= now) {
                         return (
                           <span className="rounded bg-rose-700 border border-rose-500 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                            Scaduto
+                            {t('console.media.expired')}
                           </span>
                         );
                       }
                       if (!Number.isNaN(expMs) && expMs - now <= 24 * 3600 * 1000) {
                         return (
                           <span className="rounded bg-amber-600 border border-amber-400 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                            In scadenza
+                            {t('console.media.expires')}
                           </span>
                         );
                       }
                       if (!Number.isNaN(vfMs) && vfMs > now) {
                         return (
                           <span className="rounded bg-sky-700 border border-sky-500 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                            Programmato
+                            {t('console.media.scheduled')}
                           </span>
                         );
                       }
@@ -726,17 +733,17 @@ export const MediaView: React.FC<MediaViewProps> = ({
                           {m.filename}
                         </span>
                       </div>
-                      <button
-                        type="button"
-                        aria-label={`Elimina media ${m.filename}`}
-                        onClick={async () => {
+                      <ConfirmAction
+                        aria-label={`${t('console.media.deleteMedia')} ${m.filename}`}
+                        action={t('ops.delete')} targetName={m.filename}
+                        onConfirm={async () => {
                           await api.deleteMedia(m.id);
                           await refreshMediaLists();
                         }}
-                        className="text-slate-500 hover:text-rose-400 shrink-0"
+                        className="shrink-0 rounded-lg p-2 text-slate-400 hover:bg-rose-500/10 hover:text-rose-400"
                       >
                         <Trash2 className="w-4 h-4" />
-                      </button>
+                      </ConfirmAction>
                     </div>
 
                     <div className="text-[11px] text-slate-400 flex items-center justify-between gap-2">
@@ -756,17 +763,17 @@ export const MediaView: React.FC<MediaViewProps> = ({
                         if (usedIn.length === 0 && usedInZones === 0) return null;
                         return (
                           <span
-                            title={`Usato in: ${[
+                            title={`${t('console.media.usedIn')} ${[
                               ...usedIn.map((p) => p.name),
-                              ...(usedInZones > 0 ? [`${usedInZones} zone fisse`] : []),
+                              ...(usedInZones > 0 ? [`${usedInZones} ${t('console.templateeditor.zones')}`] : []),
                             ].join(', ')}`}
                             className="rounded-full bg-blue-600/15 border border-blue-500/35 px-2 py-0.5 text-[10px] font-semibold text-blue-300 shrink-0"
                           >
                             {usedInZones === 0
-                              ? `In uso in ${usedIn.length} playlist`
+                              ? `${t('console.common.used')} ${usedIn.length} playlist`
                               : usedIn.length === 0
-                              ? `In uso in ${usedInZones} zone fisse`
-                              : `In uso in ${usedIn.length} playlist + ${usedInZones} zone`}
+                              ? `${t('console.common.used')} ${usedInZones} ${t('console.templateeditor.zones')}`
+                              : `${t('console.common.used')} ${usedIn.length} playlist + ${usedInZones} ${t('console.templateeditor.zones')}`}
                           </span>
                         );
                       })()}
@@ -777,7 +784,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
                         controls
                         preload="metadata"
                         src={contentUrl}
-                        aria-label={`Ascolta ${m.filename}`}
+                        aria-label={`${t('console.media.listen')} ${m.filename}`}
                         className="w-full h-8 mt-1"
                       />
                     )}
@@ -825,12 +832,12 @@ export const MediaView: React.FC<MediaViewProps> = ({
                       >
                         <input
                           type="text"
-                          aria-label={`Aggiungi tag a ${m.filename}`}
+                          aria-label={`${t('console.media.addTagsTo')} ${m.filename}`}
                           value={newTagDrafts[m.id] || ''}
                           onChange={(e) =>
                             setNewTagDrafts((prev) => ({ ...prev, [m.id]: e.target.value }))
                           }
-                          placeholder="+ tag..."
+                          placeholder={t('console.media.addTag')}
                           className="flex-1 min-w-0 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-white"
                         />
                         <button
@@ -851,7 +858,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
                       <div className="flex items-center gap-1.5">
                         {isVideo ? (
                           <select
-                            aria-label={`Profilo transcodifica ${m.filename}`}
+                            aria-label={`${t('console.media.conversionProfile')} ${m.filename}`}
                             value={transcodeProfiles[m.id] || '1080p_h264'}
                             onChange={(e) =>
                               setTranscodeProfiles((prev) => ({
@@ -866,7 +873,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
                           </select>
                         ) : (
                           <select
-                            aria-label={`Profilo transcodifica ${m.filename}`}
+                            aria-label={`${t('console.media.conversionProfile')} ${m.filename}`}
                             value={transcodeProfiles[m.id] || 'office_pdf'}
                             onChange={(e) =>
                               setTranscodeProfiles((prev) => ({
@@ -877,13 +884,13 @@ export const MediaView: React.FC<MediaViewProps> = ({
                             className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-[11px] text-slate-200"
                           >
                             <option value="office_pdf">PDF</option>
-                            <option value="office_images">Slide PNG</option>
+                            <option value="office_images">{t('console.media.pngSlides')}</option>
                           </select>
                         )}
                         <button
                           type="button"
                           disabled={transcodingId === m.id}
-                          aria-label={`Transcodifica ${m.filename}`}
+                          aria-label={`${t('console.media.convert')} ${m.filename}`}
                           onClick={async () => {
                             if (!api.triggerTranscode) return;
                             const profile = isVideo
@@ -914,7 +921,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
                           className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20 disabled:opacity-50 px-2.5 py-1.5 text-xs font-semibold text-cyan-200 transition"
                         >
                           <Film className="w-3.5 h-3.5 text-cyan-300" />
-                          {transcodingId === m.id ? 'Transcodifica...' : 'Transcodifica'}
+                          {transcodingId === m.id ? t('console.media.converting') : t('console.media.convert')}
                         </button>
                       </div>
                     )}
@@ -923,7 +930,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
                         <button
                           type="button"
                           disabled={approvalBusyId === m.id}
-                          aria-label={`Approva media ${m.filename}`}
+                          aria-label={`${t('console.media.approveMedia')} ${m.filename}`}
                           onClick={async () => {
                             setApprovalBusyId(m.id);
                             try {
@@ -941,12 +948,12 @@ export const MediaView: React.FC<MediaViewProps> = ({
                           className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-50 px-2 py-1 text-[11px] font-semibold text-emerald-200"
                         >
                           <Check className="w-3 h-3" />
-                          Approva
+                          {t('console.media.approve')}
                         </button>
                         <button
                           type="button"
                           disabled={approvalBusyId === m.id}
-                          aria-label={`Rifiuta media ${m.filename}`}
+                          aria-label={`${t('console.media.rejectMedia')} ${m.filename}`}
                           onClick={async () => {
                             setApprovalBusyId(m.id);
                             try {
@@ -964,14 +971,14 @@ export const MediaView: React.FC<MediaViewProps> = ({
                           className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 disabled:opacity-50 px-2 py-1 text-[11px] font-semibold text-rose-200"
                         >
                           <XCircle className="w-3 h-3" />
-                          Rifiuta
+                          {t('console.media.reject')}
                         </button>
                       </div>
                     )}
                     {isHtml5 && (
                       <button
                         type="button"
-                        aria-label={`Anteprima HTML5 ${m.filename}`}
+                        aria-label={`${t('console.media.html5Preview')} ${m.filename}`}
                         onClick={async () => {
                           try {
                             setHtml5PreviewAsset({ asset: m, url: await getHTML5BundleUrl(m.id) });
@@ -982,7 +989,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
                         className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-sky-500/45 bg-sky-500/15 hover:bg-sky-500/25 px-2.5 py-1.5 text-xs font-semibold text-sky-200 transition"
                       >
                         <Eye className="w-3.5 h-3.5 text-sky-300" />
-                        Anteprima HTML5
+                        {t('console.media.html5Preview')}
                       </button>
                     )}
                     {canChromaKey && (
@@ -996,7 +1003,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
                         }`}
                       >
                         <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
-                        Greenscreen / Trasparenza
+                        {t('console.media.greenScreenAndTransparency')}
                       </button>
                     )}
 
@@ -1015,15 +1022,15 @@ export const MediaView: React.FC<MediaViewProps> = ({
                       className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 hover:border-amber-500/60 px-2.5 py-1.5 text-xs font-semibold text-slate-200 transition"
                     >
                       <Clock className="w-3.5 h-3.5 text-amber-400" />
-                      Validità &amp; Scadenza
+                      {t('console.media.availability')}
                     </button>
 
                     {lifecycleEditId === m.id && (
                       <div className="rounded-lg border border-slate-700 bg-slate-950 p-2.5 space-y-2 text-[11px]">
                         <label className="block text-slate-300">
-                          Valido dal
+                          {t('console.media.validFrom')}
                           <input
-                            aria-label={`Valido dal ${m.filename}`}
+                            aria-label={`${t('console.media.validFrom')} ${m.filename}`}
                             type="datetime-local"
                             value={lcValidFromDraft}
                             onChange={(e) => setLcValidFromDraft(e.target.value)}
@@ -1031,9 +1038,9 @@ export const MediaView: React.FC<MediaViewProps> = ({
                           />
                         </label>
                         <label className="block text-slate-300">
-                          Scadenza
+                          {t('console.media.expires1041')}
                           <input
-                            aria-label={`Scadenza ${m.filename}`}
+                            aria-label={`${t('console.media.expires1041')} ${m.filename}`}
                             type="datetime-local"
                             value={lcExpiresAtDraft}
                             onChange={(e) => setLcExpiresAtDraft(e.target.value)}
@@ -1047,7 +1054,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
                             onChange={(e) => setLcAutoArchiveDraft(e.target.checked)}
                             className="accent-amber-500"
                           />
-                          Auto-archivia alla scadenza
+                          {t('console.media.archiveOnExpiry')}
                         </label>
                         <div className="flex gap-1.5 pt-1">
                           <button
@@ -1070,7 +1077,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
                             }}
                             className="flex-1 rounded bg-amber-600 hover:bg-amber-500 py-1 font-semibold text-white"
                           >
-                            Salva
+                            {t('console.media.save')}
                           </button>
                           <button
                             type="button"
@@ -1084,7 +1091,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
                             }}
                             className="rounded border border-slate-700 bg-slate-800 hover:bg-slate-700 px-2.5 py-1 font-semibold text-slate-200"
                           >
-                            {m.archived_at ? 'Ripristina' : 'Archivia'}
+                            {m.archived_at ? t('console.media.restore') : t('console.media.archive')}
                           </button>
                         </div>
                       </div>
@@ -1107,14 +1114,14 @@ export const MediaView: React.FC<MediaViewProps> = ({
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-xs font-bold uppercase tracking-wide text-slate-300 flex items-center gap-1.5">
               <Film className="w-3.5 h-3.5 text-cyan-400" />
-              Coda Transcodifica ({transcodeJobs.length})
+              {t('console.media.conversionQueue')}{transcodeJobs.length})
             </h3>
             <button
               type="button"
               onClick={() => void loadTranscodeJobs()}
               className="rounded-lg border border-slate-700 px-2.5 py-1 text-[11px] font-semibold text-slate-300 hover:text-white"
             >
-              Aggiorna coda
+              {t('console.media.refreshQueue')}
             </button>
           </div>
           <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
@@ -1167,7 +1174,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
                     }}
                     className="rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25"
                   >
-                    Riprova
+                    {t('console.media.retry')}
                   </button>
                 )}
               </div>
@@ -1179,18 +1186,18 @@ export const MediaView: React.FC<MediaViewProps> = ({
       {/* Chroma Key (Greenscreen) Config Modal */}
       {chromaTarget && (
         <ModalDialog
-          ariaLabel={`Greenscreen ${chromaTarget.filename}`}
+          ariaLabel={`${t('console.media.greenScreen')} ${chromaTarget.filename}`}
           onClose={savingChroma ? undefined : () => setChromaTarget(null)}
         >
           <div className="w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-900 p-5 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-white flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-emerald-400" />
-                Greenscreen / Chroma Key — {chromaTarget.filename}
+                {t('console.media.greenScreen1196')} {chromaTarget.filename}
               </h3>
               <button
                 type="button"
-                aria-label="Chiudi Modale Chroma Key"
+                aria-label={t('console.media.closeGreenScreenSettings')}
                 onClick={() => setChromaTarget(null)}
                 className="rounded-lg p-1 text-slate-400 hover:text-white"
               >
@@ -1213,16 +1220,16 @@ export const MediaView: React.FC<MediaViewProps> = ({
                   setChromaDraft((prev) => ({ ...prev, enabled: e.target.checked }))
                 }
               />
-              Abilita Chroma Key (rende trasparente lo sfondo scelto sul Player)
+              {t('console.media.makeTheSelectedBackgroundTransparentDuringPlayback')}
             </label>
 
             <div className="space-y-3 text-xs">
               <div>
-                <div className="text-slate-400 mb-1.5">Colore Chiave</div>
+                <div className="text-slate-400 mb-1.5">{t('console.media.color')}</div>
                 <div className="flex flex-wrap items-center gap-2">
                   <input
                     type="color"
-                    aria-label="Colore Chroma Key"
+                    aria-label={t('console.media.keyColor')}
                     value={chromaDraft.color}
                     onChange={(e) =>
                       setChromaDraft((prev) => ({ ...prev, color: e.target.value }))
@@ -1252,14 +1259,14 @@ export const MediaView: React.FC<MediaViewProps> = ({
 
               <div>
                 <div className="flex justify-between text-slate-400 mb-1">
-                  <span>Tolleranza Colore</span>
+                  <span>{t('console.media.colorTolerance')}</span>
                   <span className="font-mono text-white">
                     {Math.round(chromaDraft.tolerance * 100)}%
                   </span>
                 </div>
                 <input
                   type="range"
-                  aria-label="Tolleranza Chroma Key"
+                  aria-label={t('console.media.keyColorTolerance')}
                   min={0.02}
                   max={0.85}
                   step={0.01}
@@ -1273,14 +1280,14 @@ export const MediaView: React.FC<MediaViewProps> = ({
 
               <div>
                 <div className="flex justify-between text-slate-400 mb-1">
-                  <span>Morbidezza Bordi (Sfumatura)</span>
+                  <span>{t('console.media.edgeSoftness')}</span>
                   <span className="font-mono text-white">
                     {Math.round(chromaDraft.softness * 100)}%
                   </span>
                 </div>
                 <input
                   type="range"
-                  aria-label="Morbidezza Bordi"
+                  aria-label={t('console.media.edgeSoftness1290')}
                   min={0.0}
                   max={0.35}
                   step={0.01}
@@ -1299,7 +1306,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
                 onClick={() => setChromaTarget(null)}
                 className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300"
               >
-                Annulla
+                {t('console.devices.cancel')}
               </button>
               <button
                 type="button"
@@ -1307,7 +1314,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
                 onClick={() => void saveChromaModal()}
                 className="rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-4 py-1.5 text-xs font-semibold text-white"
               >
-                {savingChroma ? 'Salvataggio...' : 'Salva Chroma Key'}
+                {savingChroma ? t('console.media.saving') : t('console.media.saveSettings')}
               </button>
             </div>
           </div>
@@ -1316,7 +1323,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
 
       {html5PreviewAsset && (
         <ModalDialog
-          ariaLabel={`Anteprima HTML5 ${html5PreviewAsset.asset.filename}`}
+          ariaLabel={`${t('console.media.html5Preview')} ${html5PreviewAsset.asset.filename}`}
           onClose={() => setHtml5PreviewAsset(null)}
           closeOnBackdrop
         >
@@ -1324,11 +1331,11 @@ export const MediaView: React.FC<MediaViewProps> = ({
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-white flex items-center gap-2">
                 <Globe className="w-4 h-4 text-sky-400" />
-                Anteprima Pacchetto HTML5 Offline — {html5PreviewAsset.asset.filename}
+                {t('console.media.offlineHtml5Preview')} {html5PreviewAsset.asset.filename}
               </h3>
               <button
                 type="button"
-                aria-label="Chiudi Anteprima HTML5"
+                aria-label={t('console.media.closePreview')}
                 onClick={() => setHtml5PreviewAsset(null)}
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
               >
@@ -1336,7 +1343,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
               </button>
             </div>
             <iframe
-              title={`Anteprima HTML5 ${html5PreviewAsset.asset.filename}`}
+              title={`${t('console.media.html5Preview')} ${html5PreviewAsset.asset.filename}`}
               sandbox="allow-scripts"
               referrerPolicy="no-referrer"
               src={html5PreviewAsset.url}

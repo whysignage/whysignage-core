@@ -199,7 +199,7 @@ describe('v1.5.0 Web Dashboard End-to-End Spec Closure', () => {
     fireEvent.click(screen.getByText('Cerca'));
     await waitFor(() => expect(api.geocodeAddress).toHaveBeenCalledWith('Duomo Milano'));
 
-    fireEvent.click(screen.getByText('Schermo OFF'));
+    fireEvent.click(screen.getByText('Spegni schermo'));
     await waitFor(() => expect(api.sendDeviceCommand).toHaveBeenCalledWith('dev-1', 'display_off'));
   });
 
@@ -231,7 +231,7 @@ describe('v1.5.0 Web Dashboard End-to-End Spec Closure', () => {
       />
     );
 
-    fireEvent.click(screen.getByText('Schermo ON'));
+    fireEvent.click(screen.getByText('Accendi schermo'));
     await waitFor(() => expect(api.sendDeviceCommand).toHaveBeenCalledWith('dev-1', 'display_on'));
 
     fireEvent.click(screen.getByText('Verifica OTA'));
