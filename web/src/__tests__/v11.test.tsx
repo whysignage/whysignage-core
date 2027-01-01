@@ -75,6 +75,6 @@ describe('v1.1.0 Web Upgrades', () => {
 
     expect(screen.getByText('Esporta PDF')).toBeInTheDocument();
     expect(screen.getByText('Carica Plugin .ZIP')).toBeInTheDocument();
-    expect(screen.getByText('ai-edge')).toBeInTheDocument();
+    expect(screen.getByText('IA sul dispositivo')).toBeInTheDocument();
   });
 });

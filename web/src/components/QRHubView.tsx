@@ -544,12 +544,12 @@ export function QRHubView({ uiMode = 'pro', playlists = [], refreshSignal = 0, o
                           onChange={(e) => setDraft({ ...draft, content_kind: e.target.value })}
                           className="w-full px-3 py-2 rounded-lg bg-[#0c0f15] border border-slate-700 text-sm text-slate-100"
                         >
-                          <option value="menu">Digital Menu (slug)</option>
-                          <option value="queue">Smart Queue (slug)</option>
-                          <option value="wayfinder">Wayfinder (slug)</option>
-                          <option value="weather">Weather Board (slug)</option>
-                          <option value="airport">Airport FIDS (slug)</option>
-                          <option value="playlist">Playlist (ID)</option>
+                          <option value="menu">{t('console.templateeditor.menu')} (slug)</option>
+                          <option value="queue">{t('panel.queue')} (slug)</option>
+                          <option value="wayfinder">{t('panel.way')} (slug)</option>
+                          <option value="weather">{t('panel.weather')} (slug)</option>
+                          <option value="airport">{t('panel.airport')} (slug)</option>
+                          <option value="playlist">{t('panel.playlist')} (ID)</option>
                         </select>
                       </div>
                       <div>
@@ -616,7 +616,7 @@ export function QRHubView({ uiMode = 'pro', playlists = [], refreshSignal = 0, o
                         >
                           <option value="WPA">WPA / WPA2 / WPA3</option>
                           <option value="WEP">WEP</option>
-                          <option value="nopass">Open (nopass)</option>
+                          <option value="nopass">{t('panel.open')}</option>
                         </select>
                       </div>
                     </div>
@@ -1073,10 +1073,10 @@ export function QRHubView({ uiMode = 'pro', playlists = [], refreshSignal = 0, o
                   onChange={(e) => setNewContentKind(e.target.value)}
                   className="px-3 py-2 rounded-lg bg-[#0c0f15] border border-slate-700 text-sm text-slate-100"
                 >
-                  <option value="menu">Menu</option>
-                  <option value="queue">Queue</option>
-                  <option value="weather">Weather</option>
-                  <option value="airport">Airport FIDS</option>
+                  <option value="menu">{t('console.templateeditor.menu')}</option>
+                  <option value="queue">{t('panel.queue')}</option>
+                  <option value="weather">{t('panel.weather')}</option>
+                  <option value="airport">{t('panel.airport')}</option>
                 </select>
                 <input
                   aria-label={t('qrhub.contentRef')}
