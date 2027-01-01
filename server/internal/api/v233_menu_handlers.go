@@ -67,6 +67,7 @@ func (b *menuSSEBroker) Publish(topic, event string) {
 }
 
 func (s *Server) registerV233MenuRoutes(mux *http.ServeMux) {
+	s.registerCheckout(mux)
 	// Authenticated Backoffice & Hospitality Staff Endpoints
 	mux.HandleFunc("GET /api/v1/menu/venues", s.requireAnyPermission(s.handleListMenuVenues, rbac.PermMenuRead, rbac.PermDevicesRead))
 	mux.HandleFunc("POST /api/v1/menu/venues", s.requireAnyPermission(s.handleCreateMenuVenue, rbac.PermMenuManage, rbac.PermWorkspaceManage))
@@ -1090,9 +1091,37 @@ func (s *Server) handleUpdateMenuOrderStatus(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
+	if strings.EqualFold(strings.TrimSpace(req.Status), "paid") {
+		ctx := r.Context()
+		existing, e := s.repo.GetMenuOrder(ctx, r.PathValue("id"))
+		if e != nil || existing.WorkspaceID != claims.WorkspaceID {
+			writeError(w, 404, "order not found")
+			return
+		}
+		b, _, e := s.loadBill(ctx, existing)
+		if e != nil {
+			writeError(w, 500, "checkout unavailable")
+			return
+		}
+		if b.Config.Mode != "off" && existing.PaymentStatus != "paid" {
+			perms := s.resolveUserPermissions(ctx, claims)
+			if !rbac.HasPermission(perms, rbac.PermPaymentsOperate) && !rbac.HasPermission(perms, rbac.PermWorkspaceManage) {
+				writeError(w, 403, "cashier permission required")
+				return
+			}
+			if !b.Config.Cash || b.Config.Mode == "demo" {
+				writeError(w, 409, "use checkout controls")
+				return
+			}
+		}
+	}
 	order, err := s.repo.UpdateMenuOrderStatus(r.Context(), r.PathValue("id"), claims.WorkspaceID, req.Status)
 	if errors.Is(err, db.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "order not found")
+		return
+	}
+	if errors.Is(err, db.ErrCheckoutChanged) {
+		writeError(w, 409, err.Error())
 		return
 	}
 	if errors.Is(err, db.ErrMenuInvalidStatus) {

@@ -23,8 +23,11 @@ import type {
 
 const TOKEN_STORAGE_KEY = 'whysignage_jwt';
 
+export const staffSession=typeof window!=='undefined'&&new URLSearchParams(location.search).get('staff')==='payments'
+let staffToken:string|null=null
 export function getStoredToken(): string | null {
   try {
+    if(staffSession)return staffToken;
     return localStorage.getItem(TOKEN_STORAGE_KEY);
   } catch {
     return null;
@@ -33,6 +36,7 @@ export function getStoredToken(): string | null {
 
 export function setStoredToken(token: string | null): void {
   try {
+    if(staffSession){ staffToken=token;return; }
     if (token) {
       localStorage.setItem(TOKEN_STORAGE_KEY, token);
     } else {
@@ -1426,6 +1430,11 @@ export const api = {
     }),
 
   // Smart Digital Menu, Featured Monitor Board & Table Ordering (v2.33)
+  paymentBoard:(page:number)=>request<import('./components/PaymentBoard').Board>('/api/v1/menu/payment-board?page='+page,{cache:'no-store'}),
+  menuCheckoutConfig: (id:string,config?:import('./components/MenuCheckout').Config) =>
+    request<import('./components/MenuCheckout').Settings>('/api/v1/menu/venues/'+id+'/checkout',config?{method:'PUT',body:JSON.stringify(config)}:{}),
+  menuBill: (id:string,action?:Record<string,unknown>) =>
+    request<import('./components/MenuCheckout').Bill>('/api/v1/menu/orders/'+id+'/checkout',action?{method:'POST',body:JSON.stringify(action)}:{}),
   listMenuVenues: () => request<import('./types').MenuVenue[]>('/api/v1/menu/venues'),
   createMenuVenue: (payload: Partial<import('./types').MenuVenue> & { name: string; seed_defaults?: boolean }) =>
     request<import('./types').MenuVenueDetail>('/api/v1/menu/venues', {

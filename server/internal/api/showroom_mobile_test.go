@@ -62,6 +62,14 @@ func TestMobileSceneQR(t *testing.T) {
 	if createRec.Code != http.StatusCreated {
 		t.Fatalf("create menu venue failed: %d %s", createRec.Code, createRec.Body.String())
 	}
+	var menu db.MenuVenueDetail
+	if err := json.Unmarshal(createRec.Body.Bytes(), &menu); err != nil {
+		t.Fatal(err)
+	}
+	checkout := doJSON(t, h, "PUT", "/api/v1/menu/venues/"+menu.Venue.ID+"/checkout", token, map[string]any{"Mode": "demo", "Split": true, "Tips": true})
+	if checkout.Code != 200 {
+		t.Fatal(checkout.Body.String())
+	}
 	var counter string
 	{
 		createRec := doJSON(t, h, http.MethodPost, "/api/v1/queue/locations", token, map[string]any{

@@ -1603,7 +1603,7 @@ export interface MenuOrder {
   discount_cents: number;
   service_charge_cents: number;
   total_cents: number;
-  payment_status: 'unpaid' | 'paid';
+  payment_status: 'unpaid' | 'paid' | 'partial' | 'refunded' | 'partial_refund';
   items: MenuOrderItem[];
   created_at: string;
   updated_at: string;

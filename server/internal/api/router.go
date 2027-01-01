@@ -62,6 +62,7 @@ type Server struct {
 	queueLimiter            *ipRateLimiter
 	queueSSE                *queueSSEBroker
 	menuLimiter             *ipRateLimiter
+	checkoutLimiter         *ipRateLimiter
 	menuSSE                 *menuSSEBroker
 	qrLimiter               *ipRateLimiter
 	qrSecuritySSE           *menuSSEBroker
@@ -137,6 +138,7 @@ func NewServer(repo *db.Repository, cas storage.CASStore, jwtSecret []byte, logg
 		queueLimiter:      newIPRateLimiter(25, time.Minute),
 		queueSSE:          newQueueSSEBroker(),
 		menuLimiter:       newIPRateLimiter(30, time.Minute),
+		checkoutLimiter:   newIPRateLimiter(120, time.Minute),
 		menuSSE:           newMenuSSEBroker(),
 		qrLimiter:         newIPRateLimiter(60, time.Minute),
 		qrSecuritySSE:     newMenuSSEBroker(),

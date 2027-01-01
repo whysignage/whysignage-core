@@ -1393,16 +1393,16 @@ func (r *Repository) CreateMenuOrder(ctx context.Context, in CreateMenuOrderInpu
 		return nil, menuMapErr(err)
 	}
 
-	for _, ln := range orderLines {
+	for position, ln := range orderLines {
 		if _, err := tx.ExecContext(ctx, r.db.Rebind(`
 			INSERT INTO menu_order_items (
 				id, order_id, venue_id, workspace_id, item_id, item_name,
 				unit_price_cents, original_price_cents, quantity, delivered_qty,
-				notes, delivered_at, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)`),
+				notes, delivered_at, created_at, updated_at, line_position
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)`),
 			ln.ID, ln.OrderID, ln.VenueID, ln.WorkspaceID, ln.ItemID, ln.ItemName,
 			ln.UnitPriceCents, ln.OriginalPriceCents, ln.Quantity, ln.DeliveredQty,
-			ln.Notes, ln.CreatedAt, ln.UpdatedAt,
+			ln.Notes, ln.CreatedAt, ln.UpdatedAt, position,
 		); err != nil {
 			return nil, menuMapErr(err)
 		}
@@ -1429,7 +1429,7 @@ func (r *Repository) loadOrderItemsMap(ctx context.Context, orderIDs []string) (
 		SELECT id, order_id, venue_id, workspace_id, item_id, item_name,
 			unit_price_cents, original_price_cents, quantity, delivered_qty,
 			notes, delivered_at, created_at, updated_at
-		FROM menu_order_items WHERE order_id IN (%s) ORDER BY created_at ASC`, strings.Join(placeholders, ","))
+		FROM menu_order_items WHERE order_id IN (%s) ORDER BY line_position ASC, created_at ASC, id ASC`, strings.Join(placeholders, ","))
 	rows, err := r.db.Query(ctx, q, args...)
 	if err != nil {
 		return nil, err
@@ -1537,6 +1537,10 @@ func (r *Repository) UpdateMenuOrderStatus(ctx context.Context, orderID, workspa
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	locked, err := r.lockCheckout(ctx, tx, orderID, workspaceID)
+	if err != nil {
+		return nil, err
+	}
 	curRow := tx.QueryRowContext(ctx, r.db.Rebind(`
 		SELECT id, venue_id, workspace_id, order_date, seq_number, order_code, public_token,
 			table_id, table_code, customer_name, customer_notes, locale, status,
@@ -1547,6 +1551,10 @@ func (r *Repository) UpdateMenuOrderStatus(ctx context.Context, orderID, workspa
 	if err != nil {
 		return nil, err
 	}
+	if locked && (norm == "cancelled" && cur.PaymentStatus != "refunded" || norm == "paid" && cur.PaymentStatus != "paid") {
+		return nil, ErrCheckoutChanged
+	}
+
 	servedAt := cur.ServedAt
 	paidAt := cur.PaidAt
 	payStatus := cur.PaymentStatus
@@ -1593,6 +1601,10 @@ func (r *Repository) ApplyMenuOrderDiscount(ctx context.Context, orderID, worksp
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	locked, err := r.lockCheckout(ctx, tx, orderID, workspaceID)
+	if err != nil {
+		return nil, err
+	}
 	curRow := tx.QueryRowContext(ctx, r.db.Rebind(`
 		SELECT id, venue_id, workspace_id, order_date, seq_number, order_code, public_token,
 			table_id, table_code, customer_name, customer_notes, locale, status,
@@ -1603,6 +1615,10 @@ func (r *Repository) ApplyMenuOrderDiscount(ctx context.Context, orderID, worksp
 	if err != nil {
 		return nil, err
 	}
+	if locked {
+		return nil, ErrCheckoutChanged
+	}
+
 	if discountCents > cur.SubtotalCents {
 		discountCents = cur.SubtotalCents
 	}
