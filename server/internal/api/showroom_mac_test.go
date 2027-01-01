@@ -35,7 +35,15 @@ func TestNativeMac(t *testing.T) {
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, r)
 			w.Header().Set("Content-Type", "text/html")
-			fmt.Fprint(w, strings.Replace(rec.Body.String(), "</body>", `<script>setTimeout(()=>{let m=document.querySelector("main");fetch("/qa?id="+JSON.parse(decodeURIComponent(location.hash.slice(1))).id+"&words="+m.textContent.length+"&size="+m.offsetWidth+"&wait="+document.body.classList.contains("wait")+"&rows="+m.querySelectorAll("article").length)},2900)</script></body>`, 1))
+			fmt.Fprint(w, strings.Replace(rec.Body.String(), "</body>", `<script>
+setTimeout(() => {
+  const main = document.querySelector("main")
+  const id = JSON.parse(decodeURIComponent(location.hash.slice(1))).id
+  const frames = [...main.querySelectorAll("svg.frames rect")].filter(rect => rect.getBoundingClientRect().width > 0)
+  const content = id === "shape" ? frames.length : main.textContent.trim().length
+  fetch("/qa?" + new URLSearchParams({id, content, size:main.offsetWidth, wait:document.body.classList.contains("wait")}))
+}, 2900)
+</script></body>`, 1))
 			return
 		}
 
@@ -93,7 +101,7 @@ func TestNativeMac(t *testing.T) {
 		case e := <-events:
 			t.Log(e)
 			v, _ := url.ParseQuery(e)
-			if v.Get("wait") != "false" || v.Get("size") == "0" || v.Get("words") == "0" {
+			if v.Get("wait") != "false" || v.Get("size") == "0" || v.Get("content") == "0" || v.Get("content") == "" {
 				t.Fatal("empty or unavailable scene", e)
 			}
 			seen[v.Get("id")] = true
