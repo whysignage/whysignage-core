@@ -29,6 +29,11 @@ type Scene = {
   area?: string
   heading?: string
   building?: string
+  site?: string
+  originNode?: string
+  accessible?: boolean
+  group?: string
+  writer?: string
 }
 type Props = {
   initialOpen?: boolean
@@ -96,6 +101,7 @@ export function SceneLibrary({initialOpen,playlists,current,onReady,onNotify,onR
   const [buildings,setBuildings]=useState<WayfinderBuildingRecord[]>([])
   const [city,setCity]=useState('Roma')
   const [slug,setSlug]=useState('')
+  const [triple,setTriple]=useState(false)
   const [offline,setOffline]=useState(false)
   const spec=catalog[cfg.id]
   const board='regions' in spec?spec:null
@@ -111,7 +117,8 @@ export function SceneLibrary({initialOpen,playlists,current,onReady,onNotify,onR
   function choose(id:SceneId,existing?:Scene){
     const item=catalog[id]
     const area='regions' in item?Object.keys(item.regions)[0]:''
-    const next=existing||{id,...(id==='rates'||area?{area,feed:base+'/api/v1/public/'+item.api+encodeURIComponent(area)}:{})}
+    setTriple(!!existing?.group)
+    const next=existing?.group?{...existing,group:undefined,writer:undefined,building:existing.site,site:undefined}:existing||{id,...(id==='rates'||area?{area,feed:base+'/api/v1/public/'+item.api+encodeURIComponent(area)}:{})}
     set(next)
     setPreview(sceneURL(next))
     setName('');setError('');setSlug('');setOffline(false)
@@ -147,14 +154,14 @@ export function SceneLibrary({initialOpen,playlists,current,onReady,onNotify,onR
     return ()=>{disposed=true}
   },[open,cfg.id])
   const [mobileSite,setMobileSite]=useState('')
-  const [originNode,setOriginNode]=useState('')
+  const [linkOrigin,setOriginNode]=useState('')
   const graph=buildings.find(b=>b.id===mobileSite)?.graph
   function connect(code:string){
     setSlug(code)
     const key=encodeURIComponent(code.trim())
     if(cfg.id==='wayfinder'){
       const mobile=key?base+'/wayfinder/pwa/'+key:''
-      patch({building:key,qr:mobile,action:mobile,panel:key?2:0})
+      patch({building:key,qr:mobile,action:mobile,originNode:undefined,panel:key?2:0})
       return
     }
     const url=code.trim()?base+'/api/v1/public/'+spec.api.replace('{}',key):''
@@ -174,10 +181,36 @@ export function SceneLibrary({initialOpen,playlists,current,onReady,onNotify,onR
     }catch(e){setError(e instanceof Error?e.message:'Località non disponibile')}
     finally{setBusy(false)}
   }
+  const site=buildings.find(b=>b.id===cfg.building)?.graph
+  const originNode=cfg.originNode||site?.nodes.find(n=>n.kind==='kiosk')?.id||site?.nodes[0]?.id
+  const groupReady=!triple||!cfg.building||!!(originNode&&site?.pois?.length)
   async function create(){
     setBusy(true);setError('')
     let playlist:Playlist|undefined
     try {
+      if(triple){
+        const group=cfg.id==='wayfinder'?await api.createScreenGroup():undefined
+        let first:Template|undefined
+        for(const panel of [1,2,3]){
+          const scene:Scene={...cfg,panel}
+          if(group)Object.assign(scene,{group:group.group,writer:panel===1?group.writer:undefined,
+            site:cfg.building,building:undefined,originNode,feed:undefined,action:undefined})
+          const [w,h]=dimensions(scene)
+          const label=title+' · '+['','Sinistro','Centrale','Destro'][panel]
+          const interactive=group?panel===1:!!cfg.action||cfg.id==='door'
+          playlist=await api.createPlaylist({name:label,sync_enabled:false,epoch_anchor_ms:Date.now(),items:[
+            {id:'scene-'+cfg.id+'-'+panel,type:'web',url:sceneURL(scene),order:0,duration_ms:60000,infinite:true,interactive_override:interactive}]})
+          if(!playlist.id)throw Error('Playlist in attesa di approvazione.')
+          const template=await api.createTemplate({name:label,width:w,height:h,zones:[
+            {id:'zone-main',name:label,x:0,y:0,w:1,h:1,z_index:1,audio_enabled:false,volume:80,interactive,playlist_id:playlist.id}]})
+          if(!template.id)throw Error('Modello in attesa di approvazione.')
+          first??=template
+        }
+        if(first)onReady(first)
+        setOpen(false)
+        onNotify('Tre modelli creati. Assegna Sinistro, Centrale e Destro ai rispettivi schermi.')
+        return
+      }
       let media_id:string|undefined
       if(offline && !cfg.feed && !cfg.image && !cfg.action){
         const res=await fetch('/showroom.html')
@@ -239,11 +272,24 @@ export function SceneLibrary({initialOpen,playlists,current,onReady,onNotify,onR
             </div>
             <div className="my-4 grid gap-3 sm:grid-cols-2">
               <label>Nome del modello<input className={control} value={name} placeholder={spec.title} onChange={e=>setName(e.target.value)}/></label>
-              {!board&&!['rates','shape'].includes(cfg.id)&&<label>Schermo<select className={control} value={cfg.panel||0} onChange={e=>patch({panel:Number(e.target.value)})}>
-                <option value="0">Scena completa</option><option value="2">Centrale · 16:9</option>
+              {!board&&!['rates','shape'].includes(cfg.id)&&<label>Schermo<select className={control} value={triple?4:cfg.panel||0} onChange={e=>{setTriple(e.target.value==='4');patch({panel:e.target.value==='4'?0:Number(e.target.value)})}}>
+                <option value="0">Scena completa</option><option value="4">Tre schermi · 9:16 + 16:9 + 9:16</option><option value="2">Centrale · 16:9</option>
                 <option value="1">Sinistro · 9:16</option><option value="3">Destro · 9:16</option>
               </select></label>}
             </div>
+            {triple&&cfg.id==='wayfinder'&&<div className="mb-3 grid gap-2">
+              <strong>Coordinamento WhySignage</strong>
+              <label>Planimetria<select className={control} value={cfg.building||''} onChange={e=>connect(e.target.value)}>
+                <option value="">Percorsi di esempio</option>
+                {buildings.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}
+              </select></label>
+              {site&&<><label>Partenza<select className={control} value={originNode} onChange={e=>patch({originNode:e.target.value})}>
+                {site.nodes.map(n=><option key={n.id} value={n.id}>{n.label||n.id}</option>)}
+              </select></label>
+              <label><input type="checkbox" checked={cfg.accessible!==false} onChange={e=>patch({accessible:e.target.checked})}/> Percorsi accessibili</label></>}
+              <p>La scelta sul totem sinistro aggiorna mappa e guida. Dopo due minuti torna la prima destinazione. Ogni creazione genera un gruppo separato.</p>
+              {!groupReady&&<p>Aggiungi una partenza e una destinazione in Wayfinder.</p>}
+            </div>}
             {cfg.id==='cap'&&<p className="mb-3 text-amber-300">Per gli avvisi prioritari usa il modulo Emergenze. Questo layout da solo non interrompe le altre playlist.</p>}
             {cfg.id==='rates'&&<label>Valute per 1 euro · fino a sei codici<input className={control} value={cfg.currencies??'USD GBP CHF JPY CAD AUD'} onChange={e=>patch({currencies:e.target.value})}/></label>}
             {board&&<div className="mb-3 grid gap-3 sm:grid-cols-2">
@@ -276,17 +322,17 @@ export function SceneLibrary({initialOpen,playlists,current,onReady,onNotify,onR
                     const nodes=buildings.find(b=>b.id===e.target.value)?.graph?.nodes||[]
                     setOriginNode((nodes.find(n=>n.kind==='kiosk')||nodes[0])?.id||'')
                   }}><option value="">Link manuali</option>{buildings.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label>
-                  {graph&&<label>Partenza<select className={control} value={originNode} onChange={e=>setOriginNode(e.target.value)}>
+                  {graph&&<label>Partenza<select className={control} value={linkOrigin} onChange={e=>setOriginNode(e.target.value)}>
                     {graph.nodes.map(n=><option key={n.id} value={n.id}>{n.label||n.id}</option>)}
                   </select></label>}
                   <p className="text-xs">Scegli una destinazione per generare il link senza gradini dalla partenza selezionata. Il disegno sul totem resta illustrativo.</p>
                 </>}
                 {['destination','gallery','library','cafe'].map((key,i)=><label key={key} className="block mt-2">
                   {cfg.values?.[key]||['Auditorium','Galleria','Biblioteca','Caffè'][i]}
-                  {graph&&originNode&&<select className={control} value="" onChange={e=>{
+                  {graph&&linkOrigin&&<select className={control} value="" onChange={e=>{
                     const poi=graph.pois.find(p=>p.id===e.target.value)
                     if(!poi)return
-                    const url=base+'/wayfinder/pwa/'+encodeURIComponent(mobileSite)+'?'+new URLSearchParams({from:originNode,to:poi.node_id,accessible:'true'})
+                    const url=base+'/wayfinder/pwa/'+encodeURIComponent(mobileSite)+'?'+new URLSearchParams({from:linkOrigin,to:poi.node_id,accessible:'true'})
                     patch({routeLinks:Array.from({length:4},(_,j)=>j===i?url:cfg.routeLinks?.[j]||''),values:{...cfg.values,[key]:poi.name}})
                   }}><option value="">Genera link per…</option>{graph.pois.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>}
                   <input type="url" className={control} placeholder="URL del percorso mobile" value={cfg.routeLinks?.[i]||''} onChange={e=>{
@@ -307,7 +353,7 @@ export function SceneLibrary({initialOpen,playlists,current,onReady,onNotify,onR
               {cfg.id==='ai'&&linkField('image','Immagine generata · URL pubblico')}
               {linkField('action','Pagina da aprire al tocco')}
             </details>
-            <details hidden={!!board} className={section} key={cfg.id+'-sources'}><summary>Collega dati</summary>
+            <details hidden={!!board||(triple&&cfg.id==='wayfinder')} className={section} key={cfg.id+'-sources'}><summary>Collega dati</summary>
               {cfg.id==='rates'&&<button type="button" className="mt-3 text-indigo-300" onClick={()=>choose('rates')}>Banca centrale europea · senza chiave</button>}
               {sources.length>0&&<label className="block mt-3">Sorgenti WhySignage
                 <select className={control} value={slug} onChange={e=>connect(e.target.value)}><option value="">Scegli una sorgente</option>
@@ -332,12 +378,12 @@ export function SceneLibrary({initialOpen,playlists,current,onReady,onNotify,onR
               <p className="my-2 text-xs text-slate-300">Usa un indirizzo HTTPS raggiungibile dagli schermi, senza credenziali, con accesso CORS pubblico. I valori ricevuti prevalgono sui testi personalizzati.</p>
               <details><summary className="cursor-pointer">Esempio dei dati</summary><pre className="overflow-auto p-2 text-xs">{JSON.stringify(spec.sample,null,2)}</pre></details>
             </details>
-            {!cfg.feed&&!cfg.image&&!cfg.action&&<label className="flex gap-2 border-t border-slate-700 py-3"><input type="checkbox" checked={offline} onChange={e=>setOffline(e.target.checked)}/> Includi una copia HTML5 per il player nativo offline</label>}
+            {!triple&&!cfg.feed&&!cfg.image&&!cfg.action&&<label className="flex gap-2 border-t border-slate-700 py-3"><input type="checkbox" checked={offline} onChange={e=>setOffline(e.target.checked)}/> Includi una copia HTML5 per il player nativo offline</label>}
           </div>
         </div>
         <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-700 p-4">
-          <span className="text-sm" role="status">{!allowed?'Usa URL HTTPS validi.':error||'Verrà creata una nuova copia con la sua playlist.'}</span>
-          <button type="button" disabled={busy||!allowed} onClick={create} className="rounded-lg bg-indigo-600 px-5 py-2 font-semibold text-white disabled:opacity-50">{busy?'Creazione…':'Crea modello'}</button>
+          <span className="text-sm" role="status">{!allowed?'Usa URL HTTPS validi.':error||(triple?'Tre layout separati con le rispettive playlist.':'Verrà creata una nuova copia con la sua playlist.')}</span>
+          <button type="button" disabled={busy||!allowed||!groupReady} onClick={create} className="rounded-lg bg-indigo-600 px-5 py-2 font-semibold text-white disabled:opacity-50">{busy?'Creazione…':triple?'Crea tre modelli':'Crea modello'}</button>
         </footer>
       </div>
     </ModalDialog>}

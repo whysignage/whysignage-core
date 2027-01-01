@@ -30,6 +30,9 @@ import (
 )
 
 func (s *Server) registerPhase3Routes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/v1/screen-groups", s.requirePermission(rbac.PermTemplatesWrite, s.createScreenGroup))
+	mux.HandleFunc("GET /api/v1/public/screen-groups/{group}", s.screenSelection)
+	mux.HandleFunc("POST /api/v1/public/screen-groups/{group}", s.screenSelection)
 	// Wayfinder multi-floor buildings & A* routing
 	mux.HandleFunc("GET /api/v1/wayfinder/buildings", s.requirePermission(rbac.PermTemplatesRead, s.handleListWayfinderBuildings))
 	mux.HandleFunc("POST /api/v1/wayfinder/buildings", s.requirePermission(rbac.PermTemplatesWrite, s.handleSaveWayfinderBuilding))
@@ -465,7 +468,7 @@ func (s *Server) handleWayfinderPWA(w http.ResponseWriter, r *http.Request) {
     <div id="floorTabs" class="floor-tabs"></div>
     <div id="mapWrap" class="map-wrap">
       <img id="floorImg" alt="" style="display:none;opacity:0.72" />
-      <svg id="routeOverlay" viewBox="0 0 60 40" preserveAspectRatio="none"></svg>
+      <svg id="routeOverlay" viewBox="0 0 60 40" preserveAspectRatio="xMidYMid meet"></svg>
     </div>
   </div>
   <div id="result" class="card">Seleziona partenza e destinazione.</div>
@@ -528,7 +531,7 @@ func (s *Server) handleWayfinderPWA(w http.ResponseWriter, r *http.Request) {
         const u = nodesMap.get(e.from_node_id);
         const v = nodesMap.get(e.to_node_id);
         if (!u || !v || u.floor_id !== floor.id || v.floor_id !== floor.id) continue;
-        const onRoute = routeSet.has(u.id) && routeSet.has(v.id);
+        const onRoute = routeSet.has(u.id) && routeSet.has(v.id) && Math.abs(lastRouteNodes.indexOf(u.id)-lastRouteNodes.indexOf(v.id))===1;
         const ln = document.createElementNS(ns, 'line');
         ln.setAttribute('x1', u.x); ln.setAttribute('y1', u.y);
         ln.setAttribute('x2', v.x); ln.setAttribute('y2', v.y);
@@ -763,7 +766,7 @@ func (s *Server) handleWayfinderPWA(w http.ResponseWriter, r *http.Request) {
       }
       return null;
     }
-    if ('serviceWorker' in navigator) {
+    if (window.top===window && 'serviceWorker' in navigator) {
       navigator.serviceWorker.register('/wayfinder/pwa/sw.js').catch(() => {});
     }
     if (%q && %q) computeRoute();

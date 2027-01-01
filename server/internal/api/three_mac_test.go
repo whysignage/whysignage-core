@@ -26,22 +26,18 @@ func TestThreeMacPlayers(t *testing.T) {
 	s, repo, ws := newTestServerInstance(t)
 	h := s.Handler()
 	admin := setupAdminToken(t, h)
-	var version, route atomic.Int32
+	var version atomic.Int32
+	res := doJSON(t, h, "POST", "/api/v1/screen-groups", admin, map[string]any{})
+	var group struct{ Group, Writer string }
+	if res.Code != 201 || json.Unmarshal(res.Body.Bytes(), &group) != nil {
+		t.Fatal("group creation", res.Code)
+	}
 	events := make(chan string, 150)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 		if p == "/menu" {
 			v := version.Load()
 			fmt.Fprintf(w, `{"items":[{"name":"Pizza%d","price_cents":750}],"order":"Ordina%d","short_url":"http://127.0.0.1/menu/%d"}`, v, v, v)
-			return
-		}
-		if p == "/route" {
-			if r.Method == "POST" {
-				var o struct{ Route int32 }
-				json.NewDecoder(r.Body).Decode(&o)
-				route.Store(o.Route)
-			}
-			fmt.Fprintf(w, `{"route":%d}`, route.Load())
 			return
 		}
 		if p == "/qa" {
@@ -134,8 +130,10 @@ if(id==='wayfinder'&&panel===1)setTimeout(()=>document.querySelectorAll('.scene 
 				values = []string{"0", "1"}
 			}
 			if id == "wayfinder" {
-				cfg["feed"] = ts.URL + "/route"
-				cfg["shareRoute"] = true
+				cfg["group"] = group.Group
+				if panel == 1 {
+					cfg["writer"] = group.Writer
+				}
 				cfg["routeLinks"] = []string{ts.URL + "/a", ts.URL + "/b", ts.URL + "/c", ts.URL + "/d"}
 				duration = 16000
 				values = []string{"0", "2"}

@@ -70,6 +70,7 @@ type Server struct {
 	weatherHTTP             *http.Client
 	exchangeRates           ratesCache
 	openData                boardCache
+	screenGroups            screenGroups
 	airportHTTP             *http.Client
 	trainHTTP               *http.Client
 	bookingLimiter          *ipRateLimiter

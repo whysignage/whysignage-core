@@ -68,3 +68,18 @@ button{position:fixed;right:2%;top:2%;padding:12px 20px;font:bold 16px system-ui
 #panel-jobs span,#panel-population span{text-align:left}
 .board article i{height:.42em;border-radius:1em;background:var(--tone);transform-origin:left;animation:stretch .65s ease-out}
 @keyframes stretch{from{transform:scaleX(0)}}
+.building{--highlight:#235de0;box-sizing:border-box;width:100vw;height:100vh;padding:5vmin;background:#091932;color:white;display:flex;flex-direction:column;align-items:center;gap:2vmin;font-size:4vmin;text-align:center}
+.building h1,.building ol,.building figure{margin:0}
+.building h1{font-size:7vmin;line-height:1.08}
+.building small{color:#c8daf7;font-size:3.3vmin}
+.building nav,.building ol{overflow:auto;min-height:0;width:100%;flex:1}
+.building button{position:static;display:block;width:100%;font:inherit;font-weight:650;color:white;background:#203d68;padding:4vmin;border-radius:2vmin;border:none;text-align:left;margin-bottom:2vmin;cursor:pointer}
+.building button[aria-pressed=true]{background:var(--highlight)}
+.building>img{width:44vmin;image-rendering:pixelated}
+.building strong{font-size:12vmin}
+.building ol{text-align:left;padding-left:7vmin;box-sizing:border-box}
+.building li{margin:3vmin 0}
+.building .plan{display:flex;flex:1;width:100%;min-height:0;gap:2vmin}
+.building figure{min-width:0;flex:1;display:flex;flex-direction:column;align-items:center}
+.building svg{min-height:0;width:100%;flex:1}
+.building figcaption{font-size:3vmin}

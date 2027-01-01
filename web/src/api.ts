@@ -772,6 +772,7 @@ export const api = {
   deleteOTARelease: (id: string) => request<void>(`/api/v1/ota/releases/${id}`, { method: 'DELETE' }),
 
   // Phase 3: Wayfinder, Triggers, CAP 1.2, Integrations, Bandwidth Policy
+  createScreenGroup: () => request<{group:string;writer:string}>('/api/v1/screen-groups',{method:'POST',body:'{}'}),
   listWayfinderBuildings: () => request<import('./types').WayfinderBuildingRecord[]>('/api/v1/wayfinder/buildings'),
   saveWayfinderBuilding: (graph: import('./types').WayfinderBuildingGraph) =>
     request<import('./types').WayfinderBuildingRecord>('/api/v1/wayfinder/buildings', {

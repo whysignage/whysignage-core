@@ -9,7 +9,14 @@
   let cfg
   try { cfg=JSON.parse(decodeURIComponent(location.hash.slice(1))) } catch { return offline('Seleziona un modello in WhySignage') }
   if (!cfg || !Object.hasOwn(art,cfg.id)) return offline()
-  const id=cfg.id, spec=catalog[id], connected=!!cfg.feed
+  const nativeGroup=cfg.id==='wayfinder' && !!cfg.group
+  if(nativeGroup && cfg.site){
+    offline('Connessione…')
+    const start=()=>buildingScreen(cfg,root,offline).catch(()=>{offline();setTimeout(start,5000)})
+    start()
+    return
+  }
+  const id=cfg.id, spec=catalog[id], connected=nativeGroup||!!cfg.feed
   const safeURL = value => {
     if (!value) return ''
     const url=new URL(value)
@@ -71,7 +78,7 @@
   if(id==='lead')widths.set(texts[7],436)
   document.fonts.ready.then(fit)
   let state={}, fixedTime, started=performance.now(), choice=null
-  const shared=id==='wayfinder' && connected && cfg.shareRoute===true
+  const shared=nativeGroup || id==='wayfinder' && connected && cfg.shareRoute===true
   let sending=false
   function frame(now){
     const t=Math.max(0,now-started)*Math.max(.25,Math.min(3,Number(cfg.speed)||1))
@@ -379,6 +386,7 @@
         const controller=new AbortController()
         const timeout=setTimeout(()=>controller.abort(),5000)
         try{
+          if(nativeGroup)return await screenGroup(cfg).write(i)
           const reply=await fetch(safeURL(cfg.feed),{method:'POST',headers:{'Content-Type':'application/json'},
             credentials:'omit',redirect:'error',signal:controller.signal,body:JSON.stringify({route:i})})
           if(!reply.ok)throw Error()
@@ -436,6 +444,7 @@
     const controller=new AbortController()
     const timeout=setTimeout(()=>controller.abort(),8000)
     try{
+      if(nativeGroup)return apply(await screenGroup(cfg).read())
       const response=await fetch(safeURL(cfg.feed),{credentials:'omit',cache:'no-store',signal:controller.signal,redirect:'error'})
       if(!response.ok)throw Error()
       const data=await response.json()
