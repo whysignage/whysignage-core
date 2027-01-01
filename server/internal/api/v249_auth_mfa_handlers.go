@@ -250,6 +250,9 @@ func generateRecoveryCodes(userID string, count int) (plain []string, hashes []s
 }
 
 func formatOTPEmail(locale, workspaceName, purpose, code, ip string) (subject, body string) {
+	if parts := strings.Split(purpose, "|"); len(parts) == 6 && parts[0] == "refund" {
+		return "WhySignage · Refund / Rimborso", fmt.Sprintf("Refund / Rimborso %s · %s\nOTP %s\nDo not share this code. Non condividere il codice.", parts[1], parts[3], code)
+	}
 	if strings.TrimSpace(workspaceName) == "" {
 		workspaceName = "WhySignage"
 	}

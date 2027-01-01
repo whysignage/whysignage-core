@@ -8,38 +8,41 @@ import (
 )
 
 const (
-	PermAll             = "*"
-	PermDevicesRead     = "devices.read"
-	PermDevicesWrite    = "devices.write"
-	PermDevicesApprove  = "devices.approve"
-	PermDevicesPreview  = "devices.preview"
-	PermDevicesStream   = "devices.stream"
-	PermDevicesShell    = "devices.shell"
-	PermMediaRead       = "media.read"
-	PermMediaWrite      = "media.write"
-	PermTemplatesRead   = "templates.read"
-	PermTemplatesWrite  = "templates.write"
-	PermPlaylistsRead   = "playlists.read"
-	PermPlaylistsWrite  = "playlists.write"
-	PermApprovalsReview = "approvals.review"
-	PermPluginsManage   = "plugins.manage"
-	PermOTAManage       = "ota.manage"
-	PermSystemUpdate    = "system.update"
-	PermAnalyticsRead   = "analytics.read"
-	PermUsersManage     = "users.manage"
-	PermWorkspaceManage = "workspace.manage"
-	PermAgentsManage    = "agents.manage"
-	PermQueueRead       = "queue.read"
-	PermQueueOperate    = "queue.operate"
-	PermQueueManage     = "queue.manage"
-	PermMenuRead        = "menu.read"
-	PermMenuOperate     = "menu.operate"
-	PermMenuManage      = "menu.manage"
-	PermQRRead          = "qr.read"
-	PermQROperate       = "qr.operate"
-	PermQRManage        = "qr.manage"
-	PermWeatherRead     = "weather.read"
-	PermWeatherManage   = "weather.manage"
+	PermAll              = "*"
+	PermDevicesRead      = "devices.read"
+	PermDevicesWrite     = "devices.write"
+	PermDevicesApprove   = "devices.approve"
+	PermDevicesPreview   = "devices.preview"
+	PermDevicesStream    = "devices.stream"
+	PermDevicesShell     = "devices.shell"
+	PermMediaRead        = "media.read"
+	PermMediaWrite       = "media.write"
+	PermTemplatesRead    = "templates.read"
+	PermTemplatesWrite   = "templates.write"
+	PermPlaylistsRead    = "playlists.read"
+	PermPlaylistsWrite   = "playlists.write"
+	PermApprovalsReview  = "approvals.review"
+	PermPluginsManage    = "plugins.manage"
+	PermOTAManage        = "ota.manage"
+	PermSystemUpdate     = "system.update"
+	PermAnalyticsRead    = "analytics.read"
+	PermUsersManage      = "users.manage"
+	PermWorkspaceManage  = "workspace.manage"
+	PermAgentsManage     = "agents.manage"
+	PermQueueRead        = "queue.read"
+	PermQueueOperate     = "queue.operate"
+	PermQueueManage      = "queue.manage"
+	PermPaymentsRead     = "menu.payments.read"
+	PermPaymentsOperate  = "menu.payments.operate"
+	PermPaymentsRefund   = "menu.payments.refund"
+	PermMenuRead         = "menu.read"
+	PermMenuOperate      = "menu.operate"
+	PermMenuManage       = "menu.manage"
+	PermQRRead           = "qr.read"
+	PermQROperate        = "qr.operate"
+	PermQRManage         = "qr.manage"
+	PermWeatherRead      = "weather.read"
+	PermWeatherManage    = "weather.manage"
 	PermAirportRead      = "airport.read"
 	PermAirportManage    = "airport.manage"
 	PermTrainRead        = "train.read"
@@ -77,6 +80,7 @@ func AllPermissions() []string {
 		PermQueueRead,
 		PermQueueOperate,
 		PermQueueManage,
+		PermPaymentsRead, PermPaymentsOperate, PermPaymentsRefund,
 		PermMenuRead,
 		PermMenuOperate,
 		PermMenuManage,
@@ -127,6 +131,7 @@ func DefaultRoles() []RoleSeed {
 				PermApprovalsReview, PermPluginsManage, PermOTAManage, PermSystemUpdate,
 				PermAnalyticsRead, PermUsersManage, PermWorkspaceManage, PermAgentsManage,
 				PermQueueRead, PermQueueOperate, PermQueueManage,
+				PermPaymentsRead, PermPaymentsOperate, PermPaymentsRefund,
 				PermMenuRead, PermMenuOperate, PermMenuManage,
 				PermQRRead, PermQROperate, PermQRManage,
 				PermWeatherRead, PermWeatherManage,

@@ -1,3 +1,4 @@
+import {CheckoutSettings,BillActions} from './MenuCheckout';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
@@ -1228,10 +1229,11 @@ export const MenuView: React.FC<Props> = ({ media, refreshSignal = 0, onRefresh,
                         key={ord.id}
                         className="rounded-xl border border-slate-800 bg-[var(--ws-panel)] p-4 space-y-3"
                       >
+                      <BillActions id={ord.id} total={ord.total_cents} currency={detail.venue.currency}/>
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2.5">
                             <span className="text-lg font-extrabold font-mono text-white ws-kpi-num">
-                              {ord.order_code}
+                              <span>{ord.order_code}</span> · {ord.payment_status}
                             </span>
                             {ord.table_code && (
                               <span className="rounded-full bg-blue-600/20 border border-blue-500/40 px-2.5 py-0.5 text-xs font-bold text-blue-300">
@@ -1893,6 +1895,7 @@ export const MenuView: React.FC<Props> = ({ media, refreshSignal = 0, onRefresh,
           {/* TAB 5: SETTINGS & SALES ANALYTICS */}
           {subTab === 'settings' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              <CheckoutSettings key={detail.venue.id} id={detail.venue.id}/>
               <form
                 onSubmit={handleSaveVenueSettings}
                 className="lg:col-span-6 rounded-xl border border-slate-800 bg-[var(--ws-panel)] p-4 space-y-3"

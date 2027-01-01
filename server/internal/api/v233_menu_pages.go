@@ -1,6 +1,7 @@
 package api
 
 import (
+	_ "embed"
 	"errors"
 	"fmt"
 	"html"
@@ -610,6 +611,9 @@ checkSavedOrder();
 	)
 }
 
+//go:embed menu_checkout.js
+var checkoutScript string
+
 func (s *Server) handleMenuOrderPage(w http.ResponseWriter, r *http.Request) {
 	order, err := s.repo.GetMenuOrderByToken(r.Context(), r.PathValue("token"))
 	if errors.Is(err, db.ErrNotFound) {
@@ -690,6 +694,8 @@ func (s *Server) handleMenuOrderPage(w http.ResponseWriter, r *http.Request) {
     <div id="linesBox" style="display:flex;flex-direction:column;gap:8px"></div>
     <div id="totalsBox" style="border-top:1px solid var(--border);padding-top:10px;display:flex;flex-direction:column;gap:4px;font-size:13px"></div>
   </section>
+  <style>#checkout:not([hidden]){display:grid;gap:12px}#checkout input:not([type=checkbox]),#checkout select,#checkout button{font:inherit;padding:12px;border-radius:12px;min-width:0}#checkout label{padding:8px 0}#checkout button:disabled{opacity:.5}</style>
+  <section id="checkout" class="card" hidden aria-live="polite"></section>
   <a id="backLink" class="btn" href="/menu/%s"></a>
 </main>
 <script>
@@ -752,7 +758,9 @@ function finished(){
   return ['paid','cancelled'].includes(DATA.order.status);
 }
 function applyState(data){
+  const changed=DATA.order.updated_at!==data.order.updated_at || DATA.order.status!==data.order.status || DATA.order.payment_status!==data.order.payment_status;
   DATA = data;
+  if(changed)window.dispatchEvent(new Event("orderchange"));
   if (finished()) {
     stop();
     try {
@@ -805,6 +813,7 @@ window.addEventListener('pagehide', stop);
 window.addEventListener('pageshow', e => { if (e.persisted) start(); });
 applyState(DATA);
 start();
+%s
 </script>
 </body>
 </html>`,
@@ -819,7 +828,7 @@ start();
 		url.PathEscape(venue.Slug),
 		safeJSONForScript(map[string]any{"order": order, "venue": venue}),
 		safeJSONForScript(menuPublicI18n),
-		loc,
+		loc, checkoutScript,
 	)
 }
 
