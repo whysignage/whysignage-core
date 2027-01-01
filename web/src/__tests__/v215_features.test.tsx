@@ -86,7 +86,7 @@ describe('v2.15 registry 1-click install, app telemetry UI, and plugin_event nam
     await waitFor(() => expect(spyVerify).toHaveBeenCalled());
     await waitFor(() => expect(screen.getByText('Remote Zip Widget')).toBeInTheDocument());
 
-    fireEvent.click(screen.getByRole('button', { name: /Installa/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Installa\b/i }));
 
     await waitFor(() =>
       expect(spyRegInstall).toHaveBeenCalledWith({

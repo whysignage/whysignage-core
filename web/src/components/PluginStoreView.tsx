@@ -1,3 +1,4 @@
+import { ConfirmAction, FilterSummary, SearchField } from './ManagementControls';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   BadgeCheck,
@@ -5,10 +6,8 @@ import {
   Database,
   Download,
   Layers,
-  Package,
   Play,
   RefreshCw,
-  Search,
   Settings,
   ShieldCheck,
   Trash2,
@@ -102,8 +101,24 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
   onRefresh,
   onNotify,
 }) => {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+
+  // Display copy only. Never change signed metadata or the install payload.
+  function localized(plugin: CatalogPlugin | InstalledPlugin, field: 'title' | 'summary', fallback: string) {
+    if (!plugin.verified_official || !plugin.id.startsWith('com.whysignage.')) return fallback;
+    const key = 'plugin.' + field + '.' + plugin.id.slice('com.whysignage.'.length);
+    const value = t(key);
+    return value === key ? fallback : value;
+  }
+  const titleOf = (plugin: CatalogPlugin | InstalledPlugin) => localized(plugin, 'title', plugin.name);
+  const summaryOf = (plugin: CatalogPlugin) => localized(plugin, 'summary', plugin.description);
+  function categoryLabel(id: string) {
+    const key = 'plugin.ui.' + id;
+    const label = t(key);
+    return label === key ? id : label;
+  }
   const canManagePlugins = permissions.includes('*') || permissions.includes('plugins.manage');
+  const [scope, setScope] = useState<'all' | 'installed' | 'updates'>('all');
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('all');
   const [verifiedRegistryPlugins, setVerifiedRegistryPlugins] = useState<CatalogPlugin[]>([]);
@@ -195,13 +210,13 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
         if (ev.data.nonce !== configPlugin.nonce) return;
         await api.updatePluginConfig(configPlugin.plugin.id, ev.data.config || {});
         await onRefresh();
-        onNotify(`Configurazione plugin ${configPlugin.plugin.name} salvata`);
+        onNotify(`${t('plugin.ui.saved')} · ${titleOf(configPlugin.plugin)}`);
         setConfigPlugin(null);
       }
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [configPlugin, onRefresh, onNotify]);
+  }, [configPlugin, onRefresh, onNotify, t]);
 
   const getDashboardLayer = (p: InstalledPlugin): { entrypoint: string; heightPx: number } | null => {
     let manifest: Record<string, unknown> | undefined;
@@ -254,12 +269,26 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
   }
   const mergedCatalog = Array.from(mergedCatalogMap.values());
 
-  const filtered = mergedCatalog.filter((entry) => {
-    const matchesCat = category === 'all' || (entry.categories || []).includes(category);
-    const hay = `${entry.id} ${entry.name} ${entry.description}`.toLowerCase();
-    const matchesQ = !query.trim() || hay.includes(query.trim().toLowerCase());
-    return matchesCat && matchesQ;
-  });
+  const categories = [...new Set([
+    'audio', 'widgets', 'wayfinder', 'integrations', 'ai-edge', 'utilities',
+    ...mergedCatalog.flatMap(plugin => plugin.categories || []),
+  ])].sort();
+  const hasUpdateFor = (plugin: CatalogPlugin) => {
+    const current = installedById.get(plugin.id);
+    return Boolean(current?.version && plugin.version && isNewerVersion(plugin.version, current.version));
+  };
+  const updates = mergedCatalog.filter(hasUpdateFor);
+  const search = query.trim().toLowerCase();
+  function matches(id: string, name: string) {
+    const plugin = mergedCatalogMap.get(id);
+    return (category === 'all' || plugin?.categories?.includes(category)) &&
+      (!search || `${id} ${name} ${plugin?.name || ''} ${plugin?.description || ''} ${plugin ? titleOf(plugin) + ' ' + summaryOf(plugin) : ''}`.toLowerCase().includes(search));
+  }
+  const visibleInstalled = installed.filter(plugin => matches(plugin.id, titleOf(plugin) + ' ' + plugin.name));
+  const results = scope === 'updates' ? updates : mergedCatalog;
+  const filtered = results.filter(entry => matches(entry.id, entry.name) &&
+    (scope !== 'installed' || installedById.has(entry.id)));
+  const showInstalled = scope !== 'updates' && visibleInstalled.length > 0;
 
   const loadStagedPluginUpdates = async () => {
     if (typeof api.listStagedPluginUpdates !== 'function') return;
@@ -283,7 +312,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
       setVerifiedRegistryPlugins(res.plugins || []);
       setRemoteSignedRegistry(res.signed_registry);
       setRegistryMeta(
-        `Registry remoto v${res.version} sincronizzato (${res.plugins?.length ?? 0} plugin · ${res.updates_available?.length ?? 0} aggiornamenti disponibili)`
+        `${t('updates.pluginSyncDone')} v${res.version} · ${res.plugins?.length ?? 0} · ${t('console.updates')} ${res.updates_available?.length ?? 0}`
       );
       onNotify(
         `${t('updates.pluginSyncDone')}: ${res.updates_available?.length ?? 0} ${t('updates.updateAvailable').toLowerCase()}`
@@ -313,7 +342,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
       scheduled_start_utc: opts?.scheduledStartUtc || undefined,
     });
     await loadStagedPluginUpdates();
-    onNotify(`${entry.name} v${entry.version} — ${t('updates.pluginStagedSuccess')}`);
+    onNotify(`${titleOf(entry)} v${entry.version} — ${t('updates.pluginStagedSuccess')}`);
   };
 
   const handleVerifyRegistry = async (e: React.FormEvent) => {
@@ -325,58 +354,201 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
       setVerifiedRegistryPlugins(res.plugins || []);
       setRemoteSignedRegistry(env);
       setRegistryMeta(
-        `Registry v${res.version} verificato (${res.plugins?.length ?? 0} plugin · ${res.generated_at_utc})`
+        `${t('plugin.ui.verified')} v${res.version} · ${res.plugins?.length ?? 0} · ${res.generated_at_utc}`
       );
       setRegistryModalOpen(false);
-      onNotify(`Registry Ed25519 verificato: ${res.plugins?.length ?? 0} plugin caricati.`);
+      onNotify(`${t('plugin.ui.verified')} · Ed25519 · ${res.plugins?.length ?? 0}`);
     } catch (err) {
       setRegistryError((err as Error).message);
     }
   };
 
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <h2 className="text-lg font-bold text-white flex items-center gap-2">
-          <Package className="w-5 h-5 text-indigo-400" />
-          {t('store.title')}
-        </h2>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
-            <input
-              placeholder={t('store.search')}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              className="rounded-lg border border-slate-700 bg-slate-900 pl-8 pr-3 py-1.5 text-xs text-white"
-            />
+  const installedPanel = showInstalled && (
+    <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-2">
+      <h3 className="text-sm font-semibold text-white">{t('console.installed')} ({visibleInstalled.length})</h3>
+      {visibleInstalled.map((p) => {
+        const dashLayer = getDashboardLayer(p);
+        const meta = parsePluginManifestMeta(
+          p.manifest_json,
+          mergedCatalogMap.get(p.id)?.manifest
+        );
+        return (
+          <div
+            key={p.id}
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-950/70 px-3 py-2 text-xs"
+          >
+            <div className="space-y-1">
+              <div>
+                <span className="font-semibold text-white">{titleOf(p)}</span>
+                <span className="ml-2 font-mono text-slate-400">v{p.version}</span>
+              </div>
+              {(meta.layers.length > 0 || meta.permissions.length > 0) && (
+                <div className="flex flex-wrap gap-1">
+                  {meta.layers.map((layerName) => (
+                    <span
+                      key={layerName}
+                      className="rounded-full bg-sky-500/15 border border-sky-500/30 px-2 py-0.5 text-[10px] font-semibold text-sky-300"
+                    >
+                      {layerName}
+                    </span>
+                  ))}
+                  {meta.permissions.map((perm) => (
+                    <span
+                      key={perm}
+                      className="rounded-full bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[10px] font-mono text-amber-300"
+                    >
+                      {t('console.pluginstore.permissions')}{perm}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {(meta.layers.includes('WASM') || Boolean(p.wasm_sha256)) && (
+                <button
+                  type="button"
+                  aria-label={`${t('console.pluginstore.testWasm')} ${p.id}`}
+                  onClick={async () => {
+                    try {
+                      const res = await api.invokePluginWasm(p.id);
+                      setWasmResultByPlugin((prev) => ({
+                        ...prev,
+                        [p.id]: {
+                          exit_code: res.exit_code,
+                          logs_count: res.logs?.length ?? 0,
+                          events_count: res.events?.length ?? 0,
+                          kv: res.kv || {},
+                        },
+                      }));
+                      onNotify(`WASM ${titleOf(p)} (exit_code=${res.exit_code})`);
+                    } catch (err) {
+                      const msg = (err as Error).message;
+                      setWasmResultByPlugin((prev) => ({
+                        ...prev,
+                        [p.id]: { error: msg },
+                      }));
+                      onNotify(msg);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-sky-300"
+                >
+                  <Play className="w-3 h-3" />
+                  {t('console.pluginstore.testWasm')}
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label={`${t('console.pluginstore.keyValueStorage')} ${p.id}`}
+                onClick={() => openKvModal(p)}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-0.5 text-[11px] font-semibold text-slate-200 hover:border-indigo-500"
+              >
+                <Database className="w-3 h-3 text-indigo-400" />
+                {t('console.pluginstore.keyValueStorage')}
+              </button>
+              {dashLayer && (
+                <button
+                  onClick={async () => {
+                    const nonce =
+                      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+                        ? crypto.randomUUID()
+                        : `n-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+                    try {
+                      const base = await api.getPluginAssetUrl(p.id, dashLayer.entrypoint);
+                      const sep = base.includes('?') ? '&' : '?';
+                      setConfigPlugin({
+                        plugin: p,
+                        entrypoint: dashLayer.entrypoint,
+                        url: `${base}${sep}nonce=${encodeURIComponent(nonce)}`,
+                        heightPx: dashLayer.heightPx,
+                        nonce,
+                      });
+                    } catch (err) {
+                      onNotify(err instanceof Error ? err.message : t('console.failed'));
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-300"
+                >
+                  <Settings className="w-3 h-3" />
+                  {t('console.pluginstore.configure')}
+                </button>
+              )}
+              <button
+                aria-pressed={p.enabled}
+                disabled={!canManagePlugins}
+                onClick={async () => {
+                  await api.togglePlugin(p.id, !p.enabled);
+                  await onRefresh();
+                }}
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                  p.enabled ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'
+                }`}
+              >
+                {p.enabled ? t('console.pluginstore.enabled') : t('console.pluginstore.disabled')}
+              </button>
+            </div>
+            {wasmResultByPlugin[p.id] && (
+              <div className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-[11px] font-mono">
+                {wasmResultByPlugin[p.id].error ? (
+                  <span className="text-rose-300">{t('console.pluginstore.wasmError')} {wasmResultByPlugin[p.id].error}</span>
+                ) : (
+                  <span className="text-emerald-300">
+                    WASM OK (exit_code={wasmResultByPlugin[p.id].exit_code} · logs={wasmResultByPlugin[p.id].logs_count} · events={wasmResultByPlugin[p.id].events_count} · kv={Object.keys(wasmResultByPlugin[p.id].kv || {}).length})
+                  </span>
+                )}
+              </div>
+            )}
           </div>
-          {['all', 'audio', 'widgets', 'wayfinder', 'integrations', 'ai-edge', 'utilities'].map((c) => (
-            <button
-              key={c}
-              onClick={() => setCategory(c)}
-              className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
-                category === c
-                  ? 'bg-indigo-600 text-white'
-                  : 'bg-slate-900 text-slate-400 border border-slate-800'
-              }`}
-            >
-              {c}
+        );
+      })}
+    </div>
+  );
+
+  return (
+    <div className="space-y-4 [overflow-wrap:anywhere]">
+      <div className="ws-panel space-y-3 rounded-xl border p-4">
+        <div className="flex flex-wrap items-center gap-1">
+          {([
+            ['all', t('menu.all'), mergedCatalog.length],
+            ['installed', t('console.installed'), installed.length],
+            ['updates', t('console.updates'), updates.length],
+          ] as const).map(([id, label, count]) => (
+            <button type="button" key={id} aria-pressed={scope === id} onClick={() => setScope(id)}
+              className={`rounded-lg px-2 py-2 text-xs font-semibold sm:px-3 sm:text-sm ${
+                scope === id ? 'bg-blue-600 text-white' : 'text-slate-300 hover:bg-slate-800'
+              }`}>
+              {label} ({count})
             </button>
           ))}
-          <label className="cursor-pointer rounded-lg bg-emerald-600 hover:bg-emerald-500 px-2.5 py-1.5 text-xs font-semibold text-white">
-            Carica Plugin .ZIP
+        </div>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <SearchField label={t('store.search')} value={query} onChange={setQuery} />
+          <select aria-label={t('console.categories')} value={category} onChange={event => setCategory(event.target.value)}
+            className="min-w-0 rounded-lg border border-slate-700 bg-[var(--ws-recessed)] px-3 py-2 text-sm sm:max-w-56">
+            <option value="all">{t('console.categories')}</option>
+            {categories.map(value => <option key={value} value={value}>{categoryLabel(value)}</option>)}
+          </select>
+          <FilterSummary count={scope === 'installed' ? visibleInstalled.length : filtered.length}
+            total={scope === 'installed' ? installed.length : results.length}
+            onReset={query || category !== 'all' || scope !== 'all' ? () => {
+              setQuery('');
+              setCategory('all');
+              setScope('all');
+            } : undefined} />
+        </div>
+        <div className="flex flex-wrap items-center gap-2 border-t border-slate-800 pt-3">
+          <label className="cursor-pointer rounded-lg has-disabled:opacity-50 focus-within:ring-2 focus-within:ring-blue-500 bg-emerald-600 hover:bg-emerald-500 px-2.5 py-1.5 text-xs font-semibold text-white">
+            {t('console.pluginstore.uploadPluginZip')}
             <input
               type="file"
               accept=".zip"
-              className="hidden"
+              disabled={!canManagePlugins}
+              className="sr-only"
               onChange={async (e) => {
                 const file = e.target.files?.[0];
                 if (!file) return;
                 await api.uploadPluginZip(file);
                 await onRefresh();
-                onNotify(`Plugin ZIP ${file.name} installato!`);
+                onNotify(`${t('plugin.ui.installed')} · ${file.name}`);
               }}
             />
           </label>
@@ -397,7 +569,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
             }}
             className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-2.5 py-1.5 text-xs font-semibold text-white"
           >
-            <ShieldCheck className="w-3.5 h-3.5" /> Verifica Registry Firmato
+            <ShieldCheck className="w-3.5 h-3.5" /> {t('console.pluginstore.verifyRegistry')}
           </button>
         </div>
       </div>
@@ -438,7 +610,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                       await api.stagedPluginUpdateAction(upd.id, 'promote');
                       await loadStagedPluginUpdates();
                       await onRefresh();
-                      onNotify(`${upd.plugin_name || upd.plugin_id} v${upd.target_version} applicato subito.`);
+                      onNotify(`${upd.plugin_name || upd.plugin_id} v${upd.target_version} · ${t('plugin.ui.updated')}`);
                     }}
                     className="rounded bg-emerald-600 hover:bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-white"
                   >
@@ -449,7 +621,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                     onClick={async () => {
                       await api.stagedPluginUpdateAction(upd.id, 'cancel');
                       await loadStagedPluginUpdates();
-                      onNotify(`${upd.plugin_name || upd.plugin_id}: rollback completato.`);
+                      onNotify(`${upd.plugin_name || upd.plugin_id} · ${t('plugin.ui.rollback')}`);
                     }}
                     className="rounded bg-rose-600/20 border border-rose-500/40 px-2.5 py-1 text-[11px] font-semibold text-rose-300"
                   >
@@ -461,16 +633,12 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
         </div>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+      {scope === 'installed' && installedPanel}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
         {filtered.map((entry) => {
           const existing = installedById.get(entry.id);
           const isInstalled = Boolean(existing);
-          const hasUpdate = Boolean(
-            existing &&
-              entry.version &&
-              existing.version &&
-              isNewerVersion(entry.version, existing.version)
-          );
+          const hasUpdate = hasUpdateFor(entry);
           const minCoreVer =
             entry.min_core_version ||
             (entry.manifest && typeof (entry.manifest as Record<string, unknown>).min_core_version === 'string'
@@ -484,9 +652,9 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
               className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 flex flex-col justify-between space-y-3"
             >
               <div>
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="font-bold text-white text-sm">{entry.name}</div>
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-bold text-white text-sm">{titleOf(entry)}</div>
                     <div className="text-[11px] font-mono text-slate-400">
                       {entry.id} • v{entry.version}
                     </div>
@@ -527,11 +695,16 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                     {t('updates.coreTooOldNotice')} (≥ v{minCoreVer})
                   </p>
                 )}
-                <p className="text-xs text-slate-300 mt-2">{entry.description}</p>
-                <p className="text-[11px] text-slate-500 mt-1">{entry.changelog}</p>
+                <p className="text-xs text-slate-300 mt-2">{summaryOf(entry)}</p>
+                {entry.changelog && (
+                  <details className="mt-1 text-xs text-slate-400">
+                    <summary className="cursor-pointer">{t('agents.logReason')}</summary>
+                    <p dir="auto">{entry.changelog}</p>
+                  </details>
+                )}
               </div>
 
-              <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800">
                 <span className="text-[11px] text-slate-400">{entry.license}</span>
                 {isInstalled ? (
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -544,12 +717,12 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                           onClick={async () => {
                             await installOrUpdateEntry(entry);
                             await onRefresh();
-                            onNotify(`Plugin ${entry.name} aggiornato a v${entry.version}!`);
+                            onNotify(`${t('plugin.ui.updated')} · ${titleOf(entry)} v${entry.version}`);
                           }}
                           className="inline-flex items-center gap-1 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 disabled:cursor-not-allowed px-2.5 py-1.5 text-xs font-semibold text-white"
                         >
                           <Download className="w-3.5 h-3.5" />
-                          Aggiorna a v{entry.version}
+                          {t('console.pluginstore.updateToV')}{entry.version}
                         </button>
                         <button
                           type="button"
@@ -577,16 +750,17 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                       </>
                     )}
                     {canManagePlugins && (
-                      <button
-                        onClick={async () => {
+                      <ConfirmAction
+                        action={t('console.uninstall')} targetName={titleOf(entry)}
+                        onConfirm={async () => {
                           await api.uninstallPlugin(entry.id);
                           await onRefresh();
-                          onNotify(`Plugin ${entry.name} disinstallato`);
+                          onNotify(`${t('plugin.ui.removed')} · ${titleOf(entry)}`);
                         }}
                         className="inline-flex items-center gap-1 rounded-lg bg-rose-600/20 border border-rose-500/40 px-3 py-1.5 text-xs font-semibold text-rose-300"
                       >
-                        <Trash2 className="w-3.5 h-3.5" /> Rimuovi
-                      </button>
+                        <Trash2 className="w-3.5 h-3.5" /> {t('console.devices.remove')}
+                      </ConfirmAction>
                     )}
                   </div>
                 ) : (
@@ -596,7 +770,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                     onClick={async () => {
                       await installOrUpdateEntry(entry);
                       await onRefresh();
-                      onNotify(`Plugin ${entry.name} installato!`);
+                      onNotify(`${t('plugin.ui.installed')} · ${titleOf(entry)}`);
                     }}
                     className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed px-3 py-1.5 text-xs font-semibold text-white"
                   >
@@ -610,147 +784,11 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
         })}
       </div>
 
-      {installed.length > 0 && (
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-2">
-          <h3 className="text-sm font-semibold text-white">Plugin Installati ({installed.length})</h3>
-          {installed.map((p) => {
-            const dashLayer = getDashboardLayer(p);
-            const meta = parsePluginManifestMeta(
-              p.manifest_json,
-              mergedCatalogMap.get(p.id)?.manifest
-            );
-            return (
-              <div
-                key={p.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-950/70 px-3 py-2 text-xs"
-              >
-                <div className="space-y-1">
-                  <div>
-                    <span className="font-semibold text-white">{p.name}</span>
-                    <span className="ml-2 font-mono text-slate-400">v{p.version}</span>
-                  </div>
-                  {(meta.layers.length > 0 || meta.permissions.length > 0) && (
-                    <div className="flex flex-wrap gap-1">
-                      {meta.layers.map((layerName) => (
-                        <span
-                          key={layerName}
-                          className="rounded-full bg-sky-500/15 border border-sky-500/30 px-2 py-0.5 text-[10px] font-semibold text-sky-300"
-                        >
-                          {layerName}
-                        </span>
-                      ))}
-                      {meta.permissions.map((perm) => (
-                        <span
-                          key={perm}
-                          className="rounded-full bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[10px] font-mono text-amber-300"
-                        >
-                          perm:{perm}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-                <div className="flex items-center gap-2">
-                  {(meta.layers.includes('WASM') || Boolean(p.wasm_sha256)) && (
-                    <button
-                      type="button"
-                      aria-label={`Testa WASM ${p.id}`}
-                      onClick={async () => {
-                        try {
-                          const res = await api.invokePluginWasm(p.id);
-                          setWasmResultByPlugin((prev) => ({
-                            ...prev,
-                            [p.id]: {
-                              exit_code: res.exit_code,
-                              logs_count: res.logs?.length ?? 0,
-                              events_count: res.events?.length ?? 0,
-                              kv: res.kv || {},
-                            },
-                          }));
-                          onNotify(`WASM ${p.name} eseguito (exit ${res.exit_code})`);
-                        } catch (err) {
-                          const msg = (err as Error).message;
-                          setWasmResultByPlugin((prev) => ({
-                            ...prev,
-                            [p.id]: { error: msg },
-                          }));
-                          onNotify(msg);
-                        }
-                      }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-sky-300"
-                    >
-                      <Play className="w-3 h-3" />
-                      Testa WASM
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    aria-label={`Storage KV ${p.id}`}
-                    onClick={() => openKvModal(p)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-0.5 text-[11px] font-semibold text-slate-200 hover:border-indigo-500"
-                  >
-                    <Database className="w-3 h-3 text-indigo-400" />
-                    Storage KV
-                  </button>
-                  {dashLayer && (
-                    <button
-                      onClick={async () => {
-                        const nonce =
-                          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-                            ? crypto.randomUUID()
-                            : `n-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-                        try {
-                          const base = await api.getPluginAssetUrl(p.id, dashLayer.entrypoint);
-                          const sep = base.includes('?') ? '&' : '?';
-                          setConfigPlugin({
-                            plugin: p,
-                            entrypoint: dashLayer.entrypoint,
-                            url: `${base}${sep}nonce=${encodeURIComponent(nonce)}`,
-                            heightPx: dashLayer.heightPx,
-                            nonce,
-                          });
-                        } catch (err) {
-                          onNotify(err instanceof Error ? err.message : 'Impossibile aprire il plugin');
-                        }
-                      }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-300"
-                    >
-                      <Settings className="w-3 h-3" />
-                      Configura UI
-                    </button>
-                  )}
-                  <button
-                    onClick={async () => {
-                      await api.togglePlugin(p.id, !p.enabled);
-                      await onRefresh();
-                    }}
-                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                      p.enabled ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'
-                    }`}
-                  >
-                    {p.enabled ? 'Attivo' : 'Disabilitato'}
-                  </button>
-                </div>
-                {wasmResultByPlugin[p.id] && (
-                  <div className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-[11px] font-mono">
-                    {wasmResultByPlugin[p.id].error ? (
-                      <span className="text-rose-300">WASM errore: {wasmResultByPlugin[p.id].error}</span>
-                    ) : (
-                      <span className="text-emerald-300">
-                        WASM OK (exit_code={wasmResultByPlugin[p.id].exit_code} · logs={wasmResultByPlugin[p.id].logs_count} · events={wasmResultByPlugin[p.id].events_count} · kv={Object.keys(wasmResultByPlugin[p.id].kv || {}).length})
-                      </span>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
+      {scope !== 'installed' && installedPanel}
 
       {registryModalOpen && (
         <ModalDialog
-          ariaLabel="Verifica Registry Plugin Firmato"
+          ariaLabel={t('console.pluginstore.verifyRegistry771')}
           onClose={() => setRegistryModalOpen(false)}
           closeOnBackdrop
         >
@@ -761,11 +799,11 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
             <div className="flex items-center justify-between">
               <h4 className="font-semibold text-white text-sm flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-indigo-400" />
-                Verifica Registry Plugin Firmato (Ed25519)
+                {t('console.pluginstore.verifySignedPluginRegistryEd25519')}
               </h4>
               <button
                 type="button"
-                aria-label="Chiudi Verifica Registry"
+                aria-label={t('console.pluginstore.closeRegistryVerification')}
                 onClick={() => setRegistryModalOpen(false)}
                 className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
               >
@@ -780,7 +818,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
             <label className="block text-xs space-y-1">
               <span className="text-slate-400">Envelope Registry JSON (registry_bytes_b64, signature_b64, publisher_public_key_b64)</span>
               <textarea
-                aria-label="Registry Envelope JSON"
+                aria-label={t('console.pluginstore.registryJson')}
                 rows={4}
                 required
                 value={registryEnvelopeJson}
@@ -790,12 +828,12 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
               />
             </label>
             <label className="block text-xs space-y-1">
-              <span className="text-slate-400">Chiave Pubblica Ed25519 Trusted (Base64, opzionale)</span>
+              <span className="text-slate-400">{t('console.pluginstore.trustedEd25519PublicKeyBase64Optional')}</span>
               <input
-                aria-label="Chiave Pubblica Ed25519 Registry"
+                aria-label={t('console.pluginstore.registryPublicKey')}
                 value={registryPubKeyB64}
                 onChange={(e) => setRegistryPubKeyB64(e.target.value)}
-                placeholder="Lascia vuoto per chiave ufficiale embedded"
+                placeholder={t('console.pluginstore.leaveBlankToUseTheOfficialKey')}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
               />
             </label>
@@ -805,13 +843,13 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                 onClick={() => setRegistryModalOpen(false)}
                 className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200"
               >
-                Annulla
+                {t('console.devices.cancel')}
               </button>
               <button
                 type="submit"
                 className="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white"
               >
-                Verifica &amp; Carica Catalogo
+                {t('console.pluginstore.verifyAndLoad')}
               </button>
             </div>
           </form>
@@ -820,7 +858,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
 
       {configPlugin && (
         <ModalDialog
-          ariaLabel={`Impostazioni Plugin ${configPlugin.plugin.name}`}
+          ariaLabel={`${t('console.pluginstore.pluginSettings')} ${titleOf(configPlugin.plugin)}`}
           onClose={() => setConfigPlugin(null)}
           closeOnBackdrop
         >
@@ -828,12 +866,12 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
             <div className="flex items-center justify-between">
               <div>
                 <h4 className="font-semibold text-white text-sm">
-                  Impostazioni Plugin — {configPlugin.plugin.name}
+                  {t('console.pluginstore.pluginSettings849')} {titleOf(configPlugin.plugin)}
                 </h4>
                 <p className="text-[11px] font-mono text-slate-400">{configPlugin.entrypoint}</p>
               </div>
               <button
-                aria-label="Chiudi Configurazione Plugin"
+                aria-label={t('console.pluginstore.closePluginSettings')}
                 onClick={() => setConfigPlugin(null)}
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
               >
@@ -842,10 +880,12 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
             </div>
             <iframe
               ref={configIframeRef}
-              title={`Configurazione ${configPlugin.plugin.name}`}
+              title={`${t('console.pluginstore.settings')} ${titleOf(configPlugin.plugin)}`}
               sandbox="allow-scripts"
               referrerPolicy="no-referrer"
-              src={configPlugin.url}
+              src={configPlugin.plugin.verified_official
+                ? configPlugin.url + '&ui_locale=' + encodeURIComponent(locale)
+                : configPlugin.url}
               style={{ height: `${configPlugin.heightPx}px` }}
               className="w-full rounded-xl border border-slate-800 bg-slate-950"
             />
@@ -855,7 +895,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
 
       {kvPlugin && (
         <ModalDialog
-          ariaLabel="Storage KV Plugin"
+          ariaLabel={t('console.pluginstore.pluginStorage')}
           onClose={() => setKvPlugin(null)}
           closeOnBackdrop
         >
@@ -864,13 +904,13 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
               <div>
                 <h4 className="font-semibold text-white text-sm flex items-center gap-2">
                   <Database className="w-4 h-4 text-indigo-400" />
-                  Storage KV — {kvPlugin.name}
+                  {t('console.pluginstore.storage')} {titleOf(kvPlugin)}
                 </h4>
                 <p className="text-[11px] font-mono text-slate-400">plugin_{kvPlugin.id}_*</p>
               </div>
               <button
                 type="button"
-                aria-label="Chiudi Storage KV Plugin"
+                aria-label={t('console.pluginstore.closePluginStorage')}
                 onClick={() => setKvPlugin(null)}
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
               >
@@ -896,7 +936,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                   setKvEntries(res.kv || {});
                   setKvNewKey('');
                   setKvNewVal('');
-                  onNotify(`Chiave KV salvata su ${kvPlugin.name}`);
+                  onNotify(`${t('plugin.ui.keySaved')} · ${titleOf(kvPlugin)}`);
                 } catch (err) {
                   setKvError((err as Error).message);
                 }
@@ -904,15 +944,15 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
               className="flex flex-col sm:flex-row gap-2 text-xs"
             >
               <input
-                aria-label="Chiave KV"
-                placeholder="Chiave"
+                aria-label={t('console.pluginstore.storageKey')}
+                placeholder={t('console.pluginstore.key')}
                 value={kvNewKey}
                 onChange={(e) => setKvNewKey(e.target.value)}
                 className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-white"
               />
               <input
-                aria-label="Valore KV"
-                placeholder="Valore"
+                aria-label={t('console.pluginstore.storedValue')}
+                placeholder={t('console.pluginstore.value')}
                 value={kvNewVal}
                 onChange={(e) => setKvNewVal(e.target.value)}
                 className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
@@ -921,13 +961,13 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                 type="submit"
                 className="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 font-semibold text-white shrink-0"
               >
-                Salva chiave
+                {t('console.pluginstore.saveKey')}
               </button>
             </form>
 
             <div className="space-y-1.5 max-h-64 overflow-y-auto">
               {Object.keys(kvEntries).length === 0 ? (
-                <p className="text-xs text-slate-400">Nessuna chiave KV salvata.</p>
+                <p className="text-xs text-slate-400">{t('console.pluginstore.noSavedKeys')}</p>
               ) : (
                 Object.entries(kvEntries).map(([k, v]) => (
                   <div
@@ -941,7 +981,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
                     </div>
                     <button
                       type="button"
-                      aria-label={`Elimina chiave ${k}`}
+                      aria-label={`${t('console.pluginstore.deleteKey')} ${k}`}
                       onClick={async () => {
                         setKvError('');
                         try {
@@ -990,7 +1030,7 @@ export const PluginStoreView: React.FC<PluginStoreViewProps> = ({
           >
             <div className="flex items-center justify-between">
               <div className="font-bold text-white text-sm">
-                {t('updates.scheduleWaves')} · {stageModalEntry.name} v{stageModalEntry.version}
+                {t('updates.scheduleWaves')} · {titleOf(stageModalEntry)} v{stageModalEntry.version}
               </div>
               <button
                 type="button"

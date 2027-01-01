@@ -341,7 +341,7 @@ describe('v2.10 Web UI completion', () => {
     );
 
     expect(screen.getByText('Ultrawide (21:9)')).toBeInTheDocument();
-    expect(screen.getByText('4 Zone (Griglia 2x2)')).toBeInTheDocument();
+    expect(screen.getByText('Quattro zone (2 × 2)')).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('Continua ai Contenuti'));
 

@@ -45,4 +45,5 @@ return {
 };`)
   .replace("  const s=state;","  board.hidden=false;\n  const s=state;");
 if(/fetch\(|#auth|\/command'/.test(code)||!code.includes('return {\n  accept,'))throw Error('Unexpected pilot source shape.');
-write('./panel.js',`// Generated from MIT WhySignage SDK Matchday ${sha}. See import-pilot.mjs.\nexport function mountPanel(surface,transport){\nconst controller=new AbortController(), signal=controller.signal;\nlet closed=false,pollID;\n${code}\n}\n`);
+// Keep the localized panel intact when refreshing the upstream baseline.
+write('./panel.upstream.js',`// Generated from MIT WhySignage SDK Matchday ${sha}. See import-pilot.mjs.\nexport function mountPanel(surface,transport){\nconst controller=new AbortController(), signal=controller.signal;\nlet closed=false,pollID;\n${code}\n}\n`);
