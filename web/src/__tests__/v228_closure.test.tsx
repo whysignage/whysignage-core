@@ -130,7 +130,7 @@ describe('v2.28 Web Console closure', () => {
     setStoredToken(null);
   });
 
-  it('DevicesView disables empty bulk targets, runs Bulk Reload, submits edge_cache_token, and resizes/closes PTY on switch', async () => {
+  it('DevicesView disables empty bulk targets, runs Ricarica player, submits edge_cache_token, and resizes/closes PTY on switch', async () => {
     const devices = [
       {
         id: 'dev-1',
@@ -196,10 +196,10 @@ describe('v2.28 Web Console closure', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Seleziona tutti' }));
-    expect(screen.getByRole('button', { name: 'Assegna Template Bulk' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Assegna Gruppo Bulk' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Assegna template' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Assegna gruppo' })).toBeDisabled();
 
-    fireEvent.click(screen.getByRole('button', { name: /Bulk Reload/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Ricarica player/i }));
     await waitFor(() =>
       expect(api.bulkDevices).toHaveBeenCalledWith({
         device_ids: ['dev-1', 'dev-2'],
