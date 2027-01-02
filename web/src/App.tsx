@@ -641,7 +641,7 @@ const AppInner: React.FC = () => {
         setWorkspace(updated);
       }
     }
-    setTab(nextMode === 'easy' ? 'easy' : 'overview');
+    setTab(current => current === 'playlists' ? current : nextMode === 'easy' ? 'easy' : 'overview');
   };
 
   if (loading) {

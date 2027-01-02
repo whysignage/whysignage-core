@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import { api, setStoredToken } from '../api';
@@ -38,7 +38,7 @@ describe('v2.14 domain-scoped SSO, user locale sync, and WS notifications', () =
     });
   });
 
-  it('syncs user.locale from authMe on authenticated load and surfaces real-time WS event toasts', async () => {
+  async function renderEasyConsole() {
     setStoredToken('jwt-test-token');
 
     vi.spyOn(api, 'refreshBrowserReadSession').mockResolvedValue(undefined);
@@ -108,6 +108,25 @@ describe('v2.14 domain-scoped SSO, user locale sync, and WS notifications', () =
     await waitFor(() => expect(screen.getByLabelText('Language')).toHaveValue('en'));
     expect(document.documentElement.lang).toBe('en');
 
+    return () => latestWs;
+  }
+
+  it('keeps the playlist draft when switching modes in the console', async () => {
+    await renderEasyConsole();
+    vi.spyOn(api, 'updateAuthMe').mockResolvedValue({user:{id:'usr-en-1',workspace_id:'ws-1',role:'super_admin',locale:'en',ui_mode:'pro'},permissions:['*']} as never);
+    fireEvent.click(screen.getAllByText('Playlists')[0]);
+    fireEvent.click(screen.getAllByText('New playlist')[0]);
+    const input = document.querySelector<HTMLInputElement>('input[id$="-web-url"]')!;
+    fireEvent.change(input, {target:{value:'https://vimeo.com/123456'}});
+    fireEvent.click(screen.getByLabelText('Settings'));
+    fireEvent.click(screen.getByText('Advanced Mode'));
+    await waitFor(() => expect(document.querySelector('output')?.textContent).toContain('123456'));
+    expect(input.isConnected).toBe(true);
+    expect(input.value).toBe('https://vimeo.com/123456');
+  });
+
+  it('syncs user.locale from authMe on authenticated load and surfaces real-time WS event toasts', async () => {
+    const latestWs = (await renderEasyConsole())();
     await waitFor(() => expect(latestWs?.onmessage).toBeTruthy());
 
     await act(async () => {
