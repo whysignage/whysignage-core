@@ -334,9 +334,37 @@ func CatalogPluginAssets(entry CatalogEntry) []CatalogAssetFile {
 		files = append(files, CatalogAssetFile{
 			Path:     entry.Manifest.Layers.ClientWidget.Entrypoint,
 			MimeType: "text/html; charset=utf-8",
-			Content:  []byte(buildSpecificWidgetHTML(entry.ID, escName, escDesc)),
+			Content:  widgetWithTheme(entry.ID, buildSpecificWidgetHTML(entry.ID, escName, escDesc)),
 		})
 	}
 
 	return files
+}
+
+// Offline players inject the public configuration before widget scripts run.
+// Keep this bootstrap independent of the selected workspace and branding.
+func widgetWithTheme(id, source string) []byte {
+	if id == "com.whysignage.emergency-override" {
+		return []byte(source)
+	}
+
+	return bytes.Replace([]byte(source), []byte("</head>"), []byte(offlineBrandScript+"</head>"), 1)
+}
+
+const offlineBrandScript = `<script data-ws-brand-init>(function(){
+ const t=window.__WHYSIGNAGE_CONTEXT__?.config?.ws_theme;
+ if(!t)return;
+ const root=document.documentElement;
+ const colors=['bg','surface','text','primary','accent','muted'];
+ if(!colors.every(k=>typeof t[k]==='string'&&/^#[a-f0-9]{6}$/i.test(t[k])))return;
+ for(const k of colors)root.style.setProperty('--ws-'+k,t[k]);
+ if(typeof t.fontFamily==='string'&&/^[a-z0-9 ,"'_-]{1,140}$/i.test(t.fontFamily))root.style.setProperty('--ws-font-family',t.fontFamily);
+ root.dataset.wsBrand='on';
+})();</script><style>html[data-ws-brand=on],html[data-ws-brand=on] body{background-color:var(--ws-bg)!important;color:var(--ws-text)!important;font-family:var(--ws-font-family,system-ui)!important}
+html[data-ws-brand=on] :is(.card,.panel){background-color:var(--ws-surface)!important;color:var(--ws-text)!important;border-color:var(--ws-primary)!important}</style>`
+
+// Online HTML uses server-resolved styles. The preview sandbox must never
+// run the configuration reader bundled for cached playback.
+func WithoutOfflineBrandScript(raw []byte) []byte {
+	return bytes.Replace(raw, []byte(offlineBrandScript), nil, 1)
 }
