@@ -1,3 +1,4 @@
+import { PlaylistTimeline } from './PlaylistTimeline';
 import { AppLibrary } from './AppLibrary';
 import { ConfirmAction, FilterSummary, SearchField } from './ManagementControls';
 import { useI18n } from '../i18n';
@@ -839,7 +840,9 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                     {pl.items.length} {pl.items.length === 1 ? t('console.playlists.item') : t('console.playlists.items')} (
                     {pl.items.some((it) => it.infinite)
                       ? t('console.playlists.unlimited')
-                      : formatDuration(cycleMs)}
+                      : pl.smart_rule || pl.items.some(it => it.schedule_rule)
+                        ? (locale === 'it' ? 'Variabile' : 'Variable')
+                        : formatDuration(cycleMs)}
                     ) • {pl.sync_enabled ? t('console.playlists.synchronizedPlayback') : t('console.playlists.playInOrder')} •{' '}
                     {t('console.playlists.transition')} {t('console.common.' + defTr)}
                     {customCount > 0 ? ` (+${customCount} personalizzate)` : ''}
@@ -917,7 +920,9 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                   {items.length} {t(items.length === 1 ? 'console.playlists.item' : 'console.playlists.items')} • {t('console.playlists.cycleDuration')}{' '}
                   {items.some((it) => it.infinite)
                     ? t('console.playlists.unlimited917')
-                    : formatDuration(totalPlaylistMs)}
+                    : smartRule.trim() || items.some(it => it.schedule_rule)
+                      ? (locale === 'it' ? 'Variabile' : 'Variable')
+                      : formatDuration(totalPlaylistMs)}
                 </span>
               )}
               {(editingId || playlists.length > 0) && (
@@ -1094,6 +1099,26 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
               </select>
             </label>
           </div>
+
+          {items.length > 0 && (
+            <PlaylistTimeline
+              lang={locale}
+              easy={uiMode === 'easy'}
+              clips={items.map(item => ({
+                id: item.id,
+                label: resolveItemLabel(item),
+                ms: item.infinite ? 0 : (parseDurationDraftMs(durationDrafts[item.id] ?? formatSecondsDraft(item.duration_ms)) ?? 0),
+                conditional: Boolean(item.schedule_rule || smartRule.trim()),
+              }))}
+              onMove={reorderItem}
+              onResize={(id, ms) => {
+                if (Number.isSafeInteger(ms) && ms >= 500 && ms <= 3600000 &&
+                    items.some(item => item.id === id && !item.infinite)) {
+                  resetItemToVideoDuration(id, ms);
+                }
+              }}
+            />
+          )}
 
           {/* Draggable Ordered Playlist Sequence */}
           <div className="space-y-2">
