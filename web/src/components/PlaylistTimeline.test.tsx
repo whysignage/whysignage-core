@@ -48,6 +48,7 @@ describe('PlaylistTimeline', () => {
     expect(onResize).toHaveBeenLastCalledWith('a', 11000);
     vi.spyOn(screen.getByTestId('timeline-track'), 'getBoundingClientRect').mockReturnValue({ width: 450, height: 44, top: 0, left: 0, right: 450, bottom: 44, x: 0, y: 0, toJSON: () => ({}) });
     const handle = screen.getByRole('button', { name: 'Trim A' });
+    Object.defineProperty(handle, 'setPointerCapture', {value: vi.fn()});
     fireEvent(handle, ptr('pointerdown', 100));
     fireEvent(handle, ptr('pointermove', 126));
     fireEvent(handle, ptr('pointerup', 126));
