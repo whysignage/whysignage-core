@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/whysignage/whysignage-core/internal/mailguard"
 	"io"
 	"log/slog"
 	"mime"
@@ -303,6 +304,9 @@ func encodeHeaderSubject(subj string) string {
 
 // SendEmail delivers a plain-text email via stdlib net/smtp honoring ctx timeout, RFC 5322 headers, and CRLF sanitization.
 func SendEmail(ctx context.Context, cfg SMTPConfig, subject, body string) error {
+	return SendChannel(ctx, cfg, subject, body, "notify")
+}
+func SendChannel(ctx context.Context, cfg SMTPConfig, subject, body, channel string) error {
 	addr := cfg.Host + ":" + cfg.Port
 	var auth smtp.Auth
 	if cfg.User != "" {
@@ -327,6 +331,9 @@ func SendEmail(ctx context.Context, cfg SMTPConfig, subject, body string) error 
 	envelopeFrom := extractEnvelopeAddress(from)
 	if envelopeFrom == "" {
 		return fmt.Errorf("smtp sender required")
+	}
+	if err := mailguard.Delivery(channel, envelopeRecipients, subject, body); err != nil {
+		return err
 	}
 	subj := encodeHeaderSubject(subject)
 	dateHeader := time.Now().UTC().Format(time.RFC1123Z)

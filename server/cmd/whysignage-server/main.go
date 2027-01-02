@@ -45,6 +45,11 @@ func main() {
 	port := envOr("PORT", "8080")
 	dbURL := envOr("DATABASE_URL", "sqlite://./data/whysignage.db")
 	storageDir := envOr("STORAGE_DIR", "./data/cas")
+	if os.Getenv("WS_MAIL_STATE") == "" && os.Getenv("STATE_DIRECTORY") == "" {
+		if dir, err := filepath.Abs(filepath.Join(storageDir, "..", "mailguard")); err == nil {
+			os.Setenv("WS_MAIL_STATE", dir)
+		}
+	}
 	relayURL := os.Getenv("RELAY_URL")
 
 	jwtSecret := os.Getenv("JWT_SECRET")

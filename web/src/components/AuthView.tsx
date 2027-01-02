@@ -750,6 +750,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
         ) : !needsSetup && subView === 'forgot_request' ? (
           <div className="space-y-4">
             <form onSubmit={handleRequestPasswordReset} className="space-y-4">
+              <input data-mail-trap name="homepage" autoComplete="off" tabIndex={-1} aria-hidden="true" className="sr-only" />
               <div>
                 <label
                   htmlFor="auth-forgot-email"
@@ -851,6 +852,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
         ) : !needsSetup && subView === 'register_request' ? (
           <div className="space-y-4">
             <form onSubmit={handleRequestRegistration} className="space-y-4">
+              <input data-mail-trap name="homepage" autoComplete="off" tabIndex={-1} aria-hidden="true" className="sr-only" />
               <div>
                 <label
                   htmlFor="auth-register-name"

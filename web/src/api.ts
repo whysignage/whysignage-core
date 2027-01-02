@@ -108,6 +108,7 @@ export function getHTML5BundleUrl(id: string): Promise<string> {
   return browserBundleUrl('html5', id, 'index.html');
 }
 
+const mailStart = Date.now();
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getStoredToken();
   const headers = new Headers(init.headers);
@@ -118,7 +119,19 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await fetch(path, { ...init, headers });
+  const mail = path === '/api/v1/auth/password-reset/request' || path === '/api/v1/auth/register/request';
+  const data = mail ? JSON.parse(String(init.body)) : null;
+  if (mail) {
+    data.homepage = document.querySelector<HTMLInputElement>('[data-mail-trap]')?.value || '';
+    data.elapsed_ms = Date.now() - mailStart;
+    init = {...init, body: JSON.stringify(data)};
+  }
+  let res = await fetch(path, { ...init, headers });
+  if (mail && res.status === 428) {
+    const answer = window.prompt((await res.json()).challenge)?.trim();
+    if (!answer) throw new Error('HTTP 428');
+    res = await fetch(path, {...init, headers, body: JSON.stringify({...data, answer})});
+  }
   if (res.status === 204) {
     return undefined as T;
   }

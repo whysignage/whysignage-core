@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/whysignage/whysignage-core/internal/mailguard"
 	"math/big"
 	"net"
 	"net/http"
@@ -330,6 +331,9 @@ func (s *Server) issueAndSendEmailOTP(ctx context.Context, r *http.Request, u *d
 		return 0, errors.New("server SMTP non configurato: abilitalo in Governance -> Notifiche Email (SMTP)")
 	}
 
+	if err := mailguard.Reserve(mailguard.Budget("otp/"+mailguard.Address(u.Email), 2, 12, 40)); err != nil {
+		return 60, err
+	}
 	code, err := generateSixDigitOTP()
 	if err != nil {
 		return 0, err
@@ -348,7 +352,7 @@ func (s *Server) issueAndSendEmailOTP(ctx context.Context, r *http.Request, u *d
 	wsName := s.effectiveAuthBrandName(ctx, r, u.WorkspaceID)
 	smtpCfg.To = u.Email
 	subject, body := formatOTPEmail(u.Locale, wsName, purpose, code, clientIP(r))
-	if err := notify.SendEmail(ctx, smtpCfg, subject, body); err != nil {
+	if err := notify.SendChannel(ctx, smtpCfg, subject, body, "otp"); err != nil {
 		return 0, fmt.Errorf("invio email OTP via SMTP fallito: %w", err)
 	}
 	if err := s.repo.CreateOTPChallenge(ctx, ch); err != nil {
