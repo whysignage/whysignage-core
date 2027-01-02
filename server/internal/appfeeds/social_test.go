@@ -26,6 +26,8 @@ func jsonResponse(status int, body string) *http.Response {
 	}
 }
 
+const samplePowerBIWorkspaceID = "00000000-0000-4000-8000-000000000001"
+
 func TestResourceHintAllKinds(t *testing.T) {
 	kinds := []string{
 		"instagram", "facebook", "linkedin", "tiktok", "monday",
@@ -284,10 +286,10 @@ func TestFetchRowsAllProvidersFixtures(t *testing.T) {
 		{
 			name:     "powerbi",
 			kind:     "powerbi",
-			resource: "f089354e-8366-4e18-aea3-4cb4a3a50b48",
+			resource: samplePowerBIWorkspaceID,
 			wantHost: "api.powerbi.com",
 			wantMeth: http.MethodGet,
-			wantPath: "/v1.0/myorg/groups/f089354e-8366-4e18-aea3-4cb4a3a50b48/reports",
+			wantPath: "/v1.0/myorg/groups/" + samplePowerBIWorkspaceID + "/reports",
 			fixture:  `{"value":[{"id":"rep-1","reportType":"PowerBIReport","name":"Regional Sales Q1","description":"Store KPIs"}]}`,
 			wantRows: []Row{
 				{Title: "Regional Sales Q1", Body: "PowerBIReport | Store KPIs", Date: ""},
@@ -560,7 +562,7 @@ func TestNoSecretsInErrors(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			client := &http.Client{Transport: tc.rt}
-			_, err := FetchRows(context.Background(), client, "powerbi", secret, "f089354e-8366-4e18-aea3-4cb4a3a50b48")
+			_, err := FetchRows(context.Background(), client, "powerbi", secret, samplePowerBIWorkspaceID)
 			if err == nil {
 				t.Fatal("expected error")
 			}
