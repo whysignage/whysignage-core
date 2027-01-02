@@ -443,6 +443,7 @@ func (s *Server) Handler() http.Handler {
 
 	// Media CAS
 	mux.HandleFunc("GET /api/v1/media", s.requirePermission(rbac.PermMediaRead, s.handleListMedia))
+	s.registerStockLibrary(mux)
 	mux.HandleFunc("POST /api/v1/media", s.requirePermission(rbac.PermMediaWrite, s.handleUploadMedia))
 	mux.HandleFunc("PATCH /api/v1/media/{id}", s.requirePermission(rbac.PermMediaWrite, s.handleUpdateMedia))
 	mux.HandleFunc("PATCH /api/v1/media/{id}/approval", s.requirePermission(rbac.PermApprovalsReview, s.handleUpdateMediaApproval))
