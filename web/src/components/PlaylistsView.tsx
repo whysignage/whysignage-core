@@ -1,3 +1,6 @@
+import { dailyCoverage } from './timelineCoverage';
+import { PlaylistTimeline } from './PlaylistTimeline';
+import { AppLibrary } from './AppLibrary';
 import { ConfirmAction, FilterSummary, SearchField } from './ManagementControls';
 import { useI18n } from '../i18n';
 import React, { useMemo, useRef, useState } from 'react';
@@ -58,6 +61,7 @@ import {
 } from '../utils/mediaProbe';
 
 interface PlaylistsViewProps {
+  uiMode?: 'easy' | 'pro';
   playlists: Playlist[];
   media: MediaAsset[];
   dataSources?: DataBoundSourceRecord[];
@@ -98,6 +102,7 @@ function parseDurationDraftMs(raw: string): number | null {
 }
 
 export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
+  uiMode = 'pro',
   playlists,
   media,
   dataSources = [],
@@ -106,7 +111,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   onRefresh,
   onNotify,
 }) => {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [listQuery, setListQuery] = useState('');
   const [editorOpen, setEditorOpen] = useState<boolean>(playlists.length === 0);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -158,6 +163,17 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
       return findWayfinderBuilding(it.wayfinder_building_id)?.name || 'Mappa Wayfinder';
     }
     return findAsset(it.media_id)?.filename || it.media_id || it.url || 'Elemento';
+  };
+
+  const timelineLabel = (item: PlaylistItemSpec) => {
+    if (!item.url || item.media_id || item.type !== 'web') return resolveItemLabel(item);
+    const plugin = item.url.match(/^\/api\/v1\/device\/plugins\/([^/?#]+)/);
+    if (plugin) return plugin[1].split('.').pop() || 'Plugin';
+    try {
+      return new URL(item.url).hostname || 'Web';
+    } catch {
+      return 'Web';
+    }
   };
 
   const buildScheduleRule = () =>
@@ -387,16 +403,16 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
     setDurationError('');
   };
 
-  const addWebItem = () => {
-    if (!webUrl.trim()) return;
+  const addWebItem = (url = webUrl, durationMs = 15000) => {
+    if (!url.trim()) return;
     const newId = `it-${Date.now()}-${items.length}`;
     setItems((prev) => [
       ...prev,
       {
         id: newId,
         type: 'web',
-        url: webUrl.trim(),
-        duration_ms: 15000,
+        url: url.trim(),
+        duration_ms: durationMs,
         order: prev.length,
         transition: defaultTransition,
         transition_direction: defaultDirection,
@@ -404,7 +420,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
         schedule_rule: buildScheduleRule(),
       },
     ]);
-    setDurationDrafts((prev) => ({ ...prev, [newId]: '15' }));
+    setDurationDrafts((prev) => ({ ...prev, [newId]: formatSecondsDraft(durationMs) }));
     setDurationError('');
     setWebUrl('');
   };
@@ -760,6 +776,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
     onNotify(t('console.playlists.playlistCreated'));
   };
 
+  const coverage = useMemo(() => dailyCoverage(items.map(item => item.schedule_rule), Boolean(smartRule.trim())), [items, smartRule]);
   const totalPlaylistMs = items.reduce((acc, it) => acc + (it.duration_ms || 0), 0);
 
   const search = listQuery.trim().toLowerCase();
@@ -836,7 +853,9 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                     {pl.items.length} {pl.items.length === 1 ? t('console.playlists.item') : t('console.playlists.items')} (
                     {pl.items.some((it) => it.infinite)
                       ? t('console.playlists.unlimited')
-                      : formatDuration(cycleMs)}
+                      : pl.smart_rule || pl.items.some(it => it.schedule_rule)
+                        ? (locale === 'it' ? 'Variabile' : 'Variable')
+                        : formatDuration(cycleMs)}
                     ) • {pl.sync_enabled ? t('console.playlists.synchronizedPlayback') : t('console.playlists.playInOrder')} •{' '}
                     {t('console.playlists.transition')} {t('console.common.' + defTr)}
                     {customCount > 0 ? ` (+${customCount} personalizzate)` : ''}
@@ -914,7 +933,9 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
                   {items.length} {t(items.length === 1 ? 'console.playlists.item' : 'console.playlists.items')} • {t('console.playlists.cycleDuration')}{' '}
                   {items.some((it) => it.infinite)
                     ? t('console.playlists.unlimited917')
-                    : formatDuration(totalPlaylistMs)}
+                    : smartRule.trim() || items.some(it => it.schedule_rule)
+                      ? (locale === 'it' ? 'Variabile' : 'Variable')
+                      : formatDuration(totalPlaylistMs)}
                 </span>
               )}
               {(editingId || playlists.length > 0) && (
@@ -1091,6 +1112,44 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
               </select>
             </label>
           </div>
+
+          {coverage.state === 'gaps' && (
+            <div role="alert" className="rounded-lg border border-amber-500 bg-amber-950 p-3 text-xs text-amber-100">
+              <strong>{locale === 'it' ? 'Fasce senza contenuti' : 'No scheduled content'}</strong>
+              <p dir="ltr">{coverage.gaps.join(' · ')} · {coverage.local ? t('console.playlists.screenTime') : 'UTC'}</p>
+              {locale === 'it' ? 'Estendi una fascia o aggiungi un contenuto senza limiti di orario.' : 'Extend a time slot or add an item without time restrictions.'}
+            </div>
+          )}
+          {coverage.state === 'unknown' && (
+            <p role="status" className="text-xs text-slate-400">{locale === 'it'
+              ? 'Copertura da verificare. Le regole dipendono da date, giorni, orari o contenuti dinamici.'
+              : 'Check coverage. These rules depend on dates, days, time settings or dynamic content.'}</p>
+          )}
+          {items.length > 0 && (
+            <PlaylistTimeline
+              lang={locale}
+              easy={uiMode === 'easy'}
+              clips={items.map(item => ({
+                id: item.id,
+                label: timelineLabel(item),
+                audio: (item.type === 'audio' || item.type === 'stream' ||
+                    (item.type === 'video' && findAsset(item.media_id)?.has_audio !== false))
+                  ? item.audio_enabled === undefined ? 'inherit' : item.audio_enabled ? 'on' : 'off'
+                  : undefined,
+                media: item.media_id && (item.type === 'image' || item.type === 'video' || item.type === 'pdf')
+                  ? {mediaId: item.media_id, kind: item.type === 'pdf' ? 'document' : item.type} : undefined,
+                ms: item.infinite ? 0 : (parseDurationDraftMs(durationDrafts[item.id] ?? formatSecondsDraft(item.duration_ms)) ?? 0),
+                conditional: Boolean(item.schedule_rule || smartRule.trim()),
+              }))}
+              onMove={reorderItem}
+              onResize={(id, ms) => {
+                if (Number.isSafeInteger(ms) && ms >= 500 && ms <= 3600000 &&
+                    items.some(item => item.id === id && !item.infinite)) {
+                  resetItemToVideoDuration(id, ms);
+                }
+              }}
+            />
+          )}
 
           {/* Draggable Ordered Playlist Sequence */}
           <div className="space-y-2">
@@ -1751,6 +1810,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
               )}
             </div>
 
+            <AppLibrary uiMode={uiMode} lang={locale} onWeb={addWebItem} onAsset={addMediaItem} onRefresh={onRefresh} onNotify={onNotify} />
             <div className="flex gap-2 pt-2 border-t border-slate-800">
               <input
                 type="url"
@@ -1761,7 +1821,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
               />
               <button
                 type="button"
-                onClick={addWebItem}
+                onClick={() => addWebItem()}
                 className="rounded-lg bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs font-semibold text-white"
               >
                 + Web

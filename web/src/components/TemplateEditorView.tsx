@@ -1,3 +1,4 @@
+import { TemplateTracks, type AudioState } from './TemplateTracks';
 import { ConfirmAction, FilterSummary, SearchField } from './ManagementControls';
 import { useI18n } from '../i18n';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -136,7 +137,7 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
   onRefresh,
   onNotify,
 }) => {
-  const { t: translate } = useI18n();
+  const { t: translate, locale } = useI18n();
   const presets = layoutPresets(translate);
   const [templateQuery, setTemplateQuery] = useState('');
   const [editingId, setEditingId] = useState<string>('');
@@ -746,6 +747,28 @@ export const TemplateEditorView: React.FC<TemplateEditorViewProps> = ({
               onAssignPlaylistToZone={assignPlaylistToZone}
             />
           </div>
+
+          <TemplateTracks selectedId={selectedZoneId} onSelect={setSelectedZoneId} lang={locale}
+            tracks={zones.map(zone => {
+              const list = playlists.find(pl => pl.id === zone.playlist_id);
+              const fixed = zone.fixed_item;
+              const audioState = (item: PlaylistItemSpec): AudioState => {
+                if (!['audio','video','stream'].includes(item.type)) return 'silent';
+                if (item.type === 'video' && media.find(m => m.id === item.media_id)?.has_audio === false) return 'silent';
+                return (item.audio_enabled ?? zone.audio_enabled) && zone.volume > 0 ? 'enabled' : 'muted';
+              };
+              return {
+                id: zone.id, name: zone.name, z: zone.z_index, rotation: zone.rotation,
+                x: zone.x, y: zone.y, w: zone.w, h: zone.h,
+                fixedAudio: fixed ? audioState(fixed) : undefined,
+                fixed: fixed ? media.find(m => m.id === fixed.media_id)?.filename || fixed.widget_title || fixed.type : undefined,
+                dynamic: !fixed && Boolean(list?.smart_rule || list?.items.some(it => it.schedule_rule || it.infinite)),
+                clips: fixed ? [] : (list?.items || []).map(it => ({
+                  label: media.find(m => m.id === it.media_id)?.filename || it.widget_title || it.type,
+                  ms: it.duration_ms, audio: audioState(it),
+                })),
+              };
+            })} />
 
           {/* Draggable Playlist Assignment Dock */}
           <div className="rounded-xl border border-slate-800 bg-[var(--ws-panel)] p-4 space-y-3">

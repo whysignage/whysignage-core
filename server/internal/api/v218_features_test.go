@@ -124,6 +124,7 @@ func startLocalMockSMTPServer(t *testing.T) (host string, port string, received 
 }
 
 func TestV218WorkspaceSMTPAndZeroWebhookDispatch(t *testing.T) {
+	t.Setenv("WS_MAIL_STATE", t.TempDir())
 	h, _, _ := newTestServer(t)
 	adminToken := setupAdminToken(t, h)
 

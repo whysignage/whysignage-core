@@ -138,6 +138,7 @@ func main() {
 	sched.SetTenantResolver(srv.TenantResolver())
 	sched.SetAdvancedSyncHook(srv.RunAdvancedSuiteBackgroundTick)
 	sched.Start(ctx)
+	go srv.RunAppConnections(ctx)
 	srv.StartSecurityGuards(ctx)
 	handler := srv.Handler()
 

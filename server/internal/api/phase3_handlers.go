@@ -30,6 +30,8 @@ import (
 )
 
 func (s *Server) registerPhase3Routes(mux *http.ServeMux) {
+	s.registerAppConnections(mux)
+	s.registerAppImports(mux)
 	// Wayfinder multi-floor buildings & A* routing
 	mux.HandleFunc("GET /api/v1/wayfinder/buildings", s.requirePermission(rbac.PermTemplatesRead, s.handleListWayfinderBuildings))
 	mux.HandleFunc("POST /api/v1/wayfinder/buildings", s.requirePermission(rbac.PermTemplatesWrite, s.handleSaveWayfinderBuilding))
@@ -1130,9 +1132,15 @@ func (s *Server) handleListIntegrations(w http.ResponseWriter, r *http.Request) 
 	if list == nil {
 		list = []db.IntegrationRecord{}
 	}
-	for i := range list {
-		list[i].Config = redactSecretConfigMap(list[i].Config)
+	visible := list[:0]
+	for _, rec := range list {
+		if rec.Kind == managedAppIntegrationKind {
+			continue
+		}
+		rec.Config = redactSecretConfigMap(rec.Config)
+		visible = append(visible, rec)
 	}
+	list = visible
 	writeJSON(w, http.StatusOK, list)
 }
 
@@ -1141,6 +1149,10 @@ func (s *Server) handleCreateIntegration(w http.ResponseWriter, r *http.Request)
 	var req db.IntegrationRecord
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Kind) == "" || strings.TrimSpace(req.Name) == "" {
 		writeError(w, http.StatusBadRequest, "integration kind and name required")
+		return
+	}
+	if strings.EqualFold(strings.TrimSpace(req.Kind), managedAppIntegrationKind) {
+		writeError(w, http.StatusBadRequest, "use app connections")
 		return
 	}
 	req.WorkspaceID = claims.WorkspaceID
@@ -1166,6 +1178,10 @@ func (s *Server) handleDeleteIntegration(w http.ResponseWriter, r *http.Request)
 	}
 	if rec.WorkspaceID != claims.WorkspaceID {
 		writeError(w, http.StatusForbidden, "forbidden workspace")
+		return
+	}
+	if rec.Kind == managedAppIntegrationKind {
+		writeError(w, http.StatusForbidden, "use app connections")
 		return
 	}
 	if err := s.repo.DeleteIntegration(r.Context(), id); err != nil {

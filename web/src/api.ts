@@ -143,7 +143,15 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return parsed as T;
 }
 
+type AppConnection = import('./components/AppConnections').AppConnection;
 export const api = {
+  importAppData: (input:{name:string;kind:string;text:string;dry_run:boolean;confirm:boolean}) =>
+    request<{id?:string;count:number;rows?:{title:string;body:string;date:string}[];media?:{url:string;mime:string;seconds:number;title:string}[]}>('/api/v1/app-import',{method:'POST',body:JSON.stringify(input)}),
+  listAppConnections: () => request<AppConnection[]>('/api/v1/app-connections'),
+  createAppConnection: (input: {kind:string;name:string;token:string;resource:string}) =>
+    request<AppConnection>('/api/v1/app-connections',{method:'POST',body:JSON.stringify(input)}),
+  syncAppConnection: (id:string) => request<{count:number}>(`/api/v1/app-connections/${encodeURIComponent(id)}/sync`,{method:'POST'}),
+  deleteAppConnection: (id:string) => request<{deleted:boolean;id:string}>(`/api/v1/app-connections/${encodeURIComponent(id)}`,{method:'DELETE'}),
   refreshBrowserReadSession,
   clearBrowserReadSession,
   authStatus: () => request<import('./types').AuthStatusResponse>('/api/v1/auth/status'),
