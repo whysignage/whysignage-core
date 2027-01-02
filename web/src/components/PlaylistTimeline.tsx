@@ -1,7 +1,9 @@
+import { snapResize } from './timelineSnap';
+import { TimelineFrames } from './TimelineFrames';
 import { useMemo, useRef, useState } from 'react';
 import type { DragEvent, KeyboardEvent, PointerEvent } from 'react';
 
-export interface TimelineClip { id: string; label: string; ms: number; conditional: boolean; }
+export interface TimelineClip { id: string; label: string; ms: number; conditional: boolean; media?: {mediaId: string; kind: 'video'|'image'|'document'}; }
 export interface PlaylistTimelineProps {
   clips: TimelineClip[];
   lang: string;
@@ -39,14 +41,11 @@ function fmtTime(ms: number): string {
   return m > 0 ? `${m}:${String(s).padStart(2, '0')}${frac}` : `${s}${frac}s`;
 }
 
-function snapMs(startMs: number, startX: number, clientX: number, msPerPx: number): number {
-  return Math.min(3600000, Math.max(1000, Math.round((startMs + (clientX - startX) * msPerPx) / 1000) * 1000));
-}
-
 export function PlaylistTimeline({ clips, lang, easy, onMove, onResize }: PlaylistTimelineProps) {
   const t = lang.trim().toLowerCase().startsWith('it') ? COPY.it : COPY.en;
   const [selectedId, setSelectedId] = useState<string>(() => clips[0]?.id ?? '');
   const [playheadMs, setPlayheadMs] = useState(0);
+  const [snap, setSnap] = useState(true);
   const [zoom, setZoom] = useState<(typeof ZOOMS)[number]>(1);
   const [targetSec, setTargetSec] = useState<(typeof TARGET_LOOPS)[number]>(60);
   const [trimPreview, setTrimPreview] = useState<{ id: string; ms: number } | null>(null);
@@ -94,9 +93,14 @@ export function PlaylistTimeline({ clips, lang, easy, onMove, onResize }: Playli
     dragFromRef.current = null;
     if (from !== null && Number.isInteger(from) && from >= 0 && from < clips.length && from !== to) onMove(from, to);
   };
+  const trimValue = (cur: TrimDrag, x: number) => snapResize(
+    cur.startMs + (x - cur.startX) * cur.msPerPx, cur.msPerPx, snap,
+    hasUnknown ? null : targetMs - totalMs + cur.startMs,
+  ).ms;
   const startTrim = (clip: TimelineClip, e: PointerEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     e.preventDefault();
+    setSelectedId(clip.id);
     e.currentTarget.setPointerCapture?.(e.pointerId);
     const x = Number.isFinite(e.clientX) ? e.clientX : 0;
     const width = trackRef.current?.getBoundingClientRect().width ?? 0;
@@ -108,7 +112,7 @@ export function PlaylistTimeline({ clips, lang, easy, onMove, onResize }: Playli
     const cur = trimRef.current;
     if (!cur || cur.id !== clip.id) return;
     const x = Number.isFinite(e.clientX) ? e.clientX : cur.startX;
-    const nextMs = snapMs(cur.startMs, cur.startX, x, cur.msPerPx);
+    const nextMs = trimValue(cur, x);
     cur.currentMs = nextMs;
     cur.moved = true;
     setTrimPreview({ id: clip.id, ms: nextMs });
@@ -117,7 +121,7 @@ export function PlaylistTimeline({ clips, lang, easy, onMove, onResize }: Playli
     const cur = trimRef.current;
     if (!cur || cur.id !== clip.id) return;
     const x = Number.isFinite(e.clientX) ? e.clientX : cur.startX;
-    const finalMs = !cur.moved && x === cur.startX ? cur.startMs : cur.moved && x === 0 ? cur.currentMs : snapMs(cur.startMs, cur.startX, x, cur.msPerPx);
+    const finalMs = !cur.moved && x === cur.startX ? cur.startMs : cur.moved && x === 0 ? cur.currentMs : trimValue(cur, x);
     trimRef.current = null;
     setTrimPreview(null);
     if (finalMs !== cur.startMs) onResize(clip.id, finalMs);
@@ -156,6 +160,7 @@ export function PlaylistTimeline({ clips, lang, easy, onMove, onResize }: Playli
                     return (
                       <div key={clip.id} data-testid={`clip-${clip.id}`} style={{ width: `${pct}%` }} onDragOver={(e) => e.preventDefault()} onDrop={(e) => handleDrop(i, e)} className={`flex min-w-8 border-r border-zinc-800 last:border-r-0 ${active ? 'bg-sky-900/60 ring-1 ring-inset ring-sky-400' : 'bg-zinc-900 hover:bg-zinc-800/80'}`}>
                         <button type="button" draggable aria-pressed={active} onDragStart={(e) => handleDragStart(i, e)} onDragEnd={() => { dragFromRef.current = null; }} onClick={() => { setSelectedId(clip.id); if (!hasUnknown) setPlayheadMs(seg.start); }} className="flex min-w-0 flex-1 flex-col justify-center px-1.5 py-1 text-left">
+                          {clip.media && <TimelineFrames key={clip.media.mediaId} {...clip.media} active={active && !easy} clipMs={clip.ms} />}
                           <span className="w-full truncate font-medium">#{i + 1} {clip.label}</span>
                           <span className="w-full truncate text-[10px] text-zinc-400">{clip.ms > 0 ? fmtTime(shownMs) : t.auto}{clip.conditional ? ` · ${t.cond}` : ''}</span>
                         </button>
@@ -185,6 +190,10 @@ export function PlaylistTimeline({ clips, lang, easy, onMove, onResize }: Playli
                     <>
                       <button type="button" aria-label={t.dec} disabled={selected.ms <= 1000} onClick={() => onResize(selected.id, Math.max(1000, selected.ms - 1000))} className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1.5 disabled:opacity-50">-1s</button>
                       <button type="button" aria-label={t.inc} disabled={selected.ms <= 0 || selected.ms > 3599000} onClick={() => onResize(selected.id, selected.ms + 1000)} className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1.5 disabled:opacity-50">+1s</button>
+                      <button type="button" aria-pressed={snap} onClick={() => setSnap(v => !v)}
+                        className={`rounded border px-2 py-1 ${snap ? 'bg-sky-700 border-sky-400 text-zinc-50' : 'bg-zinc-900 border-zinc-700'}`}>
+                        {t === COPY.it ? 'Snap magnetico' : 'Magnetic snap'} · {snap ? 'ON' : 'OFF'}
+                      </button>
                       {ZOOMS.map((z) => (
                         <button key={z} type="button" aria-pressed={zoom === z} aria-label={`${t.zoom} ${z}x`} onClick={() => setZoom(z)} className={`rounded border px-1.5 py-1 ${zoom === z ? 'border-sky-400 bg-sky-700 text-zinc-50' : 'border-zinc-700 bg-zinc-900'}`}>{z}x</button>
                       ))}
@@ -192,6 +201,11 @@ export function PlaylistTimeline({ clips, lang, easy, onMove, onResize }: Playli
                   )}
                 </div>
               </div>
+            )}
+            {!easy && !hasUnknown && diffMs > 0 && (
+              <p role="status" className="text-amber-200">{t === COPY.it
+                ? `Mancano ${fmtTime(diffMs)} all’obiettivo. La playlist riparte subito, senza pause.`
+                : `${fmtTime(diffMs)} short of the target. The playlist loops without a gap.`}</p>
             )}
             {!easy && (
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800 pt-2">

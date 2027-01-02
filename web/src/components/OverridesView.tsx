@@ -1,3 +1,4 @@
+import { TemplateDay } from './TemplateDay';
 import React, { useState } from 'react';
 import { Clock, Edit3, Globe, Plus, Power, Trash2, X } from 'lucide-react';
 import { api } from '../api';
@@ -40,7 +41,7 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
   onRefresh,
   onNotify,
 }) => {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [editingOvId, setEditingOvId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [zoneId, setZoneId] = useState('zone-1');
@@ -775,6 +776,7 @@ export const OverridesView: React.FC<OverridesViewProps> = ({
         </div>
 
         <div className="space-y-2">
+          {templateSchedules.length > 0 && <TemplateDay lang={locale} devices={devices} templates={templates} schedules={templateSchedules} />}
           {templateSchedules.map((ts) => (
             <div
               key={ts.id}

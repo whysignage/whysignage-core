@@ -1,3 +1,4 @@
+import { dailyCoverage } from './timelineCoverage';
 import { PlaylistTimeline } from './PlaylistTimeline';
 import { AppLibrary } from './AppLibrary';
 import { ConfirmAction, FilterSummary, SearchField } from './ManagementControls';
@@ -775,6 +776,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
     onNotify(t('console.playlists.playlistCreated'));
   };
 
+  const coverage = useMemo(() => dailyCoverage(items.map(item => item.schedule_rule), Boolean(smartRule.trim())), [items, smartRule]);
   const totalPlaylistMs = items.reduce((acc, it) => acc + (it.duration_ms || 0), 0);
 
   const search = listQuery.trim().toLowerCase();
@@ -1111,6 +1113,18 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
             </label>
           </div>
 
+          {coverage.state === 'gaps' && (
+            <div role="alert" className="rounded-lg border border-amber-500 bg-amber-950 p-3 text-xs text-amber-100">
+              <strong>{locale === 'it' ? 'Fasce senza contenuti' : 'No scheduled content'}</strong>
+              <p dir="ltr">{coverage.gaps.join(' · ')} · {coverage.local ? t('console.playlists.screenTime') : 'UTC'}</p>
+              {locale === 'it' ? 'Estendi una fascia o aggiungi un contenuto senza limiti di orario.' : 'Extend a time slot or add an item without time restrictions.'}
+            </div>
+          )}
+          {coverage.state === 'unknown' && (
+            <p role="status" className="text-xs text-slate-400">{locale === 'it'
+              ? 'Copertura da verificare. Le regole dipendono da date, giorni, orari o contenuti dinamici.'
+              : 'Check coverage. These rules depend on dates, days, time settings or dynamic content.'}</p>
+          )}
           {items.length > 0 && (
             <PlaylistTimeline
               lang={locale}
@@ -1118,6 +1132,8 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
               clips={items.map(item => ({
                 id: item.id,
                 label: timelineLabel(item),
+                media: item.media_id && (item.type === 'image' || item.type === 'video' || item.type === 'pdf')
+                  ? {mediaId: item.media_id, kind: item.type === 'pdf' ? 'document' : item.type} : undefined,
                 ms: item.infinite ? 0 : (parseDurationDraftMs(durationDrafts[item.id] ?? formatSecondsDraft(item.duration_ms)) ?? 0),
                 conditional: Boolean(item.schedule_rule || smartRule.trim()),
               }))}
