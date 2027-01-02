@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/whysignage/whysignage-core/internal/mailguard"
 	"io"
 	"log/slog"
 	"math"
@@ -49,6 +50,7 @@ import (
 
 // Server exposes the HTTP + WebSocket API and embedded web dashboard.
 type Server struct {
+	mailGate                mailguard.Gate
 	repo                    *db.Repository
 	cas                     storage.CASStore
 	pairing                 *pairing.Service

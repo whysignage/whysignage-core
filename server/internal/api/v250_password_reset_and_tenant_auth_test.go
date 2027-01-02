@@ -21,6 +21,7 @@ type v250CapturedEmail struct {
 }
 
 func startV250MockSMTP(t *testing.T) (host, port string, getEmails func() []v250CapturedEmail) {
+	t.Setenv("WS_MAIL_STATE", t.TempDir())
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

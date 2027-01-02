@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/whysignage/whysignage-core/internal/mailguard"
 	"net"
 	"net/http"
 	"net/url"
@@ -202,10 +203,11 @@ func (s *Server) handlePasswordResetRequest(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var req struct {
+		mailguard.Form
 		Email  string `json:"email"`
 		Locale string `json:"locale"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
@@ -220,6 +222,13 @@ func (s *Server) handlePasswordResetRequest(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	}
 
+	if !req.Allow(&s.mailGate, w, "reset", clientIP(r)) {
+		return
+	}
+	if err := mailguard.Auth("reset", clientIP(r), cleanEmail); err != nil {
+		respondOK()
+		return
+	}
 	ctx := r.Context()
 	u, err := s.repo.GetUserByEmail(ctx, cleanEmail)
 	if err != nil || u == nil {
@@ -299,7 +308,7 @@ func (s *Server) handlePasswordResetRequest(w http.ResponseWriter, r *http.Reque
 	brandName := s.effectiveAuthBrandName(ctx, r, u.WorkspaceID)
 	subject, body := formatPasswordResetEmail(effLocale, brandName, resetURL, clientIP(r))
 	smtpCfg.To = u.Email
-	if sendErr := notify.SendEmail(ctx, smtpCfg, subject, body); sendErr == nil {
+	if sendErr := notify.SendChannel(ctx, smtpCfg, subject, body, "reset"); sendErr == nil {
 		_ = s.repo.AddAuditLog(ctx, &db.AuditLog{
 			WorkspaceID: u.WorkspaceID,
 			ActorID:     u.ID,
@@ -461,11 +470,12 @@ func (s *Server) handleUserRegistrationRequest(w http.ResponseWriter, r *http.Re
 	}
 
 	var req struct {
+		mailguard.Form
 		Email  string `json:"email"`
 		Name   string `json:"name"`
 		Locale string `json:"locale"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
@@ -490,6 +500,13 @@ func (s *Server) handleUserRegistrationRequest(w http.ResponseWriter, r *http.Re
 		}
 	}
 
+	if !req.Allow(&s.mailGate, w, "register", clientIP(r)) {
+		return
+	}
+	if err := mailguard.Auth("register", clientIP(r), cleanEmail); err != nil {
+		writeJSON(w, http.StatusAccepted, map[string]any{"ok": true})
+		return
+	}
 	// Anti-enumeration: do not reveal if email already exists.
 	if existing, _ := s.repo.GetUserByEmail(ctx, cleanEmail); existing != nil {
 		writeJSON(w, http.StatusAccepted, map[string]any{"ok": true})
@@ -531,7 +548,7 @@ func (s *Server) handleUserRegistrationRequest(w http.ResponseWriter, r *http.Re
 	brandName := s.effectiveAuthBrandName(ctx, r, targetWSID)
 	subject, body := formatUserRegistrationEmail(effLocale, brandName, cleanName, registerURL)
 	smtpCfg.To = cleanEmail
-	if err := notify.SendEmail(ctx, smtpCfg, subject, body); err != nil {
+	if err := notify.SendChannel(ctx, smtpCfg, subject, body, "register"); err != nil {
 		writeError(w, http.StatusServiceUnavailable, "impossibile inviare l'email di verifica")
 		return
 	}
@@ -858,7 +875,7 @@ func (s *Server) handleAdminSendUserPasswordReset(w http.ResponseWriter, r *http
 	brandName := s.effectiveAuthBrandName(ctx, r, target.WorkspaceID)
 	subject, body := formatPasswordResetEmail(effLocale, brandName, resetURL, clientIP(r))
 	smtpCfg.To = target.Email
-	if err := notify.SendEmail(ctx, smtpCfg, subject, body); err != nil {
+	if err := notify.SendChannel(ctx, smtpCfg, subject, body, "admin-reset"); err != nil {
 		writeError(w, http.StatusBadGateway, "invio email reset password via SMTP fallito: "+err.Error())
 		return
 	}
