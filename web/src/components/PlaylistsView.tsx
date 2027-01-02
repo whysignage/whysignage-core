@@ -164,6 +164,17 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
     return findAsset(it.media_id)?.filename || it.media_id || it.url || 'Elemento';
   };
 
+  const timelineLabel = (item: PlaylistItemSpec) => {
+    if (!item.url || item.media_id || item.type !== 'web') return resolveItemLabel(item);
+    const plugin = item.url.match(/^\/api\/v1\/device\/plugins\/([^/?#]+)/);
+    if (plugin) return plugin[1].split('.').pop() || 'Plugin';
+    try {
+      return new URL(item.url).hostname || 'Web';
+    } catch {
+      return 'Web';
+    }
+  };
+
   const buildScheduleRule = () =>
     daypartStart && daypartEnd
       ? { start_hhmm: daypartStart, end_hhmm: daypartEnd, time_mode: daypartTimeMode }
@@ -1106,7 +1117,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
               easy={uiMode === 'easy'}
               clips={items.map(item => ({
                 id: item.id,
-                label: resolveItemLabel(item),
+                label: timelineLabel(item),
                 ms: item.infinite ? 0 : (parseDurationDraftMs(durationDrafts[item.id] ?? formatSecondsDraft(item.duration_ms)) ?? 0),
                 conditional: Boolean(item.schedule_rule || smartRule.trim()),
               }))}
