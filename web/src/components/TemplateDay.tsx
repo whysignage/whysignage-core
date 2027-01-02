@@ -6,7 +6,7 @@ export type Rule = {
   priority: number; enabled: boolean;
 };
 export type TemplateDayProps = {
-  devices: { id: string; name: string; template_id: string }[];
+  devices: { id: string; name: string; template_id?: string }[];
   templates: { id: string; name: string }[];
   lang: string; schedules: Rule[];
 };
@@ -83,7 +83,7 @@ export function TemplateDay({ devices, templates, lang, schedules }: TemplateDay
   const [date, setDate] = useState(todayUtc);
   const device = devices.find((d) => d.id === selectedId) ?? devices[0];
   const tplMap = useMemo(() => new Map(templates.map((x) => [x.id, x.name])), [templates]);
-  const fallbackName = device ? tplMap.get(device.template_id) : undefined;
+  const fallbackName = device?.template_id ? tplMap.get(device.template_id) : undefined;
   const { lanes, mixed } = useMemo(() => {
     const dow = parseDateDow(date);
     if (!device || dow === null) return { lanes: [] as Lane[], mixed: false };
