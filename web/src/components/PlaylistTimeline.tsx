@@ -186,7 +186,7 @@ export function PlaylistTimeline({ clips, lang, easy, onMove, onResize }: Playli
                       <button type="button" aria-label={t.dec} disabled={selected.ms <= 1000} onClick={() => onResize(selected.id, Math.max(1000, selected.ms - 1000))} className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1.5 disabled:opacity-50">-1s</button>
                       <button type="button" aria-label={t.inc} disabled={selected.ms <= 0 || selected.ms > 3599000} onClick={() => onResize(selected.id, selected.ms + 1000)} className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1.5 disabled:opacity-50">+1s</button>
                       {ZOOMS.map((z) => (
-                        <button key={z} type="button" aria-pressed={zoom === z} aria-label={`${t.zoom} ${z}x`} onClick={() => setZoom(z)} className={`rounded border px-1.5 py-1 ${zoom === z ? 'border-sky-400 bg-sky-700 text-white' : 'border-zinc-700 bg-zinc-900'}`}>{z}x</button>
+                        <button key={z} type="button" aria-pressed={zoom === z} aria-label={`${t.zoom} ${z}x`} onClick={() => setZoom(z)} className={`rounded border px-1.5 py-1 ${zoom === z ? 'border-sky-400 bg-sky-700 text-zinc-50' : 'border-zinc-700 bg-zinc-900'}`}>{z}x</button>
                       ))}
                     </>
                   )}
@@ -198,7 +198,7 @@ export function PlaylistTimeline({ clips, lang, easy, onMove, onResize }: Playli
                 <div className="flex flex-wrap items-center gap-1">
                   <span className="text-zinc-400">{t.target}:</span>
                   {TARGET_LOOPS.map((s) => (
-                    <button key={s} type="button" aria-pressed={targetSec === s} onClick={() => setTargetSec(s)} className={`rounded border px-2 py-0.5 ${targetSec === s ? 'border-sky-400 bg-sky-700 text-white' : 'border-zinc-700 bg-zinc-900'}`}>{s}s</button>
+                    <button key={s} type="button" aria-pressed={targetSec === s} onClick={() => setTargetSec(s)} className={`rounded border px-2 py-0.5 ${targetSec === s ? 'border-sky-400 bg-sky-700 text-zinc-50' : 'border-zinc-700 bg-zinc-900'}`}>{s}s</button>
                   ))}
                   {!hasUnknown && (
                     <span className={diffMs < 0 ? 'ml-1 text-rose-300' : 'ml-1 text-green-300'}>
@@ -206,7 +206,7 @@ export function PlaylistTimeline({ clips, lang, easy, onMove, onResize }: Playli
                     </span>
                   )}
                 </div>
-                <button type="button" disabled={!canFit} onClick={() => canFit && selected && onResize(selected.id, fitMs)} className="rounded border border-sky-500/60 bg-sky-700 px-2 py-1 text-white disabled:border-zinc-800 disabled:bg-zinc-900 disabled:text-zinc-500">{t.fit}</button>
+                <button type="button" disabled={!canFit} onClick={() => canFit && selected && onResize(selected.id, fitMs)} className="rounded border border-sky-500/60 bg-sky-700 px-2 py-1 text-zinc-50 disabled:border-zinc-800 disabled:bg-zinc-900 disabled:text-zinc-400">{t.fit}</button>
               </div>
             )}
           </>
