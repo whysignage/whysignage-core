@@ -419,6 +419,8 @@ func (s *Server) Handler() http.Handler {
 
 	// Workspace management
 	mux.HandleFunc("GET /api/v1/workspace", s.requireUser(s.handleGetWorkspace))
+	mux.HandleFunc("GET /api/v1/workspace/widget-themes", s.requirePermission(rbac.PermWorkspaceManage, s.widgetThemes))
+	mux.HandleFunc("PUT /api/v1/workspace/widget-themes", s.requirePermission(rbac.PermWorkspaceManage, s.widgetThemes))
 	mux.HandleFunc("PATCH /api/v1/workspace", s.requirePermission(rbac.PermWorkspaceManage, s.handleUpdateWorkspace))
 	mux.HandleFunc("POST /api/v1/workspace/pairing-window", s.requirePermission(rbac.PermDevicesApprove, s.handleSetPairingWindow))
 
@@ -3393,6 +3395,8 @@ func (s *Server) buildDeviceManifest(ctx context.Context, wsModel *db.Workspace,
 	var dataSources []protocol.DataSourceSnapshotSpec
 	dsSeen := make(map[string]bool)
 	pluginSeen := make(map[string]bool)
+	var widgetTheme *pluginTheme
+	var checkedTheme bool
 
 	collectPluginWidgetAssets := func(rawURL string) {
 		pluginID := extractDevicePluginID(rawURL)
@@ -3407,6 +3411,17 @@ func (s *Server) buildDeviceManifest(ctx context.Context, wsModel *db.Workspace,
 		widgetContext := &protocol.PluginWidgetContext{
 			PluginID: pluginID,
 			Config:   pluginWidgetManifestConfig(installed, requestOrigin),
+		}
+		if !checkedTheme {
+			widgetTheme = s.manifestWidgetTheme(ctx, wsModel.ID, dev)
+			checkedTheme = true
+		}
+		delete(widgetContext.Config, "ws_theme")
+		if widgetTheme != nil && pluginID != "com.whysignage.emergency-override" {
+			if widgetContext.Config == nil {
+				widgetContext.Config = map[string]any{}
+			}
+			widgetContext.Config["ws_theme"] = widgetTheme
 		}
 		pAssets, pErr := s.repo.ListPluginAssets(ctx, wsModel.ID, pluginID)
 		if pErr != nil {

@@ -567,6 +567,11 @@ func (s *Server) servePluginAsset(w http.ResponseWriter, r *http.Request, worksp
 			if sandboxFrame && installedPlugin.VerifiedOfficial && (cleanPath == "dashboard/config.html" || cleanPath == "dashboard/index.html") {
 				rawHTML = pluginstore.LocalizeDashboard(rawHTML, pluginID, r.URL.Query().Get("ui_locale"))
 			}
+			delete(cfgMap, "ws_theme")
+			if strings.HasPrefix(cleanPath, "widget/") {
+				rawHTML = pluginstore.WithoutOfflineBrandScript(rawHTML)
+				rawHTML = s.themedWidget(r, workspaceID, deviceID, pluginID, rawHTML, installedPlugin.VerifiedOfficial)
+			}
 			out := injectPluginContextIntoHTML(rawHTML, contextPluginID, cfgMap, origin)
 			w.Header().Set("Cache-Control", "private, no-store")
 			_, _ = w.Write(out)

@@ -313,6 +313,8 @@ export const api = {
       { method: 'POST' }
     ),
 
+  widgetThemes: () => request<import('./studio/WidgetThemes').Settings>('/api/v1/workspace/widget-themes'),
+  saveWidgetThemes: (v:import('./studio/WidgetThemes').Settings) => request<import('./studio/WidgetThemes').Settings>('/api/v1/workspace/widget-themes',{method:'PUT',body:JSON.stringify(v)}),
   getWorkspace: () => request<Workspace>('/api/v1/workspace'),
   updateWorkspace: (payload: Partial<Workspace> & { kiosk_unlock_password?: string }) =>
     request<Workspace>('/api/v1/workspace', {

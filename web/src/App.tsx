@@ -1,3 +1,4 @@
+import { Studio, studioTools } from './studio/Studio';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BarChart3,
@@ -120,6 +121,7 @@ type Tab =
   | 'aistudio'
   | 'opssuite'
   | 'advsuite'
+  | 'studio'
   | 'agents';
 
 const AppInner: React.FC = () => {
@@ -641,7 +643,7 @@ const AppInner: React.FC = () => {
         setWorkspace(updated);
       }
     }
-    setTab(current => current === 'playlists' ? current : nextMode === 'easy' ? 'easy' : 'overview');
+    setTab(current => current === 'playlists' || current === 'studio' ? current : nextMode === 'easy' ? 'easy' : 'overview');
   };
 
   if (loading) {
@@ -944,6 +946,8 @@ const AppInner: React.FC = () => {
         },
       ];
 
+  rawNavGroups[0].items.push({ id: 'studio', label: locale === 'it' ? 'Studio schermi' : 'Screen studio',
+    icon: <Sparkles className="w-4 h-4" />, visible: studioTools(can,isEasy).length > 0 });
   const navGroups = rawNavGroups
     .map((grp) => ({ ...grp, items: grp.items.filter((item) => item.visible !== false) }))
     .filter((grp) => grp.items.length > 0);
@@ -1172,6 +1176,11 @@ const AppInner: React.FC = () => {
               onRefresh={refreshAll}
               onNotify={notify}
             />
+          )}
+          {effectiveTab === 'studio' && workspace?.id && (
+            <Studio key={workspace.id + ':' + currentUser?.id} workspace={workspace.id}
+              devices={devices} media={media} templates={templates} playlists={playlists}
+              schedules={templateSchedules} refresh={refreshAll} can={can} easy={isEasy} it={locale==='it'} />
           )}
           {effectiveTab === 'devices' && (
             <DevicesView
