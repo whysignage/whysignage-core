@@ -1,3 +1,4 @@
+import { StockLibrary } from './StockLibrary';
 import { ConfirmAction, FilterSummary, SearchField } from './ManagementControls';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
@@ -290,6 +291,15 @@ export const MediaView: React.FC<MediaViewProps> = ({
 
   return (
     <div className="space-y-4">
+      <StockLibrary easy={uiMode === 'easy'} it={it} save={async (file,tags) => {
+        await validateLocalMediaFile(file);
+        const probe = await probeLocalMedia(file);
+        await api.uploadMedia(file, probe.durationMs ?? 10000, {
+          durationDetected: probe.durationMs != null, hasAudio: probe.hasAudio, tags,
+        });
+        onNotify(it ? 'Contenuto importato nella libreria' : 'Asset imported into the library');
+        await refreshMediaLists();
+      }} />
       <AudioMixer
         easy={uiMode === 'easy'}
         it={it}
