@@ -1221,6 +1221,7 @@ const AppInner: React.FC = () => {
           )}
           {effectiveTab === 'playlists' && (
             <PlaylistsView
+              uiMode={effectiveUIMode}
               playlists={playlists}
               media={media}
               dataSources={dataSources}
@@ -1294,7 +1295,7 @@ const AppInner: React.FC = () => {
           )}
           {effectiveTab === 'wayfinder' && <WayfinderEditorView />}
           {effectiveTab === 'triggers' && (
-            <TriggersIntegrationsView devices={devices} media={media} />
+            <TriggersIntegrationsView uiMode={effectiveUIMode} devices={devices} media={media} />
           )}
           {effectiveTab === 'videowall' && (
             <VideowallView

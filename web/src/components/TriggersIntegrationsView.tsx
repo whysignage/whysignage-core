@@ -1,3 +1,5 @@
+import { AppImport } from './AppImport';
+import { AppConnections } from './AppConnections';
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
@@ -41,15 +43,17 @@ const SAMPLE_CAP_XML = `<alert xmlns="urn:oasis:names:tc:emergency:cap:1.2">
 </alert>`;
 
 interface TriggersIntegrationsViewProps {
+  uiMode?: 'easy' | 'pro';
   devices?: Device[];
   media?: MediaAsset[];
 }
 
 export const TriggersIntegrationsView: React.FC<TriggersIntegrationsViewProps> = ({
+  uiMode = 'pro',
   devices = [],
   media = [],
 }) => {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [triggers, setTriggers] = useState<TriggerRule[]>([]);
   const [capAlerts, setCapAlerts] = useState<CAPAlertRecord[]>([]);
   const [integrations, setIntegrations] = useState<IntegrationRecord[]>([]);
@@ -542,6 +546,10 @@ export const TriggersIntegrationsView: React.FC<TriggersIntegrationsViewProps> =
           </div>
         </section>
 
+        {uiMode === 'pro' && <>
+        <AppConnections lang={locale} onRefresh={loadAll} onNotify={setFeedback} />
+        <AppImport lang={locale} onRefresh={loadAll} onNotify={setFeedback} />
+        </>}
         {/* Integrations */}
         <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-4">
           <h3 className="font-semibold text-white flex items-center gap-2">

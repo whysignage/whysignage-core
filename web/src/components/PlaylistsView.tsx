@@ -1,3 +1,4 @@
+import { AppLibrary } from './AppLibrary';
 import { ConfirmAction, FilterSummary, SearchField } from './ManagementControls';
 import { useI18n } from '../i18n';
 import React, { useMemo, useRef, useState } from 'react';
@@ -58,6 +59,7 @@ import {
 } from '../utils/mediaProbe';
 
 interface PlaylistsViewProps {
+  uiMode?: 'easy' | 'pro';
   playlists: Playlist[];
   media: MediaAsset[];
   dataSources?: DataBoundSourceRecord[];
@@ -98,6 +100,7 @@ function parseDurationDraftMs(raw: string): number | null {
 }
 
 export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
+  uiMode = 'pro',
   playlists,
   media,
   dataSources = [],
@@ -106,7 +109,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   onRefresh,
   onNotify,
 }) => {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [listQuery, setListQuery] = useState('');
   const [editorOpen, setEditorOpen] = useState<boolean>(playlists.length === 0);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -387,16 +390,16 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
     setDurationError('');
   };
 
-  const addWebItem = () => {
-    if (!webUrl.trim()) return;
+  const addWebItem = (url = webUrl, durationMs = 15000) => {
+    if (!url.trim()) return;
     const newId = `it-${Date.now()}-${items.length}`;
     setItems((prev) => [
       ...prev,
       {
         id: newId,
         type: 'web',
-        url: webUrl.trim(),
-        duration_ms: 15000,
+        url: url.trim(),
+        duration_ms: durationMs,
         order: prev.length,
         transition: defaultTransition,
         transition_direction: defaultDirection,
@@ -404,7 +407,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
         schedule_rule: buildScheduleRule(),
       },
     ]);
-    setDurationDrafts((prev) => ({ ...prev, [newId]: '15' }));
+    setDurationDrafts((prev) => ({ ...prev, [newId]: formatSecondsDraft(durationMs) }));
     setDurationError('');
     setWebUrl('');
   };
@@ -1751,6 +1754,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
               )}
             </div>
 
+            <AppLibrary uiMode={uiMode} lang={locale} onWeb={addWebItem} onAsset={addMediaItem} onRefresh={onRefresh} onNotify={onNotify} />
             <div className="flex gap-2 pt-2 border-t border-slate-800">
               <input
                 type="url"
@@ -1761,7 +1765,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
               />
               <button
                 type="button"
-                onClick={addWebItem}
+                onClick={() => addWebItem()}
                 className="rounded-lg bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs font-semibold text-white"
               >
                 + Web
