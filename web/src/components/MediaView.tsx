@@ -1,5 +1,5 @@
 import { ConfirmAction, FilterSummary, SearchField } from './ManagementControls';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Clock,
@@ -21,7 +21,6 @@ import { api, getHTML5BundleUrl, getMediaContentUrl, getMediaThumbnailUrl } from
 import type { ChromaKeySpec, MediaAsset, Playlist, Template, TranscodeJob } from '../types';
 import {
   SUPPORTED_MEDIA_ACCEPT,
-  applyChromaKeyToImageData,
   formatDuration,
   probeLocalMedia,
   validateLocalMediaFile,
@@ -30,7 +29,11 @@ import {
 import { useI18n } from '../i18n';
 import { ModalDialog } from './ModalDialog';
 
+import { AudioMixer } from './AudioMixer';
+import { ChromaPreview } from './ChromaPreview';
+
 interface MediaViewProps {
+  uiMode?: 'easy' | 'pro';
   media: MediaAsset[];
   playlists?: Playlist[];
   templates?: Template[];
@@ -61,6 +64,7 @@ const CHECKERBOARD_STYLE: React.CSSProperties = {
 
 export const MediaView: React.FC<MediaViewProps> = ({
   media,
+  uiMode = 'pro',
   playlists = [],
   templates = [],
   transcodeRevision = 0,
@@ -68,7 +72,8 @@ export const MediaView: React.FC<MediaViewProps> = ({
   onRefresh,
   onNotify,
 }) => {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const it = locale === 'it';
   const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [uploadTagsText, setUploadTagsText] = useState('');
@@ -115,7 +120,6 @@ export const MediaView: React.FC<MediaViewProps> = ({
     softness: 0.08,
   });
   const [savingChroma, setSavingChroma] = useState(false);
-  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const sourceList = showArchived && archivedMediaList ? archivedMediaList : media;
   const hasFilters = Boolean(searchQuery || typeFilter !== 'all' || selectedTagFilter);
@@ -284,68 +288,20 @@ export const MediaView: React.FC<MediaViewProps> = ({
     }
   };
 
-  // Real-time checkerboard Chroma Key canvas preview for both images & videos
-  useEffect(() => {
-    if (!chromaTarget || typeof document === 'undefined') return;
-    const canvas = previewCanvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    let cancelled = false;
-    const url = getMediaContentUrl(chromaTarget.id);
-    const drawFrame = (source: CanvasImageSource, sw: number, sh: number) => {
-      if (cancelled || sw <= 0 || sh <= 0) return;
-      const targetW = 360;
-      const targetH = Math.max(120, Math.min(240, Math.round((targetW * sh) / sw)));
-      canvas.width = targetW;
-      canvas.height = targetH;
-      ctx.clearRect(0, 0, targetW, targetH);
-      ctx.drawImage(source, 0, 0, targetW, targetH);
-      if (chromaDraft.enabled) {
-        const imgData = ctx.getImageData(0, 0, targetW, targetH);
-        applyChromaKeyToImageData(
-          imgData.data,
-          chromaDraft.color,
-          chromaDraft.tolerance,
-          chromaDraft.softness
-        );
-        ctx.putImageData(imgData, 0, 0);
-      }
-    };
-
-    if (chromaTarget.mime_type.startsWith('image/')) {
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.onload = () => drawFrame(img, img.naturalWidth, img.naturalHeight);
-      img.src = url;
-    } else if (chromaTarget.mime_type.startsWith('video/')) {
-      const vid = document.createElement('video');
-      vid.crossOrigin = 'anonymous';
-      vid.muted = true;
-      vid.preload = 'auto';
-      vid.onloadeddata = () => {
-        try {
-          if (vid.duration > 0.5) {
-            vid.currentTime = Math.min(0.5, vid.duration / 2);
-          } else {
-            drawFrame(vid, vid.videoWidth || 360, vid.videoHeight || 202);
-          }
-        } catch {
-          drawFrame(vid, vid.videoWidth || 360, vid.videoHeight || 202);
-        }
-      };
-      vid.onseeked = () => drawFrame(vid, vid.videoWidth || 360, vid.videoHeight || 202);
-      vid.src = url;
-    }
-
-    return () => {
-      cancelled = true;
-    };
-  }, [chromaTarget, chromaDraft]);
-
   return (
     <div className="space-y-4">
+      <AudioMixer
+        easy={uiMode === 'easy'}
+        it={it}
+        sources={media.filter(m => !m.archived_at && m.mime_type.startsWith('audio/'))
+          .map(m => ({ id: m.id, name: m.filename, url: getMediaContentUrl(m.id) }))}
+        save={async (file, ms) => {
+          await validateLocalMediaFile(file);
+          await api.uploadMedia(file, ms, { durationDetected: true, hasAudio: true, tags: ['mix'] });
+          onNotify(it ? 'Mix salvato nella libreria' : 'Mix saved to library');
+          await onRefresh();
+        }}
+      />
       {/* Upload & Drag-Drop Box */}
       <div
         onDragOver={(e) => {
@@ -1209,7 +1165,9 @@ export const MediaView: React.FC<MediaViewProps> = ({
               style={CHECKERBOARD_STYLE}
               className="rounded-xl border border-slate-700 p-2 flex items-center justify-center min-h-[160px] overflow-hidden"
             >
-              <canvas ref={previewCanvasRef} className="max-w-full max-h-56 rounded" />
+              <ChromaPreview key={chromaTarget.id} url={getMediaContentUrl(chromaTarget.id)}
+                video={chromaTarget.mime_type.startsWith('video/')} it={it}
+                draft={chromaDraft} change={setChromaDraft} />
             </div>
 
             <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
@@ -1232,7 +1190,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
                     aria-label={t('console.media.keyColor')}
                     value={chromaDraft.color}
                     onChange={(e) =>
-                      setChromaDraft((prev) => ({ ...prev, color: e.target.value }))
+                      setChromaDraft((prev) => ({ ...prev, enabled: true, color: e.target.value }))
                     }
                     className="h-8 w-12 rounded border border-slate-700 bg-slate-950 cursor-pointer"
                   />
@@ -1240,7 +1198,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
                     <button
                       key={p.color}
                       type="button"
-                      onClick={() => setChromaDraft((prev) => ({ ...prev, color: p.color }))}
+                      onClick={() => setChromaDraft((prev) => ({ ...prev, enabled: true, color: p.color }))}
                       className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] ${
                         chromaDraft.color.toUpperCase() === p.color
                           ? 'border-indigo-500 bg-indigo-500/20 text-white'
@@ -1278,6 +1236,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
                 />
               </div>
 
+              {uiMode === 'pro' && (
               <div>
                 <div className="flex justify-between text-slate-400 mb-1">
                   <span>{t('console.media.edgeSoftness')}</span>
@@ -1298,6 +1257,7 @@ export const MediaView: React.FC<MediaViewProps> = ({
                   className="w-full"
                 />
               </div>
+              )}
             </div>
 
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">

@@ -1244,6 +1244,7 @@ const AppInner: React.FC = () => {
           )}
           {effectiveTab === 'media' && (
             <MediaView
+              uiMode={effectiveUIMode}
               media={media}
               playlists={playlists}
               templates={templates}
