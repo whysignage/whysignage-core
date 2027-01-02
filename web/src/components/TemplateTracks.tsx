@@ -1,9 +1,11 @@
+import { ZoneAudio } from './ZoneAudio';
+export type AudioState = 'silent'|'muted'|'enabled';
 import { TimelinePanel } from './TimelinePanel';
 import { useId, useMemo, useState } from 'react';
-export interface TrackClip { label: string; ms: number; }
+export interface TrackClip { audio?: AudioState; label: string; ms: number; }
 export interface TemplateTrack {
   id: string; name: string; z: number; x: number; y: number; w: number; h: number;
-  rotation?: number; fixed?: string; dynamic?: boolean; clips: TrackClip[];
+  rotation?: number; fixedAudio?: AudioState; fixed?: string; dynamic?: boolean; clips: TrackClip[];
 }
 export interface TemplateTracksProps {
   tracks: TemplateTrack[]; lang: string; selectedId?: string | null; onSelect: (id: string) => void;
@@ -13,7 +15,7 @@ const HORIZONS = [15, 30, 60, 120] as const;
 const MAX_SEGMENTS = 250;
 const PALETTE = ['bg-sky-700/80', 'bg-emerald-700/80', 'bg-violet-700/80', 'bg-amber-700/80', 'bg-cyan-700/80'];
 type TrackMode = 'fixed' | 'variable' | 'empty' | 'static';
-interface Segment { label: string; widthPct: number; color: string; truncated: boolean; }
+interface Segment { duration: number; audio: AudioState; label: string; widthPct: number; color: string; truncated: boolean; }
 
 const isRotated = (t: TemplateTrack): boolean =>
   t.rotation !== undefined && (!Number.isFinite(t.rotation) || t.rotation % 360 !== 0);
@@ -51,6 +53,7 @@ const buildSegments = (clips: TrackClip[], horizonMs: number): { segments: Segme
     const dur = Math.min(clip.ms, horizonMs - t);
     segments.push({
       label: clip.label,
+      duration: dur, audio: clip.audio ?? 'silent',
       widthPct: (dur / horizonMs) * 100,
       color: PALETTE[(i % clips.length) % PALETTE.length],
       truncated: dur < clip.ms,
@@ -91,7 +94,8 @@ export function TemplateTracks({ tracks, lang, selectedId, onSelect }: TemplateT
     });
   }, [tracks, horizonMs]);
 
-  if (tracks.length < 2) return null;
+  if (tracks.length < 2 && !tracks.some(t => (t.fixedAudio && t.fixedAudio !== 'silent') ||
+    t.clips.some(c => c.audio && c.audio !== 'silent'))) return null;
 
   return (
     <TimelinePanel view="zones" className="rounded-lg border border-slate-800 bg-slate-950 text-slate-100">
@@ -143,6 +147,13 @@ export function TemplateTracks({ tracks, lang, selectedId, onSelect }: TemplateT
             );
           })}
         </div>
+        <ZoneAudio lang={lang} playheadMs={clampedTime} horizonMs={horizonMs} onSelect={onSelect}
+          rows={rows.map(({track,mode,segments}) => ({
+            id: track.id, name: track.name, variable: mode === 'variable',
+            parts: mode === 'fixed' ? [{name:track.fixed || track.name, duration:horizonMs, state:track.fixedAudio ?? 'silent'}]
+              : mode === 'variable' ? track.clips.map(c=>({name:c.label,duration:c.ms,state:c.audio ?? 'silent'}))
+              : segments.map(seg => ({name:seg.label,duration:seg.duration,state:seg.audio})),
+          }))} />
       </div>
     </TimelinePanel>
   );

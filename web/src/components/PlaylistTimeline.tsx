@@ -4,7 +4,7 @@ import { TimelineFrames } from './TimelineFrames';
 import { useMemo, useRef, useState } from 'react';
 import type { DragEvent, KeyboardEvent, PointerEvent } from 'react';
 
-export interface TimelineClip { id: string; label: string; ms: number; conditional: boolean; media?: {mediaId: string; kind: 'video'|'image'|'document'}; }
+export interface TimelineClip { id: string; label: string; ms: number; conditional: boolean; audio?: 'on'|'off'|'inherit'; media?: {mediaId: string; kind: 'video'|'image'|'document'}; }
 export interface PlaylistTimelineProps {
   clips: TimelineClip[];
   lang: string;
@@ -172,6 +172,26 @@ export function PlaylistTimeline({ clips, lang, easy, onMove, onResize }: Playli
                     );
                   })}
                 </div>
+                {clips.some(c => c.audio) && (
+                  <div>
+                    <span className="text-zinc-300">Audio · {t === COPY.it ? 'stessa sequenza' : 'same sequence'}</span>
+                    <div className="relative flex overflow-hidden rounded border border-zinc-800 bg-zinc-900">
+                      {!hasUnknown && totalMs > 0 && <span aria-hidden="true" style={{left: (clampedPlayhead * 100 / totalMs) + '%'}} className="pointer-events-none absolute inset-y-0 z-10 w-0.5 bg-sky-400" />}
+                      {segments.map(({clip,start},i) => {
+                        const state = clip.audio === 'off' ? (t === COPY.it ? 'Muto' : 'Muted') :
+                          clip.audio === 'inherit' ? (t === COPY.it ? 'Zona' : 'Zone') : 'Audio';
+                        const style = {width: (hasUnknown ? 100 / clips.length : clip.ms * 100 / totalMs) + '%'};
+                        if (!clip.audio) return <span className="min-w-8" key={clip.id} style={style} />;
+                        return <button key={clip.id} type="button" style={style}
+                          aria-label={state+' · '+clip.label} aria-pressed={selectedIndex===i}
+                          className={'min-w-8 truncate border-r border-zinc-900 px-1 py-1.5 text-zinc-50 '+(clip.audio==='off'?'bg-zinc-700':'bg-teal-700')}
+                          onClick={() => {setSelectedId(clip.id); if (!hasUnknown) setPlayheadMs(start);}}>
+                          {state} · {clip.label}
+                        </button>;
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
             {!hasUnknown && totalMs > 0 && (

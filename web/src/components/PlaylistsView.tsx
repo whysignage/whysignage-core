@@ -1132,6 +1132,10 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
               clips={items.map(item => ({
                 id: item.id,
                 label: timelineLabel(item),
+                audio: (item.type === 'audio' || item.type === 'stream' ||
+                    (item.type === 'video' && findAsset(item.media_id)?.has_audio !== false))
+                  ? item.audio_enabled === undefined ? 'inherit' : item.audio_enabled ? 'on' : 'off'
+                  : undefined,
                 media: item.media_id && (item.type === 'image' || item.type === 'video' || item.type === 'pdf')
                   ? {mediaId: item.media_id, kind: item.type === 'pdf' ? 'document' : item.type} : undefined,
                 ms: item.infinite ? 0 : (parseDurationDraftMs(durationDrafts[item.id] ?? formatSecondsDraft(item.duration_ms)) ?? 0),

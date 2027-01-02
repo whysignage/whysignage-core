@@ -71,3 +71,11 @@ describe('PlaylistTimeline', () => {
     expect(screen.queryByText(/Inizio:/)).toBeNull();
   });
 });
+
+it('selects an audio slot on the same timeline and preserves muted and silent sections', () => {
+  const clips = [timed[0], {...timed[1], audio:'off' as const}];
+  render(<PlaylistTimeline clips={clips} lang="it" easy onMove={vi.fn()} onResize={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', {name:'Muto · Menu'}));
+  expect(screen.getByLabelText('Cursore timeline')).toHaveValue('15000');
+  expect(screen.getByRole('button', {name:'Muto · Menu'})).toHaveAttribute('aria-pressed','true');
+});
