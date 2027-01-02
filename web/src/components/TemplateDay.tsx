@@ -1,3 +1,4 @@
+import { TimelinePanel } from './TimelinePanel';
 import { useMemo, useState } from 'react';
 export type Rule = {
   id: string; template_id: string; target_device_ids: string[];
@@ -109,7 +110,7 @@ export function TemplateDay({ devices, templates, lang, schedules }: TemplateDay
     ? `${tplColor(seg.winner.template_id)} text-zinc-50 ${seg.tie ? 'ring-1 ring-inset ring-amber-300' : seg.overlap ? 'ring-1 ring-inset ring-white/40' : ''}`
     : mixed ? 'bg-slate-800 text-slate-400' : fallbackName ? 'bg-slate-700 text-slate-200' : 'bg-red-950 text-red-200';
   return (
-    <details className="rounded-lg border border-slate-700 bg-slate-900 p-3 text-xs text-slate-100">
+    <TimelinePanel view="day" className="rounded-lg border border-slate-700 bg-slate-900 p-3 text-xs text-slate-100">
       <summary className="cursor-pointer select-none font-semibold text-slate-100">{t.title}</summary>
       <div className="mt-3 space-y-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -149,6 +150,6 @@ export function TemplateDay({ devices, templates, lang, schedules }: TemplateDay
         ))}
         <p className="text-[11px] text-slate-400">{t.note}</p>
       </div>
-    </details>
+    </TimelinePanel>
   );
 }

@@ -1,3 +1,4 @@
+import { TimelinePanel } from './TimelinePanel';
 import { snapResize } from './timelineSnap';
 import { TimelineFrames } from './TimelineFrames';
 import { useMemo, useRef, useState } from 'react';
@@ -132,7 +133,7 @@ export function PlaylistTimeline({ clips, lang, easy, onMove, onResize }: Playli
   };
 
   return (
-    <details open className="min-w-0 max-w-full rounded-lg border border-zinc-800 bg-zinc-950 text-xs text-zinc-100">
+    <TimelinePanel view="playlist" className="min-w-0 max-w-full rounded-lg border border-zinc-800 bg-zinc-950 text-xs text-zinc-100">
       <summary className="flex cursor-pointer select-none items-center justify-between gap-2 px-3 py-2 font-medium">
         <span>Timeline</span>
         <span className="text-zinc-400">{clips.length}{!hasUnknown && totalMs > 0 ? ` · ${fmtTime(totalMs)}` : ''}</span>
@@ -226,6 +227,6 @@ export function PlaylistTimeline({ clips, lang, easy, onMove, onResize }: Playli
           </>
         )}
       </div>
-    </details>
+    </TimelinePanel>
   );
 }

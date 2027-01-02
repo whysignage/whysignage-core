@@ -1,3 +1,4 @@
+import { TimelinePanel } from './TimelinePanel';
 import { useId, useMemo, useState } from 'react';
 export interface TrackClip { label: string; ms: number; }
 export interface TemplateTrack {
@@ -93,7 +94,7 @@ export function TemplateTracks({ tracks, lang, selectedId, onSelect }: TemplateT
   if (tracks.length < 2) return null;
 
   return (
-    <details open className="rounded-lg border border-slate-800 bg-slate-950 text-slate-100">
+    <TimelinePanel view="zones" className="rounded-lg border border-slate-800 bg-slate-950 text-slate-100">
       <summary className="cursor-pointer select-none px-3 py-2 text-xs font-semibold tracking-wide text-slate-200">
         <span>{copy.title}</span><span className="ml-1 text-slate-400">({tracks.length})</span>
       </summary>
@@ -143,6 +144,6 @@ export function TemplateTracks({ tracks, lang, selectedId, onSelect }: TemplateT
           })}
         </div>
       </div>
-    </details>
+    </TimelinePanel>
   );
 }

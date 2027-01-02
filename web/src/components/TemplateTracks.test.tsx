@@ -1,7 +1,8 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { TemplateTracks, type TemplateTrack } from './TemplateTracks';
-afterEach(cleanup);
+beforeEach(() => localStorage.setItem('whysignage.timeline.zones', '1'));
+afterEach(() => { cleanup(); localStorage.removeItem('whysignage.timeline.zones'); });
 const mk = (id: string, o: Partial<TemplateTrack> = {}): TemplateTrack => ({ id, name: id.toUpperCase(), z: 1, x: 0, y: 0, w: 100, h: 100, clips: [], ...o });
 describe('TemplateTracks', () => {
   it('hides with <2 tracks and localizes title and disclaimer', () => {

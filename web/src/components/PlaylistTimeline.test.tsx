@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { PlaylistTimeline } from './PlaylistTimeline';
 
-afterEach(cleanup);
+beforeEach(() => localStorage.setItem('whysignage.timeline.playlist', '1'));
+afterEach(() => { cleanup(); localStorage.removeItem('whysignage.timeline.playlist'); });
 const timed = [
   { id: 'a', label: 'Intro <img src=x>', ms: 15000, conditional: false },
   { id: 'b', label: 'Menu', ms: 45000, conditional: false },
