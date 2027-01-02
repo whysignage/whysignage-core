@@ -25,7 +25,7 @@ const COPY = {
     empty: 'Nessuna clip', duration: 'Durata', start: 'Inizio', end: 'Fine', earlier: 'Prima', later: 'Dopo',
     scrubber: 'Cursore timeline', zoom: 'Zoom', target: 'Loop', remaining: 'Residuo', over: 'Eccesso', exact: 'Esatto',
     fit: 'Adatta selezionata', auto: 'Naturale', cond: 'Cond.', trim: 'Ridimensiona', dec: 'Riduci 1s', inc: 'Aumenta 1s',
-    warn: 'La durata può variare. Totale, cursore e adattamento sono disattivati.',
+    warn: 'La pianificazione o una durata non definita rendono variabile il ciclo. Totale, cursore e adattamento sono disattivati.',
   },
 } as const;
 
